@@ -64,7 +64,7 @@
     }
   </script>
   <script src="/static/vendor/lucide.min.js"></script>
-  <link rel="stylesheet" href="/static/css/style.css?v=2.22.1">
+  <link rel="stylesheet" href="/static/css/style.css?v=2.23.0">
 </head>
 <body class="bg-[#FFF0E9] text-[#352116] h-screen h-[100dvh] min-h-[100dvh] overflow-hidden antialiased font-sans selection:bg-[#6F7C6B] selection:text-[#FFF9F6]">
 
@@ -182,15 +182,9 @@
               </div>
 
               <!-- Sync SePay Button (Desktop) -->
-              <button onclick="syncSePayNow()" class="hidden md:inline-flex items-center gap-1.5 text-xs font-bold px-2.5 sm:px-3 py-1.5 sm:py-2 rounded-xl bg-[#EEF1ED] text-[#3E5247] hover:bg-[#E2E8E0] border border-[#CFD5CE] shadow-2xs transition cursor-pointer">
+              <button onclick="syncSePayNow()" class="hidden md:inline-flex items-center gap-1.5 text-xs font-bold px-2.5 sm:px-3 py-1.5 sm:py-2 rounded-xl bg-[#3E5247] text-[#FFF9F6] hover:bg-[#2F4037] shadow-sm transition cursor-pointer">
                 <i data-lucide="refresh-cw" class="w-3.5 h-3.5"></i>
-                <span class="hidden lg:inline">Đồng bộ SePay</span>
-              </button>
-
-              <!-- Upload Statement Button (Desktop only) -->
-              <button onclick="openUploadModal()" class="hidden md:inline-flex items-center gap-1.5 sm:gap-2 text-xs font-bold px-2.5 sm:px-3.5 py-1.5 sm:py-2 rounded-xl bg-[#3E5247] text-[#FFF9F6] hover:bg-[#2F4037] shadow-sm transition cursor-pointer">
-                <i data-lucide="upload-cloud" class="w-4 h-4"></i>
-                <span class="hidden sm:inline">Tải sao kê</span>
+                <span class="hidden sm:inline">Đồng bộ SePay</span>
               </button>
 
               <!-- Actions Menu Dropdown (Desktop only) -->
@@ -1256,57 +1250,6 @@
   </div>
 </div>
 
-  <!-- ================= UPLOAD STATEMENT MODAL ================= -->
-  <div id="uploadModal" class="hidden fixed inset-0 z-50 flex items-end sm:items-center justify-center bg-[#352116]/45 backdrop-blur-sm p-0 sm:p-4 modal-overlay-animate">
-    <div class="bg-[#FFF9F6] rounded-t-[28px] sm:rounded-3xl max-w-lg w-full p-5 sm:p-6 shadow-2xl border border-[#BABDB2] relative space-y-4 modal-dialog-content modal-content-animate modal-dialog-bottomsheet"><div class="sheet-handle md:hidden"></div>
-      <div class="flex items-center justify-between border-b border-[#BABDB2]/70 pb-3">
-        <div class="flex items-center gap-2">
-          <div class="w-8 h-8 rounded-xl bg-[#EEF1ED] text-[#6F7C6B] flex items-center justify-center border border-[#CFD5CE]">
-            <i data-lucide="file-spreadsheet" class="w-4 h-4"></i>
-          </div>
-          <div>
-            <h3 class="font-extrabold text-base text-[#352116] tracking-tight">Tải Lên Sao Kê Ngân Hàng</h3>
-            <p class="text-xs text-[#6F7C6B]">Lưu vào D:\app\finance • Hỗ trợ Excel, CSV, PDF</p>
-          </div>
-        </div>
-        <button onclick="closeUploadModal()" class="text-[#9BA59D] hover:text-[#352116] p-1.5 rounded-xl hover:bg-[#F2E4DC] transition">
-          <i data-lucide="x" class="w-4 h-4"></i>
-        </button>
-      </div>
-
-      <!-- Drag and drop zone -->
-      <div id="dropZone" ondragover="handleDragOver(event)" ondragleave="handleDragLeave(event)" ondrop="handleDrop(event)" onclick="document.getElementById('fileInput').click()" class="border-2 border-dashed border-[#BABDB2] hover:border-[#6F7C6B] rounded-2xl p-6 flex flex-col items-center justify-center cursor-pointer bg-[#FFF0E9] hover:bg-[#EEF1ED] transition text-center group">
-        <input type="file" id="fileInput" onchange="handleFileSelect(event)" accept=".xlsx,.xls,.csv,.pdf" class="hidden">
-        <div class="w-12 h-12 rounded-2xl bg-[#FFF9F6] shadow-xs border border-[#BABDB2] flex items-center justify-center text-[#6F7C6B] group-hover:scale-110 transition duration-300 mb-2">
-          <i data-lucide="upload-cloud" class="w-6 h-6"></i>
-        </div>
-        <p class="text-xs font-bold text-[#352116]">Kéo thả file sao kê vào đây hoặc <span class="text-[#6F7C6B] underline">chọn từ máy tính</span></p>
-        <p class="text-[11px] text-[#6F7C6B] mt-1">Hỗ trợ VCB, Techcombank, MB, VPBank, ACB, ViettelPay, v.v.</p>
-        <div id="selectedFileName" class="hidden mt-3 text-xs font-bold text-[#3E5247] bg-[#EEF1ED] border border-[#CFD5CE] px-3 py-1.5 rounded-xl flex items-center gap-2">
-          <i data-lucide="check" class="w-3.5 h-3.5"></i>
-          <span id="selectedFileNameText"></span>
-        </div>
-      </div>
-
-      <!-- Smart Deduplication Note -->
-      <div class="bg-[#EEF1ED] border border-[#CFD5CE] rounded-xl p-3 flex items-start gap-2 text-xs text-[#3E5247]">
-        <i data-lucide="shield-check" class="w-4 h-4 text-[#6F7C6B] shrink-0 mt-0.5"></i>
-        <span><strong>Tự động khử trùng lặp thông minh:</strong> Khi bạn tải sao kê 60 ngày hoặc các kỳ gối đầu nhau, hệ thống sẽ tự động đối soát và loại bỏ các giao dịch đã ghi nhận từ trước.</span>
-      </div>
-
-      <!-- Action buttons -->
-      <div class="flex items-center justify-end gap-2 pt-2">
-        <button onclick="closeUploadModal()" class="px-4 py-2 text-xs font-bold rounded-xl border border-[#BABDB2] text-[#6F7C6B] hover:text-[#352116] hover:bg-[#F2E4DC] transition">
-          Hủy bỏ
-        </button>
-        <button id="uploadSubmitBtn" onclick="submitUploadStatement()" disabled class="px-5 py-2 text-xs font-bold rounded-xl bg-[#3E5247] text-[#FFF9F6] hover:bg-[#2F4037] disabled:opacity-40 disabled:cursor-not-allowed transition flex items-center gap-1.5 shadow-sm">
-          <i data-lucide="arrow-right" class="w-3.5 h-3.5"></i>
-          <span>Xử lý & Phân loại</span>
-        </button>
-      </div>
-    </div>
-  </div>
-
   <!-- ================= SETTINGS MODAL (SePay, User Rules, PIN & AI) ================= -->
   <div id="settingsModal" class="hidden fixed inset-0 z-50 flex items-end sm:items-center justify-center bg-[#352116]/45 backdrop-blur-sm p-0 sm:p-4 modal-overlay-animate">
     <div class="bg-[#FFF9F6] rounded-t-[28px] sm:rounded-3xl max-w-lg w-full p-5 sm:p-6 shadow-2xl border border-[#BABDB2] relative space-y-4 modal-dialog-content modal-content-animate modal-dialog-bottomsheet"><div class="sheet-handle md:hidden"></div>
@@ -1674,8 +1617,8 @@
   <div id="toastContainer" class="fixed top-4 right-4 z-50 flex flex-col gap-2 pointer-events-none max-w-sm"></div>
 
   <!-- Application Logic -->
-  <script src="/static/js/app.js?v=2.22.0"></script>
-  <script src="/static/js/life_hub.js?v=2.22.0"></script>
-  <script src="/static/js/liquid_glass_nav.js?v=2.22.0"></script>
+  <script src="/static/js/app.js?v=2.23.0"></script>
+  <script src="/static/js/life_hub.js?v=2.23.0"></script>
+  <script src="/static/js/liquid_glass_nav.js?v=2.23.0"></script>
 </body>
 </html>

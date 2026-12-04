@@ -1250,13 +1250,14 @@ def delete_rule(rule_id: int):
 def _get_sepay_config() -> dict:
     conn = get_db_connection()
     c = conn.cursor()
-    c.execute("SELECT key, value FROM settings WHERE key IN ('sepay_api_token', 'sepay_account_number', 'sepay_last_sync', 'sepay_webhook_api_key', 'app_pin')")
+    c.execute("SELECT key, value FROM settings WHERE key IN ('sepay_api_token', 'sepay_account_number', 'sepay_last_sync', 'sepay_webhook_api_key', 'sepay_start_date', 'app_pin')")
     db_cfg = {r["key"]: (r["value"] or "").strip() for r in c.fetchall()}
     conn.close()
 
     env_webhook = os.environ.get("SEPAY_WEBHOOK_API_KEY", "").strip()
     env_token = os.environ.get("SEPAY_API_TOKEN", "").strip()
     env_pin = os.environ.get("APP_PIN", "").strip()
+    start_date = os.environ.get("SEPAY_START_DATE", "").strip() or db_cfg.get("sepay_start_date", "") or "2026-12-04"
 
     return {
         "webhook_key": env_webhook or db_cfg.get("sepay_webhook_api_key", ""),
@@ -1265,6 +1266,7 @@ def _get_sepay_config() -> dict:
         "api_source": "env" if env_token else ("db" if db_cfg.get("sepay_api_token") else "none"),
         "account_number": os.environ.get("SEPAY_ACCOUNT_NUMBER", "").strip() or db_cfg.get("sepay_account_number", ""),
         "last_sync": db_cfg.get("sepay_last_sync", ""),
+        "start_date": start_date,
         "pin_enabled": bool(env_pin or db_cfg.get("app_pin", "")),
         "pin_source": "env" if env_pin else ("db" if db_cfg.get("app_pin") else "none"),
     }
@@ -1273,6 +1275,7 @@ async def ingest_sepay_transactions(items: list[dict], source: str = "sepay") ->
     if not items:
         return {"inserted": 0, "skipped": 0}
 
+    start_date = _get_sepay_config().get("start_date", "2026-12-04")
     conn = get_db_connection()
     c = conn.cursor()
 
@@ -1300,6 +1303,11 @@ async def ingest_sepay_transactions(items: list[dict], source: str = "sepay") ->
         raw_date = str(item.get("transactionDate") or item.get("transaction_date") or "").strip()
         date_part = raw_date.split(" ")[0].split("T")[0] if raw_date else get_vn_today().isoformat()
         date_iso, month_iso, week_iso = parse_vietnamese_date(date_part)
+
+        # Skip any old transactions before sepay_start_date (default 2026-12-04)
+        if start_date and date_iso < start_date:
+            skipped += 1
+            continue
 
         raw_desc = str(item.get("content") or item.get("description") or item.get("transaction_content") or "Giao dịch SePay").strip()
         if not raw_desc:
@@ -1421,6 +1429,8 @@ async def sync_sepay_transactions(payload: Optional[SePaySyncRequest] = None):
     acc_num = (payload.account_number if (payload and payload.account_number) else cfg["account_number"]).strip()
 
     params = {"limit": min(max(limit, 1), 200)}
+    if cfg.get("start_date"):
+        params["transaction_date_min"] = f"{cfg['start_date']} 00:00:00"
     if acc_num:
         params["account_number"] = acc_num
 
@@ -1480,6 +1490,7 @@ def get_settings():
     masked["sepay_api_source"] = cfg["api_source"]
     masked["sepay_account_number"] = cfg["account_number"]
     masked["sepay_last_sync"] = cfg["last_sync"]
+    masked["sepay_start_date"] = cfg["start_date"]
     masked["pin_enabled"] = cfg["pin_enabled"]
     masked["pin_source"] = cfg["pin_source"]
     return masked

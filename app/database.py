@@ -240,6 +240,7 @@ def init_db():
         "sepay_account_number": "",
         "sepay_last_sync": "",
         "sepay_webhook_api_key": "",
+        "sepay_start_date": "2026-12-04",
         "app_pin": ""
     }
     for k, v in default_settings.items():
