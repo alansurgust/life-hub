@@ -1,5 +1,6 @@
 import os
 import sys
+import time
 import hmac
 import hashlib
 import threading
@@ -1423,7 +1424,14 @@ async def ingest_sepay_transactions(items: list[dict], source: str = "sepay") ->
     conn.commit()
     conn.close()
 
+    gist_synced = False
     if inserted > 0:
+        try:
+            from app.cloud_persistence import save_data_to_gist_sync
+            gist_synced = bool(await asyncio.to_thread(save_data_to_gist_sync, export_sync_data()))
+        except Exception as ex:
+            logger.warning(f"[SePay -> Gist] Immediate backup error: {ex}")
+
         sync_manager.broadcast({
             "event": "data_changed",
             "tab": "finance",
@@ -1433,7 +1441,7 @@ async def ingest_sepay_transactions(items: list[dict], source: str = "sepay") ->
             "timestamp": datetime.datetime.now().isoformat()
         })
 
-    return {"inserted": inserted, "skipped": skipped}
+    return {"inserted": inserted, "skipped": skipped, "gist_synced": gist_synced}
 
 @app.post("/api/webhook/sepay")
 async def sepay_webhook(request: Request):
@@ -1458,17 +1466,16 @@ async def sepay_webhook(request: Request):
     res = await ingest_sepay_transactions(items, source="sepay_webhook")
     return {"success": True, **res}
 
-@app.post("/api/sepay/sync")
-async def sync_sepay_transactions(payload: Optional[SePaySyncRequest] = None):
+_last_auto_sepay_refresh_ts = 0.0
+
+async def _fetch_sepay_from_api(limit: int = 50, account_number: Optional[str] = None) -> dict:
     import httpx
     cfg = _get_sepay_config()
     token = cfg["api_token"]
     if not token:
         raise HTTPException(status_code=400, detail="Chưa cấu hình SEPAY_API_TOKEN trong Render hoặc Cài đặt")
 
-    limit = payload.limit if (payload and payload.limit) else 50
-    acc_num = (payload.account_number if (payload and payload.account_number) else cfg["account_number"]).strip()
-
+    acc_num = (account_number or cfg["account_number"]).strip()
     params = {"limit": min(max(limit, 1), 200)}
     if cfg.get("start_date"):
         params["transaction_date_min"] = f"{cfg['start_date']} 00:00:00"
@@ -1509,6 +1516,50 @@ async def sync_sepay_transactions(payload: Optional[SePaySyncRequest] = None):
         "fetched": len(txs),
         "last_sync": now_str,
         **ingest_res
+    }
+
+@app.post("/api/sepay/sync")
+async def sync_sepay_transactions(payload: Optional[SePaySyncRequest] = None):
+    limit = payload.limit if (payload and payload.limit) else 50
+    acc_num = payload.account_number if (payload and payload.account_number) else None
+    return await _fetch_sepay_from_api(limit=limit, account_number=acc_num)
+
+@app.post("/api/sync/refresh-latest")
+async def refresh_latest_data():
+    """Pulls latest state from GitHub Gist and fetches new SePay MB transactions (throttled 15s)."""
+    global _last_auto_sepay_refresh_ts
+    gist_changes = 0
+    sepay_inserted = 0
+    last_sync = ""
+
+    # 1. Always restore latest from GitHub Gist
+    try:
+        from app.cloud_persistence import load_data_from_gist
+        gist_data = await asyncio.to_thread(load_data_from_gist)
+        if gist_data:
+            res = import_sync_data(gist_data)
+            gist_changes = res.get("changes_count", 0)
+    except Exception as ex:
+        logger.debug(f"[RefreshLatest] Gist restore skipped: {ex}")
+
+    # 2. Pull latest transactions from SePay API (if configured, max once per 15s)
+    cfg = _get_sepay_config()
+    now_ts = time.monotonic()
+    if cfg.get("api_token") and (now_ts - _last_auto_sepay_refresh_ts >= 15.0):
+        _last_auto_sepay_refresh_ts = now_ts
+        try:
+            sepay_res = await _fetch_sepay_from_api(limit=30)
+            sepay_inserted = sepay_res.get("inserted", 0)
+            last_sync = sepay_res.get("last_sync", "")
+        except Exception as ex:
+            logger.debug(f"[RefreshLatest] SePay auto-sync skipped: {ex}")
+
+    return {
+        "status": "ok",
+        "gist_changes": gist_changes,
+        "sepay_inserted": sepay_inserted,
+        "last_sync": last_sync,
+        "has_updates": (gist_changes > 0 or sepay_inserted > 0)
     }
 
 @app.get("/api/settings")

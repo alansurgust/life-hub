@@ -671,9 +671,15 @@ function switchLifeTab(tabName) {
   updateSlidingPills(tabName);
 }
 
-function reloadActiveTabData(silent = false) {
+async function reloadActiveTabData(silent = false) {
   const icon = document.getElementById('reloadIcon');
   if (icon && !silent) icon.classList.add('animate-spin');
+
+  if (!silent) {
+    try {
+      await fetch('/api/sync/refresh-latest', { method: 'POST' });
+    } catch (_) {}
+  }
 
   if (lifeState.currentTab === 'dashboard') {
     loadDashboard();
@@ -3049,13 +3055,17 @@ async function autoCloudSync(silent = true, isBackgroundPoll = false) {
   const isLocal = isLocalEnvironment();
   if (isSyncing) return;
   if (!isLocal) {
-    // On Mobile: pull directly from GitHub Gist via Cloud endpoint only if actual changes exist
+    // On surgust.io.vn: pull latest from GitHub Gist AND fetch any new SePay MB transactions
     try {
-      const res = await fetch('/api/sync/restore-gist', { method: 'POST' });
+      const res = await fetch('/api/sync/refresh-latest', { method: 'POST' });
       if (res.ok) {
         const data = await res.json();
-        if (!silent) showToast('Đã đồng bộ từ Cloud Gist!', 'success');
-        if (data.changes_count > 0 || !silent) {
+        if (data.sepay_inserted > 0) {
+          showToast(`Đã cập nhật +${data.sepay_inserted} giao dịch mới từ SePay`, 'success');
+        } else if (!silent) {
+          showToast('Đã đồng bộ dữ liệu mới nhất!', 'success');
+        }
+        if (data.has_updates || !silent) {
           reloadActiveTabData(true);
         }
       }
@@ -3114,7 +3124,7 @@ let wsReconnectDelay = 1500;
 function getRealtimeWsUrl() {
   const isLocal = isLocalEnvironment();
   if (isLocal) {
-    const cloudSetting = (lifeState.cloudRunUrl || 'https://life-hub-cv9l.onrender.com').trim().replace(/\/+$/, '');
+    const cloudSetting = (lifeState.cloudRunUrl || 'https://surgust.io.vn').trim().replace(/\/+$/, '');
     const wsProto = cloudSetting.startsWith('https:') ? 'wss://' : 'ws://';
     const hostPart = cloudSetting.replace(/^https?:\/\//, '');
     return `${wsProto}${hostPart}/ws/sync`;
