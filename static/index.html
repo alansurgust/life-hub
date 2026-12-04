@@ -101,6 +101,13 @@
             <span class="text-[10px] px-2 py-0.5 rounded-full font-bold bg-[#BABDB2] text-[#352116]" id="sidebarTodosBadge">0</span>
           </button>
 
+          <button onclick="switchLifeTab('english')" id="navTabEnglish" class="relative z-10 w-full flex items-center justify-between px-3.5 py-2.5 rounded-xl transition cursor-pointer text-[#6F7C6B] hover:text-[#352116] hover:bg-[#E2E5DE] tap-spring">
+            <div class="flex items-center gap-3">
+              <i data-lucide="mic" class="w-4 h-4"></i>
+              <span>Tiếng Anh</span>
+            </div>
+          </button>
+
           <button onclick="switchLifeTab('journal')" id="navTabJournal" class="relative z-10 w-full flex items-center justify-between px-3.5 py-2.5 rounded-xl transition cursor-pointer text-[#6F7C6B] hover:text-[#352116] hover:bg-[#E2E5DE] tap-spring">
             <div class="flex items-center gap-3">
               <i data-lucide="book-open" class="w-4 h-4"></i>
@@ -228,7 +235,19 @@
               </button>
             </div>
 
-            <!-- 3. Journal Tab Controls (Desktop only) -->
+            <!-- 3. English Speaking Tracker Controls -->
+            <div id="headerEnglishControls" class="hidden flex items-center gap-2">
+              <button onclick="openEnglishVocabModal()" class="hidden sm:inline-flex items-center gap-1.5 text-xs font-bold px-3 py-1.5 sm:px-3.5 sm:py-2 rounded-xl bg-[#FFF9F6] text-[#352116] border border-[#BABDB2] hover:bg-[#F2E4DC] shadow-2xs transition cursor-pointer tap-spring">
+                <i data-lucide="book-plus" class="w-3.5 h-3.5 text-[#3E5247]"></i>
+                <span>+ Thêm từ</span>
+              </button>
+              <button onclick="openEnglishSessionModal()" class="inline-flex items-center gap-1.5 text-xs font-bold px-3 py-1.5 sm:px-3.5 sm:py-2 rounded-xl bg-[#3E5247] text-[#FFF9F6] hover:bg-[#2F4037] shadow-sm transition cursor-pointer tap-spring">
+                <i data-lucide="mic" class="w-4 h-4"></i>
+                <span>+ Ghi buổi luyện</span>
+              </button>
+            </div>
+
+            <!-- 4. Journal Tab Controls (Desktop only) -->
             <div id="headerJournalControls" class="hidden flex items-center gap-2">
               <button onclick="saveCurrentJournal()" class="animate-shine hidden md:inline-flex items-center gap-1.5 text-xs font-bold px-3 py-1.5 sm:px-3.5 sm:py-2 rounded-xl bg-[#6F7C6B] text-[#FFF9F6] hover:bg-[#3E5247] shadow-sm transition cursor-pointer tap-spring">
                 <i data-lucide="save" class="w-4 h-4"></i>
@@ -1054,7 +1073,146 @@
       </div>
     </section>
 
-    <!-- ================= SECTION 3: JOURNAL (Nhật ký) ================= -->
+    <!-- ================= SECTION 3: ENGLISH SPEAKING TRACKER (SpeakUp) ================= -->
+    <section id="section-english" class="space-y-6 hidden">
+      <!-- Sub-tab switcher + Backup actions -->
+      <div class="flex flex-wrap items-center justify-between gap-3">
+        <div class="inline-flex items-center gap-1 p-1 rounded-2xl bg-[#FFF9F6] border border-[#BABDB2] shadow-2xs">
+          <button type="button" id="engSubTabBtn_overview" onclick="switchEnglishSubTab('overview')" class="px-3.5 py-1.5 rounded-xl text-xs font-bold bg-[#3E5247] text-[#FFF9F6] shadow-2xs transition cursor-pointer">Tổng quan</button>
+          <button type="button" id="engSubTabBtn_sessions" onclick="switchEnglishSubTab('sessions')" class="px-3.5 py-1.5 rounded-xl text-xs font-semibold text-[#6F7C6B] hover:text-[#352116] hover:bg-[#F2E4DC]/60 transition cursor-pointer">Buổi luyện</button>
+          <button type="button" id="engSubTabBtn_vocabulary" onclick="switchEnglishSubTab('vocabulary')" class="px-3.5 py-1.5 rounded-xl text-xs font-semibold text-[#6F7C6B] hover:text-[#352116] hover:bg-[#F2E4DC]/60 transition cursor-pointer">Từ vựng</button>
+          <button type="button" id="engSubTabBtn_flashcards" onclick="switchEnglishSubTab('flashcards')" class="px-3.5 py-1.5 rounded-xl text-xs font-semibold text-[#6F7C6B] hover:text-[#352116] hover:bg-[#F2E4DC]/60 transition cursor-pointer">Flashcards</button>
+        </div>
+
+        <div class="flex items-center gap-2">
+          <button type="button" onclick="exportEnglishBackup()" class="px-3 py-1.5 rounded-xl text-xs font-semibold bg-[#FFF9F6] border border-[#BABDB2] text-[#352116] hover:bg-[#F2E4DC] cursor-pointer">Xuất JSON</button>
+          <label class="px-3 py-1.5 rounded-xl text-xs font-semibold bg-[#FFF9F6] border border-[#BABDB2] text-[#352116] hover:bg-[#F2E4DC] cursor-pointer">
+            Nhập JSON
+            <input type="file" accept="application/json" onchange="importEnglishBackup(event)" hidden />
+          </label>
+        </div>
+      </div>
+
+      <!-- SUB-PANEL 1: OVERVIEW -->
+      <div id="engSubPanel_overview" class="space-y-6">
+        <div class="grid grid-cols-2 lg:grid-cols-4 gap-4">
+          <div class="bg-[#FFF9F6] rounded-2xl border border-[#BABDB2] p-4 shadow-2xs space-y-1">
+            <span class="text-[11px] font-bold uppercase tracking-wider text-[#6F7C6B]">Điểm Trung Bình</span>
+            <div class="text-2xl font-extrabold text-[#352116] tabular-nums" id="engKpiAvg">—</div>
+            <div id="engKpiDelta" class="text-[11px] font-semibold text-[#6F7C6B]">Thang điểm 0–10</div>
+          </div>
+          <div class="bg-[#FFF9F6] rounded-2xl border border-[#BABDB2] p-4 shadow-2xs space-y-1">
+            <span class="text-[11px] font-bold uppercase tracking-wider text-[#6F7C6B]">Chuỗi Luyện Tập</span>
+            <div class="text-2xl font-extrabold text-[#D05D0A] tabular-nums" id="engKpiStreak">0 ngày</div>
+            <div id="engKpiLastDate" class="text-[11px] text-[#6F7C6B]">Chưa có buổi luyện nào</div>
+          </div>
+          <div class="bg-[#FFF9F6] rounded-2xl border border-[#BABDB2] p-4 shadow-2xs space-y-1">
+            <span class="text-[11px] font-bold uppercase tracking-wider text-[#6F7C6B]">Tổng Buổi Luyện</span>
+            <div class="text-2xl font-extrabold text-[#352116] tabular-nums" id="engKpiSessions">0</div>
+            <div class="text-[11px] text-[#6F7C6B]">Bài ghi âm nói tiếng Anh</div>
+          </div>
+          <div class="bg-[#FFF9F6] rounded-2xl border border-[#BABDB2] p-4 shadow-2xs space-y-1">
+            <span class="text-[11px] font-bold uppercase tracking-wider text-[#6F7C6B]">Kho Từ Vựng</span>
+            <div class="text-2xl font-extrabold text-[#3E5247] tabular-nums" id="engKpiVocab">0</div>
+            <div id="engKpiMastered" class="text-[11px] text-[#6F7C6B]">0 đã thuộc</div>
+          </div>
+        </div>
+
+        <div class="grid grid-cols-1 lg:grid-cols-12 gap-6">
+          <div class="lg:col-span-8 bg-[#FFF9F6] rounded-2xl border border-[#BABDB2] p-5 shadow-2xs space-y-4">
+            <div class="flex flex-wrap items-center justify-between gap-2">
+              <div>
+                <h3 class="font-extrabold text-base text-[#352116]">Tiến Độ Điểm Số</h3>
+                <p class="text-xs text-[#6F7C6B]">Theo dõi 4 kỹ năng nói qua từng buổi</p>
+              </div>
+              <div id="engSeriesToggles" class="flex flex-wrap items-center gap-1.5"></div>
+            </div>
+            <div class="relative h-64">
+              <canvas id="engTrendChart"></canvas>
+              <div id="engTrendEmpty" class="hidden absolute inset-0 flex items-center justify-center text-xs text-[#6F7C6B]">Chưa có dữ liệu biểu đồ.</div>
+            </div>
+          </div>
+
+          <div class="lg:col-span-4 bg-[#FFF9F6] rounded-2xl border border-[#BABDB2] p-5 shadow-2xs space-y-4">
+            <div>
+              <h3 class="font-extrabold text-base text-[#352116]">Chi Tiết Kỹ Năng</h3>
+              <p class="text-xs text-[#6F7C6B]">Buổi gần nhất so với trung bình</p>
+            </div>
+            <div id="engSkillBars" class="space-y-4 pt-1"></div>
+          </div>
+        </div>
+
+        <div class="grid grid-cols-1 lg:grid-cols-12 gap-6">
+          <div class="lg:col-span-7 bg-[#FFF9F6] rounded-2xl border border-[#BABDB2] p-5 shadow-2xs space-y-3">
+            <div class="flex items-center justify-between">
+              <h3 class="font-extrabold text-base text-[#352116]">Nhận Xét Buổi Gần Nhất</h3>
+              <button type="button" onclick="switchEnglishSubTab('sessions')" class="text-xs font-bold text-[#3E5247] hover:underline cursor-pointer">Xem tất cả</button>
+            </div>
+            <div id="engLatestSessionBox"></div>
+          </div>
+          <div class="lg:col-span-5 bg-[#FFF9F6] rounded-2xl border border-[#BABDB2] p-5 shadow-2xs space-y-3">
+            <div class="flex items-center justify-between">
+              <h3 class="font-extrabold text-base text-[#352116]">Từ Cần Ôn Tập</h3>
+              <button type="button" onclick="switchEnglishSubTab('flashcards')" class="text-xs font-bold text-[#3E5247] hover:underline cursor-pointer">Ôn Flashcards</button>
+            </div>
+            <div id="engReviewVocabBox"></div>
+          </div>
+        </div>
+      </div>
+
+      <!-- SUB-PANEL 2: SESSIONS -->
+      <div id="engSubPanel_sessions" class="hidden space-y-4">
+        <div class="flex flex-wrap items-center justify-between gap-3">
+          <div class="relative flex-1 min-w-[200px]">
+            <i data-lucide="search" class="w-3.5 h-3.5 text-[#9BA59D] absolute left-3 top-1/2 -translate-y-1/2"></i>
+            <input type="search" oninput="onEnglishSessionSearch(this.value)" placeholder="Tìm theo chủ đề, ngày, nhận xét..." class="w-full pl-9 pr-3 py-2 text-xs bg-[#FFF9F6] rounded-xl border border-[#BABDB2] text-[#352116] outline-none focus:border-[#3E5247]">
+          </div>
+          <button type="button" onclick="openEnglishSessionModal()" class="px-3.5 py-2 rounded-xl bg-[#3E5247] text-[#FFF9F6] text-xs font-bold hover:bg-[#2F4037] cursor-pointer">+ Ghi buổi luyện</button>
+        </div>
+        <div id="engSessionsList" class="space-y-4"></div>
+      </div>
+
+      <!-- SUB-PANEL 3: VOCABULARY -->
+      <div id="engSubPanel_vocabulary" class="hidden space-y-4">
+        <div class="flex flex-wrap items-center justify-between gap-3">
+          <div class="relative flex-1 min-w-[180px]">
+            <i data-lucide="search" class="w-3.5 h-3.5 text-[#9BA59D] absolute left-3 top-1/2 -translate-y-1/2"></i>
+            <input type="search" oninput="onEnglishVocabSearch(this.value)" placeholder="Tìm từ vựng, nghĩa, ví dụ..." class="w-full pl-9 pr-3 py-2 text-xs bg-[#FFF9F6] rounded-xl border border-[#BABDB2] text-[#352116] outline-none focus:border-[#3E5247]">
+          </div>
+          <div class="flex flex-wrap items-center gap-1.5">
+            <button type="button" id="engVocabFilter_all" onclick="setEnglishVocabFilter('all')" class="px-3 py-1.5 rounded-xl text-xs font-bold bg-[#3E5247] text-[#FFF9F6] cursor-pointer">Tất cả</button>
+            <button type="button" id="engVocabFilter_new" onclick="setEnglishVocabFilter('new')" class="px-3 py-1.5 rounded-xl text-xs font-semibold bg-[#FFF0E9] text-[#6F7C6B] border border-[#BABDB2] cursor-pointer">Mới</button>
+            <button type="button" id="engVocabFilter_practicing" onclick="setEnglishVocabFilter('practicing')" class="px-3 py-1.5 rounded-xl text-xs font-semibold bg-[#FFF0E9] text-[#6F7C6B] border border-[#BABDB2] cursor-pointer">Đang luyện</button>
+            <button type="button" id="engVocabFilter_mastered" onclick="setEnglishVocabFilter('mastered')" class="px-3 py-1.5 rounded-xl text-xs font-semibold bg-[#FFF0E9] text-[#6F7C6B] border border-[#BABDB2] cursor-pointer">Đã thuộc</button>
+          </div>
+          <button type="button" onclick="openEnglishVocabModal()" class="px-3.5 py-2 rounded-xl bg-[#3E5247] text-[#FFF9F6] text-xs font-bold hover:bg-[#2F4037] cursor-pointer">+ Thêm từ</button>
+        </div>
+        <div id="engVocabGrid" class="grid grid-cols-1 md:grid-cols-2 xl:grid-cols-3 gap-4"></div>
+      </div>
+
+      <!-- SUB-PANEL 4: FLASHCARDS -->
+      <div id="engSubPanel_flashcards" class="hidden max-w-2xl mx-auto space-y-4">
+        <div class="flex flex-wrap items-center justify-between gap-2">
+          <div class="flex items-center gap-1.5">
+            <button type="button" id="engFcFilter_unmastered" onclick="setEnglishFlashcardFilter('unmastered')" class="px-3 py-1.5 rounded-xl text-xs font-bold bg-[#3E5247] text-[#FFF9F6] cursor-pointer">Chưa thuộc</button>
+            <button type="button" id="engFcFilter_all" onclick="setEnglishFlashcardFilter('all')" class="px-3 py-1.5 rounded-xl text-xs font-semibold bg-[#FFF0E9] text-[#6F7C6B] border border-[#BABDB2] cursor-pointer">Tất cả từ</button>
+          </div>
+          <div class="flex items-center gap-2">
+            <span id="engFcCounter" class="text-xs font-bold text-[#352116] tabular-nums">0 / 0</span>
+            <button type="button" onclick="shuffleEnglishFlashcards()" class="px-3 py-1.5 rounded-xl text-xs font-semibold bg-[#FFF9F6] border border-[#BABDB2] text-[#352116] hover:bg-[#F2E4DC] cursor-pointer">Trộn thẻ</button>
+          </div>
+        </div>
+        <div id="engFlashcardContainer"></div>
+        <div id="engFlashcardActions" class="flex flex-wrap items-center justify-center gap-2">
+          <button type="button" onclick="moveEnglishFlashcard(-1)" class="px-3.5 py-2 rounded-xl text-xs font-bold bg-[#FFF9F6] border border-[#BABDB2] text-[#352116] hover:bg-[#F2E4DC] cursor-pointer">← Trước</button>
+          <button type="button" onclick="markCurrentEnglishFlashcard('practicing')" class="px-3.5 py-2 rounded-xl text-xs font-bold bg-[#FFF0E9] border border-[#E7A366] text-[#D05D0A] hover:bg-[#F2E4DC] cursor-pointer">Cần luyện thêm</button>
+          <button type="button" onclick="markCurrentEnglishFlashcard('mastered')" class="px-3.5 py-2 rounded-xl text-xs font-bold bg-[#3E5247] text-[#FFF9F6] hover:bg-[#2F4037] cursor-pointer">✓ Đã thuộc</button>
+          <button type="button" onclick="moveEnglishFlashcard(1)" class="px-3.5 py-2 rounded-xl text-xs font-bold bg-[#FFF9F6] border border-[#BABDB2] text-[#352116] hover:bg-[#F2E4DC] cursor-pointer">Sau →</button>
+        </div>
+      </div>
+    </section>
+
+    <!-- ================= SECTION 4: JOURNAL (Nhật ký) ================= -->
     <section id="section-journal" class="space-y-6 hidden">
       <!-- VIEW: JOURNAL (Nhật ký) -->
       <div id="notebookJournalView" class="space-y-6">
@@ -1457,8 +1615,109 @@
     <!-- Populated dynamically -->
   </div>
 
-  <!-- ================= MOBILE BOTTOM NAVIGATION (Apple iOS 26 Liquid Glass 4-Tab Track) ================= -->
-  <nav id="mobileBottomNav" role="tablist" aria-label="Điều hướng chính" data-liquid-glass="" style="--lg-count: 4; --lg-index: 0;" class="app-bottom-nav lg-track lg-track--tabbar md:hidden fixed z-40 select-none">
+  <!-- ================= ENGLISH TRACKER MODALS ================= -->
+  <div id="englishSessionModal" class="hidden fixed inset-0 z-50 bg-black/40 backdrop-blur-xs flex items-center justify-center p-4 overflow-y-auto">
+    <div class="w-full max-w-lg bg-[#FFF9F6] border border-[#BABDB2] rounded-3xl p-5 sm:p-6 shadow-xl space-y-4 my-auto">
+      <div class="flex items-center justify-between">
+        <h3 id="engSessionModalTitle" class="text-base font-extrabold text-[#352116]">Ghi Buổi Luyện Nói</h3>
+        <button type="button" onclick="closeEnglishSessionModal()" class="p-1.5 rounded-lg text-[#6F7C6B] hover:text-[#352116] cursor-pointer">✕</button>
+      </div>
+      <form onsubmit="submitEnglishSession(event)" class="space-y-3 text-xs">
+        <input type="hidden" id="engSessionIdInput" />
+        <div class="grid grid-cols-2 gap-3">
+          <div>
+            <label class="block font-bold text-[#6F7C6B] mb-1">Ngày</label>
+            <input type="date" id="engSessionDateInput" required class="w-full px-3 py-2 rounded-xl bg-[#FFF0E9] border border-[#BABDB2] text-[#352116] outline-none">
+          </div>
+          <div>
+            <label class="block font-bold text-[#6F7C6B] mb-1">Thời lượng</label>
+            <input type="text" id="engSessionDurationInput" placeholder="vd: 5m 20s" class="w-full px-3 py-2 rounded-xl bg-[#FFF0E9] border border-[#BABDB2] text-[#352116] outline-none">
+          </div>
+        </div>
+        <div>
+          <label class="block font-bold text-[#6F7C6B] mb-1">Chủ đề</label>
+          <input type="text" id="engSessionTopicInput" required placeholder="vd: Daily Routine, Part 2 Speaking..." class="w-full px-3 py-2 rounded-xl bg-[#FFF0E9] border border-[#BABDB2] text-[#352116] outline-none">
+        </div>
+        <div class="grid grid-cols-2 sm:grid-cols-4 gap-2">
+          <div>
+            <label class="block font-bold text-[#6F7C6B] mb-1">Phát âm</label>
+            <input type="number" id="engScorePronInput" min="0" max="10" step="0.5" required class="w-full px-2.5 py-2 rounded-xl bg-[#FFF0E9] border border-[#BABDB2] text-[#352116] outline-none">
+          </div>
+          <div>
+            <label class="block font-bold text-[#6F7C6B] mb-1">Từ vựng</label>
+            <input type="number" id="engScoreVocabInput" min="0" max="10" step="0.5" required class="w-full px-2.5 py-2 rounded-xl bg-[#FFF0E9] border border-[#BABDB2] text-[#352116] outline-none">
+          </div>
+          <div>
+            <label class="block font-bold text-[#6F7C6B] mb-1">Ngữ pháp</label>
+            <input type="number" id="engScoreGramInput" min="0" max="10" step="0.5" required class="w-full px-2.5 py-2 rounded-xl bg-[#FFF0E9] border border-[#BABDB2] text-[#352116] outline-none">
+          </div>
+          <div>
+            <label class="block font-bold text-[#6F7C6B] mb-1">Trôi chảy</label>
+            <input type="number" id="engScoreFluInput" min="0" max="10" step="0.5" required class="w-full px-2.5 py-2 rounded-xl bg-[#FFF0E9] border border-[#BABDB2] text-[#352116] outline-none">
+          </div>
+        </div>
+        <div>
+          <label class="block font-bold text-[#6F7C6B] mb-1">Nhận xét tổng quan</label>
+          <textarea id="engSessionFeedbackInput" rows="2" class="w-full px-3 py-2 rounded-xl bg-[#FFF0E9] border border-[#BABDB2] text-[#352116] outline-none"></textarea>
+        </div>
+        <div class="grid grid-cols-1 sm:grid-cols-2 gap-3">
+          <div>
+            <label class="block font-bold text-[#6F7C6B] mb-1">Điểm làm tốt</label>
+            <textarea id="engSessionHighlightsInput" rows="2" class="w-full px-3 py-2 rounded-xl bg-[#FFF0E9] border border-[#BABDB2] text-[#352116] outline-none"></textarea>
+          </div>
+          <div>
+            <label class="block font-bold text-[#6F7C6B] mb-1">Cần cải thiện</label>
+            <textarea id="engSessionImprovementsInput" rows="2" class="w-full px-3 py-2 rounded-xl bg-[#FFF0E9] border border-[#BABDB2] text-[#352116] outline-none"></textarea>
+          </div>
+        </div>
+        <div class="flex justify-end gap-2 pt-2">
+          <button type="button" onclick="closeEnglishSessionModal()" class="px-4 py-2 rounded-xl bg-[#FFF0E9] border border-[#BABDB2] font-bold text-[#6F7C6B] cursor-pointer">Hủy</button>
+          <button type="submit" class="px-4 py-2 rounded-xl bg-[#3E5247] text-[#FFF9F6] font-bold hover:bg-[#2F4037] cursor-pointer">Lưu buổi luyện</button>
+        </div>
+      </form>
+    </div>
+  </div>
+
+  <div id="englishVocabModal" class="hidden fixed inset-0 z-50 bg-black/40 backdrop-blur-xs flex items-center justify-center p-4 overflow-y-auto">
+    <div class="w-full max-w-md bg-[#FFF9F6] border border-[#BABDB2] rounded-3xl p-5 sm:p-6 shadow-xl space-y-4 my-auto">
+      <div class="flex items-center justify-between">
+        <h3 id="engVocabModalTitle" class="text-base font-extrabold text-[#352116]">Thêm Từ Vựng Mới</h3>
+        <button type="button" onclick="closeEnglishVocabModal()" class="p-1.5 rounded-lg text-[#6F7C6B] hover:text-[#352116] cursor-pointer">✕</button>
+      </div>
+      <form onsubmit="submitEnglishVocab(event)" class="space-y-3 text-xs">
+        <input type="hidden" id="engVocabIdInput" />
+        <div class="grid grid-cols-2 gap-3">
+          <div>
+            <label class="block font-bold text-[#6F7C6B] mb-1">Từ / Cụm từ</label>
+            <input type="text" id="engVocabWordInput" required placeholder="vd: commute" class="w-full px-3 py-2 rounded-xl bg-[#FFF0E9] border border-[#BABDB2] text-[#352116] outline-none">
+          </div>
+          <div>
+            <label class="block font-bold text-[#6F7C6B] mb-1">Phiên âm IPA</label>
+            <input type="text" id="engVocabPhoneticInput" placeholder="vd: /kəˈmjuːt/" class="w-full px-3 py-2 rounded-xl bg-[#FFF0E9] border border-[#BABDB2] text-[#352116] outline-none">
+          </div>
+        </div>
+        <div>
+          <label class="block font-bold text-[#6F7C6B] mb-1">Nghĩa</label>
+          <input type="text" id="engVocabMeaningInput" required class="w-full px-3 py-2 rounded-xl bg-[#FFF0E9] border border-[#BABDB2] text-[#352116] outline-none">
+        </div>
+        <div>
+          <label class="block font-bold text-[#6F7C6B] mb-1">Câu ví dụ</label>
+          <textarea id="engVocabExampleInput" rows="2" class="w-full px-3 py-2 rounded-xl bg-[#FFF0E9] border border-[#BABDB2] text-[#352116] outline-none"></textarea>
+        </div>
+        <div>
+          <label class="block font-bold text-[#6F7C6B] mb-1">Ngữ cảnh sử dụng</label>
+          <input type="text" id="engVocabContextInput" class="w-full px-3 py-2 rounded-xl bg-[#FFF0E9] border border-[#BABDB2] text-[#352116] outline-none">
+        </div>
+        <div class="flex justify-end gap-2 pt-2">
+          <button type="button" onclick="closeEnglishVocabModal()" class="px-4 py-2 rounded-xl bg-[#FFF0E9] border border-[#BABDB2] font-bold text-[#6F7C6B] cursor-pointer">Hủy</button>
+          <button type="submit" class="px-4 py-2 rounded-xl bg-[#3E5247] text-[#FFF9F6] font-bold hover:bg-[#2F4037] cursor-pointer">Lưu từ vựng</button>
+        </div>
+      </form>
+    </div>
+  </div>
+
+  <!-- ================= MOBILE BOTTOM NAVIGATION (Apple iOS 26 Liquid Glass 5-Tab Track) ================= -->
+  <nav id="mobileBottomNav" role="tablist" aria-label="Điều hướng chính" data-liquid-glass="" style="--lg-count: 5; --lg-index: 0;" class="app-bottom-nav lg-track lg-track--tabbar md:hidden fixed z-40 select-none">
     <span id="bottomNavGlass" class="lg-glass lg-track__glass" aria-hidden="true"></span>
     <span id="bottomNavPill" class="lg-track__select" aria-hidden="true"></span>
     <button type="button" role="tab" data-lg-item="0" data-tab="dashboard" id="mobileNav_dashboard" aria-selected="true" aria-label="Tổng quan" class="lg-track__item">
@@ -1473,7 +1732,11 @@
       <span class="lg-nav__icon"><i data-lucide="check-square" class="w-5 h-5"></i></span>
       <span class="lg-nav__label">Kế hoạch</span>
     </button>
-    <button type="button" role="tab" data-lg-item="3" data-tab="journal" id="mobileNav_journal" aria-selected="false" aria-label="Nhật ký" class="lg-track__item">
+    <button type="button" role="tab" data-lg-item="3" data-tab="english" id="mobileNav_english" aria-selected="false" aria-label="Tiếng Anh" class="lg-track__item">
+      <span class="lg-nav__icon"><i data-lucide="mic" class="w-5 h-5"></i></span>
+      <span class="lg-nav__label">Tiếng Anh</span>
+    </button>
+    <button type="button" role="tab" data-lg-item="4" data-tab="journal" id="mobileNav_journal" aria-selected="false" aria-label="Nhật ký" class="lg-track__item">
       <span class="lg-nav__icon"><i data-lucide="book-open" class="w-5 h-5"></i></span>
       <span class="lg-nav__label">Nhật ký</span>
     </button>
@@ -1506,8 +1769,9 @@
   <div id="toastContainer" class="fixed top-4 right-4 z-50 flex flex-col gap-2 pointer-events-none max-w-sm"></div>
 
   <!-- Application Logic -->
-  <script src="/static/js/app.js?v=2.24.2"></script>
-  <script src="/static/js/life_hub.js?v=2.24.2"></script>
-  <script src="/static/js/liquid_glass_nav.js?v=2.24.0"></script>
+  <script src="/static/js/app.js?v=2.25.0"></script>
+  <script src="/static/js/life_hub.js?v=2.25.0"></script>
+  <script src="/static/js/english_tracker.js?v=2.25.0"></script>
+  <script src="/static/js/liquid_glass_nav.js?v=2.25.0"></script>
 </body>
 </html>

@@ -543,8 +543,8 @@ function switchLifeTab(tabName) {
   const currentTransitionId = ++tabSwitchTransitionId;
   lifeState.currentTab = tabName;
 
-  // 4 standard unified tabs everywhere: Desktop & Mobile
-  const tabs = ['dashboard', 'finance', 'todos', 'journal'];
+  // 5 standard unified tabs everywhere: Desktop & Mobile
+  const tabs = ['dashboard', 'finance', 'todos', 'english', 'journal'];
 
   // Immediately spring slide navigation indicator pill on both desktop & mobile
   updateSlidingPills(tabName);
@@ -580,6 +580,7 @@ function switchLifeTab(tabName) {
     dashboard: { title: 'Tổng quan', sub: '' },
     finance: { title: 'Tài chính', sub: '' },
     todos: { title: 'Kế hoạch', sub: '' },
+    english: { title: 'Tiếng Anh', sub: '' },
     journal: { title: 'Nhật ký', sub: '' }
   };
 
@@ -589,7 +590,7 @@ function switchLifeTab(tabName) {
   if (pSub) pSub.textContent = '';
 
   // Toggle Header action button groups
-  const ctrlGroups = ['Dashboard', 'Finance', 'Todos', 'Journal'];
+  const ctrlGroups = ['Dashboard', 'Finance', 'Todos', 'English', 'Journal'];
   ctrlGroups.forEach(g => {
     const ctrl = document.getElementById(`header${g}Controls`);
     if (ctrl) {
@@ -606,6 +607,8 @@ function switchLifeTab(tabName) {
     loadDashboard();
   } else if (tabName === 'todos') {
     switchPlannerSubTab(lifeState.plannerSubTab || 'todos');
+  } else if (tabName === 'english') {
+    if (typeof loadEnglishData === 'function') loadEnglishData();
   } else if (tabName === 'journal') {
     loadJournal(lifeState.currentJournalDate);
     loadJournalHistory();
@@ -704,6 +707,8 @@ async function reloadActiveTabData(silent = false) {
       loadTodos();
       loadTodoStats();
     }
+  } else if (lifeState.currentTab === 'english') {
+    if (typeof loadEnglishData === 'function') loadEnglishData(true);
   } else if (lifeState.currentTab === 'journal') {
     loadJournal(lifeState.currentJournalDate);
     loadJournalHistory();
@@ -3251,7 +3256,7 @@ function _bootLifeHubProtected() {
   // Handle direct tab deep-linking via hash or query param
   const urlParams = new URLSearchParams(window.location.search);
   const initialTab = urlParams.get('tab') || window.location.hash.replace('#', '');
-  if (initialTab && ['dashboard', 'finance', 'todos', 'habits', 'journal', 'notes', 'notebook'].includes(initialTab)) {
+  if (initialTab && ['dashboard', 'finance', 'todos', 'english', 'habits', 'journal', 'notes', 'notebook'].includes(initialTab)) {
     setTimeout(() => { switchLifeTab(initialTab); }, 50);
   }
 

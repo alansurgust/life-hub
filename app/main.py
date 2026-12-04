@@ -2784,6 +2784,373 @@ def delete_note(note_id: int):
     return {"success": True}
 
 # =========================================================================
+# SECTION 6B: ENGLISH SPEAKING & VOCABULARY TRACKER (SpeakUp)
+# =========================================================================
+
+class EnglishScores(BaseModel):
+    pronunciation: float = 0
+    vocabulary: float = 0
+    grammar: float = 0
+    fluency: float = 0
+
+class EnglishSessionCreate(BaseModel):
+    date: Optional[str] = None
+    topic: str = "Daily Speaking Practice"
+    duration: Optional[str] = ""
+    scores: Optional[EnglishScores] = None
+    feedback: Optional[str] = ""
+    highlights: Optional[str] = ""
+    improvements: Optional[str] = ""
+    newVocab: Optional[list] = None
+
+class EnglishSessionUpdate(BaseModel):
+    date: Optional[str] = None
+    topic: Optional[str] = None
+    duration: Optional[str] = None
+    scores: Optional[EnglishScores] = None
+    feedback: Optional[str] = None
+    highlights: Optional[str] = None
+    improvements: Optional[str] = None
+
+class EnglishVocabCreate(BaseModel):
+    word: str
+    phonetic: Optional[str] = ""
+    meaning: Optional[str] = ""
+    example: Optional[str] = ""
+    context: Optional[str] = ""
+    sessionId: Optional[str] = None
+    dateAdded: Optional[str] = None
+    status: Optional[str] = "new"
+
+class EnglishVocabUpdate(BaseModel):
+    word: Optional[str] = None
+    phonetic: Optional[str] = None
+    meaning: Optional[str] = None
+    example: Optional[str] = None
+    context: Optional[str] = None
+    status: Optional[str] = None
+
+class EnglishImportPayload(BaseModel):
+    sessions: list = []
+    vocabulary: list = []
+
+def _clamp_eng_score(val) -> float:
+    try:
+        num = float(val or 0)
+    except Exception:
+        return 0.0
+    if num != num:
+        return 0.0
+    return max(0.0, min(10.0, round(num * 10) / 10))
+
+def _format_eng_session(row) -> dict:
+    return {
+        "id": row["id"],
+        "date": row["date"],
+        "topic": row["topic"],
+        "duration": row["duration"] or "",
+        "scores": {
+            "pronunciation": float(row["pronunciation"] or 0),
+            "vocabulary": float(row["vocabulary"] or 0),
+            "grammar": float(row["grammar"] or 0),
+            "fluency": float(row["fluency"] or 0),
+        },
+        "feedback": row["feedback"] or "",
+        "highlights": row["highlights"] or "",
+        "improvements": row["improvements"] or "",
+        "createdAt": row["created_at"] or "",
+    }
+
+def _format_eng_vocab(row) -> dict:
+    return {
+        "id": row["id"],
+        "word": row["word"],
+        "phonetic": row["phonetic"] or "",
+        "meaning": row["meaning"] or "",
+        "example": row["example"] or "",
+        "context": row["context"] or "",
+        "sessionId": row["session_id"],
+        "dateAdded": row["date_added"],
+        "status": row["status"] or "new",
+    }
+
+def _get_english_data_dict(conn) -> dict:
+    c = conn.cursor()
+    c.execute("SELECT * FROM english_sessions ORDER BY date ASC, created_at ASC")
+    sessions = [_format_eng_session(r) for r in c.fetchall()]
+    c.execute("SELECT * FROM english_vocab ORDER BY created_at DESC, rowid DESC")
+    vocabulary = [_format_eng_vocab(r) for r in c.fetchall()]
+    return {"sessions": sessions, "vocabulary": vocabulary}
+
+@app.get("/api/english/data")
+def get_english_data():
+    conn = get_db_connection()
+    try:
+        return _get_english_data_dict(conn)
+    finally:
+        conn.close()
+
+@app.post("/api/english/sessions")
+def create_english_session(payload: EnglishSessionCreate):
+    import uuid
+    conn = get_db_connection()
+    try:
+        c = conn.cursor()
+        session_id = str(uuid.uuid4())
+        date_str = (payload.date or "").strip() or get_vn_today().isoformat()
+        sc = payload.scores or EnglishScores()
+        pron = _clamp_eng_score(sc.pronunciation)
+        voc = _clamp_eng_score(sc.vocabulary)
+        gram = _clamp_eng_score(sc.grammar)
+        flu = _clamp_eng_score(sc.fluency)
+        now_iso = get_vn_now().isoformat()
+
+        c.execute("DELETE FROM deleted_records WHERE table_name = 'english_sessions' AND record_uid = ?", (session_id,))
+        c.execute("""
+            INSERT INTO english_sessions (
+                id, date, topic, duration, pronunciation, vocabulary, grammar, fluency,
+                feedback, highlights, improvements, created_at, updated_at
+            ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+        """, (
+            session_id, date_str, (payload.topic or "Daily Speaking Practice").strip(),
+            (payload.duration or "").strip(), pron, voc, gram, flu,
+            (payload.feedback or "").strip(), (payload.highlights or "").strip(),
+            (payload.improvements or "").strip(), now_iso, now_iso
+        ))
+
+        if isinstance(payload.newVocab, list):
+            for item in payload.newVocab:
+                if not isinstance(item, dict) or not str(item.get("word") or "").strip():
+                    continue
+                vid = str(item.get("id") or uuid.uuid4())
+                c.execute("""
+                    INSERT INTO english_vocab (
+                        id, word, phonetic, meaning, example, context,
+                        session_id, date_added, status, created_at, updated_at
+                    ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, 'new', ?, ?)
+                """, (
+                    vid, str(item.get("word")).strip(), str(item.get("phonetic") or "").strip(),
+                    str(item.get("meaning") or "").strip(), str(item.get("example") or "").strip(),
+                    str(item.get("context") or "").strip(), session_id, date_str, now_iso, now_iso
+                ))
+
+        conn.commit()
+        c.execute("SELECT * FROM english_sessions WHERE id = ?", (session_id,))
+        created = _format_eng_session(c.fetchone())
+        data = _get_english_data_dict(conn)
+    finally:
+        conn.close()
+
+    sync_manager.broadcast({"event": "data_changed", "tab": "english", "action": "create_session", "timestamp": datetime.datetime.now().isoformat()})
+    return {"session": created, "data": data}
+
+@app.put("/api/english/sessions/{session_id}")
+def update_english_session(session_id: str, payload: EnglishSessionUpdate):
+    conn = get_db_connection()
+    try:
+        c = conn.cursor()
+        c.execute("SELECT * FROM english_sessions WHERE id = ?", (session_id,))
+        existing = c.fetchone()
+        if not existing:
+            raise HTTPException(status_code=404, detail="Session not found")
+
+        date_str = (payload.date or "").strip() or existing["date"]
+        topic = payload.topic.strip() if payload.topic is not None else existing["topic"]
+        duration = payload.duration.strip() if payload.duration is not None else existing["duration"]
+        if payload.scores is not None:
+            pron = _clamp_eng_score(payload.scores.pronunciation)
+            voc = _clamp_eng_score(payload.scores.vocabulary)
+            gram = _clamp_eng_score(payload.scores.grammar)
+            flu = _clamp_eng_score(payload.scores.fluency)
+        else:
+            pron = existing["pronunciation"]
+            voc = existing["vocabulary"]
+            gram = existing["grammar"]
+            flu = existing["fluency"]
+        feedback = payload.feedback.strip() if payload.feedback is not None else existing["feedback"]
+        highlights = payload.highlights.strip() if payload.highlights is not None else existing["highlights"]
+        improvements = payload.improvements.strip() if payload.improvements is not None else existing["improvements"]
+        now_iso = get_vn_now().isoformat()
+
+        c.execute("""
+            UPDATE english_sessions SET
+                date = ?, topic = ?, duration = ?, pronunciation = ?, vocabulary = ?,
+                grammar = ?, fluency = ?, feedback = ?, highlights = ?, improvements = ?,
+                updated_at = ?
+            WHERE id = ?
+        """, (date_str, topic, duration, pron, voc, gram, flu, feedback, highlights, improvements, now_iso, session_id))
+        conn.commit()
+        c.execute("SELECT * FROM english_sessions WHERE id = ?", (session_id,))
+        updated = _format_eng_session(c.fetchone())
+        data = _get_english_data_dict(conn)
+    finally:
+        conn.close()
+
+    sync_manager.broadcast({"event": "data_changed", "tab": "english", "action": "update_session", "timestamp": datetime.datetime.now().isoformat()})
+    return {"session": updated, "data": data}
+
+@app.delete("/api/english/sessions/{session_id}")
+def delete_english_session(session_id: str):
+    conn = get_db_connection()
+    try:
+        c = conn.cursor()
+        c.execute("INSERT OR REPLACE INTO deleted_records (table_name, record_uid) VALUES ('english_sessions', ?)", (session_id,))
+        c.execute("DELETE FROM english_sessions WHERE id = ?", (session_id,))
+        conn.commit()
+        data = _get_english_data_dict(conn)
+    finally:
+        conn.close()
+
+    sync_manager.broadcast({"event": "data_changed", "tab": "english", "action": "delete_session", "timestamp": datetime.datetime.now().isoformat()})
+    return {"data": data}
+
+@app.post("/api/english/vocab")
+def create_english_vocab(payload: EnglishVocabCreate):
+    import uuid
+    word = (payload.word or "").strip()
+    if not word:
+        raise HTTPException(status_code=400, detail="Word is required")
+    status = payload.status if payload.status in ("new", "practicing", "mastered") else "new"
+    conn = get_db_connection()
+    try:
+        c = conn.cursor()
+        vid = str(uuid.uuid4())
+        now_iso = get_vn_now().isoformat()
+        date_added = (payload.dateAdded or "").strip() or get_vn_today().isoformat()
+        c.execute("DELETE FROM deleted_records WHERE table_name = 'english_vocab' AND record_uid = ?", (vid,))
+        c.execute("""
+            INSERT INTO english_vocab (
+                id, word, phonetic, meaning, example, context,
+                session_id, date_added, status, created_at, updated_at
+            ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+        """, (
+            vid, word, (payload.phonetic or "").strip(), (payload.meaning or "").strip(),
+            (payload.example or "").strip(), (payload.context or "").strip(),
+            payload.sessionId, date_added, status, now_iso, now_iso
+        ))
+        conn.commit()
+        c.execute("SELECT * FROM english_vocab WHERE id = ?", (vid,))
+        created = _format_eng_vocab(c.fetchone())
+        data = _get_english_data_dict(conn)
+    finally:
+        conn.close()
+
+    sync_manager.broadcast({"event": "data_changed", "tab": "english", "action": "create_vocab", "timestamp": datetime.datetime.now().isoformat()})
+    return {"item": created, "data": data}
+
+@app.patch("/api/english/vocab/{vocab_id}")
+def update_english_vocab(vocab_id: str, payload: EnglishVocabUpdate):
+    conn = get_db_connection()
+    try:
+        c = conn.cursor()
+        c.execute("SELECT * FROM english_vocab WHERE id = ?", (vocab_id,))
+        existing = c.fetchone()
+        if not existing:
+            raise HTTPException(status_code=404, detail="Vocabulary item not found")
+
+        word = payload.word.strip() if payload.word is not None else existing["word"]
+        phonetic = payload.phonetic.strip() if payload.phonetic is not None else existing["phonetic"]
+        meaning = payload.meaning.strip() if payload.meaning is not None else existing["meaning"]
+        example = payload.example.strip() if payload.example is not None else existing["example"]
+        context = payload.context.strip() if payload.context is not None else existing["context"]
+        status = payload.status if payload.status in ("new", "practicing", "mastered") else existing["status"]
+        now_iso = get_vn_now().isoformat()
+
+        c.execute("""
+            UPDATE english_vocab SET
+                word = ?, phonetic = ?, meaning = ?, example = ?, context = ?, status = ?, updated_at = ?
+            WHERE id = ?
+        """, (word, phonetic, meaning, example, context, status, now_iso, vocab_id))
+        conn.commit()
+        c.execute("SELECT * FROM english_vocab WHERE id = ?", (vocab_id,))
+        updated = _format_eng_vocab(c.fetchone())
+        data = _get_english_data_dict(conn)
+    finally:
+        conn.close()
+
+    sync_manager.broadcast({"event": "data_changed", "tab": "english", "action": "update_vocab", "timestamp": datetime.datetime.now().isoformat()})
+    return {"item": updated, "data": data}
+
+@app.delete("/api/english/vocab/{vocab_id}")
+def delete_english_vocab(vocab_id: str):
+    conn = get_db_connection()
+    try:
+        c = conn.cursor()
+        c.execute("INSERT OR REPLACE INTO deleted_records (table_name, record_uid) VALUES ('english_vocab', ?)", (vocab_id,))
+        c.execute("DELETE FROM english_vocab WHERE id = ?", (vocab_id,))
+        conn.commit()
+        data = _get_english_data_dict(conn)
+    finally:
+        conn.close()
+
+    sync_manager.broadcast({"event": "data_changed", "tab": "english", "action": "delete_vocab", "timestamp": datetime.datetime.now().isoformat()})
+    return {"data": data}
+
+@app.post("/api/english/import")
+def import_english_data(payload: EnglishImportPayload):
+    import uuid
+    conn = get_db_connection()
+    try:
+        c = conn.cursor()
+        now_iso = get_vn_now().isoformat()
+        for s in payload.sessions:
+            if not isinstance(s, dict):
+                continue
+            sid = str(s.get("id") or uuid.uuid4())
+            sc = s.get("scores") or {}
+            c.execute("DELETE FROM deleted_records WHERE table_name = 'english_sessions' AND record_uid = ?", (sid,))
+            c.execute("""
+                INSERT INTO english_sessions (
+                    id, date, topic, duration, pronunciation, vocabulary, grammar, fluency,
+                    feedback, highlights, improvements, created_at, updated_at
+                ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+                ON CONFLICT(id) DO UPDATE SET
+                    date = excluded.date, topic = excluded.topic, duration = excluded.duration,
+                    pronunciation = excluded.pronunciation, vocabulary = excluded.vocabulary,
+                    grammar = excluded.grammar, fluency = excluded.fluency,
+                    feedback = excluded.feedback, highlights = excluded.highlights,
+                    improvements = excluded.improvements, updated_at = excluded.updated_at
+            """, (
+                sid, str(s.get("date") or get_vn_today().isoformat()),
+                str(s.get("topic") or "Daily Speaking Practice").strip(),
+                str(s.get("duration") or "").strip(),
+                _clamp_eng_score(sc.get("pronunciation")), _clamp_eng_score(sc.get("vocabulary")),
+                _clamp_eng_score(sc.get("grammar")), _clamp_eng_score(sc.get("fluency")),
+                str(s.get("feedback") or "").strip(), str(s.get("highlights") or "").strip(),
+                str(s.get("improvements") or "").strip(),
+                str(s.get("createdAt") or now_iso), now_iso
+            ))
+        for v in payload.vocabulary:
+            if not isinstance(v, dict) or not str(v.get("word") or "").strip():
+                continue
+            vid = str(v.get("id") or uuid.uuid4())
+            st = v.get("status") if v.get("status") in ("new", "practicing", "mastered") else "new"
+            c.execute("DELETE FROM deleted_records WHERE table_name = 'english_vocab' AND record_uid = ?", (vid,))
+            c.execute("""
+                INSERT INTO english_vocab (
+                    id, word, phonetic, meaning, example, context,
+                    session_id, date_added, status, created_at, updated_at
+                ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+                ON CONFLICT(id) DO UPDATE SET
+                    word = excluded.word, phonetic = excluded.phonetic, meaning = excluded.meaning,
+                    example = excluded.example, context = excluded.context,
+                    session_id = excluded.session_id, date_added = excluded.date_added,
+                    status = excluded.status, updated_at = excluded.updated_at
+            """, (
+                vid, str(v.get("word")).strip(), str(v.get("phonetic") or "").strip(),
+                str(v.get("meaning") or "").strip(), str(v.get("example") or "").strip(),
+                str(v.get("context") or "").strip(), v.get("sessionId"),
+                str(v.get("dateAdded") or get_vn_today().isoformat()), st, now_iso, now_iso
+            ))
+        conn.commit()
+        data = _get_english_data_dict(conn)
+    finally:
+        conn.close()
+
+    sync_manager.broadcast({"event": "data_changed", "tab": "english", "action": "import", "timestamp": datetime.datetime.now().isoformat()})
+    return {"data": data}
+
+# =========================================================================
 # SECTION 7: TWO-WAY CLOUD RUN SYNC
 # =========================================================================
 
@@ -2814,6 +3181,12 @@ def export_sync_data():
         c.execute("SELECT * FROM notes")
         notes = [dict(r) for r in c.fetchall()]
 
+        c.execute("SELECT * FROM english_sessions")
+        english_sessions = [dict(r) for r in c.fetchall()]
+
+        c.execute("SELECT * FROM english_vocab")
+        english_vocab = [dict(r) for r in c.fetchall()]
+
         # Clean up and exclude any stale tombstones for habits that are actively logged
         active_habit_log_uids = {f"{r['habit_name']}||{r['date']}" for r in habit_logs if r.get('habit_name') and r.get('date')}
         all_del = [dict(r) for r in c.execute("SELECT table_name, record_uid, deleted_at FROM deleted_records").fetchall()]
@@ -2827,7 +3200,9 @@ def export_sync_data():
             "habits": habits,
             "habit_logs": habit_logs,
             "journal_entries": journal_entries,
-            "notes": notes
+            "notes": notes,
+            "english_sessions": english_sessions,
+            "english_vocab": english_vocab
         }
     finally:
         conn.close()
@@ -3127,6 +3502,81 @@ def import_sync_data(payload: dict):
                     c.execute("UPDATE notes SET content = ?, category = ?, is_pinned = ?, color = ?, updated_at = ? WHERE title = ?",
                               (n.get("content"), n.get("category"), n.get("is_pinned", 0), n.get("color", "#6F7C6B"),
                                rem_up or datetime.datetime.now().isoformat(), title))
+                    changes_count += 1
+
+        # 7. English Speaking Sessions merge
+        for es in payload.get("english_sessions", []):
+            es_id = str(es.get("id") or "").strip()
+            if not es_id or ("english_sessions", es_id) in del_records:
+                continue
+            c.execute("SELECT id, updated_at FROM english_sessions WHERE id = ?", (es_id,))
+            row = c.fetchone()
+            rem_up = str(es.get("updated_at") or es.get("created_at") or "")
+            if not row:
+                c.execute("""
+                    INSERT INTO english_sessions (
+                        id, date, topic, duration, pronunciation, vocabulary, grammar, fluency,
+                        feedback, highlights, improvements, created_at, updated_at
+                    ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+                """, (
+                    es_id, es.get("date"), es.get("topic"), es.get("duration", ""),
+                    es.get("pronunciation", 0), es.get("vocabulary", 0), es.get("grammar", 0), es.get("fluency", 0),
+                    es.get("feedback", ""), es.get("highlights", ""), es.get("improvements", ""),
+                    es.get("created_at") or datetime.datetime.now().isoformat(),
+                    rem_up or datetime.datetime.now().isoformat()
+                ))
+                changes_count += 1
+            else:
+                loc_up = str(row["updated_at"] or "")
+                if rem_up and loc_up and rem_up > loc_up:
+                    c.execute("""
+                        UPDATE english_sessions SET
+                            date = ?, topic = ?, duration = ?, pronunciation = ?, vocabulary = ?,
+                            grammar = ?, fluency = ?, feedback = ?, highlights = ?, improvements = ?, updated_at = ?
+                        WHERE id = ?
+                    """, (
+                        es.get("date"), es.get("topic"), es.get("duration", ""),
+                        es.get("pronunciation", 0), es.get("vocabulary", 0), es.get("grammar", 0), es.get("fluency", 0),
+                        es.get("feedback", ""), es.get("highlights", ""), es.get("improvements", ""),
+                        rem_up, es_id
+                    ))
+                    changes_count += 1
+
+        # 8. English Vocabulary merge
+        for ev in payload.get("english_vocab", []):
+            ev_id = str(ev.get("id") or "").strip()
+            if not ev_id or ("english_vocab", ev_id) in del_records:
+                continue
+            c.execute("SELECT id, updated_at FROM english_vocab WHERE id = ?", (ev_id,))
+            row = c.fetchone()
+            rem_up = str(ev.get("updated_at") or ev.get("created_at") or "")
+            if not row:
+                c.execute("""
+                    INSERT INTO english_vocab (
+                        id, word, phonetic, meaning, example, context,
+                        session_id, date_added, status, created_at, updated_at
+                    ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+                """, (
+                    ev_id, ev.get("word"), ev.get("phonetic", ""), ev.get("meaning", ""),
+                    ev.get("example", ""), ev.get("context", ""), ev.get("session_id"),
+                    ev.get("date_added"), ev.get("status", "new"),
+                    ev.get("created_at") or datetime.datetime.now().isoformat(),
+                    rem_up or datetime.datetime.now().isoformat()
+                ))
+                changes_count += 1
+            else:
+                loc_up = str(row["updated_at"] or "")
+                if rem_up and loc_up and rem_up > loc_up:
+                    c.execute("""
+                        UPDATE english_vocab SET
+                            word = ?, phonetic = ?, meaning = ?, example = ?, context = ?,
+                            session_id = ?, date_added = ?, status = ?, updated_at = ?
+                        WHERE id = ?
+                    """, (
+                        ev.get("word"), ev.get("phonetic", ""), ev.get("meaning", ""),
+                        ev.get("example", ""), ev.get("context", ""), ev.get("session_id"),
+                        ev.get("date_added"), ev.get("status", "new"), rem_up, ev_id
+                    ))
                     changes_count += 1
 
         conn.commit()

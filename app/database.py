@@ -332,6 +332,43 @@ def init_db():
     """)
     cursor.execute("CREATE INDEX IF NOT EXISTS idx_notes_pinned ON notes(is_pinned, updated_at)")
 
+    # ----------------- SECTION 5B: ENGLISH SPEAKING & VOCABULARY TRACKER (SpeakUp) -----------------
+    cursor.execute("""
+    CREATE TABLE IF NOT EXISTS english_sessions (
+        id TEXT PRIMARY KEY,
+        date TEXT NOT NULL,
+        topic TEXT NOT NULL,
+        duration TEXT DEFAULT '',
+        pronunciation REAL DEFAULT 0,
+        vocabulary REAL DEFAULT 0,
+        grammar REAL DEFAULT 0,
+        fluency REAL DEFAULT 0,
+        feedback TEXT DEFAULT '',
+        highlights TEXT DEFAULT '',
+        improvements TEXT DEFAULT '',
+        created_at DATETIME DEFAULT CURRENT_TIMESTAMP,
+        updated_at DATETIME DEFAULT CURRENT_TIMESTAMP
+    )
+    """)
+    cursor.execute("CREATE INDEX IF NOT EXISTS idx_eng_sessions_date ON english_sessions(date)")
+
+    cursor.execute("""
+    CREATE TABLE IF NOT EXISTS english_vocab (
+        id TEXT PRIMARY KEY,
+        word TEXT NOT NULL,
+        phonetic TEXT DEFAULT '',
+        meaning TEXT DEFAULT '',
+        example TEXT DEFAULT '',
+        context TEXT DEFAULT '',
+        session_id TEXT,
+        date_added TEXT NOT NULL,
+        status TEXT DEFAULT 'new' CHECK (status IN ('new', 'practicing', 'mastered')),
+        created_at DATETIME DEFAULT CURRENT_TIMESTAMP,
+        updated_at DATETIME DEFAULT CURRENT_TIMESTAMP
+    )
+    """)
+    cursor.execute("CREATE INDEX IF NOT EXISTS idx_eng_vocab_status ON english_vocab(status)")
+
     # ----------------- SECTION 6: SYNC DELETION TRACKING (Tombstones) -----------------
     cursor.execute("""
     CREATE TABLE IF NOT EXISTS deleted_records (
