@@ -9,78 +9,78 @@ logger = logging.getLogger(__name__)
 # Heuristic patterns for Vietnamese transactions
 # (Pattern regex, Category, Confidence)
 VIETNAMESE_PATTERNS: List[Tuple[str, str, float]] = [
-    # 1. Ăn uống (Food & Dining)
-    (r'(antrandainghia|an tran dai nghia)', 'Ăn uống', 0.99),
-    (r'(shopeefood|baemin|grabfood|befood|foody|loship)', 'Ăn uống', 0.98),
-    (r'(highlands|coffee|cafe|the coffee house|starbucks|phuc long|phúc long|trung nguyen|katinat|cheesecake)', 'Ăn uống', 0.95),
-    (r'(kfc|lotteria|jollibee|mcdonald|texas chicken|pizza|domino|hut|burger)', 'Ăn uống', 0.95),
-    (r'(tra sua|trà sữa|ding tea|gong cha|tocotoco|koi the|mixue|tiger sugar)', 'Ăn uống', 0.95),
-    (r'(com tam|cơm tấm|pho |phở |bun |bún |banh mi|bánh mì|an trua|ăn trưa|an sang|ăn sáng|an toi|ăn tối)', 'Ăn uống', 0.92),
-    (r'(nha hang|nhà hàng|quan an|quán ăn|lau |lẩu|nuong|nướng|bbq|haidilao|gogi|kichi)', 'Ăn uống', 0.93),
-    (r'(bia |beer|pub|bar|nhau |nhậu)', 'Ăn uống', 0.90),
+    # 1. Food & Dining
+    (r'(antrandainghia|an tran dai nghia)', 'Food & Dining', 0.99),
+    (r'(shopeefood|baemin|grabfood|befood|foody|loship)', 'Food & Dining', 0.98),
+    (r'(highlands|coffee|cafe|the coffee house|starbucks|phuc long|phúc long|trung nguyen|katinat|cheesecake)', 'Food & Dining', 0.95),
+    (r'(kfc|lotteria|jollibee|mcdonald|texas chicken|pizza|domino|hut|burger)', 'Food & Dining', 0.95),
+    (r'(tra sua|trà sữa|ding tea|gong cha|tocotoco|koi the|mixue|tiger sugar)', 'Food & Dining', 0.95),
+    (r'(com tam|cơm tấm|pho |phở |bun |bún |banh mi|bánh mì|an trua|ăn trưa|an sang|ăn sáng|an toi|ăn tối)', 'Food & Dining', 0.92),
+    (r'(nha hang|nhà hàng|quan an|quán ăn|lau |lẩu|nuong|nướng|bbq|haidilao|gogi|kichi)', 'Food & Dining', 0.93),
+    (r'(bia |beer|pub|bar|nhau |nhậu)', 'Food & Dining', 0.90),
 
-    # 2. Mua sắm (Shopping & Groceries)
-    (r'(wincommerce|winmart|maxvalu|coopmart|co.op|bach hoa xanh|bách hoá xanh|big c|tops market|mega market|lotte mart|aeon)', 'Mua sắm', 0.98),
-    (r'(circle k|circlek|7-eleven|family mart|ministop|gs25|bs mart)', 'Mua sắm', 0.98),
-    (r'(shopee|lazada|tiki|tiktok shop|sendo)', 'Mua sắm', 0.96),
-    (r'(uniqlo|zara|h&m|canifa|yame|routine|coolmate|owen|viettien)', 'Mua sắm', 0.92),
-    (r'(the gioi di dong|tgdd|fpt shop|cellphones|hoang ha|di dong viet|phong vu)', 'Mua sắm', 0.92),
-    (r'(my pham|mỹ phẩm|hasaki|guardian|watsons|innisfree|the face shop)', 'Mua sắm', 0.92),
-    (r'(sieu thi|siêu thị|mua sam|mua sắm|tap hoa|tạp hoá)', 'Mua sắm', 0.88),
+    # 2. Shopping & Groceries
+    (r'(wincommerce|winmart|maxvalu|coopmart|co.op|bach hoa xanh|bách hoá xanh|big c|tops market|mega market|lotte mart|aeon)', 'Shopping', 0.98),
+    (r'(circle k|circlek|7-eleven|family mart|ministop|gs25|bs mart)', 'Shopping', 0.98),
+    (r'(shopee|lazada|tiki|tiktok shop|sendo)', 'Shopping', 0.96),
+    (r'(uniqlo|zara|h&m|canifa|yame|routine|coolmate|owen|viettien)', 'Shopping', 0.92),
+    (r'(the gioi di dong|tgdd|fpt shop|cellphones|hoang ha|di dong viet|phong vu)', 'Shopping', 0.92),
+    (r'(my pham|mỹ phẩm|hasaki|guardian|watsons|innisfree|the face shop)', 'Shopping', 0.92),
+    (r'(sieu thi|siêu thị|mua sam|mua sắm|tap hoa|tạp hoá)', 'Shopping', 0.88),
 
-    # 3. Di chuyển (Transport)
-    (r'(grab(?!food)|be(?!food)|xanh sm|gojek|uber)', 'Di chuyển', 0.96),
-    (r'(mai linh|vina sun|taxiam|taxi)', 'Di chuyển', 0.94),
-    (r'(xang|xăng|petrolimex|pvoil|caltex|do xang|đổ xăng)', 'Di chuyển', 0.95),
-    (r'(vietnam airlines|vietjet|bamboo|airasia|ve may bay|vé máy bay)', 'Di chuyển', 0.96),
-    (r'(ve tau|vé tàu|ve xe|vé xe|phuong trang|thanh buoi|vexere)', 'Di chuyển', 0.95),
-    (r'(gui xe|gửi xe|giu xe|giữ xe|phi do xe|phí đỗ xe|rua xe|rửa xe)', 'Di chuyển', 0.92),
-    (r'(epass|vetc|thu phi khong dung|phí cầu đường|bot )', 'Di chuyển', 0.95),
+    # 3. Transport
+    (r'(grab(?!food)|be(?!food)|xanh sm|gojek|uber)', 'Transport', 0.96),
+    (r'(mai linh|vina sun|taxiam|taxi)', 'Transport', 0.94),
+    (r'(xang|xăng|petrolimex|pvoil|caltex|do xang|đổ xăng)', 'Transport', 0.95),
+    (r'(vietnam airlines|vietjet|bamboo|airasia|ve may bay|vé máy bay)', 'Transport', 0.96),
+    (r'(ve tau|vé tàu|ve xe|vé xe|phuong trang|thanh buoi|vexere)', 'Transport', 0.95),
+    (r'(gui xe|gửi xe|giu xe|giữ xe|phi do xe|phí đỗ xe|rua xe|rửa xe)', 'Transport', 0.92),
+    (r'(epass|vetc|thu phi khong dung|phí cầu đường|bot )', 'Transport', 0.95),
 
-    # 4. Hóa đơn & Tiện ích (Bills & Utilities)
-    (r'(tien dien|tiền điện|evn|dien luc|điện lực)', 'Hóa đơn & Tiện ích', 0.98),
-    (r'(tien nuoc|tiền nước|cap nuoc|cấp nước|hawaco|sawaco)', 'Hóa đơn & Tiện ích', 0.98),
-    (r'(internet|vnpt|viettel telecom|fpt telecom|cap quang|truyen hinh|truyền hình)', 'Hóa đơn & Tiện ích', 0.95),
-    (r'(nap dt|nạp đt|topup|vina|mobi|viettel pay|nap tien dien thoai)', 'Hóa đơn & Tiện ích', 0.93),
+    # 4. Bills & Utilities
+    (r'(tien dien|tiền điện|evn|dien luc|điện lực)', 'Bills & Utilities', 0.98),
+    (r'(tien nuoc|tiền nước|cap nuoc|cấp nước|hawaco|sawaco)', 'Bills & Utilities', 0.98),
+    (r'(internet|vnpt|viettel telecom|fpt telecom|cap quang|truyen hinh|truyền hình)', 'Bills & Utilities', 0.95),
+    (r'(nap dt|nạp đt|topup|vina|mobi|viettel pay|nap tien dien thoai)', 'Bills & Utilities', 0.93),
 
-    # 5. Nhà ở & Sinh hoạt (Housing)
-    (r'(tien nha|tiền nhà|thue nha|thuê nhà|tien phong|tiền phòng)', 'Nhà ở & Sinh hoạt', 0.95),
-    (r'(chung cu|chung cư|phi quan ly|phí quản lý|ban quan ly|bql)', 'Nhà ở & Sinh hoạt', 0.93),
-    (r'(dien may xanh|nguyen kim|dien may|noi that|nội thất|sua nha|sửa nhà)', 'Nhà ở & Sinh hoạt', 0.90),
+    # 5. Housing
+    (r'(tien nha|tiền nhà|thue nha|thuê nhà|tien phong|tiền phòng)', 'Housing', 0.95),
+    (r'(chung cu|chung cư|phi quan ly|phí quản lý|ban quan ly|bql)', 'Housing', 0.93),
+    (r'(dien may xanh|nguyen kim|dien may|noi that|nội thất|sua nha|sửa nhà)', 'Housing', 0.90),
 
-    # 6. Sức khỏe & Y tế (Health & Medical)
-    (r'(benh vien|bệnh viện|phong kham|phòng khám|nha khoa|rang ham mat)', 'Sức khỏe & Y tế', 0.95),
-    (r'(pharmacity|long chau|long châu|an khang|nha thuoc|nhà thuốc|thuoc |thuốc )', 'Sức khỏe & Y tế', 0.95),
-    (r'(xet nghiem|xét nghiệm|kham benh|khám bệnh|tiem chung|tiêm chủng)', 'Sức khỏe & Y tế', 0.92),
-    (r'(bao hiem|bảo hiểm|manulife|prudential|dai-ichi|chubb|aia)', 'Sức khỏe & Y tế', 0.90),
+    # 6. Health & Medical
+    (r'(benh vien|bệnh viện|phong kham|phòng khám|nha khoa|rang ham mat)', 'Health & Medical', 0.95),
+    (r'(pharmacity|long chau|long châu|an khang|nha thuoc|nhà thuốc|thuoc |thuốc )', 'Health & Medical', 0.95),
+    (r'(xet nghiem|xét nghiệm|kham benh|khám bệnh|tiem chung|tiêm chủng)', 'Health & Medical', 0.92),
+    (r'(bao hiem|bảo hiểm|manulife|prudential|dai-ichi|chubb|aia)', 'Health & Medical', 0.90),
 
-    # 7. Giáo dục & Học tập (Education)
-    (r'(hoc phi|học phí|khoa hoc|khóa học|truong hoc|trường học|dai hoc|đại học)', 'Giáo dục & Học tập', 0.95),
-    (r'(sach|sách|fahasa|nha sach|nhà sách)', 'Giáo dục & Học tập', 0.92),
-    (r'(toeic|ielts|tieng anh|tiếng anh|udemy|coursera|gia su|gia sư)', 'Giáo dục & Học tập', 0.93),
+    # 7. Education
+    (r'(hoc phi|học phí|khoa hoc|khóa học|truong hoc|trường học|dai hoc|đại học)', 'Education', 0.95),
+    (r'(sach|sách|fahasa|nha sach|nhà sách)', 'Education', 0.92),
+    (r'(toeic|ielts|tieng anh|tiếng anh|udemy|coursera|gia su|gia sư)', 'Education', 0.93),
 
-    # 8. Giải trí & Du lịch (Entertainment & Travel)
-    (r'(netflix|spotify|youtube premium|apple\.com/bill|itunes|google play|steam|playstation|nintendo)', 'Giải trí & Du lịch', 0.96),
-    (r'(cgv|lotte cinema|bhd|galaxy cinema|rap chieu phim|rạp chiếu phim|xem phim)', 'Giải trí & Du lịch', 0.95),
-    (r'(khach san|khách sạn|hotel|resort|homestay|booking\.com|agoda|traveloka|klook)', 'Giải trí & Du lịch', 0.93),
-    (r'(du lich|du lịch|tour|ve tham quan|vé tham quan)', 'Giải trí & Du lịch', 0.92),
+    # 8. Entertainment & Travel
+    (r'(netflix|spotify|youtube premium|apple\.com/bill|itunes|google play|steam|playstation|nintendo)', 'Entertainment', 0.96),
+    (r'(cgv|lotte cinema|bhd|galaxy cinema|rap chieu phim|rạp chiếu phim|xem phim)', 'Entertainment', 0.95),
+    (r'(khach san|khách sạn|hotel|resort|homestay|booking\.com|agoda|traveloka|klook)', 'Entertainment', 0.93),
+    (r'(du lich|du lịch|tour|ve tham quan|vé tham quan)', 'Entertainment', 0.92),
 
-    # 9. Gia đình & Cá nhân (Family & Personal)
-    (r'(bim|bỉm|sua bot|sữa bột|me va be|mẹ và bé|concung|con cưng)', 'Gia đình & Cá nhân', 0.93),
-    (r'(bieu bo me|biếu bố mẹ|gui me|gửi mẹ|gui ba|gửi ba|tien tieu vat)', 'Gia đình & Cá nhân', 0.92),
-    (r'(mung cuoi|mừng cưới|dam cuoi|đám cưới|hieu hi|hiếu hỉ|sinh nhat|sinh nhật)', 'Gia đình & Cá nhân', 0.90),
+    # 9. Family & Personal
+    (r'(bim|bỉm|sua bot|sữa bột|me va be|mẹ và bé|concung|con cưng)', 'Family & Personal', 0.93),
+    (r'(bieu bo me|biếu bố mẹ|gui me|gửi mẹ|gui ba|gửi ba|tien tieu vat)', 'Family & Personal', 0.92),
+    (r'(mung cuoi|mừng cưới|dam cuoi|đám cưới|hieu hi|hiếu hỉ|sinh nhat|sinh nhật)', 'Family & Personal', 0.90),
 
-    # 10. Đầu tư & Tiết kiệm (Investment & Savings)
-    (r'(vao tk tich luy|tich luy nh u y|tk tich luy|tích luỹ|tich luy)', 'Đầu tư & Tiết kiệm', 0.99),
-    (r'(tiet kiem|tiết kiệm|gui tiet kiem|gửi tiết kiệm|so tiet kiem)', 'Đầu tư & Tiết kiệm', 0.96),
-    (r'(chung khoan|chứng khoán|vps|ssi|vndirect|tcbs|hsc|mirae asset)', 'Đầu tư & Tiết kiệm', 0.95),
-    (r'(mua vang|vàng|pnj|doji|sjc|bao tin minh chau)', 'Đầu tư & Tiết kiệm', 0.92),
-    (r'(binance|remitano|crypto|bybit|okx)', 'Đầu tư & Tiết kiệm', 0.92),
+    # 10. Investment & Savings
+    (r'(vao tk tich luy|tich luy nh u y|tk tich luy|tích luỹ|tich luy)', 'Invest & Savings', 0.99),
+    (r'(tiet kiem|tiết kiệm|gui tiet kiem|gửi tiết kiệm|so tiet kiem)', 'Invest & Savings', 0.96),
+    (r'(chung khoan|chứng khoán|vps|ssi|vndirect|tcbs|hsc|mirae asset)', 'Invest & Savings', 0.95),
+    (r'(mua vang|vàng|pnj|doji|sjc|bao tin minh chau)', 'Invest & Savings', 0.92),
+    (r'(binance|remitano|crypto|bybit|okx)', 'Invest & Savings', 0.92),
 
-    # 11. Thu nhập / Lương (Income)
-    (r'(luong|lương|salary|payroll|tra luong|trả lương)', 'Lương & Thu nhập', 0.98),
-    (r'(thuong|thưởng|bonus|hoa hong|hoa hồng|commission)', 'Thưởng & Hoa hồng', 0.95),
-    (r'(hoan tien|hoàn tiền|cashback|lai tien gui|lãi tiền gửi|lai tiet kiem)', 'Thu nhập khác', 0.92),
+    # 11. Income
+    (r'(luong|lương|salary|payroll|tra luong|trả lương)', 'Salary & Income', 0.98),
+    (r'(thuong|thưởng|bonus|hoa hong|hoa hồng|commission)', 'Bonus & Commission', 0.95),
+    (r'(hoan tien|hoàn tiền|cashback|lai tien gui|lãi tiền gửi|lai tiet kiem)', 'Other Income', 0.92),
 ]
 
 def load_user_rules() -> Dict[str, str]:
@@ -111,19 +111,19 @@ def categorize_single_transaction(
     # If it's an income transaction, match income categories first
     if trans_type == "income":
         for pat, cat, conf in VIETNAMESE_PATTERNS:
-            if cat in ['Lương & Thu nhập', 'Thưởng & Hoa hồng', 'Thu nhập khác']:
+            if cat in ['Salary & Income', 'Bonus & Commission', 'Other Income']:
                 if re.search(pat, desc, re.IGNORECASE):
                     return cat, conf
-        return "Thu nhập khác", 0.7
+        return "Other Income", 0.7
 
     # Layer 2: Built-in Vietnamese Heuristic Patterns
     for pat, cat, conf in VIETNAMESE_PATTERNS:
-        if cat not in ['Lương & Thu nhập', 'Thưởng & Hoa hồng', 'Thu nhập khác']:
+        if cat not in ['Salary & Income', 'Bonus & Commission', 'Other Income']:
             if re.search(pat, desc, re.IGNORECASE):
                 return cat, conf
 
     # Default fallback
-    return "Khác", 0.3
+    return "Other", 0.3
 
 async def batch_categorize_transactions(
     transactions: List[Dict[str, Any]],
@@ -163,8 +163,8 @@ async def batch_categorize_transactions(
         t_copy["category"] = cat
         t_copy["ai_confidence"] = conf
 
-        # If low confidence or classified as "Khác", queue for AI
-        if conf < 0.75 or cat == "Khác":
+        # If low confidence or classified as "Other", queue for AI
+        if conf < 0.75 or cat in ("Other", "Khác"):
             needs_ai.append(t_copy)
         
         categorized.append(t_copy)

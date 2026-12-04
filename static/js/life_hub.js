@@ -800,7 +800,7 @@ function renderDashboard(data) {
     pulseBalance.className = `text-sm font-extrabold mt-2 truncate ${data.finance.balance >= 0 ? 'text-[#6F7C6B]' : 'text-[#D05D0A]'}`;
   }
   if (pulseExpenseSub && data.finance) {
-    pulseExpenseSub.textContent = `Chi ${formatVND(data.finance.total_expense)} (${data.finance.month_label})`;
+    pulseExpenseSub.textContent = `Spent ${formatVND(data.finance.total_expense)} (${data.finance.month_label})`;
   }
 
   const pulseTodos = document.getElementById('dashPulseTodos');
@@ -855,7 +855,7 @@ function renderDashboard(data) {
     } else {
       const priorityMap = {
         urgent: { label: 'Urgent', class: 'bg-[#FCEEED] text-[#D05D0A] border-[#F7D9C4]' },
-        high: { label: 'Cao', class: 'bg-[#FCF0E3] text-[#E7A366] border-[#F5D7B8]' },
+        high: { label: 'High', class: 'bg-[#FCF0E3] text-[#E7A366] border-[#F5D7B8]' },
         normal: { label: 'Normal', class: 'bg-[#F2E4DC] text-[#3E5247] border-[#BABDB2]' },
         low: { label: 'Low', class: 'bg-[#EEF1ED] text-[#6F7C6B] border-[#CFD5CE]' }
       };
@@ -978,7 +978,7 @@ function renderDashboard(data) {
                 </div>
                 <div class="min-w-0">
                   <div class="font-bold text-[#352116] truncate text-[11px]">${escapeHtml(tx.description)}</div>
-                  <div class="text-[10px] text-[#6F7C6B]">${escapeHtml(tx.category)} • ${formatDisplayDate(tx.date)}</div>
+                  <div class="text-[10px] text-[#6F7C6B]">${escapeHtml(typeof displayCategoryName === 'function' ? displayCategoryName(tx.category) : tx.category)} • ${formatDisplayDate(tx.date)}</div>
                 </div>
               </div>
               <span class="font-extrabold tabular-nums shrink-0 ml-2 text-xs ${isIncome ? 'text-[#6F7C6B]' : 'text-[#D05D0A]'}">
@@ -1438,7 +1438,7 @@ function renderTodoKanban() {
 
   const priorityMeta = {
     urgent: { label: 'Urgent', bg: 'bg-[#FCEEED]', text: 'text-[#D05D0A]', border: 'border-[#BABDB2]' },
-    high: { label: 'Cao', bg: 'bg-[#FCF0E3]', text: 'text-[#E7A366]', border: 'border-[#BABDB2]' },
+    high: { label: 'High', bg: 'bg-[#FCF0E3]', text: 'text-[#E7A366]', border: 'border-[#BABDB2]' },
     normal: { label: 'Normal', bg: 'bg-[#EEF1ED]', text: 'text-[#6F7C6B]', border: 'border-[#BABDB2]' },
     low: { label: 'Low', bg: 'bg-[#F2E4DC]', text: 'text-[#6F7C6B]', border: 'border-[#BABDB2]' }
   };
@@ -2852,20 +2852,20 @@ async function tickPomodoro() {
       if (lifeState.pomoActiveTodo) {
         try {
           await fetch(`/api/todos/${lifeState.pomoActiveTodo.id}/pomodoro-done`, { method: 'POST' });
-          showToast(`🎉 Hoàn thành 1 phiên Pomodoro cho: "${lifeState.pomoActiveTodo.title}"! Hãy nghỉ ngơi 5 phút nhé!`, 'success');
+          showToast(`🎉 Completed 1 Pomodoro session for: "${lifeState.pomoActiveTodo.title}"! Take a 5-minute break!`, 'success');
           loadTodos();
           loadTodoStats();
           loadDashboard();
         } catch (e) {
-          showToast('🎉 Hoàn thành phiên Pomodoro 25 phút! Hãy nghỉ ngơi 5 phút nhé!', 'success');
+          showToast('🎉 Completed 25-minute Pomodoro session! Take a 5-minute break!', 'success');
         }
       } else {
-        showToast('🎉 Hoàn thành phiên Pomodoro 25 phút! Hãy nghỉ ngơi 5 phút nhé!', 'success');
+        showToast('🎉 Completed 25-minute Pomodoro session! Take a 5-minute break!', 'success');
       }
 
       setPomoMode('short');
     } else {
-      showToast('⏰ Hết giờ nghỉ giải lao! Đã sẵn sàng cho phiên tập trung tiếp theo chưa?', 'info');
+      showToast('⏰ Break time is over! Ready for the next focus session?', 'info');
       setPomoMode('focus');
     }
 
@@ -2908,7 +2908,7 @@ function updatePomoUI() {
   }
 
   if (sessions) {
-    sessions.textContent = `${lifeState.pomoSessions} phiên`;
+    sessions.textContent = `${lifeState.pomoSessions} sessions`;
   }
 
   if (banner && activeTitle) {

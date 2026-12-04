@@ -523,7 +523,7 @@ async function handleColumnCategoryChange(transId, newCategory, sourceColumn) {
     const data = await res.json();
     if (!res.ok) throw new Error(data.detail || 'Failed to update category');
 
-    const destName = newCategory === 'Khác' ? '"Other"' : '"Categorized"';
+    const destName = (newCategory === 'Other' || newCategory === 'Khác') ? '"Other"' : '"Categorized"';
     showToast(`Moved to ${destName} ("${displayCategoryName(newCategory)}") & rule learned!`, 'success');
 
     // Smoothly reload the 3 columns and refresh overview
@@ -774,7 +774,7 @@ function openCardCategoryPicker(event, transId, columnType) {
     picker.style.bottom = 'auto';
   }
 
-  const filteredCats = state.categories.filter(c => c.name !== 'Chưa phân loại');
+  const filteredCats = state.categories.filter(c => c.name !== 'Uncategorized' && c.name !== 'Chưa phân loại');
   picker.innerHTML = filteredCats.map(c => {
     const isSelected = (c.name === currentCategory && columnType !== 'unclassified');
     return `
@@ -1948,7 +1948,7 @@ async function loadUserRulesInSettings() {
     if (countBadge) countBadge.textContent = `${rules.length} rules`;
 
     if (!rules.length) {
-      container.innerHTML = '<p class="text-[11px] text-[#9BA59D] text-center py-2">Chưa có quy tắc nào. Khi bạn đổi danh mục giao dịch, app cũng sẽ tự học tại đây.</p>';
+      container.innerHTML = '<p class="text-[11px] text-[#9BA59D] text-center py-2">No rules yet. When you change a transaction category, the app automatically learns it here.</p>';
       return;
     }
 
@@ -1957,7 +1957,7 @@ async function loadUserRulesInSettings() {
         <div class="min-w-0 flex-1 flex items-center gap-1.5">
           <span class="font-mono font-bold text-[#352116] truncate">${escapeHtml(r.pattern)}</span>
           <span class="text-[#9BA59D]">→</span>
-          <span class="font-bold text-[#3E5247] shrink-0">${escapeHtml(r.category)}</span>
+          <span class="font-bold text-[#3E5247] shrink-0">${escapeHtml(displayCategoryName(r.category))}</span>
         </div>
         <button type="button" onclick="deleteUserRuleFromSettings(${r.id})" class="p-1 text-[#9BA59D] hover:text-[#D05D0A] rounded-lg transition cursor-pointer shrink-0" title="Delete rule">
           <i data-lucide="x" class="w-3.5 h-3.5"></i>
@@ -2034,7 +2034,7 @@ async function loadSettings() {
     if (apiKeyInput && data.gemini_api_key_masked) apiKeyInput.placeholder = `Saved (${data.gemini_api_key_masked})`;
 
     const sepayTokenInput = document.getElementById('settingsSepayToken');
-    if (sepayTokenInput && data.sepay_api_configured) sepayTokenInput.placeholder = data.sepay_api_source === 'env' ? 'Đã đặt qua Render ENV' : 'Đã lưu token';
+    if (sepayTokenInput && data.sepay_api_configured) sepayTokenInput.placeholder = data.sepay_api_source === 'env' ? 'Set via Render ENV' : 'Token saved';
 
     const pinInput = document.getElementById('settingsAppPin');
     const pinBadge = document.getElementById('pinStatusBadge');
@@ -2042,7 +2042,7 @@ async function loadSettings() {
       pinBadge.textContent = data.pin_enabled ? (data.pin_source === 'env' ? 'Enabled (ENV)' : 'Enabled') : 'Disabled';
       pinBadge.className = data.pin_enabled ? 'text-[10px] font-bold text-[#3E5247]' : 'text-[10px] font-bold text-[#6F7C6B]';
     }
-    if (pinInput && data.pin_enabled) pinInput.placeholder = data.pin_source === 'env' ? 'Đặt qua Render ENV' : 'Đã đặt PIN (nhập mới để đổi)';
+    if (pinInput && data.pin_enabled) pinInput.placeholder = data.pin_source === 'env' ? 'Set via Render ENV' : 'PIN set (enter new to change)';
   } catch (err) {
     console.error('Failed to load settings', err);
   }

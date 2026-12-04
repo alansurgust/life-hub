@@ -19,7 +19,7 @@ from fastapi.middleware.cors import CORSMiddleware
 from fastapi.staticfiles import StaticFiles
 from fastapi.responses import FileResponse, StreamingResponse, JSONResponse
 
-from app.database import get_db_connection, init_db
+from app.database import get_db_connection, init_db, migrate_categories_to_english
 from app.models import (
     TransactionCreate, TransactionUpdate, SettingsUpdate, RawTextUpload, UserRuleCreate, CategoryUpdate,
     TodoCreate, TodoUpdate, TodoStatusUpdate, HabitCreate, HabitUpdate, JournalEntryCreate, NoteCreate, NoteUpdate,
@@ -143,7 +143,7 @@ def auth_login(payload: PinLoginRequest):
     if not pin:
         return {"status": "ok", "pin_enabled": False}
     if not hmac.compare_digest(payload.pin.strip(), pin):
-        raise HTTPException(status_code=401, detail="Mã PIN không đúng")
+        raise HTTPException(status_code=401, detail="Incorrect PIN")
     resp = JSONResponse({"status": "ok", "authenticated": True})
     resp.set_cookie(
         key=PIN_COOKIE_NAME,
@@ -358,10 +358,10 @@ def restore_from_gist_endpoint():
     from app.cloud_persistence import load_data_from_gist
     gist_data = load_data_from_gist()
     if not gist_data:
-        raise HTTPException(status_code=500, detail="Không thể tải dữ liệu từ GitHub Gist")
+        raise HTTPException(status_code=500, detail="Could not load data from GitHub Gist")
     res = import_sync_data(gist_data)
     changes = res.get("changes_count", 0)
-    return {"success": True, "message": "Đã khôi phục dữ liệu từ GitHub Gist thành công!", "changes_count": changes, "details": res}
+    return {"success": True, "message": "Restored data from GitHub Gist successfully!", "changes_count": changes, "details": res}
 
 @app.post("/api/sync/notify")
 def notify_sync_event(payload: Optional[dict] = None):
@@ -513,7 +513,7 @@ def get_stats_overview(month: Optional[str] = Query(None)):
         """, params)
         top_cat_row = c.fetchone()
         top_category = {
-            "name": top_cat_row["category"] if top_cat_row else "Chưa có",
+            "name": top_cat_row["category"] if top_cat_row else "None",
             "amount": top_cat_row["cat_total"] if top_cat_row else 0,
             "percentage": round((top_cat_row["cat_total"] / total_expense * 100), 1) if (top_cat_row and total_expense > 0) else 0
         }
@@ -786,7 +786,7 @@ def get_transactions(
 @app.post("/api/transactions")
 def create_transaction(item: TransactionCreate):
     date_iso, month_iso, week_iso = parse_vietnamese_date(item.date)
-    tx_type = "transfer" if item.category == "Chuyển khoản nội bộ" else item.type
+    tx_type = "transfer" if item.category in ("Internal Transfer", "Chuyển khoản nội bộ") else item.type
 
     conn = get_db_connection()
     c = conn.cursor()
@@ -863,7 +863,7 @@ def update_transaction_category(trans_id: int, payload: CategoryUpdate):
         raise HTTPException(status_code=404, detail="Transaction not found")
 
     new_type = current["type"]
-    if new_category == "Chuyển khoản nội bộ":
+    if new_category in ("Internal Transfer", "Chuyển khoản nội bộ"):
         new_type = "transfer"
     elif current["type"] == "transfer":
         c.execute("SELECT type FROM categories WHERE name = ?", (new_category,))
@@ -893,7 +893,7 @@ def update_transaction_category(trans_id: int, payload: CategoryUpdate):
 
     sync_manager.broadcast({"event": "data_changed", "tab": "finance", "action": "update_category", "id": trans_id, "timestamp": datetime.datetime.now().isoformat()})
 
-    target_column = "other" if new_category == "Khác" else "categorized"
+    target_column = "other" if new_category in ("Other", "Khác") else "categorized"
 
     return {
         "status": "success",
@@ -946,17 +946,17 @@ def get_transaction_columns(
     """
 
     # 1. Categorized
-    q_cat = f"{select_clause} WHERE (t.category NOT IN ('Khác', 'Chưa phân loại') AND (t.is_manual_category = 1 OR t.ai_confidence >= 0.65)) {filter_sql} ORDER BY t.date DESC, t.id DESC"
+    q_cat = f"{select_clause} WHERE (t.category NOT IN ('Other', 'Uncategorized', 'Khác', 'Chưa phân loại') AND (t.is_manual_category = 1 OR t.ai_confidence >= 0.65)) {filter_sql} ORDER BY t.date DESC, t.id DESC"
     c.execute(q_cat, base_params)
     categorized_items = [dict(r) for r in c.fetchall()]
 
     # 2. Unclassified (< 65% confidence or unassigned)
-    q_unclass = f"{select_clause} WHERE (t.is_manual_category = 0 AND (t.ai_confidence < 0.65 OR t.category = 'Chưa phân loại')) {filter_sql} ORDER BY t.date DESC, t.id DESC"
+    q_unclass = f"{select_clause} WHERE (t.is_manual_category = 0 AND (t.ai_confidence < 0.65 OR t.category IN ('Uncategorized', 'Chưa phân loại'))) {filter_sql} ORDER BY t.date DESC, t.id DESC"
     c.execute(q_unclass, base_params)
     unclassified_items = [dict(r) for r in c.fetchall()]
 
-    # 3. Other ('Khác' that user confirmed or AI high confidence)
-    q_other = f"{select_clause} WHERE (t.category = 'Khác' AND (t.is_manual_category = 1 OR t.ai_confidence >= 0.65)) {filter_sql} ORDER BY t.date DESC, t.id DESC"
+    # 3. Other ('Other' that user confirmed or AI high confidence)
+    q_other = f"{select_clause} WHERE (t.category IN ('Other', 'Khác') AND (t.is_manual_category = 1 OR t.ai_confidence >= 0.65)) {filter_sql} ORDER BY t.date DESC, t.id DESC"
     c.execute(q_other, base_params)
     other_items = [dict(r) for r in c.fetchall()]
 
@@ -994,7 +994,7 @@ def delete_transaction(trans_id: int):
     conn.commit()
     conn.close()
     sync_manager.broadcast({"event": "data_changed", "tab": "finance", "action": "delete", "id": trans_id, "timestamp": datetime.datetime.now().isoformat()})
-    return {"status": "success", "message": "Đã xóa giao dịch thành công"}
+    return {"status": "success", "message": "Transaction deleted successfully"}
 
 # ----------------- UPLOAD & STATEMENT INGESTION APIS -----------------
 
@@ -1043,7 +1043,7 @@ async def upload_statement(
     if not parsed:
         raise HTTPException(
             status_code=400, 
-            detail=f"Không phát hiện giao dịch nào từ file '{file.filename}'. Vui lòng kiểm tra file có đúng bảng sao kê (chứa cột Ngày và Số tiền) hoặc dùng tab 'Dán tin nhắn / SMS' để dán trực tiếp nội dung sao kê."
+            detail=f"No transactions detected in '{file.filename}'. Please check that the file is a valid bank statement (with Date and Amount columns) or use 'Paste SMS / Text' instead."
         )
 
     # Deduce date range & statement month
@@ -1089,7 +1089,7 @@ async def upload_statement(
         conn.close()
         return {
             "status": "warning",
-            "message": f"Tất cả {duplicate_count} giao dịch trong file sao kê này đã được lưu từ trước (đã tự động bỏ qua để tránh trùng lặp).",
+            "message": f"All {duplicate_count} transactions in this statement already exist (automatically skipped to avoid duplicates).",
             "transaction_count": 0,
             "duplicate_count": duplicate_count,
             "month": statement_range,
@@ -1135,7 +1135,7 @@ async def upload_statement(
         "duplicate_count": duplicate_count,
         "total_in": total_in,
         "total_out": total_out,
-        "message": f"Đã thêm {len(categorized)} giao dịch mới ({duplicate_count} giao dịch trùng lặp đã tự động bỏ qua)."
+        "message": f"Added {len(categorized)} new transactions ({duplicate_count} duplicates skipped)."
     }
 
 @app.post("/api/upload/text")
@@ -1143,7 +1143,7 @@ async def upload_raw_text(payload: RawTextUpload):
     """Parses pasted raw SMS / bank notifications text with duplicate check."""
     parsed = parse_raw_text_statement(payload.text, default_month=payload.statement_month)
     if not parsed:
-        raise HTTPException(status_code=400, detail="Không tìm thấy giao dịch hợp lệ trong đoạn văn bản.")
+        raise HTTPException(status_code=400, detail="No valid transactions found in the pasted text.")
 
     dates = [t["date"] for t in parsed if t.get("date")]
     min_date = min(dates) if dates else "2026-11-01"
@@ -1184,7 +1184,7 @@ async def upload_raw_text(payload: RawTextUpload):
         conn.close()
         return {
             "status": "warning",
-            "message": f"Tất cả {duplicate_count} giao dịch này đã tồn tại trong hệ thống (đã bỏ qua trùng lặp).",
+            "message": f"All {duplicate_count} transactions already exist in the system (duplicates skipped).",
             "transaction_count": 0,
             "duplicate_count": duplicate_count,
             "month": stmt_month,
@@ -1227,7 +1227,7 @@ async def upload_raw_text(payload: RawTextUpload):
         "duplicate_count": duplicate_count,
         "total_in": total_in,
         "total_out": total_out,
-        "message": f"Đã thêm {len(categorized)} giao dịch mới ({duplicate_count} giao dịch trùng lặp đã tự động bỏ qua)."
+        "message": f"Added {len(categorized)} new transactions ({duplicate_count} duplicates skipped)."
     }
 
 @app.post("/api/reset-all")
@@ -1240,7 +1240,7 @@ def reset_all_data():
     conn.commit()
     conn.close()
     sync_manager.broadcast({"event": "data_changed", "tab": "finance", "action": "reset_all", "timestamp": datetime.datetime.now().isoformat()})
-    return {"status": "success", "message": "Đã xóa sạch toàn bộ giao dịch và sao kê trong hệ thống."}
+    return {"status": "success", "message": "All transactions and statements have been cleared."}
 
 @app.post("/api/ai/categorize-pending")
 async def categorize_pending():
@@ -1935,27 +1935,25 @@ def get_dashboard_summary():
     today = get_vn_today()
     today_str = today.isoformat()
 
-    # Weekdays in Vietnamese
-    weekday_names = ["Thứ Hai", "Thứ Ba", "Thứ Tư", "Thứ Năm", "Thứ Sáu", "Thứ Bảy", "Chủ Nhật"]
+    # Weekdays in English
+    weekday_names = ["Monday", "Tuesday", "Wednesday", "Thursday", "Friday", "Saturday", "Sunday"]
     today_formatted = f"{weekday_names[today.weekday()]}, {today.strftime('%d/%m/%Y')}"
 
     # Current hour greeting (Vietnam UTC+7)
     hour = get_vn_now().hour
-    if 5 <= hour < 11:
-        greeting = "Chào buổi sáng!"
-    elif 11 <= hour < 14:
-        greeting = "Chào buổi trưa!"
-    elif 14 <= hour < 18:
-        greeting = "Chào buổi chiều!"
+    if 5 <= hour < 12:
+        greeting = "Good morning!"
+    elif 12 <= hour < 18:
+        greeting = "Good afternoon!"
     else:
-        greeting = "Chào buổi tối!"
+        greeting = "Good evening!"
 
     # 1. Finance Snapshot
     c.execute("SELECT DISTINCT month FROM transactions ORDER BY month DESC")
     available_months = [row["month"] for row in c.fetchall()]
     latest_month = available_months[0] if available_months else today.strftime("%Y-%m")
     month_parts = latest_month.split("-")
-    month_label = f"Tháng {month_parts[1]}/{month_parts[0]}" if len(month_parts) == 2 else "Toàn thời gian"
+    month_label = f"{calendar.month_abbr[int(month_parts[1])]} {month_parts[0]}" if len(month_parts) == 2 and month_parts[1].isdigit() else "All time"
 
     c.execute("SELECT COALESCE(SUM(amount), 0) FROM transactions WHERE month = ? AND type = 'income'", (latest_month,))
     fin_income = c.fetchone()[0]
@@ -2468,7 +2466,7 @@ def get_habits(month: Optional[str] = None):
         "labels": chart_labels,
         "completed": chart_completed,
         "total_habits": len(habits),
-        "month_label": f"Tháng {m_num:02d}/{year}",
+        "month_label": f"{calendar.month_abbr[m_num]} {year}",
         "days_in_month": num_days
     }
 
@@ -2515,7 +2513,7 @@ def get_habits(month: Optional[str] = None):
     return {
         "habits": result,
         "selected_month": month,
-        "month_label": f"Tháng {m_num:02d}/{year}",
+        "month_label": f"{calendar.month_abbr[m_num]} {year}",
         "available_months": available_months,
         "first_weekday": first_weekday,
         "days_in_month": num_days,
@@ -3767,6 +3765,7 @@ def import_sync_data(payload: dict):
                     ))
                     changes_count += 1
 
+        migrate_categories_to_english(conn)
         conn.commit()
         if changes_count > 0:
             if is_cloud_instance():
@@ -3776,7 +3775,7 @@ def import_sync_data(payload: dict):
                 except Exception:
                     pass
             sync_manager.broadcast({"event": "data_changed", "source": "import_sync", "changes_count": changes_count, "timestamp": datetime.datetime.now().isoformat()})
-        return {"success": True, "message": "Đã nhập dữ liệu đồng bộ thành công", "changes_count": changes_count}
+        return {"success": True, "message": "Sync data imported successfully", "changes_count": changes_count}
     finally:
         conn.close()
 

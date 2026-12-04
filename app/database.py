@@ -21,27 +21,65 @@ else:
     except Exception:
         pass
 
+FINANCE_CATEGORY_VN_TO_EN = {
+    "Ăn uống": "Food & Dining",
+    "Mua sắm": "Shopping",
+    "Di chuyển": "Transport",
+    "Hóa đơn & Tiện ích": "Bills & Utilities",
+    "Nhà ở & Sinh hoạt": "Housing",
+    "Sức khỏe & Y tế": "Health & Medical",
+    "Giáo dục & Học tập": "Education",
+    "Giải trí & Du lịch": "Entertainment",
+    "Gia đình & Cá nhân": "Family & Personal",
+    "Đầu tư & Tiết kiệm": "Invest & Savings",
+    "Chưa phân loại": "Uncategorized",
+    "Khác": "Other",
+    "Lương & Thu nhập": "Salary & Income",
+    "Thưởng & Hoa hồng": "Bonus & Commission",
+    "Thu nhập khác": "Other Income",
+    "Chuyển khoản nội bộ": "Internal Transfer",
+}
+
 DEFAULT_CATEGORIES = [
     # Expense categories (Vintage Palette Design System)
-    {"name": "Ăn uống", "type": "expense", "color": "#D05D0A", "icon": "utensils"},
-    {"name": "Mua sắm", "type": "expense", "color": "#D05D0A", "icon": "shopping-bag"},
-    {"name": "Di chuyển", "type": "expense", "color": "#6F7C6B", "icon": "car"},
-    {"name": "Hóa đơn & Tiện ích", "type": "expense", "color": "#E7A366", "icon": "zap"},
-    {"name": "Nhà ở & Sinh hoạt", "type": "expense", "color": "#D05D0A", "icon": "home"},
-    {"name": "Sức khỏe & Y tế", "type": "expense", "color": "#B34E06", "icon": "heart-pulse"},
-    {"name": "Giáo dục & Học tập", "type": "expense", "color": "#3E5247", "icon": "book-open"},
-    {"name": "Giải trí & Du lịch", "type": "expense", "color": "#6F7C6B", "icon": "film"},
-    {"name": "Gia đình & Cá nhân", "type": "expense", "color": "#3E5247", "icon": "users"},
-    {"name": "Đầu tư & Tiết kiệm", "type": "expense", "color": "#3E5247", "icon": "trending-up"},
-    {"name": "Chưa phân loại", "type": "expense", "color": "#E7A366", "icon": "help-circle"},
-    {"name": "Khác", "type": "expense", "color": "#9BA59D", "icon": "circle-ellipsis"},
+    {"name": "Food & Dining", "type": "expense", "color": "#D05D0A", "icon": "utensils"},
+    {"name": "Shopping", "type": "expense", "color": "#D05D0A", "icon": "shopping-bag"},
+    {"name": "Transport", "type": "expense", "color": "#6F7C6B", "icon": "car"},
+    {"name": "Bills & Utilities", "type": "expense", "color": "#E7A366", "icon": "zap"},
+    {"name": "Housing", "type": "expense", "color": "#D05D0A", "icon": "home"},
+    {"name": "Health & Medical", "type": "expense", "color": "#B34E06", "icon": "heart-pulse"},
+    {"name": "Education", "type": "expense", "color": "#3E5247", "icon": "book-open"},
+    {"name": "Entertainment", "type": "expense", "color": "#6F7C6B", "icon": "film"},
+    {"name": "Family & Personal", "type": "expense", "color": "#3E5247", "icon": "users"},
+    {"name": "Invest & Savings", "type": "expense", "color": "#3E5247", "icon": "trending-up"},
+    {"name": "Uncategorized", "type": "expense", "color": "#E7A366", "icon": "help-circle"},
+    {"name": "Other", "type": "expense", "color": "#9BA59D", "icon": "circle-ellipsis"},
     # Income categories
-    {"name": "Lương & Thu nhập", "type": "income", "color": "#6F7C6B", "icon": "wallet"},
-    {"name": "Thưởng & Hoa hồng", "type": "income", "color": "#E7A366", "icon": "gift"},
-    {"name": "Thu nhập khác", "type": "income", "color": "#3E5247", "icon": "arrow-down-left"},
+    {"name": "Salary & Income", "type": "income", "color": "#6F7C6B", "icon": "wallet"},
+    {"name": "Bonus & Commission", "type": "income", "color": "#E7A366", "icon": "gift"},
+    {"name": "Other Income", "type": "income", "color": "#3E5247", "icon": "arrow-down-left"},
     # Transfer category (excluded from Income & Expense totals)
-    {"name": "Chuyển khoản nội bộ", "type": "transfer", "color": "#9BA59D", "icon": "arrow-left-right"},
+    {"name": "Internal Transfer", "type": "transfer", "color": "#9BA59D", "icon": "arrow-left-right"},
 ]
+
+
+def migrate_categories_to_english(conn):
+    """Upgrade legacy Vietnamese finance categories in transactions, user_rules, and categories to English."""
+    cursor = conn.cursor()
+    for vn_name, en_name in FINANCE_CATEGORY_VN_TO_EN.items():
+        cursor.execute("UPDATE transactions SET category = ? WHERE category = ?", (en_name, vn_name))
+        cursor.execute("UPDATE user_rules SET category = ? WHERE category = ?", (en_name, vn_name))
+        cursor.execute("SELECT 1 FROM categories WHERE name = ?", (en_name,))
+        if cursor.fetchone():
+            cursor.execute("DELETE FROM categories WHERE name = ?", (vn_name,))
+        else:
+            cursor.execute("UPDATE categories SET name = ? WHERE name = ?", (en_name, vn_name))
+
+    for cat in DEFAULT_CATEGORIES:
+        cursor.execute(
+            "INSERT OR IGNORE INTO categories (name, type, color, icon) VALUES (?, ?, ?, ?)",
+            (cat["name"], cat["type"], cat["color"], cat["icon"]),
+        )
 
 def get_db_connection():
     conn = sqlite3.connect(DB_PATH, timeout=30.0)
@@ -398,6 +436,8 @@ def init_db():
 
     # Seed initial sample data if tables are empty
     _seed_initial_life_hub_data(cursor)
+
+    migrate_categories_to_english(conn)
 
     conn.commit()
     conn.close()
