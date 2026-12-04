@@ -39,42 +39,46 @@ window.addEventListener('resize', () => {
 });
 
 // 2. Rolling Number Counter (Odometer Animation)
-function animateNumberValue(elOrId, targetValue, duration = 650, formatFn = null) {
+function animateNumberValue(elOrId, targetValue, duration = 350, formatFn = null) {
   const el = typeof elOrId === 'string' ? document.getElementById(elOrId) : elOrId;
   if (!el) return;
 
-  const currentText = el.textContent || '';
-  const numMatch = currentText.replace(/[^\d.-]/g, '');
-  let startValue = 0;
-  if (numMatch && !isNaN(parseFloat(numMatch))) {
-    startValue = parseFloat(numMatch);
+  if (el._animRafId) {
+    cancelAnimationFrame(el._animRafId);
+    el._animRafId = null;
   }
 
-  const startTime = performance.now();
+  const prevStored = Number(el.dataset.animValue);
+  const startValue = Number.isFinite(prevStored) ? prevStored : 0;
+  el.dataset.animValue = String(targetValue);
+
+  const effectiveDuration = Math.min(Number(duration) || 0, 350);
   const diff = targetValue - startValue;
-  if (Math.abs(diff) < 0.001) {
+  if (effectiveDuration <= 0 || Math.abs(diff) < 0.001) {
     el.textContent = formatFn ? formatFn(targetValue) : targetValue;
     return;
   }
 
+  const startTime = performance.now();
   el.classList.add('number-counter');
 
   function update(now) {
     const elapsed = now - startTime;
-    const progress = Math.min(elapsed / duration, 1);
-    const ease = progress === 1 ? 1 : 1 - Math.pow(2, -10 * progress);
+    const progress = Math.min(elapsed / effectiveDuration, 1);
+    const ease = 1 - Math.pow(1 - progress, 3);
     const currentVal = startValue + diff * ease;
 
     el.textContent = formatFn ? formatFn(currentVal) : Math.round(currentVal);
 
     if (progress < 1) {
-      requestAnimationFrame(update);
+      el._animRafId = requestAnimationFrame(update);
     } else {
+      el._animRafId = null;
       el.textContent = formatFn ? formatFn(targetValue) : targetValue;
     }
   }
 
-  requestAnimationFrame(update);
+  el._animRafId = requestAnimationFrame(update);
 }
 
 // 3. Dopamine Checkmark Pop & Micro-Confetti Sparkles
