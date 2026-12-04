@@ -284,11 +284,16 @@ def assess_with_openrouter(
     model: str = "",
 ) -> Dict[str, Any]:
     """
-    Calls OpenRouter chat completions API (default `google/gemini-2.5-flash`).
+    Calls OpenRouter chat completions API with automatic fallback across live models.
     """
     import httpx
 
-    target_model = (model or os.environ.get("OPENROUTER_MODEL", "google/gemini-2.5-flash")).strip() or "google/gemini-2.5-flash"
+    primary = (model or os.environ.get("OPENROUTER_MODEL", "google/gemini-2.5-flash-lite")).strip() or "google/gemini-2.5-flash-lite"
+    candidate_models = []
+    for m in [primary, "google/gemini-2.5-flash-lite", "google/gemini-3-flash-preview", "google/gemini-3.5-flash", "openai/gpt-4o-mini"]:
+        if m and m not in candidate_models:
+            candidate_models.append(m)
+
     user_payload = {
         "topic": topic or "Everyday English Speaking Practice",
         "prompt_question": question or "",
@@ -300,39 +305,47 @@ def assess_with_openrouter(
         },
     }
 
-    res = httpx.post(
-        "https://openrouter.ai/api/v1/chat/completions",
-        headers={
-            "Authorization": f"Bearer {api_key}",
-            "Content-Type": "application/json",
-            "HTTP-Referer": "https://surgust.io.vn",
-            "X-Title": "Life Hub OS SpeakUp",
-        },
-        json={
-            "model": target_model,
-            "temperature": 0.4,
-            "response_format": {"type": "json_object"},
-            "messages": [
-                {"role": "system", "content": SPEAKING_COACH_SYSTEM_INSTRUCTION},
-                {
-                    "role": "user",
-                    "content": (
-                        "Analyze the following English speaking attempt and return the JSON assessment strictly "
-                        "following the schema in your instructions:\n\n"
-                        + json.dumps(user_payload, ensure_ascii=False, indent=2)
-                    ),
-                },
-            ],
-        },
-        timeout=45.0,
-    )
-    if res.status_code != 200:
-        raise RuntimeError(f"OpenRouter API lỗi HTTP {res.status_code}: {res.text[:200]}")
+    last_err = ""
+    for target_model in candidate_models:
+        res = httpx.post(
+            "https://openrouter.ai/api/v1/chat/completions",
+            headers={
+                "Authorization": f"Bearer {api_key}",
+                "Content-Type": "application/json",
+                "HTTP-Referer": "https://surgust.io.vn",
+                "X-Title": "Life Hub OS SpeakUp",
+            },
+            json={
+                "model": target_model,
+                "temperature": 0.4,
+                "response_format": {"type": "json_object"},
+                "messages": [
+                    {"role": "system", "content": SPEAKING_COACH_SYSTEM_INSTRUCTION},
+                    {
+                        "role": "user",
+                        "content": (
+                            "Analyze the following English speaking attempt and return the JSON assessment strictly "
+                            "following the schema in your instructions:\n\n"
+                            + json.dumps(user_payload, ensure_ascii=False, indent=2)
+                        ),
+                    },
+                ],
+            },
+            timeout=45.0,
+        )
+        if res.status_code == 200:
+            body = res.json()
+            raw_text = (((body.get("choices") or [{}])[0]).get("message") or {}).get("content") or ""
+            parsed = _parse_json_response(raw_text)
+            return _normalize_assessment_payload(parsed, transcript, wpm, hesitations)
 
-    body = res.json()
-    raw_text = (((body.get("choices") or [{}])[0]).get("message") or {}).get("content") or ""
-    parsed = _parse_json_response(raw_text)
-    return _normalize_assessment_payload(parsed, transcript, wpm, hesitations)
+        last_err = f"OpenRouter API lỗi HTTP {res.status_code}: {res.text[:200]}"
+        if res.status_code in (404, 429, 503):
+            logger.warning(f"[OpenRouter] Model {target_model} failed ({res.status_code}), trying fallback...")
+            continue
+        raise RuntimeError(last_err)
+
+    raise RuntimeError(last_err or "Không có model OpenRouter khả dụng.")
 
 
 def analyze_audio_with_groq(audio_path: str, groq_api_key: str) -> Dict[str, Any]:
