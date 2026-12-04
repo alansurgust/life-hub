@@ -23,6 +23,7 @@ let state = {
   categories: [],
   selectedFile: null,
   activeChartTab: 'weekly',
+  financeChartsPending: false,
   columnsData: {
     categorized: [],
     unclassified: [],
@@ -907,6 +908,11 @@ async function loadOverview() {
 
 // 1. Donut Chart: Phân bổ danh mục
 async function renderCategoryPieChart() {
+  const sec = document.getElementById('section-finance');
+  if (sec && sec.classList.contains('hidden')) {
+    state.financeChartsPending = true;
+    return;
+  }
   const canvas = document.getElementById('categoryPieChart');
   if (!canvas) return;
   const ctx = canvas.getContext('2d');
@@ -980,8 +986,8 @@ async function renderCategoryPieChart() {
         cutout: '70%',
         animation: {
           animateRotate: true,
-          animateScale: true,
-          duration: 400,
+          animateScale: false,
+          duration: 600,
           easing: 'easeOutQuart'
         },
         interaction: {
@@ -1013,6 +1019,11 @@ async function renderCategoryPieChart() {
 
 // 2. Weekly Bar Chart
 async function renderWeeklyChart() {
+  const sec = document.getElementById('section-finance');
+  if (sec && sec.classList.contains('hidden')) {
+    state.financeChartsPending = true;
+    return;
+  }
   const canvas = document.getElementById('weeklyBarChart');
   if (!canvas) return;
   const ctx = canvas.getContext('2d');
@@ -1071,9 +1082,11 @@ async function renderWeeklyChart() {
           intersect: false
         },
         animations: {
+          x: false,
+          width: false,
           y: {
             type: 'number',
-            easing: 'easeOutBack',
+            easing: 'easeOutQuart',
             duration: 520,
             from: (ctx) => {
               if (ctx.type === 'data') {
@@ -1083,7 +1096,7 @@ async function renderWeeklyChart() {
             },
             delay(ctx) {
               if (ctx.type !== 'data') return 0;
-              return ctx.index * 90 + ctx.datasetIndex * 35;
+              return ctx.index * 60 + ctx.datasetIndex * 30;
             }
           }
         },
@@ -1135,6 +1148,11 @@ async function renderWeeklyChart() {
 
 // 3. Monthly Trend Chart
 async function renderMonthlyChart() {
+  const sec = document.getElementById('section-finance');
+  if (sec && sec.classList.contains('hidden')) {
+    state.financeChartsPending = true;
+    return;
+  }
   const canvas = document.getElementById('monthlyTrendChart');
   if (!canvas) return;
   const ctx = canvas.getContext('2d');
@@ -1202,9 +1220,11 @@ async function renderMonthlyChart() {
           intersect: false
         },
         animations: {
+          x: false,
+          width: false,
           y: {
             type: 'number',
-            easing: 'easeOutBack',
+            easing: 'easeOutQuart',
             duration: 520,
             from: (ctx) => {
               if (ctx.type === 'data') {
@@ -1214,7 +1234,7 @@ async function renderMonthlyChart() {
             },
             delay(ctx) {
               if (ctx.type !== 'data') return 0;
-              return ctx.index * 90 + ctx.datasetIndex * 35;
+              return ctx.index * 60 + ctx.datasetIndex * 30;
             }
           }
         },

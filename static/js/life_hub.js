@@ -658,6 +658,15 @@ function switchLifeTab(tabName) {
             return;
           }
         }
+        if (state.financeChartsPending) {
+          state.financeChartsPending = false;
+          requestAnimationFrame(() => {
+            if (typeof renderCategoryPieChart === 'function') renderCategoryPieChart();
+            if (typeof renderActiveChart === 'function') renderActiveChart();
+          });
+          if (window.lucide) lucide.createIcons();
+          return;
+        }
       }
       // Resize existing charts smoothly without re-animating / lagging
       if (typeof charts !== 'undefined') {
