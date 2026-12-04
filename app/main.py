@@ -1458,9 +1458,12 @@ async def ingest_sepay_transactions(items: list[dict], source: str = "sepay") ->
             except Exception:
                 balance = None
 
-        # 1. Duplicate check by ref_no (also auto-repair wrong sync timestamps)
+        # 1. Duplicate check by ref_no + amount + compatible type (also auto-repair wrong sync timestamps)
         if ref_no:
-            c.execute("SELECT id, created_at FROM transactions WHERE ref_no = ?", (ref_no,))
+            c.execute(
+                "SELECT id, created_at FROM transactions WHERE ref_no = ? AND ABS(amount - ?) < 1 AND type IN (?, 'transfer')",
+                (ref_no, amount, tx_type)
+            )
             existing_ref = c.fetchone()
             if existing_ref:
                 if has_explicit_time and existing_ref["created_at"] != tx_datetime:
@@ -1472,13 +1475,25 @@ async def ingest_sepay_transactions(items: list[dict], source: str = "sepay") ->
                 skipped += 1
                 continue
 
-        # 2. Duplicate check by date + amount + description (also auto-repair wrong sync timestamps)
-        c.execute("SELECT id, date, amount, description, created_at FROM transactions WHERE date = ? AND ABS(amount - ?) < 1", (date_iso, amount))
+        # 2. Duplicate check by date + type + amount + description (also auto-repair wrong sync timestamps)
+        c.execute(
+            "SELECT id, date, type, amount, description, raw_description, ref_no, balance, created_at FROM transactions WHERE date = ? AND ABS(amount - ?) < 1",
+            (date_iso, amount)
+        )
         existing_same_day = [dict(r) for r in c.fetchall()]
-        if is_duplicate_transaction({"date": date_iso, "amount": amount, "description": raw_desc}, existing_same_day):
+        cand_dup = {
+            "date": date_iso,
+            "type": tx_type,
+            "amount": amount,
+            "description": raw_desc,
+            "raw_description": raw_desc,
+            "ref_no": ref_no,
+            "balance": balance,
+        }
+        if is_duplicate_transaction(cand_dup, existing_same_day):
             if has_explicit_time:
                 for ex in existing_same_day:
-                    if is_duplicate_transaction({"date": date_iso, "amount": amount, "description": raw_desc}, [ex]):
+                    if is_duplicate_transaction(cand_dup, [ex]):
                         if ex.get("created_at") != tx_datetime:
                             c.execute(
                                 "UPDATE transactions SET created_at = ?, updated_at = CURRENT_TIMESTAMP WHERE id = ?",
