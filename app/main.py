@@ -3165,6 +3165,68 @@ def import_english_data(payload: EnglishImportPayload):
     sync_manager.broadcast({"event": "data_changed", "tab": "english", "action": "import", "timestamp": datetime.datetime.now().isoformat()})
     return {"data": data}
 
+@app.post("/api/assess-speaking")
+async def assess_speaking_endpoint(
+    file: UploadFile = File(...),
+    topic: str = Form(""),
+    question: str = Form(""),
+):
+    import tempfile
+    from app.ai.speaking_assessor import assess_speaking_file
+
+    api_key = os.environ.get("GEMINI_API_KEY", "").strip()
+    if not api_key:
+        conn = get_db_connection()
+        try:
+            row = conn.execute("SELECT value FROM settings WHERE key = 'gemini_api_key'").fetchone()
+            if row and row["value"]:
+                api_key = str(row["value"]).strip()
+        finally:
+            conn.close()
+
+    if not api_key:
+        raise HTTPException(
+            status_code=400,
+            detail="Chưa cấu hình GEMINI_API_KEY trong biến môi trường hoặc Cài đặt."
+        )
+
+    audio_bytes = await file.read()
+    if not audio_bytes:
+        raise HTTPException(status_code=400, detail="File ghi âm bị rỗng.")
+
+    orig_name = (file.filename or "recording.webm").strip()
+    _, ext = os.path.splitext(orig_name)
+    if ext.lower() not in (".webm", ".wav", ".ogg", ".mp3", ".m4a"):
+        ext = ".webm"
+
+    tmp_path = None
+    try:
+        with tempfile.NamedTemporaryFile(suffix=ext, delete=False) as tmp:
+            tmp.write(audio_bytes)
+            tmp_path = tmp.name
+
+        result = await asyncio.to_thread(
+            assess_speaking_file,
+            tmp_path,
+            api_key,
+            (topic or "").strip(),
+            (question or "").strip(),
+        )
+        return result
+    except ValueError as ve:
+        raise HTTPException(status_code=400, detail=str(ve))
+    except HTTPException:
+        raise
+    except Exception as ex:
+        logger.exception(f"[AssessSpeaking] Failed: {ex}")
+        raise HTTPException(status_code=500, detail=f"Lỗi phân tích phát âm: {ex}")
+    finally:
+        if tmp_path and os.path.exists(tmp_path):
+            try:
+                os.remove(tmp_path)
+            except Exception:
+                pass
+
 # =========================================================================
 # SECTION 7: TWO-WAY CLOUD RUN SYNC
 # =========================================================================

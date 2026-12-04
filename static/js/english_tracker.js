@@ -22,6 +22,14 @@ const engState = {
     fluency: true,
   },
   trendChart: null,
+  isRecording: false,
+  mediaRecorder: null,
+  mediaStream: null,
+  recordedChunks: [],
+  recordTimerId: null,
+  recordSeconds: 0,
+  lastAssessment: null,
+  activeFollowUpQuestion: '',
 };
 
 const ENG_SERIES_META = [
@@ -121,7 +129,7 @@ async function loadEnglishData(force = false) {
 
 function switchEnglishSubTab(subTab) {
   engState.subTab = subTab;
-  const subTabs = ['overview', 'sessions', 'vocabulary', 'flashcards'];
+  const subTabs = ['practice', 'overview', 'sessions', 'vocabulary', 'flashcards'];
   subTabs.forEach(t => {
     const btn = document.getElementById(`engSubTabBtn_${t}`);
     const panel = document.getElementById(`engSubPanel_${t}`);
@@ -823,5 +831,324 @@ async function importEnglishBackup(event) {
     _engToast('File backup không hợp lệ: ' + err.message, 'error');
   } finally {
     event.target.value = '';
+  }
+}
+
+// ----------------- LIVE RECORDING & AI SPEAKING ASSESSMENT -----------------
+function _formatTimer(sec) {
+  const m = String(Math.floor(sec / 60)).padStart(2, '0');
+  const s = String(sec % 60).padStart(2, '0');
+  return `${m}:${s}`;
+}
+
+function clearFollowUpPrompt() {
+  engState.activeFollowUpQuestion = '';
+  const banner = document.getElementById('engFollowUpBanner');
+  if (banner) banner.classList.add('hidden');
+}
+
+function toggleEnglishRecording() {
+  if (engState.isRecording) {
+    stopEnglishRecording();
+  } else {
+    startEnglishRecording();
+  }
+}
+
+async function startEnglishRecording() {
+  if (!navigator.mediaDevices || !navigator.mediaDevices.getUserMedia || typeof MediaRecorder === 'undefined') {
+    _engToast('Trình duyệt không hỗ trợ ghi âm MediaRecorder.', 'error');
+    return;
+  }
+
+  try {
+    const stream = await navigator.mediaDevices.getUserMedia({ audio: true });
+    engState.mediaStream = stream;
+    engState.recordedChunks = [];
+
+    const mimeCandidates = [
+      'audio/webm;codecs=opus',
+      'audio/webm',
+      'audio/ogg;codecs=opus',
+      'audio/mp4',
+    ];
+    let chosenMime = '';
+    for (const m of mimeCandidates) {
+      if (MediaRecorder.isTypeSupported(m)) {
+        chosenMime = m;
+        break;
+      }
+    }
+
+    const recorder = chosenMime ? new MediaRecorder(stream, { mimeType: chosenMime }) : new MediaRecorder(stream);
+    engState.mediaRecorder = recorder;
+
+    recorder.ondataavailable = (ev) => {
+      if (ev.data && ev.data.size > 0) {
+        engState.recordedChunks.push(ev.data);
+      }
+    };
+
+    recorder.onstop = () => {
+      const mime = recorder.mimeType || chosenMime || 'audio/webm';
+      const blob = new Blob(engState.recordedChunks, { type: mime });
+      if (engState.mediaStream) {
+        engState.mediaStream.getTracks().forEach(t => t.stop());
+        engState.mediaStream = null;
+      }
+      const audioEl = document.getElementById('engAudioPreview');
+      if (audioEl) {
+        audioEl.src = URL.createObjectURL(blob);
+        audioEl.classList.remove('hidden');
+      }
+      submitRecordedAudio(blob, mime);
+    };
+
+    recorder.start(250);
+    engState.isRecording = true;
+    engState.recordSeconds = 0;
+
+    const timerEl = document.getElementById('engRecordTimer');
+    const btn = document.getElementById('engRecordBtn');
+    const btnLabel = document.getElementById('engRecordBtnLabel');
+    const statusEl = document.getElementById('engRecordStatus');
+    if (timerEl) timerEl.textContent = '00:00';
+    if (btn) btn.className = 'inline-flex items-center gap-2.5 px-6 py-3.5 rounded-2xl bg-[#D05D0A] hover:bg-[#B34E06] text-[#FFF9F6] font-extrabold text-sm shadow-md animate-pulse transition cursor-pointer';
+    if (btnLabel) btnLabel.textContent = 'Dừng & Chấm điểm';
+    if (statusEl) {
+      statusEl.textContent = '● Đang thu âm...';
+      statusEl.className = 'text-[11px] font-bold px-3 py-1 rounded-full bg-[#FCEEED] text-[#D05D0A] border border-[#E7A366]';
+    }
+
+    engState.recordTimerId = setInterval(() => {
+      engState.recordSeconds++;
+      if (timerEl) timerEl.textContent = _formatTimer(engState.recordSeconds);
+    }, 1000);
+  } catch (err) {
+    _engToast('Không thể truy cập micro: ' + err.message, 'error');
+  }
+}
+
+function stopEnglishRecording() {
+  engState.isRecording = false;
+  if (engState.recordTimerId) {
+    clearInterval(engState.recordTimerId);
+    engState.recordTimerId = null;
+  }
+
+  const btn = document.getElementById('engRecordBtn');
+  const btnLabel = document.getElementById('engRecordBtnLabel');
+  const statusEl = document.getElementById('engRecordStatus');
+  if (btn) btn.className = 'inline-flex items-center gap-2.5 px-6 py-3.5 rounded-2xl bg-[#3E5247] hover:bg-[#2F4037] text-[#FFF9F6] font-extrabold text-sm shadow-md transition cursor-pointer';
+  if (btnLabel) btnLabel.textContent = 'Bắt đầu thu âm';
+  if (statusEl) {
+    statusEl.textContent = 'Đang xử lý...';
+    statusEl.className = 'text-[11px] font-bold px-3 py-1 rounded-full bg-[#FFF0E9] text-[#D05D0A] border border-[#E7A366]';
+  }
+
+  if (engState.mediaRecorder && engState.mediaRecorder.state !== 'inactive') {
+    engState.mediaRecorder.stop();
+  }
+}
+
+async function submitRecordedAudio(blob, mime) {
+  const loadingEl = document.getElementById('engAssessLoading');
+  const resultEl = document.getElementById('engAssessResult');
+  const statusEl = document.getElementById('engRecordStatus');
+  if (loadingEl) loadingEl.classList.remove('hidden');
+  if (resultEl) resultEl.classList.add('hidden');
+
+  const ext = mime.includes('wav') ? 'wav' : (mime.includes('ogg') ? 'ogg' : 'webm');
+  const form = new FormData();
+  form.append('file', blob, `speaking.${ext}`);
+  const topicInput = document.getElementById('engPracticeTopicInput');
+  form.append('topic', (topicInput?.value || '').trim());
+  form.append('question', engState.activeFollowUpQuestion || '');
+
+  try {
+    const res = await fetch('/api/assess-speaking', { method: 'POST', body: form });
+    const data = await res.json().catch(() => ({}));
+    if (!res.ok) throw new Error(data.detail || data.error || 'Chấm điểm thất bại');
+
+    engState.lastAssessment = data;
+    engState.lastAssessment._durationSec = engState.recordSeconds;
+    engState.lastAssessment._topic = (topicInput?.value || '').trim() || engState.activeFollowUpQuestion || 'Daily Speaking Practice';
+    renderEnglishAssessment(data);
+    if (statusEl) {
+      statusEl.textContent = 'Đã chấm điểm xong';
+      statusEl.className = 'text-[11px] font-bold px-3 py-1 rounded-full bg-[#EEF1ED] text-[#3E5247] border border-[#CFD5CE]';
+    }
+  } catch (err) {
+    _engToast(err.message, 'error');
+    if (statusEl) {
+      statusEl.textContent = 'Sẵn sàng thu âm';
+      statusEl.className = 'text-[11px] font-bold px-3 py-1 rounded-full bg-[#EEF1ED] text-[#3E5247] border border-[#CFD5CE]';
+    }
+  } finally {
+    if (loadingEl) loadingEl.classList.add('hidden');
+  }
+}
+
+function renderEnglishAssessment(r) {
+  const box = document.getElementById('engAssessResult');
+  if (!box || !r) return;
+  const sc = r.scores || {};
+  const m = r.metrics || {};
+  const unclear = Array.isArray(r.unclear_words) ? r.unclear_words : [];
+  const corrections = Array.isArray(r.corrections) ? r.corrections : [];
+  const nat = r.native_alternatives || {};
+
+  box.innerHTML = `
+    <div class="bg-[#FFF9F6] rounded-3xl border border-[#BABDB2] p-5 sm:p-6 shadow-xs space-y-5">
+      <div class="flex flex-wrap items-center justify-between gap-3 border-b border-[#BABDB2]/60 pb-4">
+        <div class="flex items-center gap-3 flex-wrap">
+          <span class="px-3.5 py-1.5 rounded-2xl bg-[#3E5247] text-[#FFF9F6] text-sm font-extrabold tabular-nums">TB: ${Number(sc.average || 0).toFixed(1)} / 10</span>
+          <span class="px-3 py-1 rounded-xl bg-[#FFF0E9] border border-[#BABDB2] text-xs font-bold text-[#352116] tabular-nums">${m.wpm || 0} WPM</span>
+          <span class="px-3 py-1 rounded-xl bg-[#FFF0E9] border border-[#BABDB2] text-xs font-bold text-[#D05D0A] tabular-nums">${m.hesitations || 0} lần ngập ngừng (&gt;0.6s)</span>
+        </div>
+        <button type="button" onclick="saveAssessmentAsSession()" class="px-4 py-2 rounded-xl bg-[#3E5247] hover:bg-[#2F4037] text-[#FFF9F6] text-xs font-bold shadow-2xs cursor-pointer">💾 Lưu vào Buổi luyện</button>
+      </div>
+
+      <div class="grid grid-cols-2 sm:grid-cols-4 gap-3">
+        <div class="bg-[#FFF0E9] rounded-2xl p-3 border border-[#BABDB2]/60 text-center">
+          <div class="text-[11px] font-bold text-[#6F7C6B]">Phát âm</div>
+          <div class="text-xl font-extrabold text-[#D05D0A] tabular-nums mt-0.5">${Number(sc.pronunciation || 0).toFixed(1)}</div>
+        </div>
+        <div class="bg-[#FFF0E9] rounded-2xl p-3 border border-[#BABDB2]/60 text-center">
+          <div class="text-[11px] font-bold text-[#6F7C6B]">Độ trôi chảy</div>
+          <div class="text-xl font-extrabold text-[#3E5247] tabular-nums mt-0.5">${Number(sc.fluency || 0).toFixed(1)}</div>
+        </div>
+        <div class="bg-[#FFF0E9] rounded-2xl p-3 border border-[#BABDB2]/60 text-center">
+          <div class="text-[11px] font-bold text-[#6F7C6B]">Từ vựng</div>
+          <div class="text-xl font-extrabold text-[#352116] tabular-nums mt-0.5">${Number(sc.vocabulary || 0).toFixed(1)}</div>
+        </div>
+        <div class="bg-[#FFF0E9] rounded-2xl p-3 border border-[#BABDB2]/60 text-center">
+          <div class="text-[11px] font-bold text-[#6F7C6B]">Ngữ pháp</div>
+          <div class="text-xl font-extrabold text-[#C98349] tabular-nums mt-0.5">${Number(sc.grammar || 0).toFixed(1)}</div>
+        </div>
+      </div>
+
+      <div class="bg-[#FFF0E9]/70 rounded-2xl p-4 border border-[#BABDB2]/70 space-y-1.5">
+        <div class="flex items-center justify-between">
+          <span class="text-[11px] font-extrabold uppercase tracking-wider text-[#6F7C6B]">Transcript bạn đã nói</span>
+          <button type="button" onclick="speakEnglishText('${_engEsc(r.transcript).replace(/'/g, "\\'")}')" class="text-[11px] font-bold text-[#3E5247] hover:underline cursor-pointer">🔊 Nghe lại câu</button>
+        </div>
+        <p class="text-xs sm:text-sm text-[#352116] leading-relaxed">${_engEsc(r.transcript)}</p>
+      </div>
+
+      ${unclear.length ? `
+        <div class="space-y-2.5">
+          <h4 class="text-xs font-extrabold uppercase tracking-wider text-[#D05D0A]">Từ phát âm chưa rõ</h4>
+          <div class="grid grid-cols-1 md:grid-cols-2 gap-2.5">
+            ${unclear.map(u => `
+              <div class="bg-[#FFF0E9] rounded-2xl p-3 border border-[#E7A366]/70 flex items-start justify-between gap-2">
+                <div>
+                  <div class="flex items-center gap-2 flex-wrap">
+                    <strong class="text-xs sm:text-sm text-[#352116]">${_engEsc(u.word)}</strong>
+                    ${u.ipa ? `<span class="text-[11px] font-mono text-[#6F7C6B]">${_engEsc(u.ipa)}</span>` : ''}
+                  </div>
+                  <p class="text-xs text-[#6F7C6B] mt-1 leading-snug">${_engEsc(u.tip)}</p>
+                </div>
+                <button type="button" onclick="speakEnglishText('${_engEsc(u.word).replace(/'/g, "\\'")}')" class="p-1.5 rounded-lg bg-[#FFF9F6] border border-[#BABDB2] text-[#3E5247] shrink-0 cursor-pointer" title="Nghe phát âm chuẩn">
+                  <i data-lucide="volume-2" class="w-3.5 h-3.5"></i>
+                </button>
+              </div>
+            `).join('')}
+          </div>
+        </div>
+      ` : ''}
+
+      ${corrections.length ? `
+        <div class="space-y-2.5">
+          <h4 class="text-xs font-extrabold uppercase tracking-wider text-[#352116]">Sửa lỗi câu</h4>
+          <div class="space-y-2">
+            ${corrections.map(c => `
+              <div class="bg-[#FFF0E9]/60 rounded-2xl p-3 border border-[#BABDB2]/70 text-xs space-y-1">
+                <div class="flex flex-wrap items-center gap-2">
+                  <span class="line-through text-[#D05D0A]">${_engEsc(c.original)}</span>
+                  <span class="text-[#6F7C6B]">→</span>
+                  <strong class="text-[#3E5247]">${_engEsc(c.fixed)}</strong>
+                </div>
+                <p class="text-[#6F7C6B] leading-snug">${_engEsc(c.reason)}</p>
+              </div>
+            `).join('')}
+          </div>
+        </div>
+      ` : ''}
+
+      <div class="grid grid-cols-1 md:grid-cols-2 gap-3">
+        <div class="bg-[#EEF1ED]/70 rounded-2xl p-4 border border-[#CFD5CE] space-y-1.5">
+          <div class="flex items-center justify-between">
+            <span class="text-[11px] font-extrabold uppercase tracking-wider text-[#3E5247]">Native Vibe • Casual (Bạn bè)</span>
+            <button type="button" onclick="speakEnglishText('${_engEsc(nat.casual || '').replace(/'/g, "\\'")}')" class="text-[11px] font-bold text-[#3E5247] cursor-pointer">🔊 Nghe</button>
+          </div>
+          <p class="text-xs text-[#352116] leading-relaxed">${_engEsc(nat.casual || '')}</p>
+        </div>
+        <div class="bg-[#FFF0E9] rounded-2xl p-4 border border-[#BABDB2] space-y-1.5">
+          <div class="flex items-center justify-between">
+            <span class="text-[11px] font-extrabold uppercase tracking-wider text-[#352116]">Native Vibe • Polite (Công việc)</span>
+            <button type="button" onclick="speakEnglishText('${_engEsc(nat.polite || '').replace(/'/g, "\\'")}')" class="text-[11px] font-bold text-[#3E5247] cursor-pointer">🔊 Nghe</button>
+          </div>
+          <p class="text-xs text-[#352116] leading-relaxed">${_engEsc(nat.polite || '')}</p>
+        </div>
+      </div>
+
+      ${r.follow_up_question ? `
+        <div class="bg-[#3E5247] text-[#FFF9F6] rounded-2xl p-4 flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+          <div class="space-y-1">
+            <span class="text-[10px] font-bold uppercase tracking-wider text-white/75">Câu hỏi nối tiếp từ Coach</span>
+            <p class="text-xs sm:text-sm font-bold leading-snug">${_engEsc(r.follow_up_question)}</p>
+          </div>
+          <button type="button" onclick="replyToFollowUpQuestion()" class="px-4 py-2 rounded-xl bg-[#D05D0A] hover:bg-[#B34E06] text-[#FFF9F6] text-xs font-extrabold shrink-0 cursor-pointer">🎙️ Thu âm trả lời tiếp</button>
+        </div>
+      ` : ''}
+    </div>
+  `;
+
+  box.classList.remove('hidden');
+  if (window.lucide) lucide.createIcons({ root: box });
+}
+
+function replyToFollowUpQuestion() {
+  const q = engState.lastAssessment?.follow_up_question;
+  if (!q) return;
+  engState.activeFollowUpQuestion = q;
+  const banner = document.getElementById('engFollowUpBanner');
+  const txt = document.getElementById('engFollowUpBannerText');
+  if (txt) txt.textContent = q;
+  if (banner) banner.classList.remove('hidden');
+  startEnglishRecording();
+}
+
+async function saveAssessmentAsSession() {
+  const r = engState.lastAssessment;
+  if (!r) return;
+  const sc = r.scores || {};
+  const durSec = Number(r._durationSec || 0);
+  const durStr = durSec > 0 ? `${Math.floor(durSec / 60)}m ${durSec % 60}s` : '';
+  const correctionsText = (r.corrections || []).map(c => `${c.original} -> ${c.fixed} (${c.reason})`).join('; ');
+  const payload = {
+    date: new Date().toISOString().slice(0, 10),
+    topic: r._topic || 'Daily Speaking Practice',
+    duration: durStr,
+    scores: {
+      pronunciation: Number(sc.pronunciation || 6),
+      vocabulary: Number(sc.vocabulary || 6),
+      grammar: Number(sc.grammar || 6),
+      fluency: Number(sc.fluency || 6),
+    },
+    feedback: r.transcript || '',
+    highlights: r.native_alternatives?.casual || '',
+    improvements: correctionsText,
+  };
+
+  try {
+    const res = await _engApi('/api/english/sessions', { method: 'POST', body: JSON.stringify(payload) });
+    engState.sessions = res.data.sessions || [];
+    engState.vocabulary = res.data.vocabulary || [];
+    renderEnglishAll();
+    _engToast('Đã lưu kết quả vào nhật ký Buổi luyện!');
+  } catch (err) {
+    _engToast(err.message, 'error');
   }
 }

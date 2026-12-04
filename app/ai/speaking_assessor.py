@@ -1,0 +1,285 @@
+import json
+import logging
+import os
+import re
+import threading
+from typing import Any, Dict, List
+
+logger = logging.getLogger("life_hub.speaking_assessor")
+
+# Distilled from nexaforgelab/english-skill & zhuya624-cell/english-practice-skill
+# Focused on everyday natural spoken English (non-IELTS, encouraging, actionable).
+SPEAKING_COACH_SYSTEM_INSTRUCTION = """You are a friendly, encouraging everyday English speaking coach (like a supportive native-speaking friend and podcast host, NOT an academic IELTS examiner).
+Your learner is a Vietnamese speaker practicing natural daily and workplace English conversation.
+
+### Evaluation Dimensions (1–10 scale, 1 decimal place)
+- Scoring baseline: Be fair and motivating. If the learner communicates their meaning understandably, start around 6.0 and adjust up/down objectively.
+1. **pronunciation** (Phát âm): Clarity of articulation, final consonants (-s, -ed, -t, -k), consonant clusters, and word stress. Use the provided Whisper `low_confidence_words` (probability < 0.7) as concrete acoustic evidence of unclear pronunciation.
+2. **fluency** (Độ trôi chảy): Natural conversational pace (ideal ~110–155 WPM), smooth flow, and pause control based on `wpm` and `hesitations` (> 0.6s pauses).
+3. **vocabulary** (Từ vựng): Natural word choice, collocations, and variety (avoiding repetitive basic words like "very good", "after that").
+4. **grammar** (Ngữ pháp): Spoken grammar accuracy—consistent past/present tense, subject-verb agreement, prepositions, and natural sentence structure.
+
+### Coaching Rules
+- **Selective, High-Impact Corrections**: Only list corrections that affect clarity, sound noticeably unnatural, or show recurring patterns (e.g., tense mix-ups, missing endings, word-for-word Vietnamese translations). Do NOT nitpick tiny slips of the tongue.
+- **Actionable Pronunciation Tips (in Vietnamese)**: For `unclear_words`, prioritize words from Whisper `low_confidence_words` (up to 5 most useful words). Give standard IPA and a short, concrete physical articulation tip in Vietnamese (e.g., tongue placement, mouth shape, stressed syllable, or final consonant release).
+- **Concise Vietnamese Explanations**: All `tip` and `reason` explanations MUST be short, clear, and written in natural Vietnamese.
+- **Native Vibe Upgrades**: Rewrite the learner's entire response in 2 natural, idiomatic English versions keeping their original meaning:
+  - `casual`: How a native friend would say it in relaxed everyday chat.
+  - `polite`: How to say it smoothly and professionally at work or with acquaintances.
+- **Podcast-Style Follow-Up Question**: Ask 1 engaging, open-ended English follow-up question about details, feelings, or "why" so the learner immediately wants to hit record and keep talking.
+
+### Output Format
+Return ONLY valid JSON matching this exact schema (no markdown fences, no extra text):
+{
+  "scores": {
+    "pronunciation": 6.5,
+    "fluency": 6.5,
+    "vocabulary": 6.5,
+    "grammar": 6.0,
+    "average": 6.4
+  },
+  "unclear_words": [
+    { "word": "example", "ipa": "/ɪɡˈzæmpəl/", "tip": "Nhấn trọng âm âm tiết 2, đọc rõ âm /z/ và /l/ cuối." }
+  ],
+  "corrections": [
+    { "original": "I go yesterday", "fixed": "I went yesterday", "reason": "Dùng quá khứ đơn 'went' cho sự việc đã xảy ra hôm qua." }
+  ],
+  "native_alternatives": {
+    "casual": "Natural casual rewrite...",
+    "polite": "Natural polite/workplace rewrite..."
+  },
+  "follow_up_question": "Engaging open-ended English question?"
+}
+"""
+
+_whisper_model = None
+_whisper_lock = threading.Lock()
+
+
+def _get_whisper_model():
+    global _whisper_model
+    if _whisper_model is not None:
+        return _whisper_model
+
+    with _whisper_lock:
+        if _whisper_model is not None:
+            return _whisper_model
+
+        from faster_whisper import WhisperModel
+
+        is_cloud = bool(os.environ.get("RENDER") or os.environ.get("RENDER_EXTERNAL_URL"))
+        default_size = "tiny.en" if is_cloud else "small.en"
+        model_size = os.environ.get("WHISPER_MODEL", default_size).strip() or default_size
+        logger.info(f"[SpeakingAssessor] Loading faster-whisper model: {model_size} (int8, cpu)")
+        _whisper_model = WhisperModel(model_size, device="cpu", compute_type="int8")
+        return _whisper_model
+
+
+def analyze_audio_with_whisper(audio_path: str) -> Dict[str, Any]:
+    """
+    Runs faster-whisper with word_timestamps=True to extract:
+    - transcript
+    - wpm (words per minute)
+    - hesitations (pauses > 0.6s between consecutive words)
+    - low_confidence_words (words with probability < 0.7)
+    """
+    model = _get_whisper_model()
+    segments, info = model.transcribe(
+        audio_path,
+        language="en",
+        word_timestamps=True,
+        vad_filter=True,
+    )
+
+    transcript_parts: List[str] = []
+    all_words: List[Dict[str, Any]] = []
+
+    for seg in segments:
+        txt = (seg.text or "").strip()
+        if txt:
+            transcript_parts.append(txt)
+        if seg.words:
+            for w in seg.words:
+                w_text = (w.word or "").strip()
+                if not w_text:
+                    continue
+                all_words.append({
+                    "word": w_text,
+                    "start": float(w.start or 0.0),
+                    "end": float(w.end or 0.0),
+                    "probability": float(w.probability if w.probability is not None else 1.0),
+                })
+
+    transcript = " ".join(transcript_parts).strip()
+    total_words = len(all_words)
+
+    if total_words > 0:
+        span_sec = max(all_words[-1]["end"] - all_words[0]["start"], 1.0)
+        duration_sec = max(float(getattr(info, "duration", 0.0) or 0.0), span_sec, 1.0)
+        effective_sec = span_sec if span_sec >= 2.0 else duration_sec
+        wpm = int(round((total_words / effective_sec) * 60.0))
+    else:
+        wpm = 0
+
+    hesitations = 0
+    for i in range(1, total_words):
+        gap = all_words[i]["start"] - all_words[i - 1]["end"]
+        if gap > 0.6:
+            hesitations += 1
+
+    seen_low = set()
+    low_confidence_words: List[Dict[str, Any]] = []
+    for w in sorted(all_words, key=lambda x: x["probability"]):
+        if w["probability"] >= 0.7:
+            continue
+        cleaned = re.sub(r"^[^a-zA-Z0-9']+|[^a-zA-Z0-9']+$", "", w["word"])
+        key = cleaned.lower()
+        if not key or len(key) < 2 or key in seen_low:
+            continue
+        seen_low.add(key)
+        low_confidence_words.append({
+            "word": cleaned,
+            "probability": round(w["probability"], 2),
+        })
+        if len(low_confidence_words) >= 12:
+            break
+
+    return {
+        "transcript": transcript,
+        "wpm": wpm,
+        "hesitations": hesitations,
+        "low_confidence_words": low_confidence_words,
+    }
+
+
+def _clamp_score_1_10(val: Any, default: float = 6.0) -> float:
+    try:
+        num = float(val)
+    except Exception:
+        return default
+    if num != num:
+        return default
+    return max(1.0, min(10.0, round(num, 1)))
+
+
+def _parse_json_response(raw_text: str) -> Dict[str, Any]:
+    text = (raw_text or "").strip()
+    if text.startswith("```"):
+        text = re.sub(r"^```(?:json)?\s*", "", text)
+        text = re.sub(r"\s*```$", "", text)
+    return json.loads(text)
+
+
+def assess_with_gemini(
+    transcript: str,
+    wpm: int,
+    hesitations: int,
+    low_confidence_words: List[Dict[str, Any]],
+    api_key: str,
+    topic: str = "",
+    question: str = "",
+) -> Dict[str, Any]:
+    """
+    Calls Gemini 2.5 Flash via the official `google-genai` SDK with structured JSON output.
+    """
+    from google import genai
+    from google.genai import types
+
+    user_payload = {
+        "topic": topic or "Everyday English Speaking Practice",
+        "prompt_question": question or "",
+        "transcript": transcript,
+        "metrics": {
+            "wpm": wpm,
+            "hesitations_over_0_6s": hesitations,
+            "low_confidence_words": low_confidence_words,
+        },
+    }
+
+    client = genai.Client(api_key=api_key)
+    response = client.models.generate_content(
+        model="gemini-2.5-flash",
+        contents=(
+            "Analyze the following English speaking attempt and return the JSON assessment strictly "
+            "following the schema in your instructions:\n\n"
+            + json.dumps(user_payload, ensure_ascii=False, indent=2)
+        ),
+        config=types.GenerateContentConfig(
+            system_instruction=SPEAKING_COACH_SYSTEM_INSTRUCTION,
+            response_mime_type="application/json",
+            temperature=0.4,
+        ),
+    )
+
+    raw_text = getattr(response, "text", "") or ""
+    parsed = _parse_json_response(raw_text)
+
+    sc_raw = parsed.get("scores") or {}
+    pron = _clamp_score_1_10(sc_raw.get("pronunciation"))
+    flu = _clamp_score_1_10(sc_raw.get("fluency"))
+    voc = _clamp_score_1_10(sc_raw.get("vocabulary"))
+    gram = _clamp_score_1_10(sc_raw.get("grammar"))
+    avg = round((pron + flu + voc + gram) / 4.0, 1)
+
+    unclear_clean = []
+    for item in parsed.get("unclear_words") or []:
+        if isinstance(item, dict) and str(item.get("word") or "").strip():
+            unclear_clean.append({
+                "word": str(item.get("word")).strip(),
+                "ipa": str(item.get("ipa") or "").strip(),
+                "tip": str(item.get("tip") or "").strip(),
+            })
+
+    corrections_clean = []
+    for item in parsed.get("corrections") or []:
+        if isinstance(item, dict) and str(item.get("original") or "").strip():
+            corrections_clean.append({
+                "original": str(item.get("original")).strip(),
+                "fixed": str(item.get("fixed") or "").strip(),
+                "reason": str(item.get("reason") or "").strip(),
+            })
+
+    native_raw = parsed.get("native_alternatives") or {}
+    return {
+        "transcript": transcript,
+        "metrics": {
+            "wpm": int(wpm),
+            "hesitations": int(hesitations),
+        },
+        "scores": {
+            "pronunciation": pron,
+            "fluency": flu,
+            "vocabulary": voc,
+            "grammar": gram,
+            "average": avg,
+        },
+        "unclear_words": unclear_clean,
+        "corrections": corrections_clean,
+        "native_alternatives": {
+            "casual": str(native_raw.get("casual") or "").strip(),
+            "polite": str(native_raw.get("polite") or "").strip(),
+        },
+        "follow_up_question": str(parsed.get("follow_up_question") or "").strip(),
+    }
+
+
+def assess_speaking_file(
+    audio_path: str,
+    api_key: str,
+    topic: str = "",
+    question: str = "",
+) -> Dict[str, Any]:
+    whisper_res = analyze_audio_with_whisper(audio_path)
+    transcript = whisper_res["transcript"]
+    if not transcript:
+        raise ValueError("Không nhận diện được giọng nói tiếng Anh trong bản ghi âm. Hãy thử nói rõ hơn hoặc kiểm tra micro.")
+
+    return assess_with_gemini(
+        transcript=transcript,
+        wpm=whisper_res["wpm"],
+        hesitations=whisper_res["hesitations"],
+        low_confidence_words=whisper_res["low_confidence_words"],
+        api_key=api_key,
+        topic=topic,
+        question=question,
+    )
