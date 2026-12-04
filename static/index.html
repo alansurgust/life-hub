@@ -929,42 +929,11 @@
             <button onclick="setTodoFilter('completed')" id="todoFilterBtn_completed" class="px-3 py-1 text-xs font-semibold rounded-xl bg-[#FFF9F6] text-[#6F7C6B] hover:text-[#352116] border border-[#BABDB2] cursor-pointer">Completed</button>
           </div>
 
-          <!-- View Switcher -->
-          <div class="inline-flex items-center bg-[#F2E4DC] p-1 rounded-xl border border-[#BABDB2]">
-            <button onclick="setTodoView('list')" id="todoViewListBtn" class="px-2.5 py-1 text-xs font-bold rounded-lg bg-[#FFF9F6] text-[#352116] shadow-2xs cursor-pointer">
-              <i data-lucide="list" class="w-3.5 h-3.5 inline mr-1"></i> List
-            </button>
-            <button onclick="setTodoView('kanban')" id="todoViewKanbanBtn" class="px-2.5 py-1 text-xs font-semibold text-[#6F7C6B] hover:text-[#352116] cursor-pointer">
-              <i data-lucide="columns-3" class="w-3.5 h-3.5 inline mr-1"></i> Kanban
-            </button>
-          </div>
         </div>
 
-        <!-- List View Container -->
-        <div id="todoListItems" class="space-y-2.5">
+        <!-- List View Container (2-column grid) -->
+        <div id="todoListItems" class="grid grid-cols-1 md:grid-cols-2 gap-3">
           <!-- Populated via life_hub.js -->
-        </div>
-
-        <!-- Kanban View Container -->
-        <div id="todoKanbanContainer" class="hidden grid grid-cols-1 md:grid-cols-3 gap-4">
-          <div class="bg-[#FFF0E9] p-4 rounded-2xl border border-[#BABDB2] space-y-3">
-            <div class="flex items-center justify-between font-extrabold text-xs text-[#352116] border-b border-[#BABDB2] pb-2">
-              <span>📋 Pending</span>
-            </div>
-            <div id="kanbanColPending" class="space-y-2"></div>
-          </div>
-          <div class="bg-[#FCF0E3] p-4 rounded-2xl border border-[#BABDB2] space-y-3">
-            <div class="flex items-center justify-between font-extrabold text-xs text-[#9E4405] border-b border-[#BABDB2] pb-2">
-              <span>⚡ In Progress</span>
-            </div>
-            <div id="kanbanColInProgress" class="space-y-2"></div>
-          </div>
-          <div class="bg-[#EEF1ED] p-4 rounded-2xl border border-[#BABDB2] space-y-3">
-            <div class="flex items-center justify-between font-extrabold text-xs text-[#6F7C6B] border-b border-[#BABDB2] pb-2">
-              <span>✅ Done</span>
-            </div>
-            <div id="kanbanColCompleted" class="space-y-2"></div>
-          </div>
         </div>
       </div>
       </div>
@@ -1863,9 +1832,9 @@
   <div id="toastContainer" class="fixed top-4 right-4 z-50 flex flex-col gap-2 pointer-events-none max-w-sm"></div>
 
   <!-- Application Logic -->
-  <script src="/static/js/app.js?v=2.29.2"></script>
-  <script src="/static/js/life_hub.js?v=2.29.2"></script>
-  <script src="/static/js/english_tracker.js?v=2.29.2"></script>
-  <script src="/static/js/liquid_glass_nav.js?v=2.29.2"></script>
+  <script src="/static/js/app.js?v=2.29.3"></script>
+  <script src="/static/js/life_hub.js?v=2.29.3"></script>
+  <script src="/static/js/english_tracker.js?v=2.29.3"></script>
+  <script src="/static/js/liquid_glass_nav.js?v=2.29.3"></script>
 </body>
 </html>

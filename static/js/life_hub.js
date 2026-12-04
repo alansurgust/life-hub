@@ -1364,11 +1364,7 @@ function renderTodoCharts(stats) {
 }
 
 function renderTodos() {
-  if (lifeState.todoView === 'kanban') {
-    renderTodoKanban();
-  } else {
-    renderTodoList();
-  }
+  renderTodoList();
 }
 
 function renderTodoList() {
@@ -1377,7 +1373,7 @@ function renderTodoList() {
 
   if (lifeState.todos.length === 0) {
     container.innerHTML = `
-      <div class="text-center py-12 text-[#9BA59D]">
+      <div class="col-span-full text-center py-12 text-[#9BA59D]">
         <i data-lucide="check-circle" class="w-12 h-12 mx-auto mb-2 opacity-40"></i>
         <p class="font-bold text-sm text-[#6F7C6B]">No tasks in this category</p>
         <p class="text-xs">Add a new task or change the filter above!</p>
