@@ -81,6 +81,31 @@ def migrate_categories_to_english(conn):
             (cat["name"], cat["type"], cat["color"], cat["icon"]),
         )
 
+
+def ensure_opening_balance(conn):
+    """Idempotently ensure the +210 VND opening balance adjustment exists (unless explicitly deleted)."""
+    cursor = conn.cursor()
+    cursor.execute("SELECT 1 FROM transactions WHERE ref_no = 'OPENING_BALANCE_20261204'")
+    if cursor.fetchone():
+        return
+    cursor.execute(
+        "SELECT 1 FROM deleted_records WHERE table_name = 'transactions' "
+        "AND (record_uid LIKE '%OPENING_BALANCE_20261204%' "
+        "OR record_uid = '2026-12-04||210.0||income||Opening Balance Adjustment')"
+    )
+    if cursor.fetchone():
+        return
+    cursor.execute("""
+        INSERT INTO transactions (
+            date, month, week, type, amount, category, description, raw_description,
+            ref_no, balance, ai_confidence, is_manual_category, created_at, updated_at
+        ) VALUES (
+            '2026-12-04', '2026-12', '2026-W49', 'income', 210.0, 'Other Income',
+            'Opening Balance Adjustment', 'Opening Balance Adjustment (+210 VND)',
+            'OPENING_BALANCE_20261204', 210.0, 1.0, 1, '2026-12-04 00:00:00', '2026-12-04 00:00:00'
+        )
+    """)
+
 def get_db_connection():
     conn = sqlite3.connect(DB_PATH, timeout=30.0)
     conn.row_factory = sqlite3.Row
@@ -438,6 +463,7 @@ def init_db():
     _seed_initial_life_hub_data(cursor)
 
     migrate_categories_to_english(conn)
+    ensure_opening_balance(conn)
 
     conn.commit()
     conn.close()
