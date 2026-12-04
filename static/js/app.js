@@ -1548,9 +1548,11 @@ async function loadTransactions() {
           </td>
           <td class="py-2.5 px-1 text-center whitespace-nowrap align-top">
             <div class="inline-flex items-center gap-0.5">
-              <button type="button" onclick="toggleRefundTransaction(${t.id}, ${t.category === 'Refund / Excluded'})" title="${t.category === 'Refund / Excluded' ? 'Restore to totals' : 'Mark as Refund / Exclude from totals'}" class="p-1 rounded-lg transition cursor-pointer ${t.category === 'Refund / Excluded' ? 'text-[#D05D0A] bg-[#FCEEED]' : 'opacity-70 md:opacity-0 md:group-hover:opacity-100 text-[#6F7C6B] hover:text-[#D05D0A] hover:bg-[#FCEEED]'}">
-                <i data-lucide="rotate-ccw" class="w-3.5 h-3.5"></i>
-              </button>
+              ${(t.type === 'income' || t.category === 'Refund / Excluded') ? `
+                <button type="button" onclick="toggleRefundTransaction(${t.id}, ${t.category === 'Refund / Excluded'})" title="${t.category === 'Refund / Excluded' ? 'Restore to Total Income' : 'Mark as Refund (exclude from Total Income, keep in Net Balance)'}" class="p-1 rounded-lg transition cursor-pointer ${t.category === 'Refund / Excluded' ? 'text-[#D05D0A] bg-[#FCEEED]' : 'opacity-70 md:opacity-0 md:group-hover:opacity-100 text-[#6F7C6B] hover:text-[#D05D0A] hover:bg-[#FCEEED]'}">
+                  <i data-lucide="rotate-ccw" class="w-3.5 h-3.5"></i>
+                </button>
+              ` : ''}
               <button onclick="deleteTransaction(${t.id})" title="Delete transaction" class="opacity-70 md:opacity-0 md:group-hover:opacity-100 p-1 rounded-lg text-[#6F7C6B] hover:text-[#D05D0A] hover:bg-[#FCEEED] transition cursor-pointer">
                 <i data-lucide="trash-2" class="w-3.5 h-3.5"></i>
               </button>
@@ -1584,7 +1586,7 @@ function updatePaginationControls() {
 }
 
 async function toggleRefundTransaction(transId, isCurrentlyRefund) {
-  const newCategory = isCurrentlyRefund ? 'Other' : 'Refund / Excluded';
+  const newCategory = isCurrentlyRefund ? 'Other Income' : 'Refund / Excluded';
   try {
     const res = await fetch(`/api/transactions/${transId}/category`, {
       method: 'PATCH',
@@ -1592,7 +1594,7 @@ async function toggleRefundTransaction(transId, isCurrentlyRefund) {
       body: JSON.stringify({ category: newCategory })
     });
     if (!res.ok) throw new Error('Failed to update transaction');
-    showToast(isCurrentlyRefund ? 'Restored transaction to totals' : 'Marked as Refund / Excluded from totals', 'success');
+    showToast(isCurrentlyRefund ? 'Restored to Total Income' : 'Marked as Refund (excluded from Income, kept in Net Balance)', 'success');
     await loadFinanceData();
   } catch (err) {
     showToast(err.message, 'error');

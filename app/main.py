@@ -503,13 +503,18 @@ def get_stats_overview(month: Optional[str] = Query(None)):
             where_clause = "WHERE month = ?"
             params = [selected_month]
 
-        # Calculate Total Income
-        c.execute(f"SELECT COALESCE(SUM(amount), 0) FROM transactions {where_clause} {'AND' if where_clause else 'WHERE'} type = 'income'", params)
-        total_income = c.fetchone()[0]
+        # Calculate Total Income (excluding Refund / Excluded)
+        c.execute(f"SELECT COALESCE(SUM(amount), 0) FROM transactions {where_clause} {'AND' if where_clause else 'WHERE'} type = 'income' AND category != 'Refund / Excluded'", params)
+        total_income = float(c.fetchone()[0] or 0)
 
-        # Calculate Total Expense
+        # Calculate Refund total (excluded from Income, offsets Expense, preserved in Net Balance)
+        c.execute(f"SELECT COALESCE(SUM(amount), 0) FROM transactions {where_clause} {'AND' if where_clause else 'WHERE'} type = 'income' AND category = 'Refund / Excluded'", params)
+        total_refund = float(c.fetchone()[0] or 0)
+
+        # Calculate Total Expense (offset by Refund)
         c.execute(f"SELECT COALESCE(SUM(amount), 0) FROM transactions {where_clause} {'AND' if where_clause else 'WHERE'} type = 'expense'", params)
-        total_expense = c.fetchone()[0]
+        raw_expense = float(c.fetchone()[0] or 0)
+        total_expense = max(0.0, raw_expense - total_refund)
 
         # Transaction count
         c.execute(f"SELECT COUNT(*) FROM transactions {where_clause}", params)
@@ -528,10 +533,10 @@ def get_stats_overview(month: Optional[str] = Query(None)):
         top_category = {
             "name": top_cat_row["category"] if top_cat_row else "None",
             "amount": top_cat_row["cat_total"] if top_cat_row else 0,
-            "percentage": round((top_cat_row["cat_total"] / total_expense * 100), 1) if (top_cat_row and total_expense > 0) else 0
+            "percentage": round((top_cat_row["cat_total"] / raw_expense * 100), 1) if (top_cat_row and raw_expense > 0) else 0
         }
 
-        net_balance = total_income - total_expense
+        net_balance = total_income + total_refund - raw_expense
         savings_rate = round((net_balance / total_income * 100), 1) if total_income > 0 else 0.0
 
         return {
@@ -539,6 +544,7 @@ def get_stats_overview(month: Optional[str] = Query(None)):
             "available_months": available_months,
             "total_income": total_income,
             "total_expense": total_expense,
+            "total_refund": total_refund,
             "net_balance": net_balance,
             "savings_rate": savings_rate,
             "total_transactions": total_transactions,
@@ -556,8 +562,9 @@ def get_stats_monthly():
         c.execute("""
             SELECT 
                 month,
-                SUM(CASE WHEN type = 'income' THEN amount ELSE 0 END) as income,
-                SUM(CASE WHEN type = 'expense' THEN amount ELSE 0 END) as expense
+                SUM(CASE WHEN type = 'income' AND category != 'Refund / Excluded' THEN amount ELSE 0 END) as income,
+                SUM(CASE WHEN type = 'income' AND category = 'Refund / Excluded' THEN amount ELSE 0 END) as refund,
+                SUM(CASE WHEN type = 'expense' THEN amount ELSE 0 END) as raw_expense
             FROM transactions
             GROUP BY month
             ORDER BY month ASC
@@ -566,13 +573,15 @@ def get_stats_monthly():
 
         result = []
         for r in rows:
-            inc = r["income"] or 0
-            exp = r["expense"] or 0
+            inc = float(r["income"] or 0)
+            ref = float(r["refund"] or 0)
+            raw_exp = float(r["raw_expense"] or 0)
+            exp = max(0.0, raw_exp - ref)
             result.append({
                 "month": r["month"],
                 "income": inc,
                 "expense": exp,
-                "balance": inc - exp
+                "balance": inc + ref - raw_exp
             })
         return result
     finally:
@@ -707,8 +716,9 @@ def get_stats_daily(month: Optional[str] = Query(None)):
         c.execute("""
             SELECT
                 date,
-                SUM(CASE WHEN type = 'expense' THEN amount ELSE 0 END) as expense,
-                SUM(CASE WHEN type = 'income' THEN amount ELSE 0 END) as income,
+                SUM(CASE WHEN type = 'expense' THEN amount ELSE 0 END) as raw_expense,
+                SUM(CASE WHEN type = 'income' AND category != 'Refund / Excluded' THEN amount ELSE 0 END) as income,
+                SUM(CASE WHEN type = 'income' AND category = 'Refund / Excluded' THEN amount ELSE 0 END) as refund,
                 SUM(CASE WHEN type = 'transfer' THEN amount ELSE 0 END) as transfer,
                 COUNT(*) as count
             FROM transactions
@@ -720,9 +730,11 @@ def get_stats_daily(month: Optional[str] = Query(None)):
 
         days = {}
         for r in rows:
+            raw_exp = float(r["raw_expense"] or 0)
+            ref = float(r["refund"] or 0)
             days[r["date"]] = {
-                "expense": r["expense"] or 0,
-                "income": r["income"] or 0,
+                "expense": max(0.0, raw_exp - ref),
+                "income": float(r["income"] or 0),
                 "transfer": r["transfer"] or 0,
                 "count": r["count"] or 0
             }
@@ -799,7 +811,7 @@ def get_transactions(
 @app.post("/api/transactions")
 def create_transaction(item: TransactionCreate):
     date_iso, month_iso, week_iso = parse_vietnamese_date(item.date)
-    tx_type = "transfer" if item.category in ("Internal Transfer", "Refund / Excluded", "Chuyển khoản nội bộ") else item.type
+    tx_type = "transfer" if item.category in ("Internal Transfer", "Chuyển khoản nội bộ") else item.type
 
     conn = get_db_connection()
     c = conn.cursor()
@@ -876,8 +888,10 @@ def update_transaction_category(trans_id: int, payload: CategoryUpdate):
         raise HTTPException(status_code=404, detail="Transaction not found")
 
     new_type = current["type"]
-    if new_category in ("Internal Transfer", "Refund / Excluded", "Chuyển khoản nội bộ"):
+    if new_category in ("Internal Transfer", "Chuyển khoản nội bộ"):
         new_type = "transfer"
+    elif new_category == "Refund / Excluded":
+        new_type = "income"
     elif current["type"] == "transfer":
         c.execute("SELECT type FROM categories WHERE name = ?", (new_category,))
         cat_row = c.fetchone()
@@ -1968,11 +1982,14 @@ def get_dashboard_summary():
     month_parts = latest_month.split("-")
     month_label = f"{calendar.month_abbr[int(month_parts[1])]} {month_parts[0]}" if len(month_parts) == 2 and month_parts[1].isdigit() else "All time"
 
-    c.execute("SELECT COALESCE(SUM(amount), 0) FROM transactions WHERE month = ? AND type = 'income'", (latest_month,))
-    fin_income = c.fetchone()[0]
+    c.execute("SELECT COALESCE(SUM(amount), 0) FROM transactions WHERE month = ? AND type = 'income' AND category != 'Refund / Excluded'", (latest_month,))
+    fin_income = float(c.fetchone()[0] or 0)
+    c.execute("SELECT COALESCE(SUM(amount), 0) FROM transactions WHERE month = ? AND type = 'income' AND category = 'Refund / Excluded'", (latest_month,))
+    fin_refund = float(c.fetchone()[0] or 0)
     c.execute("SELECT COALESCE(SUM(amount), 0) FROM transactions WHERE month = ? AND type = 'expense'", (latest_month,))
-    fin_expense = c.fetchone()[0]
-    fin_balance = fin_income - fin_expense
+    fin_raw_expense = float(c.fetchone()[0] or 0)
+    fin_expense = max(0.0, fin_raw_expense - fin_refund)
+    fin_balance = fin_income + fin_refund - fin_raw_expense
     savings_rate = round((fin_balance / fin_income) * 100) if fin_income > 0 else 0
 
     c.execute("""
@@ -2107,9 +2124,12 @@ def generate_weekly_ai_review():
     prev_7d_end = (today - datetime.timedelta(days=7)).isoformat()
 
     c.execute("SELECT COALESCE(SUM(amount), 0) FROM transactions WHERE date >= ? AND date <= ? AND type = 'expense'", (start_7d, today_str))
-    expense_7d = float(c.fetchone()[0] or 0)
-    c.execute("SELECT COALESCE(SUM(amount), 0) FROM transactions WHERE date >= ? AND date <= ? AND type = 'income'", (start_7d, today_str))
+    raw_expense_7d = float(c.fetchone()[0] or 0)
+    c.execute("SELECT COALESCE(SUM(amount), 0) FROM transactions WHERE date >= ? AND date <= ? AND type = 'income' AND category != 'Refund / Excluded'", (start_7d, today_str))
     income_7d = float(c.fetchone()[0] or 0)
+    c.execute("SELECT COALESCE(SUM(amount), 0) FROM transactions WHERE date >= ? AND date <= ? AND type = 'income' AND category = 'Refund / Excluded'", (start_7d, today_str))
+    refund_7d = float(c.fetchone()[0] or 0)
+    expense_7d = max(0.0, raw_expense_7d - refund_7d)
     c.execute("""
         SELECT category, COALESCE(SUM(amount), 0) AS total
         FROM transactions

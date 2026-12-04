@@ -58,9 +58,9 @@ DEFAULT_CATEGORIES = [
     {"name": "Salary & Income", "type": "income", "color": "#6F7C6B", "icon": "wallet"},
     {"name": "Bonus & Commission", "type": "income", "color": "#E7A366", "icon": "gift"},
     {"name": "Other Income", "type": "income", "color": "#3E5247", "icon": "arrow-down-left"},
-    # Transfer category (excluded from Income & Expense totals)
+    # Transfer / Refund categories
     {"name": "Internal Transfer", "type": "transfer", "color": "#9BA59D", "icon": "arrow-left-right"},
-    {"name": "Refund / Excluded", "type": "transfer", "color": "#9BA59D", "icon": "rotate-ccw"},
+    {"name": "Refund / Excluded", "type": "income", "color": "#9BA59D", "icon": "rotate-ccw"},
 ]
 
 
@@ -81,6 +81,8 @@ def migrate_categories_to_english(conn):
             "INSERT OR IGNORE INTO categories (name, type, color, icon) VALUES (?, ?, ?, ?)",
             (cat["name"], cat["type"], cat["color"], cat["icon"]),
         )
+    cursor.execute("UPDATE categories SET type = 'income' WHERE name = 'Refund / Excluded'")
+    cursor.execute("UPDATE transactions SET type = 'income' WHERE category = 'Refund / Excluded' AND type = 'transfer'")
 
 
 def ensure_opening_balance(conn):
