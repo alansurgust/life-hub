@@ -600,7 +600,7 @@ def get_stats_weekly(month: Optional[str] = Query(None)):
             for d in valid_days:
                 day_to_week[d] = b_idx
             buckets.append({
-                "week_label": f"Tuần {b_idx + 1}",
+                "week_label": f"Week {b_idx + 1}",
                 "week_range": w_range,
                 "week_code": f"{month}-W{b_idx + 1}",
                 "expense": 0.0,

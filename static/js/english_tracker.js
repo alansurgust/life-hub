@@ -38,11 +38,11 @@ const engState = {
 };
 
 const ENG_SERIES_META = [
-  { key: 'average', label: 'Trung bình', color: '#3E5247' },
-  { key: 'pronunciation', label: 'Phát âm', color: '#D05D0A' },
-  { key: 'vocabulary', label: 'Từ vựng', color: '#6F7C6B' },
-  { key: 'grammar', label: 'Ngữ pháp', color: '#C98349' },
-  { key: 'fluency', label: 'Trôi chảy', color: '#8A5A44' },
+  { key: 'average', label: 'Average', color: '#3E5247' },
+  { key: 'pronunciation', label: 'Pronunciation', color: '#D05D0A' },
+  { key: 'vocabulary', label: 'Vocabulary', color: '#6F7C6B' },
+  { key: 'grammar', label: 'Grammar', color: '#C98349' },
+  { key: 'fluency', label: 'Fluency', color: '#8A5A44' },
 ];
 
 function _engEsc(str) {
@@ -95,7 +95,7 @@ function _engComputeStreak(sessions) {
 
 function speakEnglishText(text) {
   if (!('speechSynthesis' in window) || !text) {
-    _engToast('Trình duyệt không hỗ trợ phát âm TTS', 'error');
+    _engToast('Browser does not support TTS playback', 'error');
     return;
   }
   window.speechSynthesis.cancel();
@@ -111,7 +111,7 @@ async function _engApi(url, options = {}) {
     ...options,
   });
   const data = await res.json().catch(() => ({}));
-  if (!res.ok) throw new Error(data.detail || data.error || 'Lỗi kết nối API Tiếng Anh');
+  if (!res.ok) throw new Error(data.detail || data.error || 'Failed to connect to English Tracker API');
   return data;
 }
 
@@ -180,8 +180,8 @@ function renderEnglishOverview() {
   if (count === 0) {
     if (kpiAvg) kpiAvg.textContent = '—';
     if (kpiDelta) kpiDelta.textContent = '';
-    if (kpiStreak) kpiStreak.textContent = '0 ngày';
-    if (kpiLastDate) kpiLastDate.textContent = 'Chưa có buổi luyện nào';
+    if (kpiStreak) kpiStreak.textContent = '0 days';
+    if (kpiLastDate) kpiLastDate.textContent = 'No sessions logged yet';
   } else {
     const avgs = ordered.map(_engSessionAvg);
     const overall = avgs.reduce((a, b) => a + b, 0) / count;
@@ -191,23 +191,23 @@ function renderEnglishOverview() {
       if (count >= 2) {
         const diff = avgs[count - 1] - avgs[count - 2];
         const sign = diff >= 0 ? '+' : '';
-        kpiDelta.textContent = `${sign}${diff.toFixed(1)} so với buổi trước`;
+        kpiDelta.textContent = `${sign}${diff.toFixed(1)} vs previous`;
         kpiDelta.className = `text-[11px] font-bold ${diff >= 0 ? 'text-[#3E5247]' : 'text-[#D05D0A]'}`;
       } else {
-        kpiDelta.textContent = 'Buổi đầu tiên';
+        kpiDelta.textContent = 'First session';
         kpiDelta.className = 'text-[11px] font-semibold text-[#6F7C6B]';
       }
     }
 
-    if (kpiStreak) kpiStreak.textContent = `${_engComputeStreak(ordered)} ngày`;
-    if (kpiLastDate) kpiLastDate.textContent = `Gần nhất: ${ordered[count - 1].date}`;
+    if (kpiStreak) kpiStreak.textContent = `${_engComputeStreak(ordered)} days`;
+    if (kpiLastDate) kpiLastDate.textContent = `Latest: ${ordered[count - 1].date}`;
   }
 
   if (kpiSessions) kpiSessions.textContent = String(count);
   const totalVocab = engState.vocabulary.length;
   const masteredCount = engState.vocabulary.filter(v => v.status === 'mastered').length;
   if (kpiVocab) kpiVocab.textContent = String(totalVocab);
-  if (kpiMastered) kpiMastered.textContent = `${masteredCount} đã thuộc`;
+  if (kpiMastered) kpiMastered.textContent = `${masteredCount} mastered`;
 
   renderEnglishSeriesToggles();
   renderEnglishTrendChart(ordered);
@@ -311,16 +311,16 @@ function renderEnglishSkillBars(ordered = _engSortedSessions()) {
   const wrap = document.getElementById('engSkillBars');
   if (!wrap) return;
   if (!ordered.length) {
-    wrap.innerHTML = '<p class="text-xs text-[#6F7C6B] py-6 text-center">Chưa có dữ liệu kỹ năng.</p>';
+    wrap.innerHTML = '<p class="text-xs text-[#6F7C6B] py-6 text-center">No skill data yet.</p>';
     return;
   }
 
   const latest = ordered[ordered.length - 1];
   const skills = [
-    { key: 'pronunciation', label: 'Phát âm', color: '#D05D0A' },
-    { key: 'vocabulary', label: 'Từ vựng', color: '#6F7C6B' },
-    { key: 'grammar', label: 'Ngữ pháp', color: '#C98349' },
-    { key: 'fluency', label: 'Trôi chảy', color: '#3E5247' },
+    { key: 'pronunciation', label: 'Pronunciation', color: '#D05D0A' },
+    { key: 'vocabulary', label: 'Vocabulary', color: '#6F7C6B' },
+    { key: 'grammar', label: 'Grammar', color: '#C98349' },
+    { key: 'fluency', label: 'Fluency', color: '#3E5247' },
   ];
 
   wrap.innerHTML = skills.map(sk => {
@@ -332,7 +332,7 @@ function renderEnglishSkillBars(ordered = _engSortedSessions()) {
           <span class="font-bold text-[#352116]">${sk.label}</span>
           <span class="text-[#6F7C6B] tabular-nums">
             <strong class="text-[#352116]">${latestVal.toFixed(1)}</strong>
-            <span class="text-[11px]">(TB ${avgVal.toFixed(1)})</span>
+            <span class="text-[11px]">(Avg ${avgVal.toFixed(1)})</span>
           </span>
         </div>
         <div class="w-full h-2.5 rounded-full bg-[#F2E4DC] overflow-hidden">
@@ -347,7 +347,7 @@ function renderEnglishLatestSession(ordered = _engSortedSessions()) {
   const box = document.getElementById('engLatestSessionBox');
   if (!box) return;
   if (!ordered.length) {
-    box.innerHTML = '<p class="text-xs text-[#6F7C6B] py-6 text-center">Chưa có buổi luyện nói nào. Bấm "+ Ghi buổi luyện" để bắt đầu!</p>';
+    box.innerHTML = '<p class="text-xs text-[#6F7C6B] py-6 text-center">No speaking sessions yet. Click "+ Log Session" to start!</p>';
     return;
   }
 
@@ -365,7 +365,7 @@ function renderEnglishLatestSession(ordered = _engSortedSessions()) {
       ${s.feedback ? `<p class="text-xs text-[#352116] leading-relaxed bg-[#FFF0E9] rounded-xl p-3 border border-[#BABDB2]/60">${_engEsc(s.feedback)}</p>` : ''}
       ${s.improvements ? `
         <div class="text-xs text-[#352116] bg-[#FFF0E9]/60 rounded-xl p-3 border border-[#E7A366]/50">
-          <span class="font-bold text-[#D05D0A] block mb-1">Điểm cần cải thiện:</span>
+          <span class="font-bold text-[#D05D0A] block mb-1">Areas to Improve:</span>
           <span class="text-[#6F7C6B] leading-relaxed">${_engEsc(s.improvements)}</span>
         </div>
       ` : ''}
@@ -378,7 +378,7 @@ function renderEnglishReviewVocab() {
   if (!box) return;
   const pending = engState.vocabulary.filter(v => v.status !== 'mastered').slice(0, 5);
   if (!pending.length) {
-    box.innerHTML = '<p class="text-xs text-[#6F7C6B] py-6 text-center">Bạn đã thuộc hết từ vựng hiện có! Hãy thêm từ mới hoặc ghi thêm buổi luyện.</p>';
+    box.innerHTML = '<p class="text-xs text-[#6F7C6B] py-6 text-center">You have mastered all current words! Add new words or log a new session.</p>';
     return;
   }
 
@@ -391,7 +391,7 @@ function renderEnglishReviewVocab() {
         </div>
         <p class="text-[11px] text-[#6F7C6B] mt-0.5 line-clamp-2">${_engEsc(v.meaning)}</p>
       </div>
-      <button type="button" onclick="speakEnglishText('${_engEsc(v.word).replace(/'/g, "\\'")}')" title="Nghe phát âm"
+      <button type="button" onclick="speakEnglishText('${_engEsc(v.word).replace(/'/g, "\\'")}')" title="Listen"
         class="p-1.5 rounded-lg bg-[#FFF9F6] border border-[#BABDB2] text-[#3E5247] hover:bg-[#EEF1ED] shrink-0 cursor-pointer">
         <i data-lucide="volume-2" class="w-3.5 h-3.5"></i>
       </button>
@@ -417,7 +417,7 @@ function renderEnglishSessions() {
   });
 
   if (!ordered.length) {
-    list.innerHTML = '<div class="bg-[#FFF9F6] rounded-2xl border border-[#BABDB2] p-8 text-center text-xs text-[#6F7C6B]">Không tìm thấy buổi luyện nói nào.</div>';
+    list.innerHTML = '<div class="bg-[#FFF9F6] rounded-2xl border border-[#BABDB2] p-8 text-center text-xs text-[#6F7C6B]">No speaking sessions found.</div>';
     return;
   }
 
@@ -430,35 +430,35 @@ function renderEnglishSessions() {
           <div>
             <div class="flex items-center gap-2 flex-wrap">
               <h4 class="font-extrabold text-sm sm:text-base text-[#352116]">${_engEsc(s.topic)}</h4>
-              <span class="px-2 py-0.5 rounded-full bg-[#EEF1ED] text-[#3E5247] text-[11px] font-bold border border-[#CFD5CE]">TB ${avg}</span>
+              <span class="px-2 py-0.5 rounded-full bg-[#EEF1ED] text-[#3E5247] text-[11px] font-bold border border-[#CFD5CE]">Avg ${avg}</span>
             </div>
             <p class="text-xs text-[#6F7C6B] mt-0.5">${_engEsc(s.date)}${s.duration ? ' • ' + _engEsc(s.duration) : ''}</p>
           </div>
           <div class="flex items-center gap-1.5">
-            <button type="button" onclick="openEnglishSessionModal('${s.id}')" class="px-2.5 py-1 rounded-xl bg-[#FFF0E9] hover:bg-[#F2E4DC] border border-[#BABDB2] text-xs font-semibold text-[#352116] cursor-pointer">Sửa</button>
-            <button type="button" onclick="deleteEnglishSession('${s.id}')" class="px-2.5 py-1 rounded-xl bg-[#FFF0E9] hover:bg-[#FCEEED] border border-[#BABDB2] text-xs font-semibold text-[#D05D0A] cursor-pointer">Xóa</button>
+            <button type="button" onclick="openEnglishSessionModal('${s.id}')" class="px-2.5 py-1 rounded-xl bg-[#FFF0E9] hover:bg-[#F2E4DC] border border-[#BABDB2] text-xs font-semibold text-[#352116] cursor-pointer">Edit</button>
+            <button type="button" onclick="deleteEnglishSession('${s.id}')" class="px-2.5 py-1 rounded-xl bg-[#FFF0E9] hover:bg-[#FCEEED] border border-[#BABDB2] text-xs font-semibold text-[#D05D0A] cursor-pointer">Delete</button>
           </div>
         </div>
 
         <div class="grid grid-cols-2 sm:grid-cols-4 gap-2">
           <div class="bg-[#FFF0E9] rounded-xl px-3 py-2 border border-[#BABDB2]/60 text-xs flex justify-between">
-            <span class="text-[#6F7C6B]">Phát âm</span><strong class="text-[#352116] tabular-nums">${Number(sc.pronunciation || 0).toFixed(1)}</strong>
+            <span class="text-[#6F7C6B]">Pronunciation</span><strong class="text-[#352116] tabular-nums">${Number(sc.pronunciation || 0).toFixed(1)}</strong>
           </div>
           <div class="bg-[#FFF0E9] rounded-xl px-3 py-2 border border-[#BABDB2]/60 text-xs flex justify-between">
-            <span class="text-[#6F7C6B]">Từ vựng</span><strong class="text-[#352116] tabular-nums">${Number(sc.vocabulary || 0).toFixed(1)}</strong>
+            <span class="text-[#6F7C6B]">Vocabulary</span><strong class="text-[#352116] tabular-nums">${Number(sc.vocabulary || 0).toFixed(1)}</strong>
           </div>
           <div class="bg-[#FFF0E9] rounded-xl px-3 py-2 border border-[#BABDB2]/60 text-xs flex justify-between">
-            <span class="text-[#6F7C6B]">Ngữ pháp</span><strong class="text-[#352116] tabular-nums">${Number(sc.grammar || 0).toFixed(1)}</strong>
+            <span class="text-[#6F7C6B]">Grammar</span><strong class="text-[#352116] tabular-nums">${Number(sc.grammar || 0).toFixed(1)}</strong>
           </div>
           <div class="bg-[#FFF0E9] rounded-xl px-3 py-2 border border-[#BABDB2]/60 text-xs flex justify-between">
-            <span class="text-[#6F7C6B]">Trôi chảy</span><strong class="text-[#352116] tabular-nums">${Number(sc.fluency || 0).toFixed(1)}</strong>
+            <span class="text-[#6F7C6B]">Fluency</span><strong class="text-[#352116] tabular-nums">${Number(sc.fluency || 0).toFixed(1)}</strong>
           </div>
         </div>
 
         ${s.feedback ? `<p class="text-xs text-[#352116] leading-relaxed">${_engEsc(s.feedback)}</p>` : ''}
         <div class="grid grid-cols-1 md:grid-cols-2 gap-2.5 text-xs">
-          ${s.highlights ? `<div class="bg-[#EEF1ED]/70 rounded-xl p-2.5 border border-[#CFD5CE]"><strong class="text-[#3E5247]">Điểm tốt:</strong> <span class="text-[#352116]">${_engEsc(s.highlights)}</span></div>` : ''}
-          ${s.improvements ? `<div class="bg-[#FFF0E9] rounded-xl p-2.5 border border-[#E7A366]/60"><strong class="text-[#D05D0A]">Cần cải thiện:</strong> <span class="text-[#352116]">${_engEsc(s.improvements)}</span></div>` : ''}
+          ${s.highlights ? `<div class="bg-[#EEF1ED]/70 rounded-xl p-2.5 border border-[#CFD5CE]"><strong class="text-[#3E5247]">Highlights:</strong> <span class="text-[#352116]">${_engEsc(s.highlights)}</span></div>` : ''}
+          ${s.improvements ? `<div class="bg-[#FFF0E9] rounded-xl p-2.5 border border-[#E7A366]/60"><strong class="text-[#D05D0A]">Improvements:</strong> <span class="text-[#352116]">${_engEsc(s.improvements)}</span></div>` : ''}
         </div>
       </div>
     `;
@@ -492,9 +492,9 @@ function renderEnglishVocabulary() {
   const q = engState.vocabSearch;
   const f = engState.vocabFilter;
   const statusMap = {
-    new: { label: 'Mới', cls: 'bg-[#F2E4DC] text-[#352116] border-[#BABDB2]' },
-    practicing: { label: 'Đang luyện', cls: 'bg-[#FFF0E9] text-[#D05D0A] border-[#E7A366]' },
-    mastered: { label: 'Đã thuộc', cls: 'bg-[#EEF1ED] text-[#3E5247] border-[#CFD5CE]' },
+    new: { label: 'New', cls: 'bg-[#F2E4DC] text-[#352116] border-[#BABDB2]' },
+    practicing: { label: 'Practicing', cls: 'bg-[#FFF0E9] text-[#D05D0A] border-[#E7A366]' },
+    mastered: { label: 'Mastered', cls: 'bg-[#EEF1ED] text-[#3E5247] border-[#CFD5CE]' },
   };
 
   const items = engState.vocabulary.filter(v => {
@@ -504,7 +504,7 @@ function renderEnglishVocabulary() {
   });
 
   if (!items.length) {
-    grid.innerHTML = '<div class="col-span-full bg-[#FFF9F6] rounded-2xl border border-[#BABDB2] p-8 text-center text-xs text-[#6F7C6B]">Không có từ vựng nào khớp bộ lọc.</div>';
+    grid.innerHTML = '<div class="col-span-full bg-[#FFF9F6] rounded-2xl border border-[#BABDB2] p-8 text-center text-xs text-[#6F7C6B]">No vocabulary items match the filter.</div>';
     return;
   }
 
@@ -519,7 +519,7 @@ function renderEnglishVocabulary() {
               <h4 class="font-extrabold text-sm text-[#352116] break-words">${_engEsc(v.word)}</h4>
               ${v.phonetic ? `<p class="text-[11px] text-[#6F7C6B] font-mono">${_engEsc(v.phonetic)}</p>` : ''}
             </div>
-            <button type="button" onclick="speakEnglishText('${_engEsc(v.word).replace(/'/g, "\\'")}')" title="Phát âm"
+            <button type="button" onclick="speakEnglishText('${_engEsc(v.word).replace(/'/g, "\\'")}')" title="Pronounce"
               class="p-1.5 rounded-lg bg-[#FFF0E9] border border-[#BABDB2] text-[#3E5247] hover:bg-[#EEF1ED] shrink-0 cursor-pointer">
               <i data-lucide="volume-2" class="w-3.5 h-3.5"></i>
             </button>
@@ -529,13 +529,13 @@ function renderEnglishVocabulary() {
           ${v.context ? `<p class="text-[11px] text-[#D05D0A] bg-[#FFF0E9] rounded-lg px-2 py-1 border border-[#E7A366]/40">${_engEsc(v.context)}</p>` : ''}
         </div>
         <div class="flex items-center justify-between gap-2 pt-2 border-t border-[#F2E4DC]">
-          <button type="button" onclick="updateEnglishVocabStatus('${v.id}', '${nextStatus}')" title="Bấm để đổi trạng thái"
+          <button type="button" onclick="updateEnglishVocabStatus('${v.id}', '${nextStatus}')" title="Click to change status"
             class="px-2.5 py-0.5 rounded-full text-[11px] font-bold border cursor-pointer ${st.cls}">
             ${st.label}
           </button>
           <div class="flex items-center gap-1">
-            <button type="button" onclick="openEnglishVocabModal('${v.id}')" class="px-2 py-1 rounded-lg text-[11px] font-semibold text-[#6F7C6B] hover:text-[#352116] hover:bg-[#FFF0E9] cursor-pointer">Sửa</button>
-            <button type="button" onclick="deleteEnglishVocab('${v.id}')" class="px-2 py-1 rounded-lg text-[11px] font-semibold text-[#D05D0A] hover:bg-[#FCEEED] cursor-pointer">Xóa</button>
+            <button type="button" onclick="openEnglishVocabModal('${v.id}')" class="px-2 py-1 rounded-lg text-[11px] font-semibold text-[#6F7C6B] hover:text-[#352116] hover:bg-[#FFF0E9] cursor-pointer">Edit</button>
+            <button type="button" onclick="deleteEnglishVocab('${v.id}')" class="px-2 py-1 rounded-lg text-[11px] font-semibold text-[#D05D0A] hover:bg-[#FCEEED] cursor-pointer">Delete</button>
           </div>
         </div>
       </div>
@@ -630,7 +630,7 @@ function renderEnglishFlashcards() {
   if (!engState.fcOrder.length) {
     if (counter) counter.textContent = '0 / 0';
     if (actions) actions.classList.add('hidden');
-    container.innerHTML = '<div class="bg-[#FFF9F6] rounded-2xl border border-[#BABDB2] p-10 text-center text-xs text-[#6F7C6B]">Không còn thẻ nào cần ôn trong bộ lọc này!</div>';
+    container.innerHTML = '<div class="bg-[#FFF9F6] rounded-2xl border border-[#BABDB2] p-10 text-center text-xs text-[#6F7C6B]">No flashcards left to review in this filter!</div>';
     return;
   }
 
@@ -642,12 +642,12 @@ function renderEnglishFlashcards() {
   if (!engState.fcFlipped) {
     container.innerHTML = `
       <div onclick="flipEnglishFlashcard()" class="bg-[#FFF9F6] rounded-3xl border-2 border-[#BABDB2] p-8 sm:p-12 shadow-sm text-center cursor-pointer hover:border-[#3E5247] transition space-y-4 min-h-[240px] flex flex-col items-center justify-center">
-        <span class="text-[11px] uppercase tracking-wider font-bold text-[#6F7C6B]">Nhấn để lật xem nghĩa</span>
+        <span class="text-[11px] uppercase tracking-wider font-bold text-[#6F7C6B]">Tap to flip</span>
         <h3 class="text-2xl sm:text-3xl font-extrabold text-[#352116]">${_engEsc(card.word)}</h3>
         ${card.phonetic ? `<p class="text-sm font-mono text-[#6F7C6B]">${_engEsc(card.phonetic)}</p>` : ''}
         <button type="button" onclick="event.stopPropagation(); speakEnglishText('${_engEsc(card.word).replace(/'/g, "\\'")}')"
           class="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl bg-[#EEF1ED] text-[#3E5247] border border-[#CFD5CE] text-xs font-bold cursor-pointer">
-          <i data-lucide="volume-2" class="w-4 h-4"></i> Nghe phát âm
+          <i data-lucide="volume-2" class="w-4 h-4"></i> Listen
         </button>
       </div>
     `;
@@ -680,7 +680,7 @@ function openEnglishSessionModal(sessionId = null) {
   document.getElementById('engSessionFeedbackInput').value = existing ? (existing.feedback || '') : '';
   document.getElementById('engSessionHighlightsInput').value = existing ? (existing.highlights || '') : '';
   document.getElementById('engSessionImprovementsInput').value = existing ? (existing.improvements || '') : '';
-  if (title) title.textContent = existing ? 'Sửa Buổi Luyện Nói' : 'Ghi Buổi Luyện Nói';
+  if (title) title.textContent = existing ? 'Edit Speaking Session' : 'Log Speaking Session';
   if (modal) modal.classList.remove('hidden');
 }
 
@@ -715,20 +715,20 @@ async function submitEnglishSession(e) {
     engState.vocabulary = res.data.vocabulary || [];
     closeEnglishSessionModal();
     renderEnglishAll();
-    _engToast(id ? 'Đã cập nhật buổi luyện nói' : 'Đã lưu buổi luyện nói mới!');
+    _engToast(id ? 'Speaking session updated' : 'Speaking session saved!');
   } catch (err) {
     _engToast(err.message, 'error');
   }
 }
 
 async function deleteEnglishSession(id) {
-  if (!confirm('Xóa buổi luyện nói này?')) return;
+  if (!confirm('Delete this speaking session?')) return;
   try {
     const res = await _engApi(`/api/english/sessions/${encodeURIComponent(id)}`, { method: 'DELETE' });
     engState.sessions = res.data.sessions || [];
     engState.vocabulary = res.data.vocabulary || [];
     renderEnglishAll();
-    _engToast('Đã xóa buổi luyện nói');
+    _engToast('Speaking session deleted');
   } catch (err) {
     _engToast(err.message, 'error');
   }
@@ -745,7 +745,7 @@ function openEnglishVocabModal(vocabId = null) {
   document.getElementById('engVocabMeaningInput').value = existing ? (existing.meaning || '') : '';
   document.getElementById('engVocabExampleInput').value = existing ? (existing.example || '') : '';
   document.getElementById('engVocabContextInput').value = existing ? (existing.context || '') : '';
-  if (title) title.textContent = existing ? 'Sửa Từ Vựng' : 'Thêm Từ Vựng Mới';
+  if (title) title.textContent = existing ? 'Edit Vocabulary' : 'Add Vocabulary';
   if (modal) modal.classList.remove('hidden');
 }
 
@@ -774,7 +774,7 @@ async function submitEnglishVocab(e) {
     _rebuildEnglishFlashcardOrder();
     closeEnglishVocabModal();
     renderEnglishAll();
-    _engToast(id ? 'Đã cập nhật từ vựng' : 'Đã thêm từ vựng mới!');
+    _engToast(id ? 'Vocabulary updated' : 'Vocabulary added!');
   } catch (err) {
     _engToast(err.message, 'error');
   }
@@ -799,13 +799,13 @@ async function updateEnglishVocabStatus(id, status, skipRender = false) {
 }
 
 async function deleteEnglishVocab(id) {
-  if (!confirm('Xóa từ vựng này?')) return;
+  if (!confirm('Delete this vocabulary item?')) return;
   try {
     const res = await _engApi(`/api/english/vocab/${encodeURIComponent(id)}`, { method: 'DELETE' });
     engState.vocabulary = res.data.vocabulary || [];
     _rebuildEnglishFlashcardOrder();
     renderEnglishAll();
-    _engToast('Đã xóa từ vựng');
+    _engToast('Vocabulary item deleted');
   } catch (err) {
     _engToast(err.message, 'error');
   }
@@ -831,9 +831,9 @@ async function importEnglishBackup(event) {
     engState.vocabulary = res.data.vocabulary || [];
     _rebuildEnglishFlashcardOrder();
     renderEnglishAll();
-    _engToast('Đã nhập backup SpeakUp thành công!');
+    _engToast('SpeakUp backup imported successfully!');
   } catch (err) {
-    _engToast('File backup không hợp lệ: ' + err.message, 'error');
+    _engToast('Invalid backup file: ' + err.message, 'error');
   } finally {
     event.target.value = '';
   }
@@ -862,7 +862,7 @@ function toggleEnglishRecording() {
 
 async function startEnglishRecording() {
   if (!navigator.mediaDevices || !navigator.mediaDevices.getUserMedia || typeof MediaRecorder === 'undefined') {
-    _engToast('Trình duyệt không hỗ trợ ghi âm MediaRecorder.', 'error');
+    _engToast('Browser does not support MediaRecorder audio capture.', 'error');
     return;
   }
 
@@ -919,9 +919,9 @@ async function startEnglishRecording() {
     const statusEl = document.getElementById('engRecordStatus');
     if (timerEl) timerEl.textContent = '00:00';
     if (btn) btn.className = 'inline-flex items-center gap-2.5 px-6 py-3.5 rounded-2xl bg-[#D05D0A] hover:bg-[#B34E06] text-[#FFF9F6] font-extrabold text-sm shadow-md animate-pulse transition cursor-pointer';
-    if (btnLabel) btnLabel.textContent = 'Dừng & Chấm điểm';
+    if (btnLabel) btnLabel.textContent = 'Stop & Assess';
     if (statusEl) {
-      statusEl.textContent = '● Đang thu âm...';
+      statusEl.textContent = '● Recording...';
       statusEl.className = 'text-[11px] font-bold px-3 py-1 rounded-full bg-[#FCEEED] text-[#D05D0A] border border-[#E7A366]';
     }
 
@@ -930,7 +930,7 @@ async function startEnglishRecording() {
       if (timerEl) timerEl.textContent = _formatTimer(engState.recordSeconds);
     }, 1000);
   } catch (err) {
-    _engToast('Không thể truy cập micro: ' + err.message, 'error');
+    _engToast('Cannot access microphone: ' + err.message, 'error');
   }
 }
 
@@ -945,9 +945,9 @@ function stopEnglishRecording() {
   const btnLabel = document.getElementById('engRecordBtnLabel');
   const statusEl = document.getElementById('engRecordStatus');
   if (btn) btn.className = 'inline-flex items-center gap-2.5 px-6 py-3.5 rounded-2xl bg-[#3E5247] hover:bg-[#2F4037] text-[#FFF9F6] font-extrabold text-sm shadow-md transition cursor-pointer';
-  if (btnLabel) btnLabel.textContent = 'Bắt đầu thu âm';
+  if (btnLabel) btnLabel.textContent = 'Start Recording';
   if (statusEl) {
-    statusEl.textContent = 'Đang xử lý...';
+    statusEl.textContent = 'Processing...';
     statusEl.className = 'text-[11px] font-bold px-3 py-1 rounded-full bg-[#FFF0E9] text-[#D05D0A] border border-[#E7A366]';
   }
 
@@ -985,7 +985,7 @@ async function generateEnglishPassage() {
 
   if (btn) {
     btn.disabled = true;
-    btn.textContent = '⏳ Đang tạo đoạn...';
+    btn.textContent = '⏳ Generating passage...';
   }
   try {
     const p = await _engApi('/api/english/generate-passage', {
@@ -998,7 +998,7 @@ async function generateEnglishPassage() {
       card.innerHTML = `
         <div class="flex flex-wrap items-center justify-between gap-2 border-b border-[#F2E4DC] pb-2">
           <h4 class="font-extrabold text-sm text-[#352116]">${_engEsc(p.title)}</h4>
-          <button type="button" onclick="speakEnglishText('${_engEsc(p.passage).replace(/'/g, "\\'")}')" class="px-3 py-1 rounded-xl bg-[#EEF1ED] text-[#3E5247] border border-[#CFD5CE] text-xs font-bold cursor-pointer">🔊 Nghe mẫu</button>
+          <button type="button" onclick="speakEnglishText('${_engEsc(p.passage).replace(/'/g, "\\'")}')" class="px-3 py-1 rounded-xl bg-[#EEF1ED] text-[#3E5247] border border-[#CFD5CE] text-xs font-bold cursor-pointer">🔊 Listen to Sample</button>
         </div>
         <p class="text-sm sm:text-base text-[#352116] leading-relaxed font-medium select-text">${_engEsc(p.passage)}</p>
         ${p.focus_tip ? `<p class="text-xs text-[#D05D0A] bg-[#FFF0E9] rounded-xl px-3 py-2 border border-[#E7A366]/60">💡 ${_engEsc(p.focus_tip)}</p>` : ''}
@@ -1022,7 +1022,7 @@ async function generateEnglishPassage() {
   } finally {
     if (btn) {
       btn.disabled = false;
-      btn.textContent = '✨ Tạo đoạn đọc mới';
+      btn.textContent = '✨ Generate New Passage';
     }
   }
 }
@@ -1092,7 +1092,7 @@ async function submitRecordedAudio(blob, mime, customFilename = '') {
   form.append('file', blob, uploadName);
   const topicInput = document.getElementById('engPracticeTopicInput');
   const effectiveTopic = (topicInput?.value || '').trim()
-    || (engState.practiceMode === 'read' && engState.currentPassage?.title ? `Đọc mẫu: ${engState.currentPassage.title}` : '');
+    || (engState.practiceMode === 'read' && engState.currentPassage?.title ? `Read-Aloud: ${engState.currentPassage.title}` : '');
   form.append('topic', effectiveTopic);
   form.append('question', engState.activeFollowUpQuestion || '');
   if (engState.practiceMode === 'read' && engState.currentPassage?.passage) {
@@ -1105,23 +1105,23 @@ async function submitRecordedAudio(blob, mime, customFilename = '') {
   try {
     const res = await fetch('/api/assess-speaking', { method: 'POST', body: form, signal: controller.signal });
     const data = await res.json().catch(() => ({}));
-    if (!res.ok) throw new Error(data.detail || data.error || 'Chấm điểm thất bại');
+    if (!res.ok) throw new Error(data.detail || data.error || 'Assessment failed');
 
     engState.lastAssessment = data;
     engState.lastAssessment._durationSec = engState.recordSeconds;
     engState.lastAssessment._topic = (topicInput?.value || '').trim() || engState.activeFollowUpQuestion || 'Daily Speaking Practice';
     renderEnglishAssessment(data);
     if (statusEl) {
-      statusEl.textContent = 'Đã chấm điểm xong';
+      statusEl.textContent = 'Assessment complete';
       statusEl.className = 'text-[11px] font-bold px-3 py-1 rounded-full bg-[#EEF1ED] text-[#3E5247] border border-[#CFD5CE]';
     }
   } catch (err) {
     const msg = err.name === 'AbortError'
-      ? 'Quá thời gian xử lý (90s). Hãy thêm GROQ_API_KEY trên Render để chấm nhanh 2 giây, rồi bấm "Chấm lại bản ghi này".'
+      ? 'Request timed out (90s). Please click "Re-assess Recording" to try again.'
       : err.message;
     _engToast(msg, 'error');
     if (statusEl) {
-      statusEl.textContent = 'Lỗi / Quá thời gian — có thể bấm Chấm lại';
+      statusEl.textContent = 'Error / Timed out — click Re-assess';
       statusEl.className = 'text-[11px] font-bold px-3 py-1 rounded-full bg-[#FCEEED] text-[#D05D0A] border border-[#E7A366]';
     }
   } finally {
@@ -1143,45 +1143,45 @@ function renderEnglishAssessment(r) {
     <div class="bg-[#FFF9F6] rounded-3xl border border-[#BABDB2] p-5 sm:p-6 shadow-xs space-y-5">
       <div class="flex flex-wrap items-center justify-between gap-3 border-b border-[#BABDB2]/60 pb-4">
         <div class="flex items-center gap-3 flex-wrap">
-          <span class="px-3.5 py-1.5 rounded-2xl bg-[#3E5247] text-[#FFF9F6] text-sm font-extrabold tabular-nums">TB: ${Number(sc.average || 0).toFixed(1)} / 10</span>
-          ${r.mode === 'read_aloud' && r.accuracy_pct !== undefined ? `<span class="px-3 py-1 rounded-xl bg-[#EEF1ED] border border-[#CFD5CE] text-xs font-extrabold text-[#3E5247] tabular-nums">🎯 Khớp đoạn mẫu: ${r.accuracy_pct}%</span>` : ''}
+          <span class="px-3.5 py-1.5 rounded-2xl bg-[#3E5247] text-[#FFF9F6] text-sm font-extrabold tabular-nums">Avg: ${Number(sc.average || 0).toFixed(1)} / 10</span>
+          ${r.mode === 'read_aloud' && r.accuracy_pct !== undefined ? `<span class="px-3 py-1 rounded-xl bg-[#EEF1ED] border border-[#CFD5CE] text-xs font-extrabold text-[#3E5247] tabular-nums">🎯 Match: ${r.accuracy_pct}%</span>` : ''}
           <span class="px-3 py-1 rounded-xl bg-[#FFF0E9] border border-[#BABDB2] text-xs font-bold text-[#352116] tabular-nums">${m.wpm || 0} WPM</span>
-          <span class="px-3 py-1 rounded-xl bg-[#FFF0E9] border border-[#BABDB2] text-xs font-bold text-[#D05D0A] tabular-nums">${m.hesitations || 0} lần ngập ngừng (&gt;0.6s)</span>
-          ${r.drive?.saved ? `<a href="${_engEsc(r.drive.url || '#')}" target="_blank" rel="noopener" class="px-3 py-1 rounded-xl bg-[#EEF1ED] border border-[#CFD5CE] text-xs font-bold text-[#3E5247] hover:underline">☁️ Đã lưu Google Drive</a>` : ''}
+          <span class="px-3 py-1 rounded-xl bg-[#FFF0E9] border border-[#BABDB2] text-xs font-bold text-[#D05D0A] tabular-nums">${m.hesitations || 0} hesitations (&gt;0.6s)</span>
+          ${r.drive?.saved ? `<a href="${_engEsc(r.drive.url || '#')}" target="_blank" rel="noopener" class="px-3 py-1 rounded-xl bg-[#EEF1ED] border border-[#CFD5CE] text-xs font-bold text-[#3E5247] hover:underline">☁️ Saved to Drive</a>` : ''}
         </div>
-        <button type="button" onclick="saveAssessmentAsSession()" class="px-4 py-2 rounded-xl bg-[#3E5247] hover:bg-[#2F4037] text-[#FFF9F6] text-xs font-bold shadow-2xs cursor-pointer">💾 Lưu vào Buổi luyện</button>
+        <button type="button" onclick="saveAssessmentAsSession()" class="px-4 py-2 rounded-xl bg-[#3E5247] hover:bg-[#2F4037] text-[#FFF9F6] text-xs font-bold shadow-2xs cursor-pointer">💾 Save to Sessions</button>
       </div>
 
       <div class="grid grid-cols-2 sm:grid-cols-4 gap-3">
         <div class="bg-[#FFF0E9] rounded-2xl p-3 border border-[#BABDB2]/60 text-center">
-          <div class="text-[11px] font-bold text-[#6F7C6B]">Phát âm</div>
+          <div class="text-[11px] font-bold text-[#6F7C6B]">Pronunciation</div>
           <div class="text-xl font-extrabold text-[#D05D0A] tabular-nums mt-0.5">${Number(sc.pronunciation || 0).toFixed(1)}</div>
         </div>
         <div class="bg-[#FFF0E9] rounded-2xl p-3 border border-[#BABDB2]/60 text-center">
-          <div class="text-[11px] font-bold text-[#6F7C6B]">Độ trôi chảy</div>
+          <div class="text-[11px] font-bold text-[#6F7C6B]">Fluency</div>
           <div class="text-xl font-extrabold text-[#3E5247] tabular-nums mt-0.5">${Number(sc.fluency || 0).toFixed(1)}</div>
         </div>
         <div class="bg-[#FFF0E9] rounded-2xl p-3 border border-[#BABDB2]/60 text-center">
-          <div class="text-[11px] font-bold text-[#6F7C6B]">Từ vựng</div>
+          <div class="text-[11px] font-bold text-[#6F7C6B]">Vocabulary</div>
           <div class="text-xl font-extrabold text-[#352116] tabular-nums mt-0.5">${Number(sc.vocabulary || 0).toFixed(1)}</div>
         </div>
         <div class="bg-[#FFF0E9] rounded-2xl p-3 border border-[#BABDB2]/60 text-center">
-          <div class="text-[11px] font-bold text-[#6F7C6B]">Ngữ pháp</div>
+          <div class="text-[11px] font-bold text-[#6F7C6B]">Grammar</div>
           <div class="text-xl font-extrabold text-[#C98349] tabular-nums mt-0.5">${Number(sc.grammar || 0).toFixed(1)}</div>
         </div>
       </div>
 
       <div class="bg-[#FFF0E9]/70 rounded-2xl p-4 border border-[#BABDB2]/70 space-y-1.5">
         <div class="flex items-center justify-between">
-          <span class="text-[11px] font-extrabold uppercase tracking-wider text-[#6F7C6B]">Transcript bạn đã nói</span>
-          <button type="button" onclick="speakEnglishText('${_engEsc(r.transcript).replace(/'/g, "\\'")}')" class="text-[11px] font-bold text-[#3E5247] hover:underline cursor-pointer">🔊 Nghe lại câu</button>
+          <span class="text-[11px] font-extrabold uppercase tracking-wider text-[#6F7C6B]">Your Transcript</span>
+          <button type="button" onclick="speakEnglishText('${_engEsc(r.transcript).replace(/'/g, "\\'")}')" class="text-[11px] font-bold text-[#3E5247] hover:underline cursor-pointer">🔊 Play TTS</button>
         </div>
         <p class="text-xs sm:text-sm text-[#352116] leading-relaxed">${_engEsc(r.transcript)}</p>
       </div>
 
       ${unclear.length ? `
         <div class="space-y-2.5">
-          <h4 class="text-xs font-extrabold uppercase tracking-wider text-[#D05D0A]">Từ phát âm chưa rõ</h4>
+          <h4 class="text-xs font-extrabold uppercase tracking-wider text-[#D05D0A]">Unclear Words</h4>
           <div class="grid grid-cols-1 md:grid-cols-2 gap-2.5">
             ${unclear.map(u => `
               <div class="bg-[#FFF0E9] rounded-2xl p-3 border border-[#E7A366]/70 flex items-start justify-between gap-2">
@@ -1192,7 +1192,7 @@ function renderEnglishAssessment(r) {
                   </div>
                   <p class="text-xs text-[#6F7C6B] mt-1 leading-snug">${_engEsc(u.tip)}</p>
                 </div>
-                <button type="button" onclick="speakEnglishText('${_engEsc(u.word).replace(/'/g, "\\'")}')" class="p-1.5 rounded-lg bg-[#FFF9F6] border border-[#BABDB2] text-[#3E5247] shrink-0 cursor-pointer" title="Nghe phát âm chuẩn">
+                <button type="button" onclick="speakEnglishText('${_engEsc(u.word).replace(/'/g, "\\'")}')" class="p-1.5 rounded-lg bg-[#FFF9F6] border border-[#BABDB2] text-[#3E5247] shrink-0 cursor-pointer" title="Listen">
                   <i data-lucide="volume-2" class="w-3.5 h-3.5"></i>
                 </button>
               </div>
@@ -1203,7 +1203,7 @@ function renderEnglishAssessment(r) {
 
       ${corrections.length ? `
         <div class="space-y-2.5">
-          <h4 class="text-xs font-extrabold uppercase tracking-wider text-[#352116]">Sửa lỗi câu</h4>
+          <h4 class="text-xs font-extrabold uppercase tracking-wider text-[#352116]">Sentence Corrections</h4>
           <div class="space-y-2">
             ${corrections.map(c => `
               <div class="bg-[#FFF0E9]/60 rounded-2xl p-3 border border-[#BABDB2]/70 text-xs space-y-1">
@@ -1222,15 +1222,15 @@ function renderEnglishAssessment(r) {
       <div class="grid grid-cols-1 md:grid-cols-2 gap-3">
         <div class="bg-[#EEF1ED]/70 rounded-2xl p-4 border border-[#CFD5CE] space-y-1.5">
           <div class="flex items-center justify-between">
-            <span class="text-[11px] font-extrabold uppercase tracking-wider text-[#3E5247]">Native Vibe • Casual (Bạn bè)</span>
-            <button type="button" onclick="speakEnglishText('${_engEsc(nat.casual || '').replace(/'/g, "\\'")}')" class="text-[11px] font-bold text-[#3E5247] cursor-pointer">🔊 Nghe</button>
+            <span class="text-[11px] font-extrabold uppercase tracking-wider text-[#3E5247]">Native Vibe • Casual</span>
+            <button type="button" onclick="speakEnglishText('${_engEsc(nat.casual || '').replace(/'/g, "\\'")}')" class="text-[11px] font-bold text-[#3E5247] cursor-pointer">🔊 Listen</button>
           </div>
           <p class="text-xs text-[#352116] leading-relaxed">${_engEsc(nat.casual || '')}</p>
         </div>
         <div class="bg-[#FFF0E9] rounded-2xl p-4 border border-[#BABDB2] space-y-1.5">
           <div class="flex items-center justify-between">
-            <span class="text-[11px] font-extrabold uppercase tracking-wider text-[#352116]">Native Vibe • Polite (Công việc)</span>
-            <button type="button" onclick="speakEnglishText('${_engEsc(nat.polite || '').replace(/'/g, "\\'")}')" class="text-[11px] font-bold text-[#3E5247] cursor-pointer">🔊 Nghe</button>
+            <span class="text-[11px] font-extrabold uppercase tracking-wider text-[#352116]">Native Vibe • Polite</span>
+            <button type="button" onclick="speakEnglishText('${_engEsc(nat.polite || '').replace(/'/g, "\\'")}')" class="text-[11px] font-bold text-[#3E5247] cursor-pointer">🔊 Listen</button>
           </div>
           <p class="text-xs text-[#352116] leading-relaxed">${_engEsc(nat.polite || '')}</p>
         </div>
@@ -1239,10 +1239,10 @@ function renderEnglishAssessment(r) {
       ${r.follow_up_question ? `
         <div class="bg-[#3E5247] text-[#FFF9F6] rounded-2xl p-4 flex flex-col sm:flex-row sm:items-center justify-between gap-3">
           <div class="space-y-1">
-            <span class="text-[10px] font-bold uppercase tracking-wider text-white/75">Câu hỏi nối tiếp từ Coach</span>
+            <span class="text-[10px] font-bold uppercase tracking-wider text-white/75">Follow-up Question</span>
             <p class="text-xs sm:text-sm font-bold leading-snug">${_engEsc(r.follow_up_question)}</p>
           </div>
-          <button type="button" onclick="replyToFollowUpQuestion()" class="px-4 py-2 rounded-xl bg-[#D05D0A] hover:bg-[#B34E06] text-[#FFF9F6] text-xs font-extrabold shrink-0 cursor-pointer">🎙️ Thu âm trả lời tiếp</button>
+          <button type="button" onclick="replyToFollowUpQuestion()" class="px-4 py-2 rounded-xl bg-[#D05D0A] hover:bg-[#B34E06] text-[#FFF9F6] text-xs font-extrabold shrink-0 cursor-pointer">🎙️ Reply Now</button>
         </div>
       ` : ''}
     </div>
@@ -1290,7 +1290,7 @@ async function saveAssessmentAsSession() {
     engState.sessions = res.data.sessions || [];
     engState.vocabulary = res.data.vocabulary || [];
     renderEnglishAll();
-    _engToast('Đã lưu kết quả vào nhật ký Buổi luyện!');
+    _engToast('Saved to Speaking Sessions!');
   } catch (err) {
     _engToast(err.message, 'error');
   }

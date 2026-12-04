@@ -1,9 +1,9 @@
 <!DOCTYPE html>
-<html lang="vi">
+<html lang="en">
 <head>
   <meta charset="UTF-8">
   <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no, viewport-fit=cover">
-  <title>Finance & Life Hub - Quản Lý Cá Nhân All-in-One</title>
+  <title>Life Hub OS — Personal Finance & Life System</title>
   <link rel="icon" type="image/png" href="/static/Finance_500k.png?v=3">
   <link rel="shortcut icon" href="/static/Finance_500k.ico?v=3">
   
@@ -75,13 +75,13 @@
     <aside id="appSidebar" class="w-64 bg-[#F5E6DF] border-r border-[#BABDB2] flex flex-col justify-between shrink-0 select-none z-40 hidden md:flex">
       <div class="flex flex-col">
 
-        <!-- Navigation Links (4 Unified Tabs: Tổng quan, Tài chính, Kế hoạch, Nhật ký) -->
+        <!-- Navigation Links (5 Unified Tabs: Overview, Finance, Planner, English, Journal) -->
         <nav class="p-3 space-y-1 text-sm font-semibold relative select-none">
           <div id="sidebarNavPill" class="sidebar-nav-pill opacity-0"></div>
           <button onclick="switchLifeTab('dashboard')" id="navTabDashboard" class="relative z-10 w-full flex items-center justify-between px-3.5 py-2.5 rounded-xl transition cursor-pointer text-[#FFF9F6] bg-transparent tap-spring">
             <div class="flex items-center gap-3">
               <i data-lucide="layout-dashboard" class="w-4 h-4"></i>
-              <span>Tổng quan</span>
+              <span>Overview</span>
             </div>
             <span class="text-[10px] px-2 py-0.5 rounded-full font-bold bg-white/20" id="sidebarDashBadge">Live</span>
           </button>
@@ -89,14 +89,14 @@
           <button onclick="switchLifeTab('finance')" id="navTabFinance" class="relative z-10 w-full flex items-center justify-between px-3.5 py-2.5 rounded-xl transition cursor-pointer text-[#6F7C6B] hover:text-[#352116] hover:bg-[#E2E5DE] tap-spring">
             <div class="flex items-center gap-3">
               <i data-lucide="wallet" class="w-4 h-4"></i>
-              <span>Tài chính</span>
+              <span>Finance</span>
             </div>
           </button>
 
           <button onclick="switchLifeTab('todos')" id="navTabTodos" class="relative z-10 w-full flex items-center justify-between px-3.5 py-2.5 rounded-xl transition cursor-pointer text-[#6F7C6B] hover:text-[#352116] hover:bg-[#E2E5DE] tap-spring">
             <div class="flex items-center gap-3">
               <i data-lucide="check-square" class="w-4 h-4"></i>
-              <span>Kế hoạch</span>
+              <span>Planner</span>
             </div>
             <span class="text-[10px] px-2 py-0.5 rounded-full font-bold bg-[#BABDB2] text-[#352116]" id="sidebarTodosBadge">0</span>
           </button>
@@ -104,14 +104,14 @@
           <button onclick="switchLifeTab('english')" id="navTabEnglish" class="relative z-10 w-full flex items-center justify-between px-3.5 py-2.5 rounded-xl transition cursor-pointer text-[#6F7C6B] hover:text-[#352116] hover:bg-[#E2E5DE] tap-spring">
             <div class="flex items-center gap-3">
               <i data-lucide="mic" class="w-4 h-4"></i>
-              <span>Tiếng Anh</span>
+              <span>English</span>
             </div>
           </button>
 
           <button onclick="switchLifeTab('journal')" id="navTabJournal" class="relative z-10 w-full flex items-center justify-between px-3.5 py-2.5 rounded-xl transition cursor-pointer text-[#6F7C6B] hover:text-[#352116] hover:bg-[#E2E5DE] tap-spring">
             <div class="flex items-center gap-3">
               <i data-lucide="book-open" class="w-4 h-4"></i>
-              <span>Nhật ký</span>
+              <span>Journal</span>
             </div>
           </button>
         </nav>
@@ -122,7 +122,7 @@
         <button onclick="openSettingsModal()" class="w-full flex items-center justify-between px-3 py-2 rounded-xl bg-[#FFF9F6] hover:bg-[#F2E4DC] text-[#352116] border border-[#BABDB2] text-xs font-bold transition cursor-pointer shadow-2xs">
           <span class="flex items-center gap-2">
             <i data-lucide="settings" class="w-3.5 h-3.5 text-[#6F7C6B]"></i>
-            <span>Cài đặt & SePay</span>
+            <span>Settings & SePay</span>
           </span>
           <i data-lucide="chevron-right" class="w-3.5 h-3.5 text-[#9BA59D]"></i>
         </button>
@@ -131,7 +131,7 @@
           <span class="text-[10px] font-semibold text-[#3E5247] flex items-center gap-1">
             <i data-lucide="shield-check" class="w-3 h-3 text-[#6F7C6B]"></i> surgust.io.vn
           </span>
-          <button id="sidebarLockBtn" onclick="lockAppNow()" class="hidden p-1.5 rounded-lg hover:bg-[#E2E5DE] text-[#6F7C6B] hover:text-[#D05D0A] transition cursor-pointer" title="Khóa ứng dụng (PIN)">
+          <button id="sidebarLockBtn" onclick="lockAppNow()" class="hidden p-1.5 rounded-lg hover:bg-[#E2E5DE] text-[#6F7C6B] hover:text-[#D05D0A] transition cursor-pointer" title="Lock App (PIN)">
             <i data-lucide="lock" class="w-3.5 h-3.5"></i>
           </button>
         </div>
@@ -147,8 +147,8 @@
           
           <!-- Breadcrumb / Section Title -->
           <div class="flex items-center gap-2 min-w-0 flex-1">
-            <h1 id="pageTitle" class="font-extrabold text-lg sm:text-xl tracking-tight text-[#3E5247] truncate">Tổng quan</h1>
-            <span id="pageSubtitle" class="text-xs text-[#6F7C6B] hidden md:inline">• Trung tâm điều hành tích hợp toàn diện</span>
+            <h1 id="pageTitle" class="font-extrabold text-lg sm:text-xl tracking-tight text-[#3E5247] truncate">Overview</h1>
+            <span id="pageSubtitle" class="text-xs text-[#6F7C6B] hidden md:inline">• All-in-one personal operating center</span>
           </div>
 
           <!-- Dynamic Controls based on active tab -->
@@ -158,7 +158,7 @@
             <div id="headerDashboardControls" class="hidden flex items-center gap-2">
               <span class="hidden md:inline-flex items-center gap-1.5 text-xs font-semibold px-2.5 sm:px-3 py-1.5 rounded-xl bg-[#F2E4DC] text-[#3E5247] border border-[#BABDB2]">
                 <i data-lucide="sparkles" class="w-3.5 h-3.5 text-[#E7A366]"></i>
-                <span id="dashHeaderDate">Thứ Hai, 02/11/2026</span>
+                <span id="dashHeaderDate">Monday, 11/02/2026</span>
               </span>
             </div>
 
@@ -166,7 +166,7 @@
             <div id="headerFinanceControls" class="hidden flex items-center gap-1.5 sm:gap-2">
               <!-- Smart Segmented Month Navigation -->
               <div class="flex items-center gap-0.5 sm:gap-1 bg-[#F2E4DC] p-1 rounded-2xl border border-[#BABDB2] shadow-2xs relative" id="monthNavContainer">
-                <button onclick="stepMonth(-1)" title="Tháng trước" class="p-1 sm:p-1.5 rounded-xl hover:bg-[#FFF9F6] text-[#6F7C6B] hover:text-[#352116] transition hover:shadow-xs cursor-pointer">
+                <button onclick="stepMonth(-1)" title="Previous month" class="p-1 sm:p-1.5 rounded-xl hover:bg-[#FFF9F6] text-[#6F7C6B] hover:text-[#352116] transition hover:shadow-xs cursor-pointer">
                   <i data-lucide="chevron-left" class="w-3.5 h-3.5 sm:w-4 sm:h-4"></i>
                 </button>
                 
@@ -174,7 +174,7 @@
                 <div class="relative">
                   <button onclick="toggleMonthDropdown(event)" id="monthDropdownBtn" class="flex items-center gap-1 sm:gap-1.5 px-2 sm:px-3 py-1 text-xs font-bold text-[#352116] hover:bg-[#FFF9F6] rounded-xl transition cursor-pointer shadow-2xs">
                     <i data-lucide="calendar" class="w-3.5 h-3.5 text-[#6F7C6B] shrink-0"></i>
-                    <span id="monthDropdownLabel" class="truncate max-w-[140px] sm:max-w-none">Tháng 10/2026</span>
+                    <span id="monthDropdownLabel" class="truncate max-w-[140px] sm:max-w-none">Oct 2026</span>
                     <i data-lucide="chevron-down" class="w-3 h-3 text-[#9BA59D] shrink-0"></i>
                   </button>
 
@@ -183,7 +183,7 @@
                   </div>
                 </div>
 
-                <button onclick="stepMonth(1)" title="Tháng sau" class="p-1 sm:p-1.5 rounded-xl hover:bg-[#FFF9F6] text-[#6F7C6B] hover:text-[#352116] transition hover:shadow-xs cursor-pointer">
+                <button onclick="stepMonth(1)" title="Next month" class="p-1 sm:p-1.5 rounded-xl hover:bg-[#FFF9F6] text-[#6F7C6B] hover:text-[#352116] transition hover:shadow-xs cursor-pointer">
                   <i data-lucide="chevron-right" class="w-3.5 h-3.5 sm:w-4 sm:h-4"></i>
                 </button>
               </div>
@@ -191,29 +191,29 @@
               <!-- Sync SePay Button (Desktop) -->
               <button onclick="syncSePayNow()" class="hidden md:inline-flex items-center gap-1.5 text-xs font-bold px-2.5 sm:px-3 py-1.5 sm:py-2 rounded-xl bg-[#3E5247] text-[#FFF9F6] hover:bg-[#2F4037] shadow-sm transition cursor-pointer">
                 <i data-lucide="refresh-cw" class="w-3.5 h-3.5"></i>
-                <span class="hidden sm:inline">Đồng bộ SePay</span>
+                <span class="hidden sm:inline">Sync SePay</span>
               </button>
 
               <!-- Actions Menu Dropdown (Desktop only) -->
               <div class="relative hidden md:block">
-                <button onclick="toggleActionMenu()" id="actionMenuBtn" title="Thao tác & Dữ liệu" class="inline-flex items-center gap-1 sm:gap-1.5 text-xs font-semibold px-2.5 sm:px-3 py-1.5 sm:py-2 rounded-xl bg-[#FFF9F6] hover:bg-[#F2E4DC] text-[#352116] border border-[#BABDB2] shadow-2xs transition cursor-pointer">
+                <button onclick="toggleActionMenu()" id="actionMenuBtn" title="Actions & Data" class="inline-flex items-center gap-1 sm:gap-1.5 text-xs font-semibold px-2.5 sm:px-3 py-1.5 sm:py-2 rounded-xl bg-[#FFF9F6] hover:bg-[#F2E4DC] text-[#352116] border border-[#BABDB2] shadow-2xs transition cursor-pointer">
                   <i data-lucide="layers" class="w-3.5 h-3.5 text-[#6F7C6B]"></i>
-                  <span class="hidden md:inline">Thao tác</span>
+                  <span class="hidden md:inline">Actions</span>
                   <i data-lucide="chevron-down" class="w-3 h-3 text-[#9BA59D]"></i>
                 </button>
 
                 <div id="actionMenuDropdown" class="hidden absolute right-0 mt-2 w-56 bg-[#FFF9F6] rounded-2xl shadow-xl border border-[#BABDB2] p-1.5 z-50 dropdown-enter text-xs">
                   <button onclick="syncSePayNow(); toggleActionMenu();" class="w-full flex items-center gap-2.5 px-3 py-2 rounded-xl hover:bg-[#EEF1ED] text-[#352116] hover:text-[#3E5247] transition font-medium cursor-pointer">
                     <i data-lucide="refresh-cw" class="w-4 h-4 text-[#6F7C6B]"></i>
-                    <span>Đồng bộ SePay ngay</span>
+                    <span>Sync SePay Now</span>
                   </button>
                   <button onclick="triggerAICategorize(); toggleActionMenu();" class="w-full flex items-center gap-2.5 px-3 py-2 rounded-xl hover:bg-[#EEF1ED] text-[#352116] hover:text-[#3E5247] transition font-medium cursor-pointer">
                     <i data-lucide="bot" class="w-4 h-4 text-[#6F7C6B]"></i>
-                    <span>AI Phân loại lại tất cả</span>
+                    <span>AI Re-categorize All</span>
                   </button>
                   <button onclick="exportCSV(); toggleActionMenu();" class="w-full flex items-center gap-2.5 px-3 py-2 rounded-xl hover:bg-[#EEF1ED] text-[#352116] hover:text-[#3E5247] transition font-medium cursor-pointer">
                     <i data-lucide="download" class="w-4 h-4 text-[#6F7C6B]"></i>
-                    <span>Xuất dữ liệu Excel / CSV</span>
+                    <span>Export Excel / CSV</span>
                   </button>
                 </div>
               </div>
@@ -223,15 +223,15 @@
             <div id="headerTodosControls" class="hidden flex items-center gap-2">
               <button onclick="openTodoModal()" id="headerBtnNewTodo" class="animate-shine hidden md:inline-flex items-center gap-1.5 text-xs font-bold px-3 py-1.5 sm:px-3.5 sm:py-2 rounded-xl bg-[#3E5247] text-[#FFF9F6] hover:bg-[#2F4037] shadow-sm transition cursor-pointer tap-spring">
                 <i data-lucide="plus" class="w-4 h-4"></i>
-                <span class="hidden sm:inline">Việc mới</span>
+                <span class="hidden sm:inline">New Task</span>
               </button>
-              <button onclick="clearCompletedTodosAction()" id="headerBtnClearTodos" class="hidden md:inline-flex items-center gap-1.5 text-xs font-semibold px-2.5 sm:px-3 py-1.5 sm:py-2 rounded-xl bg-[#FFF9F6] text-[#6F7C6B] hover:text-[#D05D0A] hover:bg-[#FCEEED] border border-[#BABDB2] transition cursor-pointer" title="Dọn dẹp công việc đã hoàn thành">
+              <button onclick="clearCompletedTodosAction()" id="headerBtnClearTodos" class="hidden md:inline-flex items-center gap-1.5 text-xs font-semibold px-2.5 sm:px-3 py-1.5 sm:py-2 rounded-xl bg-[#FFF9F6] text-[#6F7C6B] hover:text-[#D05D0A] hover:bg-[#FCEEED] border border-[#BABDB2] transition cursor-pointer" title="Clear completed tasks">
                 <i data-lucide="check-check" class="w-4 h-4 text-[#6F7C6B]"></i>
-                <span class="hidden md:inline">Dọn việc xong</span>
+                <span class="hidden md:inline">Clear Done</span>
               </button>
               <button onclick="quickAddHabit()" id="headerBtnNewHabit" class="animate-shine hidden items-center gap-1.5 text-xs font-bold px-3 py-1.5 sm:px-3.5 sm:py-2 rounded-xl bg-[#3E5247] text-[#FFF9F6] hover:bg-[#2F4037] shadow-sm transition cursor-pointer tap-spring">
                 <i data-lucide="plus" class="w-4 h-4"></i>
-                <span class="hidden sm:inline">Thói quen mới</span>
+                <span class="hidden sm:inline">New Habit</span>
               </button>
             </div>
 
@@ -239,11 +239,11 @@
             <div id="headerEnglishControls" class="hidden flex items-center gap-2">
               <button onclick="openEnglishVocabModal()" class="hidden sm:inline-flex items-center gap-1.5 text-xs font-bold px-3 py-1.5 sm:px-3.5 sm:py-2 rounded-xl bg-[#FFF9F6] text-[#352116] border border-[#BABDB2] hover:bg-[#F2E4DC] shadow-2xs transition cursor-pointer tap-spring">
                 <i data-lucide="book-plus" class="w-3.5 h-3.5 text-[#3E5247]"></i>
-                <span>+ Thêm từ</span>
+                <span>+ Add Word</span>
               </button>
               <button onclick="openEnglishSessionModal()" class="inline-flex items-center gap-1.5 text-xs font-bold px-3 py-1.5 sm:px-3.5 sm:py-2 rounded-xl bg-[#3E5247] text-[#FFF9F6] hover:bg-[#2F4037] shadow-sm transition cursor-pointer tap-spring">
                 <i data-lucide="mic" class="w-4 h-4"></i>
-                <span>+ Ghi buổi luyện</span>
+                <span>+ Log Session</span>
               </button>
             </div>
 
@@ -251,17 +251,17 @@
             <div id="headerJournalControls" class="hidden flex items-center gap-2">
               <button onclick="saveCurrentJournal()" class="animate-shine hidden md:inline-flex items-center gap-1.5 text-xs font-bold px-3 py-1.5 sm:px-3.5 sm:py-2 rounded-xl bg-[#6F7C6B] text-[#FFF9F6] hover:bg-[#3E5247] shadow-sm transition cursor-pointer tap-spring">
                 <i data-lucide="save" class="w-4 h-4"></i>
-                <span>Lưu trang</span>
+                <span>Save Entry</span>
               </button>
             </div>
 
             <!-- Mobile Quick Settings Button (Hidden on mobile as requested) -->
-            <button onclick="openSettingsModal()" class="hidden w-9 h-9 rounded-xl items-center justify-center bg-[#FFF9F6] hover:bg-[#F2E4DC] border border-[#BABDB2] shadow-2xs shrink-0 transition text-[#6F7C6B] hover:text-[#352116] cursor-pointer" title="Cài đặt">
+            <button onclick="openSettingsModal()" class="hidden w-9 h-9 rounded-xl items-center justify-center bg-[#FFF9F6] hover:bg-[#F2E4DC] border border-[#BABDB2] shadow-2xs shrink-0 transition text-[#6F7C6B] hover:text-[#352116] cursor-pointer" title="Settings">
               <i data-lucide="settings" class="w-4 h-4"></i>
             </button>
 
             <!-- Live Realtime Sync Status: Desktop only -->
-            <button onclick="triggerCloudSyncNow()" id="liveSyncStatus" class="hidden md:flex w-9 h-9 rounded-xl items-center justify-center bg-[#FFF9F6] hover:bg-[#F2E4DC] border border-[#BABDB2] shadow-2xs shrink-0 select-none relative transition cursor-pointer" title="Đồng bộ thời gian thực: Đã kết nối & sẵn sàng">
+            <button onclick="triggerCloudSyncNow()" id="liveSyncStatus" class="hidden md:flex w-9 h-9 rounded-xl items-center justify-center bg-[#FFF9F6] hover:bg-[#F2E4DC] border border-[#BABDB2] shadow-2xs shrink-0 select-none relative transition cursor-pointer" title="Real-time Sync: Connected & Ready">
               <i data-lucide="cloud" id="liveSyncCloudIcon" class="w-4 h-4 text-[#6F7C6B] transition-transform"></i>
               <span id="syncPulseDot" class="absolute top-1.5 right-1.5 w-2 h-2 rounded-full bg-emerald-500 transition-colors ring-1 ring-white"></span>
             </button>
@@ -269,9 +269,9 @@
 
 
             <!-- Global Reload Button -->
-            <button onclick="reloadActiveTabData()" id="reloadBtn" title="Làm mới dữ liệu từ ổ D:\app\finance" class="hidden sm:inline-flex p-1.5 sm:p-2 rounded-xl text-[#6F7C6B] hover:text-[#352116] hover:bg-[#F2E4DC] border border-[#BABDB2] bg-[#FFF9F6] transition group items-center gap-1.5 text-xs font-bold shadow-2xs cursor-pointer">
+            <button onclick="reloadActiveTabData()" id="reloadBtn" title="Refresh data" class="hidden sm:inline-flex p-1.5 sm:p-2 rounded-xl text-[#6F7C6B] hover:text-[#352116] hover:bg-[#F2E4DC] border border-[#BABDB2] bg-[#FFF9F6] transition group items-center gap-1.5 text-xs font-bold shadow-2xs cursor-pointer">
               <i data-lucide="rotate-cw" id="reloadIcon" class="w-4 h-4 text-[#6F7C6B] group-hover:text-[#6F7C6B] transition"></i>
-              <span class="hidden lg:inline">Làm mới</span>
+              <span class="hidden lg:inline">Refresh</span>
             </button>
 
           </div>
@@ -291,11 +291,11 @@
               <div>
                 <div class="inline-flex items-center gap-2 px-3 py-1 rounded-full bg-[#BABDB2]/60 text-[#3E5247] text-xs font-bold mb-2">
                   <span class="w-2 h-2 rounded-full bg-[#6F7C6B] animate-pulse"></span>
-                  <span id="dashHeroDate">Thứ Hai, 02/11/2026</span>
+                  <span id="dashHeroDate">Monday, 11/02/2026</span>
                 </div>
-                <h2 class="text-2xl sm:text-3xl font-extrabold text-[#352116] tracking-tight" id="dashHeroGreeting">Chào bạn!</h2>
+                <h2 class="text-2xl sm:text-3xl font-extrabold text-[#352116] tracking-tight" id="dashHeroGreeting">Welcome back!</h2>
                 <p class="text-xs sm:text-sm text-[#6F7C6B] mt-1 max-w-xl" id="dashHeroQuote">
-                  "Sự kiên trì từng ngày tạo nên những kết quả phi thường."
+                  "Small daily consistency compounds into extraordinary results."
                 </p>
               </div>
 
@@ -304,41 +304,41 @@
                 <!-- Finance pulse -->
                 <div onclick="switchLifeTab('finance')" class="bg-[#FFF9F6]/90 hover:bg-white p-3 rounded-2xl border border-[#BABDB2] shadow-2xs hover:shadow-sm cursor-pointer transition flex flex-col justify-between">
                   <div class="flex items-center justify-between text-[11px] font-bold text-[#6F7C6B]">
-                    <span>Tài chính</span>
+                    <span>Finance</span>
                     <i data-lucide="wallet" class="w-3.5 h-3.5 text-[#6F7C6B]"></i>
                   </div>
                   <div class="text-sm font-extrabold text-[#352116] mt-2 truncate" id="dashPulseBalance">0 ₫</div>
-                  <div class="text-[10px] text-[#6F7C6B] mt-0.5" id="dashPulseExpenseSub">Chi tiêu tháng này</div>
+                  <div class="text-[10px] text-[#6F7C6B] mt-0.5" id="dashPulseExpenseSub">This month's spending</div>
                 </div>
 
                 <!-- Todos pulse -->
                 <div onclick="switchLifeTab('todos')" class="bg-[#FFF9F6]/90 hover:bg-white p-3 rounded-2xl border border-[#BABDB2] shadow-2xs hover:shadow-sm cursor-pointer transition flex flex-col justify-between">
                   <div class="flex items-center justify-between text-[11px] font-bold text-[#6F7C6B]">
-                    <span>Việc cần làm</span>
+                    <span>Tasks</span>
                     <i data-lucide="check-square" class="w-3.5 h-3.5 text-[#3E5247]"></i>
                   </div>
-                  <div class="text-sm font-extrabold text-[#352116] mt-2" id="dashPulseTodos">0 việc</div>
-                  <div class="text-[10px] text-[#6F7C6B] font-semibold mt-0.5" id="dashPulseTodosSub">Đang hoàn thành 0%</div>
+                  <div class="text-sm font-extrabold text-[#352116] mt-2" id="dashPulseTodos">0 tasks</div>
+                  <div class="text-[10px] text-[#6F7C6B] font-semibold mt-0.5" id="dashPulseTodosSub">0% completed</div>
                 </div>
 
                 <!-- Habits pulse -->
                 <div onclick="switchLifeTab('habits')" class="bg-[#FFF9F6]/90 hover:bg-white p-3 rounded-2xl border border-[#BABDB2] shadow-2xs hover:shadow-sm cursor-pointer transition flex flex-col justify-between">
                   <div class="flex items-center justify-between text-[11px] font-bold text-[#6F7C6B]">
-                    <span>Thói quen</span>
+                    <span>Habits</span>
                     <i data-lucide="flame" class="w-3.5 h-3.5 text-[#D05D0A]"></i>
                   </div>
-                  <div class="text-sm font-extrabold text-[#352116] mt-2" id="dashPulseHabits">0/0 đã làm</div>
-                  <div class="text-[10px] text-[#D05D0A] font-semibold mt-0.5" id="dashPulseHabitsSub">Chuỗi liên tiếp</div>
+                  <div class="text-sm font-extrabold text-[#352116] mt-2" id="dashPulseHabits">0/0 done</div>
+                  <div class="text-[10px] text-[#D05D0A] font-semibold mt-0.5" id="dashPulseHabitsSub">Current streak</div>
                 </div>
 
                 <!-- Mood pulse -->
                 <div onclick="switchLifeTab('journal')" class="bg-[#FFF9F6]/90 hover:bg-white p-3 rounded-2xl border border-[#BABDB2] shadow-2xs hover:shadow-sm cursor-pointer transition flex flex-col justify-between">
                   <div class="flex items-center justify-between text-[11px] font-bold text-[#6F7C6B]">
-                    <span>Tâm trạng</span>
+                    <span>Mood</span>
                     <i data-lucide="smile" class="w-3.5 h-3.5 text-[#E7A366]"></i>
                   </div>
-                  <div class="text-sm font-extrabold text-[#352116] mt-2 truncate" id="dashPulseMood">Tuyệt vời</div>
-                  <div class="text-[10px] text-[#6F7C6B] mt-0.5">Nhật ký hôm nay</div>
+                  <div class="text-sm font-extrabold text-[#352116] mt-2 truncate" id="dashPulseMood">Great</div>
+                  <div class="text-[10px] text-[#6F7C6B] mt-0.5">Today's journal</div>
                 </div>
               </div>
             </div>
@@ -352,18 +352,18 @@
             <!-- LEFT COLUMN (7 cols): Focus & Execution (To-Dos + Habits) -->
             <div class="lg:col-span-7 space-y-6">
 
-              <!-- Card: Việc Cần Làm Hôm Nay -->
+              <!-- Card: Today's Priority Tasks -->
               <div class="bg-[#FFF9F6] p-5 sm:p-6 rounded-2xl border border-[#BABDB2] shadow-2xs">
                 <div class="flex items-center justify-between mb-4">
                   <div class="flex items-center gap-2">
                     <i data-lucide="check-square" class="w-4 h-4 text-[#3E5247]"></i>
                     <div>
-                      <h3 class="font-bold text-[#352116] text-sm tracking-tight">Việc Ưu Tiên Cần Làm</h3>
+                      <h3 class="font-bold text-[#352116] text-sm tracking-tight">Priority Tasks</h3>
                       
                     </div>
                   </div>
                   <button onclick="switchLifeTab('todos')" class="text-xs font-bold text-[#6F7C6B] hover:text-[#3E5247] hover:underline flex items-center gap-1 cursor-pointer">
-                    <span>Xem tất cả</span>
+                    <span>View all</span>
                     <i data-lucide="arrow-right" class="w-3 h-3"></i>
                   </button>
                 </div>
@@ -375,28 +375,28 @@
 
                 <!-- Quick add To-do directly from Dashboard -->
                 <div class="flex items-center gap-2 pt-2 border-t border-[#BABDB2]/50">
-                  <input type="text" id="dashQuickTodoTitle" placeholder="Thêm nhanh việc cần làm... (nhấn Enter)" 
+                  <input type="text" id="dashQuickTodoTitle" placeholder="Quick add a task... (press Enter)" 
                          class="flex-1 bg-[#FFF0E9] border border-[#BABDB2] rounded-xl px-3 py-2 text-xs text-[#352116] placeholder-[#9BA59D] focus:bg-[#FFF9F6] focus:outline-none focus:ring-1 focus:ring-[#6F7C6B]"
                          onkeydown="if(event.key==='Enter') quickAddTodoFromDash()">
                   <button onclick="quickAddTodoFromDash()" class="px-3 py-2 rounded-xl bg-[#3E5247] text-[#FFF9F6] text-xs font-bold hover:bg-[#2F4037] transition cursor-pointer flex items-center gap-1">
                     <i data-lucide="plus" class="w-3.5 h-3.5"></i>
-                    <span class="hidden sm:inline">Thêm</span>
+                    <span class="hidden sm:inline">Add</span>
                   </button>
                 </div>
               </div>
 
-              <!-- Card: Check-in Thói Quen Hôm Nay -->
+              <!-- Card: Today's Habit Check-in -->
               <div class="bg-[#FFF9F6] p-5 sm:p-6 rounded-2xl border border-[#BABDB2] shadow-2xs">
                 <div class="flex items-center justify-between mb-4">
                   <div class="flex items-center gap-2">
                     <i data-lucide="flame" class="w-4 h-4 text-[#D05D0A]"></i>
                     <div>
-                      <h3 class="font-bold text-[#352116] text-sm tracking-tight">Thói Quen Cần Rèn Luyện Hôm Nay</h3>
+                      <h3 class="font-bold text-[#352116] text-sm tracking-tight">Today's Habits</h3>
                       
                     </div>
                   </div>
                   <button onclick="switchLifeTab('habits')" class="text-xs font-bold text-[#6F7C6B] hover:text-[#3E5247] hover:underline flex items-center gap-1 cursor-pointer">
-                    <span>Lịch & Biểu đồ</span>
+                    <span>Calendar & Charts</span>
                     <i data-lucide="arrow-right" class="w-3 h-3"></i>
                   </button>
                 </div>
@@ -404,7 +404,7 @@
                 <!-- Progress Bar -->
                 <div class="mb-4 bg-[#FFF0E9] rounded-xl p-3 border border-[#BABDB2]/60 flex items-center justify-between">
                   <div class="flex items-center gap-2">
-                    <span class="text-xs font-bold text-[#352116]">Tiến độ hôm nay:</span>
+                    <span class="text-xs font-bold text-[#352116]">Today's progress:</span>
                     <span id="dashHabitsRateBadge" class="text-xs font-bold text-[#6F7C6B]">0%</span>
                   </div>
                   <div class="w-1/2 bg-[#F2E4DC] h-2 rounded-full overflow-hidden">
@@ -424,18 +424,18 @@
             <!-- RIGHT COLUMN (5 cols): Finance, Second Brain & Journal -->
             <div class="lg:col-span-5 space-y-6">
 
-              <!-- Card: Tài Chính Tháng -->
+              <!-- Card: Monthly Finance -->
               <div class="bg-[#FFF9F6] p-5 sm:p-6 rounded-2xl border border-[#BABDB2] shadow-2xs">
                 <div class="flex items-center justify-between mb-4">
                   <div class="flex items-center gap-2">
                     <i data-lucide="wallet" class="w-4 h-4 text-[#6F7C6B]"></i>
                     <div>
-                      <h3 class="font-bold text-[#352116] text-sm tracking-tight">Tài Chính Gần Nhất</h3>
-                      <p class="text-[11px] text-[#6F7C6B]" id="dashFinanceMonthLabel">Tháng 10/2026</p>
+                      <h3 class="font-bold text-[#352116] text-sm tracking-tight">Latest Finance</h3>
+                      <p class="text-[11px] text-[#6F7C6B]" id="dashFinanceMonthLabel">Oct 2026</p>
                     </div>
                   </div>
                   <button onclick="switchLifeTab('finance')" class="text-xs font-bold text-[#6F7C6B] hover:text-[#3E5247] hover:underline flex items-center gap-1 cursor-pointer">
-                    <span>Chi tiết</span>
+                    <span>Details</span>
                     <i data-lucide="arrow-right" class="w-3 h-3"></i>
                   </button>
                 </div>
@@ -451,30 +451,30 @@
                     <div class="text-xs sm:text-sm font-extrabold text-[#D05D0A] truncate" id="dashFinExpense">0 ₫</div>
                   </div>
                   <div>
-                    <div class="text-[10px] font-bold text-[#6F7C6B] uppercase">Số Dư</div>
+                    <div class="text-[10px] font-bold text-[#6F7C6B] uppercase">Balance</div>
                     <div class="text-xs sm:text-sm font-extrabold text-[#352116] truncate" id="dashFinBalance">0 ₫</div>
                   </div>
                 </div>
 
                 <!-- Recent Transactions list -->
-                <div class="text-xs font-bold text-[#6F7C6B] uppercase tracking-wider mb-2">Giao dịch gần đây</div>
+                <div class="text-xs font-bold text-[#6F7C6B] uppercase tracking-wider mb-2">Recent transactions</div>
                 <div id="dashRecentTransList" class="space-y-2">
                   <!-- Populated by JS -->
                 </div>
               </div>
 
-              <!-- Card: Nhật Ký & Cảm Xúc -->
+              <!-- Card: Journal & Mood -->
               <div class="bg-[#FFF9F6] p-5 sm:p-6 rounded-2xl border border-[#BABDB2] shadow-2xs">
                 <div class="flex items-center justify-between mb-3">
                   <div class="flex items-center gap-2">
                     <i data-lucide="book-open" class="w-4 h-4 text-[#E7A366]"></i>
                     <div>
-                      <h3 class="font-bold text-[#352116] text-sm tracking-tight">Nhật Ký Hôm Nay</h3>
+                      <h3 class="font-bold text-[#352116] text-sm tracking-tight">Today's Journal</h3>
                       
                     </div>
                   </div>
                   <button onclick="switchLifeTab('journal')" class="text-xs font-bold text-[#6F7C6B] hover:text-[#3E5247] hover:underline flex items-center gap-1 cursor-pointer">
-                    <span>Mở nhật ký</span>
+                    <span>Open journal</span>
                     <i data-lucide="arrow-right" class="w-3 h-3"></i>
                   </button>
                 </div>
@@ -499,7 +499,7 @@
       <!-- Total Expense -->
       <div class="bg-[#FFF9F6] p-5 sm:p-6 rounded-2xl border border-[#BABDB2] shadow-2xs card-hover relative overflow-hidden flex flex-col justify-between">
         <div class="flex items-center justify-between mb-3">
-          <span class="text-xs font-bold text-[#6F7C6B] uppercase tracking-wider">Tổng Chi Tiêu</span>
+          <span class="text-xs font-bold text-[#6F7C6B] uppercase tracking-wider">Total Expenses</span>
           <div class="w-10 h-10 rounded-xl bg-[#FCEEED] border border-[#F7D9C4] text-[#D05D0A] flex items-center justify-center">
             <i data-lucide="arrow-up-right" class="w-5 h-5"></i>
           </div>
@@ -507,14 +507,14 @@
         <div class="text-2xl sm:text-[28px] font-extrabold text-[#D05D0A] tabular-nums tracking-tight my-1" id="cardTotalExpense">0 ₫</div>
         <div class="mt-3 flex items-center gap-2 text-xs text-[#D05D0A] font-semibold">
           <span class="w-2 h-2 rounded-full bg-[#D05D0A] shrink-0"></span>
-          <span id="cardExpenseCount">0 giao dịch chi</span>
+          <span id="cardExpenseCount">0 expense transactions</span>
         </div>
       </div>
 
       <!-- Total Income -->
       <div class="bg-[#FFF9F6] p-5 sm:p-6 rounded-2xl border border-[#BABDB2] shadow-2xs card-hover relative overflow-hidden flex flex-col justify-between">
         <div class="flex items-center justify-between mb-3">
-          <span class="text-xs font-bold text-[#6F7C6B] uppercase tracking-wider">Tổng Thu Nhập</span>
+          <span class="text-xs font-bold text-[#6F7C6B] uppercase tracking-wider">Total Income</span>
           <div class="w-10 h-10 rounded-xl bg-[#EEF1ED] border border-[#CFD5CE] text-[#6F7C6B] flex items-center justify-center">
             <i data-lucide="arrow-down-left" class="w-5 h-5"></i>
           </div>
@@ -522,14 +522,14 @@
         <div class="text-2xl sm:text-[28px] font-extrabold text-[#6F7C6B] tabular-nums tracking-tight my-1" id="cardTotalIncome">0 ₫</div>
         <div class="mt-3 flex items-center gap-2 text-xs text-[#6F7C6B] font-semibold">
           <span class="w-2 h-2 rounded-full bg-[#6F7C6B] shrink-0"></span>
-          <span id="cardIncomeCount">Tiền vào tài khoản</span>
+          <span id="cardIncomeCount">Incoming funds</span>
         </div>
       </div>
 
       <!-- Net Balance & Savings Progress -->
       <div class="bg-[#FFF9F6] p-5 sm:p-6 rounded-2xl border border-[#BABDB2] shadow-2xs card-hover relative overflow-hidden flex flex-col justify-between">
         <div class="flex items-center justify-between mb-3">
-          <span class="text-xs font-bold text-[#6F7C6B] uppercase tracking-wider">Số Dư Tích Lũy</span>
+          <span class="text-xs font-bold text-[#6F7C6B] uppercase tracking-wider">Net Balance</span>
           <div class="w-10 h-10 rounded-xl bg-[#FFF0E9] border border-[#E2E5DE] text-[#3E5247] flex items-center justify-center">
             <i data-lucide="wallet" class="w-5 h-5"></i>
           </div>
@@ -537,7 +537,7 @@
         <div class="text-2xl sm:text-[28px] font-extrabold text-[#352116] tabular-nums tracking-tight my-1" id="cardNetBalance">0 ₫</div>
         <div class="mt-3 space-y-1.5">
           <div class="flex items-center justify-between text-xs text-[#6F7C6B] font-medium">
-            <span>Tỷ lệ tích lũy:</span>
+            <span>Savings rate:</span>
             <span id="cardSavingsRate" class="font-bold text-[#6F7C6B]">0%</span>
           </div>
           <!-- Visual Mini Bar -->
@@ -557,10 +557,10 @@
         <div>
           <div class="flex items-center justify-between mb-1">
             <div>
-              <h3 class="font-extrabold text-base text-[#352116] tracking-tight">Phân Bổ Chi Tiêu</h3>
-              <p class="text-xs text-[#6F7C6B]">Tỷ lệ theo từng danh mục</p>
+              <h3 class="font-extrabold text-base text-[#352116] tracking-tight">Expense Breakdown</h3>
+              <p class="text-xs text-[#6F7C6B]">Share by category</p>
             </div>
-            <span class="text-[11px] px-2.5 py-0.5 rounded-full bg-[#F2E4DC] text-[#6F7C6B] font-semibold border border-[#BABDB2]" id="pieChartMonthLabel">Tháng này</span>
+            <span class="text-[11px] px-2.5 py-0.5 rounded-full bg-[#F2E4DC] text-[#6F7C6B] font-semibold border border-[#BABDB2]" id="pieChartMonthLabel">This month</span>
           </div>
 
           <!-- Chart Canvas Container -->
@@ -568,7 +568,7 @@
             <canvas id="categoryPieChart"></canvas>
             <div id="pieNoData" class="hidden absolute inset-0 flex flex-col items-center justify-center text-[#9BA59D]">
               <i data-lucide="pie-chart" class="w-8 h-8 mb-1.5 opacity-40"></i>
-              <span class="text-xs">Chưa có giao dịch chi tiêu</span>
+              <span class="text-xs">No expense transactions yet</span>
             </div>
           </div>
         </div>
@@ -584,17 +584,17 @@
         <div>
           <div class="flex flex-wrap items-center justify-between gap-2 mb-2">
             <div>
-              <h3 class="font-extrabold text-base text-[#352116] tracking-tight" id="trendChartHeaderTitle">Tiến Độ Chi Tiêu Theo Tuần</h3>
-              <p class="text-xs text-[#6F7C6B]" id="trendChartHeaderSubtitle">Theo dõi nhịp độ thu - chi các tuần trong tháng</p>
+              <h3 class="font-extrabold text-base text-[#352116] tracking-tight" id="trendChartHeaderTitle">Weekly Spending Progress</h3>
+              <p class="text-xs text-[#6F7C6B]" id="trendChartHeaderSubtitle">Weekly income & expense pace this month</p>
             </div>
             
             <!-- Segmented Tab Switcher -->
             <div class="flex items-center bg-[#F2E4DC] p-0.5 rounded-xl border border-[#BABDB2] text-xs">
               <button onclick="switchChartTab('weekly')" id="tabWeeklyBtn" class="px-2.5 py-1 rounded-lg font-bold bg-[#FFF9F6] text-[#352116] shadow-2xs transition">
-                Theo tuần
+                Weekly
               </button>
               <button onclick="switchChartTab('monthly')" id="tabMonthlyBtn" class="px-2.5 py-1 rounded-lg font-semibold text-[#6F7C6B] hover:text-[#352116] transition">
-                Theo tháng
+                Monthly
               </button>
             </div>
           </div>
@@ -604,7 +604,7 @@
             <canvas id="weeklyBarChart"></canvas>
             <div id="weeklyNoData" class="hidden absolute inset-0 flex flex-col items-center justify-center text-[#9BA59D]">
               <i data-lucide="bar-chart-2" class="w-8 h-8 mb-1.5 opacity-40"></i>
-              <span class="text-xs">Chưa có dữ liệu tuần</span>
+              <span class="text-xs">No weekly data yet</span>
             </div>
           </div>
 
@@ -613,7 +613,7 @@
             <canvas id="monthlyTrendChart"></canvas>
             <div id="monthlyNoData" class="hidden absolute inset-0 flex flex-col items-center justify-center text-[#9BA59D]">
               <i data-lucide="line-chart" class="w-8 h-8 mb-1.5 opacity-40"></i>
-              <span class="text-xs">Chưa có đủ dữ liệu tháng</span>
+              <span class="text-xs">Not enough monthly data</span>
             </div>
           </div>
         </div>
@@ -623,11 +623,11 @@
           <div class="flex items-center gap-3">
             <div class="flex items-center gap-1.5">
               <span class="w-2.5 h-2.5 rounded-full bg-[#D05D0A] inline-block"></span>
-              <span>Chi tiêu</span>
+              <span>Expense</span>
             </div>
             <div class="flex items-center gap-1.5">
               <span class="w-2.5 h-2.5 rounded-full bg-[#6F7C6B] inline-block"></span>
-              <span>Thu nhập</span>
+              <span>Income</span>
             </div>
           </div>
           <span id="monthlySummaryText" class="font-bold text-[#352116] text-xs"></span>
@@ -647,12 +647,12 @@
               <i data-lucide="calendar-days" class="w-4 h-4"></i>
             </div>
             <div>
-              <h3 class="font-extrabold text-sm text-[#352116] tracking-tight">Lịch Giao Dịch</h3>
-              <p id="calendarMonthLabel" class="text-[11px] font-semibold text-[#6F7C6B]">Tháng hiện tại</p>
+              <h3 class="font-extrabold text-sm text-[#352116] tracking-tight">Transaction Calendar</h3>
+              <p id="calendarMonthLabel" class="text-[11px] font-semibold text-[#6F7C6B]">Current month</p>
             </div>
           </div>
           <button onclick="selectFinanceDate(null)" id="btnCalendarAllMonth" class="px-2.5 py-1 text-[11px] font-bold rounded-xl bg-[#3E5247] text-[#FFF9F6] shadow-2xs transition cursor-pointer">
-            Cả tháng
+            Whole month
           </button>
         </div>
 
@@ -674,7 +674,7 @@
 
         <!-- Selected Day Summary Footer -->
         <div id="calendarSelectedSummary" class="pt-2.5 border-t border-[#BABDB2]/60 flex items-center justify-between text-[11px] text-[#6F7C6B]">
-          <span>Chọn một ngày để lọc giao dịch</span>
+          <span>Pick a day to filter transactions</span>
         </div>
       </div>
 
@@ -685,27 +685,27 @@
         <div class="p-4 border-b border-[#BABDB2] flex flex-col gap-3">
           <div class="flex flex-wrap items-center justify-between gap-2">
             <div class="flex items-center gap-2 flex-wrap">
-              <h3 class="font-extrabold text-base sm:text-lg text-[#352116] tracking-tight">Chi Tiết Giao Dịch</h3>
-              <span id="selectedDateBadge" class="text-xs px-2.5 py-0.5 rounded-full bg-[#EEF1ED] text-[#3E5247] font-bold border border-[#CFD5CE]">Cả tháng</span>
-              <span id="tableCountBadge" class="text-xs px-2 py-0.5 rounded-full bg-[#F2E4DC] text-[#352116] font-bold border border-[#BABDB2]">0 mục</span>
+              <h3 class="font-extrabold text-base sm:text-lg text-[#352116] tracking-tight">Transaction Details</h3>
+              <span id="selectedDateBadge" class="text-xs px-2.5 py-0.5 rounded-full bg-[#EEF1ED] text-[#3E5247] font-bold border border-[#CFD5CE]">Whole month</span>
+              <span id="tableCountBadge" class="text-xs px-2 py-0.5 rounded-full bg-[#F2E4DC] text-[#352116] font-bold border border-[#BABDB2]">0 items</span>
             </div>
 
             <div class="flex items-center gap-1.5">
               <!-- Sync SePay (Mobile & Quick Access) -->
-              <button onclick="syncSePayNow()" class="md:hidden inline-flex items-center gap-1 px-2.5 py-1.5 text-xs font-bold rounded-xl bg-[#EEF1ED] text-[#3E5247] border border-[#CFD5CE] shadow-2xs cursor-pointer" title="Đồng bộ SePay">
+              <button onclick="syncSePayNow()" class="md:hidden inline-flex items-center gap-1 px-2.5 py-1.5 text-xs font-bold rounded-xl bg-[#EEF1ED] text-[#3E5247] border border-[#CFD5CE] shadow-2xs cursor-pointer" title="Sync SePay">
                 <i data-lucide="refresh-cw" class="w-3.5 h-3.5"></i>
                 <span>SePay</span>
               </button>
 
               <!-- Settings quick button (Mobile) -->
-              <button onclick="openSettingsModal()" class="md:hidden inline-flex items-center justify-center p-1.5 text-xs font-bold rounded-xl bg-[#FFF0E9] text-[#352116] border border-[#BABDB2] shadow-2xs cursor-pointer" title="Cài đặt">
+              <button onclick="openSettingsModal()" class="md:hidden inline-flex items-center justify-center p-1.5 text-xs font-bold rounded-xl bg-[#FFF0E9] text-[#352116] border border-[#BABDB2] shadow-2xs cursor-pointer" title="Settings">
                 <i data-lucide="settings" class="w-3.5 h-3.5"></i>
               </button>
 
               <!-- Add manual transaction -->
               <button onclick="openAddTransactionModal()" class="inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-bold rounded-xl bg-[#3E5247] text-[#FFF9F6] hover:bg-[#2F4037] transition shadow-2xs cursor-pointer">
                 <i data-lucide="plus" class="w-3.5 h-3.5"></i>
-                <span>Thêm GD</span>
+                <span>Add Tx</span>
               </button>
             </div>
           </div>
@@ -715,20 +715,20 @@
             <!-- Instant Search Box -->
             <div class="relative flex-1 min-w-[160px]">
               <i data-lucide="search" class="w-3.5 h-3.5 text-[#9BA59D] absolute left-3 top-1/2 -translate-y-1/2"></i>
-              <input type="text" id="searchInput" oninput="onSearchChange()" placeholder="Tìm nội dung..." class="w-full pl-9 pr-3 py-1.5 text-xs bg-[#FFF0E9] rounded-xl border border-[#BABDB2] focus:bg-[#FFF9F6] focus:border-[#6F7C6B] text-[#352116] outline-none transition">
+              <input type="text" id="searchInput" oninput="onSearchChange()" placeholder="Search description..." class="w-full pl-9 pr-3 py-1.5 text-xs bg-[#FFF0E9] rounded-xl border border-[#BABDB2] focus:bg-[#FFF9F6] focus:border-[#6F7C6B] text-[#352116] outline-none transition">
             </div>
 
             <!-- Type filter -->
             <select id="typeFilter" onchange="onFilterChange()" class="py-1.5 px-2.5 text-xs bg-[#FFF0E9] rounded-xl border border-[#BABDB2] font-semibold text-[#352116] outline-none cursor-pointer">
-              <option value="all">Tất cả loại</option>
-              <option value="expense">Chi tiêu</option>
-              <option value="income">Thu nhập</option>
-              <option value="transfer">Chuyển nội bộ</option>
+              <option value="all">All types</option>
+              <option value="expense">Expense</option>
+              <option value="income">Income</option>
+              <option value="transfer">Internal transfer</option>
             </select>
 
             <!-- Category filter -->
             <select id="categoryFilter" onchange="onFilterChange()" class="py-1.5 px-2.5 text-xs bg-[#FFF0E9] rounded-xl border border-[#BABDB2] font-semibold text-[#352116] outline-none cursor-pointer">
-              <option value="all">Tất cả danh mục</option>
+              <option value="all">All categories</option>
             </select>
           </div>
         </div>
@@ -738,10 +738,10 @@
           <table class="w-full table-fixed text-left text-xs border-collapse">
             <thead>
               <tr class="bg-[#FFF0E9] border-b border-[#BABDB2] text-[#6F7C6B] font-bold uppercase tracking-wider text-[10px]">
-                <th class="py-2.5 px-2 sm:px-3 w-[74px] sm:w-[82px]">Thời gian</th>
-                <th class="py-2.5 px-2 sm:px-3">Nội Dung Giao Dịch</th>
-                <th class="py-2.5 px-2 w-[132px] xl:w-[152px] hidden sm:table-cell">Danh Mục</th>
-                <th class="py-2.5 px-2 sm:px-3 text-right w-[96px] sm:w-[112px]">Số Tiền</th>
+                <th class="py-2.5 px-2 sm:px-3 w-[74px] sm:w-[82px]">Time</th>
+                <th class="py-2.5 px-2 sm:px-3">Description</th>
+                <th class="py-2.5 px-2 w-[132px] xl:w-[152px] hidden sm:table-cell">Category</th>
+                <th class="py-2.5 px-2 sm:px-3 text-right w-[96px] sm:w-[112px]">Amount</th>
                 <th class="py-2.5 px-1 text-center w-[32px] sm:w-[36px]"></th>
               </tr>
             </thead>
@@ -754,22 +754,22 @@
         <!-- Table Footer & Pagination -->
         <div class="p-3.5 border-t border-[#BABDB2] bg-[#FFF0E9]/60 flex flex-col sm:flex-row items-center justify-between gap-3 text-xs">
           <div class="flex items-center gap-2 text-[#6F7C6B]">
-            <span>Hiển thị</span>
+            <span>Show</span>
             <select id="pageSizeSelect" onchange="onPageSizeChange()" class="bg-[#FFF9F6] border border-[#BABDB2] rounded-lg px-2 py-1 font-semibold text-[#352116] outline-none">
-              <option value="15">15 dòng</option>
-              <option value="25" selected>25 dòng</option>
-              <option value="50">50 dòng</option>
+              <option value="15">15 rows</option>
+              <option value="25" selected>25 rows</option>
+              <option value="50">50 rows</option>
             </select>
-            <span id="paginationInfo">0 - 0 của 0</span>
+            <span id="paginationInfo">0 - 0 of 0</span>
           </div>
 
           <div class="flex items-center gap-1.5" id="paginationButtons">
             <button onclick="changePage(-1)" id="prevPageBtn" class="px-2.5 py-1 rounded-lg border border-[#BABDB2] bg-[#FFF9F6] font-semibold text-[#6F7C6B] hover:text-[#352116] hover:bg-[#F2E4DC] disabled:opacity-40 disabled:cursor-not-allowed transition">
-              Trước
+              Prev
             </button>
             <span id="pageNumbersContainer" class="flex items-center gap-1 font-bold text-[#352116] px-2"></span>
             <button onclick="changePage(1)" id="nextPageBtn" class="px-2.5 py-1 rounded-lg border border-[#BABDB2] bg-[#FFF9F6] font-semibold text-[#6F7C6B] hover:text-[#352116] hover:bg-[#F2E4DC] disabled:opacity-40 disabled:cursor-not-allowed transition">
-              Sau
+              Next
             </button>
           </div>
         </div>
@@ -780,30 +780,30 @@
 
     </section>
 
-    <!-- ================= SECTION 2: PLANNER (Unified Kế hoạch: Việc làm & Thói quen) ================= -->
+    <!-- ================= SECTION 2: PLANNER (Tasks & Habits) ================= -->
     <section id="section-todos" class="space-y-6 hidden">
-      <!-- Minimalist Segmented Pill Switcher (Việc làm | Thói quen) -->
+      <!-- Minimalist Segmented Pill Switcher (Tasks | Habits) -->
       <div class="flex items-center justify-center -mt-1 mb-2">
         <div class="inline-flex p-1 bg-[#F2E4DC] rounded-2xl border border-[#BABDB2] gap-1 shadow-2xs">
           <button onclick="switchPlannerSubTab('todos')" id="subtabBtnTodos" class="flex items-center gap-1.5 px-4 py-1.5 rounded-xl text-xs font-bold transition cursor-pointer bg-[#FFF9F6] text-[#3E5247] shadow-2xs border border-[#BABDB2]/80">
             <i data-lucide="check-square" class="w-3.5 h-3.5 text-[#6F7C6B]"></i>
-            <span>Việc làm</span>
+            <span>Tasks</span>
           </button>
           <button onclick="switchPlannerSubTab('habits')" id="subtabBtnHabits" class="flex items-center gap-1.5 px-4 py-1.5 rounded-xl text-xs font-medium transition cursor-pointer text-[#6F7C6B] hover:text-[#352116]">
             <i data-lucide="flame" class="w-3.5 h-3.5"></i>
-            <span>Thói quen</span>
+            <span>Habits</span>
           </button>
         </div>
       </div>
 
-      <!-- SUB-VIEW 1: TODOS (Việc cần làm) -->
+      <!-- SUB-VIEW 1: TODOS (Tasks) -->
       <div id="plannerTodosView" class="space-y-6">
       <!-- 3 KPI Cards -->
       <div class="grid grid-cols-1 md:grid-cols-3 gap-4 sm:gap-5">
         <!-- Today Completion -->
         <div class="bg-[#FFF9F6] p-5 sm:p-6 rounded-2xl border border-[#BABDB2] shadow-2xs card-hover flex flex-col justify-between">
           <div class="flex items-center justify-between mb-3">
-            <span class="text-xs font-bold text-[#6F7C6B] uppercase tracking-wider">Tỷ Lệ Xong Hôm Nay</span>
+            <span class="text-xs font-bold text-[#6F7C6B] uppercase tracking-wider">Today's Completion</span>
             <div class="w-10 h-10 rounded-xl bg-[#EEF1ED] border border-[#CFD5CE] text-[#6F7C6B] flex items-center justify-center">
               <i data-lucide="check-circle-2" class="w-5 h-5"></i>
             </div>
@@ -811,7 +811,7 @@
           <div class="text-2xl sm:text-[28px] font-extrabold text-[#6F7C6B] tabular-nums tracking-tight my-1" id="todoKpiTodayRate">0%</div>
           <div class="mt-3 space-y-1.5">
             <div class="flex items-center justify-between text-xs text-[#6F7C6B] font-semibold">
-              <span id="todoKpiTodayCount">0 / 0 việc hôm nay</span>
+              <span id="todoKpiTodayCount">0 / 0 tasks today</span>
             </div>
             <div class="w-full bg-[#F2E4DC] rounded-full h-1.5 overflow-hidden">
               <div id="todoKpiProgressBar" class="bg-[#6F7C6B] h-1.5 rounded-full transition-all duration-500" style="width: 0%"></div>
@@ -822,7 +822,7 @@
         <!-- Urgent Tasks -->
         <div class="bg-[#FFF9F6] p-5 sm:p-6 rounded-2xl border border-[#BABDB2] shadow-2xs card-hover flex flex-col justify-between">
           <div class="flex items-center justify-between mb-3">
-            <span class="text-xs font-bold text-[#6F7C6B] uppercase tracking-wider">Việc Cần Làm Gấp</span>
+            <span class="text-xs font-bold text-[#6F7C6B] uppercase tracking-wider">Urgent Tasks</span>
             <div class="w-10 h-10 rounded-xl bg-[#FCEEED] border border-[#BABDB2] text-[#D05D0A] flex items-center justify-center">
               <i data-lucide="alert-circle" class="w-5 h-5"></i>
             </div>
@@ -834,12 +834,12 @@
         <!-- Week Completed Velocity -->
         <div class="bg-[#FFF9F6] p-5 sm:p-6 rounded-2xl border border-[#BABDB2] shadow-2xs card-hover flex flex-col justify-between">
           <div class="flex items-center justify-between mb-3">
-            <span class="text-xs font-bold text-[#6F7C6B] uppercase tracking-wider">Năng Suất 7 Ngày Qua</span>
+            <span class="text-xs font-bold text-[#6F7C6B] uppercase tracking-wider">7-Day Productivity</span>
             <div class="w-10 h-10 rounded-xl bg-[#FCF0E3] border border-[#BABDB2] text-[#E7A366] flex items-center justify-center">
               <i data-lucide="trending-up" class="w-5 h-5"></i>
             </div>
           </div>
-          <div class="text-2xl sm:text-[28px] font-extrabold text-[#352116] tabular-nums tracking-tight my-1" id="todoKpiWeekDone">0 việc</div>
+          <div class="text-2xl sm:text-[28px] font-extrabold text-[#352116] tabular-nums tracking-tight my-1" id="todoKpiWeekDone">0 tasks</div>
           
         </div>
       </div>
@@ -850,8 +850,8 @@
         <div class="lg:col-span-8 bg-[#FFF9F6] p-5 rounded-2xl border border-[#BABDB2] shadow-2xs flex flex-col justify-between">
           <div class="flex items-center justify-between mb-2 flex-wrap gap-2">
             <div class="flex items-center gap-2">
-              <h3 class="font-extrabold text-base text-[#352116] tracking-tight">Tiến Độ Hoàn Thành Theo Ngày</h3>
-              <span class="text-[10px] font-bold text-[#6F7C6B] bg-[#F2E4DC] px-2 py-0.5 rounded-lg border border-[#BABDB2]">7 ngày qua • Cột đôi</span>
+              <h3 class="font-extrabold text-base text-[#352116] tracking-tight">Daily Completion Progress</h3>
+              <span class="text-[10px] font-bold text-[#6F7C6B] bg-[#F2E4DC] px-2 py-0.5 rounded-lg border border-[#BABDB2]">Last 7 days • Grouped</span>
             </div>
           </div>
           <div class="relative h-64 mt-2">
@@ -862,7 +862,7 @@
         <!-- Donut: Category breakdown -->
         <div class="lg:col-span-4 bg-[#FFF9F6] p-5 rounded-2xl border border-[#BABDB2] shadow-2xs flex flex-col justify-between">
           <div class="mb-2">
-            <h3 class="font-extrabold text-base text-[#352116] tracking-tight">Phân Bổ Theo Nhóm</h3>
+            <h3 class="font-extrabold text-base text-[#352116] tracking-tight">Category Distribution</h3>
             
           </div>
           <div class="relative h-64 flex items-center justify-center">
@@ -877,25 +877,25 @@
         <div class="flex flex-col sm:flex-row items-stretch sm:items-center gap-2 bg-[#FFF0E9] p-2 rounded-2xl border border-[#BABDB2]">
           <div class="flex items-center gap-2 flex-1 px-3">
             <i data-lucide="plus" class="w-4 h-4 text-[#6F7C6B] shrink-0"></i>
-            <input type="text" id="todoQuickTitle" onkeydown="quickAddTodo(event)" placeholder="Thêm việc cần làm mới... (Gõ tiêu đề và nhấn Enter)" class="w-full bg-transparent border-none text-xs font-semibold text-[#352116] outline-none placeholder-[#9BA59D]">
+            <input type="text" id="todoQuickTitle" onkeydown="quickAddTodo(event)" placeholder="Add a new task... (type title and press Enter)" class="w-full bg-transparent border-none text-xs font-semibold text-[#352116] outline-none placeholder-[#9BA59D]">
           </div>
           <div class="flex items-center gap-2 shrink-0 flex-wrap">
             <select id="todoQuickPriority" class="bg-[#FFF9F6] border border-[#BABDB2] rounded-xl px-2.5 py-1.5 text-xs font-semibold text-[#352116] outline-none cursor-pointer">
-              <option value="urgent">Khẩn cấp 🔴</option>
-              <option value="high">Ưu tiên cao 🟡</option>
-              <option value="normal" selected>Bình thường 🟢</option>
-              <option value="low">Thấp ⚪</option>
+              <option value="urgent">Urgent 🔴</option>
+              <option value="high">High 🟡</option>
+              <option value="normal" selected>Normal 🟢</option>
+              <option value="low">Low ⚪</option>
             </select>
             <select id="todoQuickCategory" class="bg-[#FFF9F6] border border-[#BABDB2] rounded-xl px-2.5 py-1.5 text-xs font-semibold text-[#352116] outline-none cursor-pointer">
-              <option value="Công việc">Công việc</option>
-              <option value="Học tập">Học tập</option>
-              <option value="Tài chính">Tài chính</option>
-              <option value="Sức khỏe">Sức khỏe</option>
-              <option value="Cá nhân">Cá nhân</option>
+              <option value="Công việc">Work</option>
+              <option value="Học tập">Study</option>
+              <option value="Tài chính">Finance</option>
+              <option value="Sức khỏe">Health</option>
+              <option value="Cá nhân">Personal</option>
             </select>
             <input type="date" id="todoQuickDate" class="bg-[#FFF9F6] border border-[#BABDB2] rounded-xl px-2.5 py-1.5 text-xs font-semibold text-[#352116] outline-none cursor-pointer">
             <button onclick="quickAddTodo(null)" class="px-4 py-1.5 rounded-xl bg-[#3E5247] text-[#FFF9F6] hover:bg-[#2F4037] text-xs font-bold transition shadow-xs cursor-pointer">
-              + Thêm
+              + Add
             </button>
           </div>
         </div>
@@ -903,20 +903,20 @@
         <!-- Filter Pills & View Switcher -->
         <div class="flex flex-col sm:flex-row sm:items-center justify-between gap-3 pt-1 border-b border-[#BABDB2]/50 pb-4">
           <div class="flex items-center gap-1.5 flex-wrap">
-            <button onclick="setTodoFilter('all')" id="todoFilterBtn_all" class="px-3 py-1 text-xs font-bold rounded-xl bg-[#3E5247] text-[#FFF9F6] shadow-2xs cursor-pointer">Tất cả</button>
-            <button onclick="setTodoFilter('today')" id="todoFilterBtn_today" class="px-3 py-1 text-xs font-semibold rounded-xl bg-[#FFF9F6] text-[#6F7C6B] hover:text-[#352116] border border-[#BABDB2] cursor-pointer">Hôm nay</button>
-            <button onclick="setTodoFilter('week')" id="todoFilterBtn_week" class="px-3 py-1 text-xs font-semibold rounded-xl bg-[#FFF9F6] text-[#6F7C6B] hover:text-[#352116] border border-[#BABDB2] cursor-pointer">Tuần này</button>
-            <button onclick="setTodoFilter('urgent')" id="todoFilterBtn_urgent" class="px-3 py-1 text-xs font-semibold rounded-xl bg-[#FFF9F6] text-[#6F7C6B] hover:text-[#352116] border border-[#BABDB2] cursor-pointer">Khẩn cấp</button>
-            <button onclick="setTodoFilter('completed')" id="todoFilterBtn_completed" class="px-3 py-1 text-xs font-semibold rounded-xl bg-[#FFF9F6] text-[#6F7C6B] hover:text-[#352116] border border-[#BABDB2] cursor-pointer">Đã hoàn thành</button>
+            <button onclick="setTodoFilter('all')" id="todoFilterBtn_all" class="px-3 py-1 text-xs font-bold rounded-xl bg-[#3E5247] text-[#FFF9F6] shadow-2xs cursor-pointer">All</button>
+            <button onclick="setTodoFilter('today')" id="todoFilterBtn_today" class="px-3 py-1 text-xs font-semibold rounded-xl bg-[#FFF9F6] text-[#6F7C6B] hover:text-[#352116] border border-[#BABDB2] cursor-pointer">Today</button>
+            <button onclick="setTodoFilter('week')" id="todoFilterBtn_week" class="px-3 py-1 text-xs font-semibold rounded-xl bg-[#FFF9F6] text-[#6F7C6B] hover:text-[#352116] border border-[#BABDB2] cursor-pointer">This Week</button>
+            <button onclick="setTodoFilter('urgent')" id="todoFilterBtn_urgent" class="px-3 py-1 text-xs font-semibold rounded-xl bg-[#FFF9F6] text-[#6F7C6B] hover:text-[#352116] border border-[#BABDB2] cursor-pointer">Urgent</button>
+            <button onclick="setTodoFilter('completed')" id="todoFilterBtn_completed" class="px-3 py-1 text-xs font-semibold rounded-xl bg-[#FFF9F6] text-[#6F7C6B] hover:text-[#352116] border border-[#BABDB2] cursor-pointer">Completed</button>
           </div>
 
           <!-- View Switcher -->
           <div class="inline-flex items-center bg-[#F2E4DC] p-1 rounded-xl border border-[#BABDB2]">
             <button onclick="setTodoView('list')" id="todoViewListBtn" class="px-2.5 py-1 text-xs font-bold rounded-lg bg-[#FFF9F6] text-[#352116] shadow-2xs cursor-pointer">
-              <i data-lucide="list" class="w-3.5 h-3.5 inline mr-1"></i> Danh sách
+              <i data-lucide="list" class="w-3.5 h-3.5 inline mr-1"></i> List
             </button>
             <button onclick="setTodoView('kanban')" id="todoViewKanbanBtn" class="px-2.5 py-1 text-xs font-semibold text-[#6F7C6B] hover:text-[#352116] cursor-pointer">
-              <i data-lucide="columns-3" class="w-3.5 h-3.5 inline mr-1"></i> Bảng Kanban
+              <i data-lucide="columns-3" class="w-3.5 h-3.5 inline mr-1"></i> Kanban
             </button>
           </div>
         </div>
@@ -930,19 +930,19 @@
         <div id="todoKanbanContainer" class="hidden grid grid-cols-1 md:grid-cols-3 gap-4">
           <div class="bg-[#FFF0E9] p-4 rounded-2xl border border-[#BABDB2] space-y-3">
             <div class="flex items-center justify-between font-extrabold text-xs text-[#352116] border-b border-[#BABDB2] pb-2">
-              <span>📋 Cần làm (Pending)</span>
+              <span>📋 Pending</span>
             </div>
             <div id="kanbanColPending" class="space-y-2"></div>
           </div>
           <div class="bg-[#FCF0E3] p-4 rounded-2xl border border-[#BABDB2] space-y-3">
             <div class="flex items-center justify-between font-extrabold text-xs text-[#9E4405] border-b border-[#BABDB2] pb-2">
-              <span>⚡ Đang làm (In Progress)</span>
+              <span>⚡ In Progress</span>
             </div>
             <div id="kanbanColInProgress" class="space-y-2"></div>
           </div>
           <div class="bg-[#EEF1ED] p-4 rounded-2xl border border-[#BABDB2] space-y-3">
             <div class="flex items-center justify-between font-extrabold text-xs text-[#6F7C6B] border-b border-[#BABDB2] pb-2">
-              <span>✅ Đã hoàn thành (Done)</span>
+              <span>✅ Done</span>
             </div>
             <div id="kanbanColCompleted" class="space-y-2"></div>
           </div>
@@ -950,24 +950,24 @@
       </div>
       </div>
 
-      <!-- SUB-VIEW 2: HABITS (Thói quen) -->
+      <!-- SUB-VIEW 2: HABITS -->
       <div id="plannerHabitsView" class="space-y-6 hidden">
       <!-- 3 KPI Cards -->
       <div class="grid grid-cols-1 md:grid-cols-3 gap-4 sm:gap-5">
         <div class="bg-[#FFF9F6] p-5 sm:p-6 rounded-2xl border border-[#BABDB2] shadow-2xs card-hover flex flex-col justify-between">
           <div class="flex items-center justify-between mb-3">
-            <span class="text-xs font-bold text-[#6F7C6B] uppercase tracking-wider">Chuỗi Kỷ Luật Dài Nhất</span>
+            <span class="text-xs font-bold text-[#6F7C6B] uppercase tracking-wider">Longest Streak</span>
             <div class="w-10 h-10 rounded-xl bg-[#FCF0E3] border border-[#BABDB2] text-[#D05D0A] flex items-center justify-center">
               <i data-lucide="flame" class="w-5 h-5 fill-[#D05D0A]"></i>
             </div>
           </div>
-          <div class="text-2xl sm:text-[28px] font-extrabold text-[#D05D0A] tabular-nums tracking-tight my-1" id="habitKpiMaxStreak">0 ngày</div>
+          <div class="text-2xl sm:text-[28px] font-extrabold text-[#D05D0A] tabular-nums tracking-tight my-1" id="habitKpiMaxStreak">0 days</div>
           
         </div>
 
         <div class="bg-[#FFF9F6] p-5 sm:p-6 rounded-2xl border border-[#BABDB2] shadow-2xs card-hover flex flex-col justify-between">
           <div class="flex items-center justify-between mb-3">
-            <span class="text-xs font-bold text-[#6F7C6B] uppercase tracking-wider">Check-in Hôm Nay</span>
+            <span class="text-xs font-bold text-[#6F7C6B] uppercase tracking-wider">Today's Check-ins</span>
             <div class="w-10 h-10 rounded-xl bg-[#EEF1ED] border border-[#CFD5CE] text-[#6F7C6B] flex items-center justify-center">
               <i data-lucide="calendar-check" class="w-5 h-5"></i>
             </div>
@@ -978,7 +978,7 @@
 
         <div class="bg-[#FFF9F6] p-5 sm:p-6 rounded-2xl border border-[#BABDB2] shadow-2xs card-hover flex flex-col justify-between">
           <div class="flex items-center justify-between mb-3">
-            <span class="text-xs font-bold text-[#6F7C6B] uppercase tracking-wider">Điểm Kiên Trì (7 Ngày)</span>
+            <span class="text-xs font-bold text-[#6F7C6B] uppercase tracking-wider">7-Day Consistency</span>
             <div class="w-10 h-10 rounded-xl bg-[#F2E4DC] border border-[#BABDB2] text-[#3E5247] flex items-center justify-center">
               <i data-lucide="activity" class="w-5 h-5"></i>
             </div>
@@ -988,14 +988,14 @@
         </div>
       </div>
 
-      <!-- Month Navigation Controller for Habits (Xem các tháng cũ & hiện cả tháng) -->
+      <!-- Month Navigation Controller for Habits -->
       <div class="flex flex-col sm:flex-row sm:items-center justify-between gap-3 bg-[#FFF9F6] p-4 rounded-3xl border border-[#BABDB2] shadow-2xs">
         <div class="flex items-center gap-2.5">
           <div class="w-9 h-9 rounded-xl bg-[#EEF1ED] text-[#6F7C6B] flex items-center justify-center border border-[#CFD5CE] shrink-0">
             <i data-lucide="calendar" class="w-4 h-4"></i>
           </div>
           <div>
-            <h3 class="font-extrabold text-sm text-[#352116] tracking-tight">Lịch Theo Dõi Cả Tháng & Tháng Cũ</h3>
+            <h3 class="font-extrabold text-sm text-[#352116] tracking-tight">Monthly Habit Tracker</h3>
             
           </div>
         </div>
@@ -1003,14 +1003,14 @@
         <div class="flex items-center gap-2 flex-wrap">
           <!-- Month Stepper -->
           <div class="flex items-center gap-1 bg-[#F2E4DC] p-1 rounded-2xl border border-[#BABDB2] shadow-2xs relative">
-            <button onclick="stepHabitMonth(-1)" class="p-1.5 rounded-xl hover:bg-[#FFF9F6] text-[#6F7C6B] hover:text-[#352116] transition cursor-pointer" title="Tháng trước">
+            <button onclick="stepHabitMonth(-1)" class="p-1.5 rounded-xl hover:bg-[#FFF9F6] text-[#6F7C6B] hover:text-[#352116] transition cursor-pointer" title="Previous month">
               <i data-lucide="chevron-left" class="w-4 h-4"></i>
             </button>
             
             <div class="relative">
               <button onclick="toggleHabitMonthDropdown(event)" id="habitMonthDropdownBtn" class="flex items-center gap-1.5 px-3 py-1 text-xs font-extrabold text-[#352116] hover:bg-[#FFF9F6] rounded-xl transition cursor-pointer">
                 <i data-lucide="calendar" class="w-3.5 h-3.5 text-[#6F7C6B]"></i>
-                <span id="habitMonthDropdownLabel">Tháng 11/2026</span>
+                <span id="habitMonthDropdownLabel">Nov 2026</span>
                 <i data-lucide="chevron-down" class="w-3 h-3 text-[#9BA59D]"></i>
               </button>
               <div id="habitMonthDropdownMenu" class="hidden absolute left-1/2 -translate-x-1/2 mt-2 w-48 bg-[#FFF9F6] rounded-2xl shadow-xl border border-[#BABDB2] p-1.5 z-50 text-xs max-h-60 overflow-y-auto dropdown-enter">
@@ -1018,25 +1018,25 @@
               </div>
             </div>
 
-            <button onclick="stepHabitMonth(1)" class="p-1.5 rounded-xl hover:bg-[#FFF9F6] text-[#6F7C6B] hover:text-[#352116] transition cursor-pointer" title="Tháng sau">
+            <button onclick="stepHabitMonth(1)" class="p-1.5 rounded-xl hover:bg-[#FFF9F6] text-[#6F7C6B] hover:text-[#352116] transition cursor-pointer" title="Next month">
               <i data-lucide="chevron-right" class="w-4 h-4"></i>
             </button>
           </div>
 
           <!-- Quick Jump Current Month -->
           <button onclick="jumpHabitCurrentMonth()" class="px-3 py-1.5 rounded-xl bg-[#FFF9F6] hover:bg-[#F2E4DC] text-[#352116] text-xs font-bold border border-[#BABDB2] shadow-2xs transition cursor-pointer">
-            Tháng hiện tại
+            Current month
           </button>
 
           <!-- Add Habit button -->
           <button onclick="quickAddHabit()" class="animate-shine inline-flex items-center gap-1.5 px-3.5 py-1.5 rounded-xl bg-[#3E5247] text-[#FFF9F6] hover:bg-[#2F4037] text-xs font-bold shadow-xs cursor-pointer tap-spring">
             <i data-lucide="plus" class="w-4 h-4"></i>
-            <span>Thêm thói quen</span>
+            <span>Add Habit</span>
           </button>
         </div>
       </div>
 
-            <!-- Biểu Đồ Miền (Area Chart): Thống kê số thói quen đã hoàn thành theo ngày trong tháng -->
+            <!-- Area Chart: Daily completed habits across the month -->
       <div class="bg-[#FFF9F6] p-5 sm:p-6 rounded-3xl border border-[#BABDB2] shadow-2xs space-y-3">
         <div class="flex flex-col sm:flex-row sm:items-center justify-between gap-2 border-b border-[#BABDB2]/50 pb-3">
           <div>
@@ -1044,13 +1044,13 @@
               <div class="w-8 h-8 rounded-xl bg-[#EEF1ED] text-[#6F7C6B] flex items-center justify-center border border-[#CFD5CE]">
                 <i data-lucide="activity" class="w-4 h-4"></i>
               </div>
-              <h3 class="font-extrabold text-base text-[#352116] tracking-tight" id="habitAreaChartTitle">Biểu Đồ Miền: Xu Hướng Hoàn Thành Thói Quen</h3>
+              <h3 class="font-extrabold text-base text-[#352116] tracking-tight" id="habitAreaChartTitle">Habit Completion Trend</h3>
             </div>
-            <p class="text-xs text-[#6F7C6B] mt-1" id="habitAreaChartSubtitle">Số lượng thói quen bạn đã check-in mỗi ngày xuyên suốt cả tháng</p>
+            <p class="text-xs text-[#6F7C6B] mt-1" id="habitAreaChartSubtitle">Daily habit check-ins throughout the month</p>
           </div>
           <div class="flex items-center gap-2">
             <span class="text-[11px] font-bold text-[#6F7C6B] bg-[#EEF1ED] px-3 py-1 rounded-full border border-[#CFD5CE] flex items-center gap-1.5" id="habitAreaChartBadge">
-              <i data-lucide="trending-up" class="w-3.5 h-3.5"></i> <span id="habitAvgBadgeText">Đang tải dữ liệu...</span>
+              <i data-lucide="trending-up" class="w-3.5 h-3.5"></i> <span id="habitAvgBadgeText">Loading data...</span>
             </span>
           </div>
         </div>
@@ -1062,7 +1062,7 @@
       <!-- Habit Board Header -->
       <div class="flex items-center justify-between">
         <div>
-          <h3 class="font-extrabold text-lg text-[#352116] tracking-tight">Lịch Thói Quen Cả Tháng</h3>
+          <h3 class="font-extrabold text-lg text-[#352116] tracking-tight">Monthly Habit Grid</h3>
         </div>
       </div>
 
@@ -1078,17 +1078,17 @@
       <!-- Sub-tab switcher + Backup actions -->
       <div class="flex flex-wrap items-center justify-between gap-3">
         <div class="inline-flex flex-wrap items-center gap-1 p-1 rounded-2xl bg-[#FFF9F6] border border-[#BABDB2] shadow-2xs">
-          <button type="button" id="engSubTabBtn_practice" onclick="switchEnglishSubTab('practice')" class="px-3.5 py-1.5 rounded-xl text-xs font-semibold text-[#6F7C6B] hover:text-[#352116] hover:bg-[#F2E4DC]/60 transition cursor-pointer">🎙️ Luyện nói AI</button>
-          <button type="button" id="engSubTabBtn_overview" onclick="switchEnglishSubTab('overview')" class="px-3.5 py-1.5 rounded-xl text-xs font-bold bg-[#3E5247] text-[#FFF9F6] shadow-2xs transition cursor-pointer">Tổng quan</button>
-          <button type="button" id="engSubTabBtn_sessions" onclick="switchEnglishSubTab('sessions')" class="px-3.5 py-1.5 rounded-xl text-xs font-semibold text-[#6F7C6B] hover:text-[#352116] hover:bg-[#F2E4DC]/60 transition cursor-pointer">Buổi luyện</button>
-          <button type="button" id="engSubTabBtn_vocabulary" onclick="switchEnglishSubTab('vocabulary')" class="px-3.5 py-1.5 rounded-xl text-xs font-semibold text-[#6F7C6B] hover:text-[#352116] hover:bg-[#F2E4DC]/60 transition cursor-pointer">Từ vựng</button>
+          <button type="button" id="engSubTabBtn_practice" onclick="switchEnglishSubTab('practice')" class="px-3.5 py-1.5 rounded-xl text-xs font-semibold text-[#6F7C6B] hover:text-[#352116] hover:bg-[#F2E4DC]/60 transition cursor-pointer">🎙️ AI Speaking</button>
+          <button type="button" id="engSubTabBtn_overview" onclick="switchEnglishSubTab('overview')" class="px-3.5 py-1.5 rounded-xl text-xs font-bold bg-[#3E5247] text-[#FFF9F6] shadow-2xs transition cursor-pointer">Overview</button>
+          <button type="button" id="engSubTabBtn_sessions" onclick="switchEnglishSubTab('sessions')" class="px-3.5 py-1.5 rounded-xl text-xs font-semibold text-[#6F7C6B] hover:text-[#352116] hover:bg-[#F2E4DC]/60 transition cursor-pointer">Sessions</button>
+          <button type="button" id="engSubTabBtn_vocabulary" onclick="switchEnglishSubTab('vocabulary')" class="px-3.5 py-1.5 rounded-xl text-xs font-semibold text-[#6F7C6B] hover:text-[#352116] hover:bg-[#F2E4DC]/60 transition cursor-pointer">Vocabulary</button>
           <button type="button" id="engSubTabBtn_flashcards" onclick="switchEnglishSubTab('flashcards')" class="px-3.5 py-1.5 rounded-xl text-xs font-semibold text-[#6F7C6B] hover:text-[#352116] hover:bg-[#F2E4DC]/60 transition cursor-pointer">Flashcards</button>
         </div>
 
         <div class="flex items-center gap-2">
-          <button type="button" onclick="exportEnglishBackup()" class="px-3 py-1.5 rounded-xl text-xs font-semibold bg-[#FFF9F6] border border-[#BABDB2] text-[#352116] hover:bg-[#F2E4DC] cursor-pointer">Xuất JSON</button>
+          <button type="button" onclick="exportEnglishBackup()" class="px-3 py-1.5 rounded-xl text-xs font-semibold bg-[#FFF9F6] border border-[#BABDB2] text-[#352116] hover:bg-[#F2E4DC] cursor-pointer">Export JSON</button>
           <label class="px-3 py-1.5 rounded-xl text-xs font-semibold bg-[#FFF9F6] border border-[#BABDB2] text-[#352116] hover:bg-[#F2E4DC] cursor-pointer">
-            Nhập JSON
+            Import JSON
             <input type="file" accept="application/json" onchange="importEnglishBackup(event)" hidden />
           </label>
         </div>
@@ -1099,16 +1099,16 @@
         <div class="bg-[#FFF9F6] rounded-3xl border border-[#BABDB2] p-5 sm:p-6 shadow-xs space-y-5">
           <div class="flex flex-wrap items-center justify-between gap-3">
             <div>
-              <h3 class="font-extrabold text-base sm:text-lg text-[#352116]">Phòng Luyện Nói Tiếng Anh AI</h3>
-              <p class="text-xs text-[#6F7C6B]">Ghi âm trực tiếp từ micro → Whisper phân tích tốc độ/ngập ngừng/từ chưa rõ → AI Coach chấm điểm &amp; nâng cấp câu nói.</p>
+              <h3 class="font-extrabold text-base sm:text-lg text-[#352116]">AI English Speaking Studio</h3>
+              <p class="text-xs text-[#6F7C6B]">Record from your mic or upload audio → Whisper analyzes speed, pauses &amp; clarity → AI Coach scores &amp; upgrades your response.</p>
             </div>
-            <span id="engRecordStatus" class="text-[11px] font-bold px-3 py-1 rounded-full bg-[#EEF1ED] text-[#3E5247] border border-[#CFD5CE]">Sẵn sàng thu âm</span>
+            <span id="engRecordStatus" class="text-[11px] font-bold px-3 py-1 rounded-full bg-[#EEF1ED] text-[#3E5247] border border-[#CFD5CE]">Ready to record</span>
           </div>
 
           <!-- Practice Mode Toggle: Free Speaking vs Read-Aloud -->
           <div class="inline-flex items-center gap-1 p-1 rounded-xl bg-[#FFF0E9] border border-[#BABDB2]">
-            <button type="button" id="engModeBtn_free" onclick="setEnglishPracticeMode('free')" class="px-3 py-1.5 rounded-lg text-xs font-bold bg-[#3E5247] text-[#FFF9F6] cursor-pointer">💬 Nói tự do</button>
-            <button type="button" id="engModeBtn_read" onclick="setEnglishPracticeMode('read')" class="px-3 py-1.5 rounded-lg text-xs font-semibold text-[#6F7C6B] hover:text-[#352116] cursor-pointer">📖 Đọc đoạn văn mẫu</button>
+            <button type="button" id="engModeBtn_free" onclick="setEnglishPracticeMode('free')" class="px-3 py-1.5 rounded-lg text-xs font-bold bg-[#3E5247] text-[#FFF9F6] cursor-pointer">💬 Free Speaking</button>
+            <button type="button" id="engModeBtn_read" onclick="setEnglishPracticeMode('read')" class="px-3 py-1.5 rounded-lg text-xs font-semibold text-[#6F7C6B] hover:text-[#352116] cursor-pointer">📖 Read-Aloud Passage</button>
           </div>
 
           <!-- Read-Aloud Passage Generator Box -->
@@ -1116,27 +1116,27 @@
             <div class="flex flex-wrap items-center justify-between gap-2">
               <div class="flex items-center gap-2 flex-wrap">
                 <select id="engPassageLevel" class="px-3 py-1.5 rounded-xl bg-[#FFF9F6] border border-[#BABDB2] text-xs font-semibold text-[#352116] outline-none cursor-pointer">
-                  <option value="B1">B1 — Giao tiếp hàng ngày</option>
-                  <option value="B1-B2" selected>B1–B2 — Tự nhiên &amp; Công việc</option>
-                  <option value="B2">B2 — Nâng cao</option>
+                  <option value="B1">B1 — Everyday Conversation</option>
+                  <option value="B1-B2" selected>B1–B2 — Natural &amp; Workplace</option>
+                  <option value="B2">B2 — Advanced</option>
                 </select>
-                <button type="button" id="engGenPassageBtn" onclick="generateEnglishPassage()" class="px-4 py-1.5 rounded-xl bg-[#D05D0A] hover:bg-[#B34E06] text-[#FFF9F6] text-xs font-bold shadow-2xs cursor-pointer">✨ Tạo đoạn đọc mới</button>
+                <button type="button" id="engGenPassageBtn" onclick="generateEnglishPassage()" class="px-4 py-1.5 rounded-xl bg-[#D05D0A] hover:bg-[#B34E06] text-[#FFF9F6] text-xs font-bold shadow-2xs cursor-pointer">✨ Generate New Passage</button>
               </div>
-              <span class="text-[11px] text-[#6F7C6B]">Bấm tạo đoạn rồi nhấn thu âm đọc theo mẫu bên dưới</span>
+              <span class="text-[11px] text-[#6F7C6B]">Generate a passage above, then press Record below to read it aloud</span>
             </div>
             <div id="engPassageCard" class="hidden bg-[#FFF9F6] rounded-2xl border border-[#BABDB2] p-4 space-y-3"></div>
           </div>
 
           <div id="engFollowUpBanner" class="hidden bg-[#FFF0E9] rounded-2xl border border-[#E7A366] p-4 flex items-start justify-between gap-3">
             <div>
-              <span class="text-[10px] font-extrabold uppercase tracking-wider text-[#D05D0A]">Câu hỏi nối tiếp đang trả lời</span>
+              <span class="text-[10px] font-extrabold uppercase tracking-wider text-[#D05D0A]">Active Follow-up Question</span>
               <p id="engFollowUpBannerText" class="text-xs sm:text-sm font-bold text-[#352116] mt-0.5"></p>
             </div>
             <button type="button" onclick="clearFollowUpPrompt()" class="text-xs font-bold text-[#6F7C6B] hover:text-[#352116] cursor-pointer">✕</button>
           </div>
 
           <div class="flex flex-col sm:flex-row items-stretch sm:items-center gap-3">
-            <input type="text" id="engPracticeTopicInput" placeholder="Chủ đề hôm nay (tuỳ chọn, vd: My daily routine, Work update...)" class="flex-1 px-3.5 py-2.5 text-xs bg-[#FFF0E9] rounded-xl border border-[#BABDB2] text-[#352116] outline-none focus:border-[#3E5247]">
+            <input type="text" id="engPracticeTopicInput" placeholder="Today's topic (optional, e.g. My daily routine, Work update...)" class="flex-1 px-3.5 py-2.5 text-xs bg-[#FFF0E9] rounded-xl border border-[#BABDB2] text-[#352116] outline-none focus:border-[#3E5247]">
           </div>
 
           <div class="flex flex-col items-center justify-center py-6 px-4 rounded-2xl bg-[#FFF0E9]/60 border border-dashed border-[#BABDB2] space-y-4">
@@ -1144,24 +1144,24 @@
             <div class="flex flex-wrap items-center justify-center gap-3">
               <button type="button" id="engRecordBtn" onclick="toggleEnglishRecording()" class="inline-flex items-center gap-2.5 px-6 py-3.5 rounded-2xl bg-[#3E5247] hover:bg-[#2F4037] text-[#FFF9F6] font-extrabold text-sm shadow-md transition cursor-pointer">
                 <i data-lucide="mic" class="w-5 h-5"></i>
-                <span id="engRecordBtnLabel">Bắt đầu thu âm</span>
+                <span id="engRecordBtnLabel">Start Recording</span>
               </button>
               <label class="inline-flex items-center gap-2 px-4 py-3.5 rounded-2xl bg-[#FFF9F6] hover:bg-[#F2E4DC] text-[#352116] border border-[#BABDB2] font-bold text-xs sm:text-sm shadow-2xs transition cursor-pointer">
                 <i data-lucide="upload" class="w-4 h-4 text-[#3E5247]"></i>
-                <span>Tải file audio lên</span>
+                <span>Upload Audio</span>
                 <input type="file" id="engUploadAudioInput" accept="audio/*,.webm,.wav,.mp3,.m4a,.ogg,.aac" onchange="handleEnglishAudioUpload(event)" hidden />
               </label>
             </div>
             <audio id="engAudioPreview" controls class="hidden w-full max-w-md mt-2"></audio>
             <div class="flex flex-wrap items-center justify-center gap-2">
-              <button type="button" id="engDownloadAudioBtn" onclick="downloadLastEnglishRecording()" class="hidden px-4 py-2 rounded-xl bg-[#EEF1ED] border border-[#CFD5CE] text-xs font-bold text-[#3E5247] hover:bg-[#E2E8E0] cursor-pointer">⬇️ Tải về máy</button>
-              <button type="button" id="engRetryAssessBtn" onclick="retryLastEnglishAssessment()" class="hidden px-4 py-2 rounded-xl bg-[#FFF9F6] border border-[#BABDB2] text-xs font-bold text-[#352116] hover:bg-[#F2E4DC] cursor-pointer">🔄 Chấm lại bản ghi này</button>
+              <button type="button" id="engDownloadAudioBtn" onclick="downloadLastEnglishRecording()" class="hidden px-4 py-2 rounded-xl bg-[#EEF1ED] border border-[#CFD5CE] text-xs font-bold text-[#3E5247] hover:bg-[#E2E8E0] cursor-pointer">⬇️ Download</button>
+              <button type="button" id="engRetryAssessBtn" onclick="retryLastEnglishAssessment()" class="hidden px-4 py-2 rounded-xl bg-[#FFF9F6] border border-[#BABDB2] text-xs font-bold text-[#352116] hover:bg-[#F2E4DC] cursor-pointer">🔄 Re-assess Recording</button>
             </div>
           </div>
 
           <div id="engAssessLoading" class="hidden py-8 text-center space-y-2">
             <div class="inline-block w-7 h-7 border-3 border-[#3E5247] border-t-transparent rounded-full animate-spin"></div>
-            <p class="text-xs font-bold text-[#352116]">Đang phân tích giọng nói bằng Whisper &amp; Gemini 2.5 Flash...</p>
+            <p class="text-xs font-bold text-[#352116]">Analyzing speech with Whisper &amp; AI Coach...</p>
           </div>
         </div>
 
@@ -1172,24 +1172,24 @@
       <div id="engSubPanel_overview" class="space-y-6">
         <div class="grid grid-cols-2 lg:grid-cols-4 gap-4">
           <div class="bg-[#FFF9F6] rounded-2xl border border-[#BABDB2] p-4 shadow-2xs space-y-1">
-            <span class="text-[11px] font-bold uppercase tracking-wider text-[#6F7C6B]">Điểm Trung Bình</span>
+            <span class="text-[11px] font-bold uppercase tracking-wider text-[#6F7C6B]">Overall Average</span>
             <div class="text-2xl font-extrabold text-[#352116] tabular-nums" id="engKpiAvg">—</div>
-            <div id="engKpiDelta" class="text-[11px] font-semibold text-[#6F7C6B]">Thang điểm 0–10</div>
+            <div id="engKpiDelta" class="text-[11px] font-semibold text-[#6F7C6B]">0–10 scale</div>
           </div>
           <div class="bg-[#FFF9F6] rounded-2xl border border-[#BABDB2] p-4 shadow-2xs space-y-1">
-            <span class="text-[11px] font-bold uppercase tracking-wider text-[#6F7C6B]">Chuỗi Luyện Tập</span>
-            <div class="text-2xl font-extrabold text-[#D05D0A] tabular-nums" id="engKpiStreak">0 ngày</div>
-            <div id="engKpiLastDate" class="text-[11px] text-[#6F7C6B]">Chưa có buổi luyện nào</div>
+            <span class="text-[11px] font-bold uppercase tracking-wider text-[#6F7C6B]">Current Streak</span>
+            <div class="text-2xl font-extrabold text-[#D05D0A] tabular-nums" id="engKpiStreak">0 days</div>
+            <div id="engKpiLastDate" class="text-[11px] text-[#6F7C6B]">No sessions logged yet</div>
           </div>
           <div class="bg-[#FFF9F6] rounded-2xl border border-[#BABDB2] p-4 shadow-2xs space-y-1">
-            <span class="text-[11px] font-bold uppercase tracking-wider text-[#6F7C6B]">Tổng Buổi Luyện</span>
+            <span class="text-[11px] font-bold uppercase tracking-wider text-[#6F7C6B]">Total Sessions</span>
             <div class="text-2xl font-extrabold text-[#352116] tabular-nums" id="engKpiSessions">0</div>
-            <div class="text-[11px] text-[#6F7C6B]">Bài ghi âm nói tiếng Anh</div>
+            <div class="text-[11px] text-[#6F7C6B]">Speaking recordings</div>
           </div>
           <div class="bg-[#FFF9F6] rounded-2xl border border-[#BABDB2] p-4 shadow-2xs space-y-1">
-            <span class="text-[11px] font-bold uppercase tracking-wider text-[#6F7C6B]">Kho Từ Vựng</span>
+            <span class="text-[11px] font-bold uppercase tracking-wider text-[#6F7C6B]">Vocabulary Bank</span>
             <div class="text-2xl font-extrabold text-[#3E5247] tabular-nums" id="engKpiVocab">0</div>
-            <div id="engKpiMastered" class="text-[11px] text-[#6F7C6B]">0 đã thuộc</div>
+            <div id="engKpiMastered" class="text-[11px] text-[#6F7C6B]">0 mastered</div>
           </div>
         </div>
 
@@ -1197,21 +1197,21 @@
           <div class="lg:col-span-8 bg-[#FFF9F6] rounded-2xl border border-[#BABDB2] p-5 shadow-2xs space-y-4">
             <div class="flex flex-wrap items-center justify-between gap-2">
               <div>
-                <h3 class="font-extrabold text-base text-[#352116]">Tiến Độ Điểm Số</h3>
-                <p class="text-xs text-[#6F7C6B]">Theo dõi 4 kỹ năng nói qua từng buổi</p>
+                <h3 class="font-extrabold text-base text-[#352116]">Score Progression</h3>
+                <p class="text-xs text-[#6F7C6B]">Track 4 speaking pillars over time</p>
               </div>
               <div id="engSeriesToggles" class="flex flex-wrap items-center gap-1.5"></div>
             </div>
             <div class="relative h-64">
               <canvas id="engTrendChart"></canvas>
-              <div id="engTrendEmpty" class="hidden absolute inset-0 flex items-center justify-center text-xs text-[#6F7C6B]">Chưa có dữ liệu biểu đồ.</div>
+              <div id="engTrendEmpty" class="hidden absolute inset-0 flex items-center justify-center text-xs text-[#6F7C6B]">No chart data yet.</div>
             </div>
           </div>
 
           <div class="lg:col-span-4 bg-[#FFF9F6] rounded-2xl border border-[#BABDB2] p-5 shadow-2xs space-y-4">
             <div>
-              <h3 class="font-extrabold text-base text-[#352116]">Chi Tiết Kỹ Năng</h3>
-              <p class="text-xs text-[#6F7C6B]">Buổi gần nhất so với trung bình</p>
+              <h3 class="font-extrabold text-base text-[#352116]">Skill Breakdown</h3>
+              <p class="text-xs text-[#6F7C6B]">Latest session vs overall average</p>
             </div>
             <div id="engSkillBars" class="space-y-4 pt-1"></div>
           </div>
@@ -1220,15 +1220,15 @@
         <div class="grid grid-cols-1 lg:grid-cols-12 gap-6">
           <div class="lg:col-span-7 bg-[#FFF9F6] rounded-2xl border border-[#BABDB2] p-5 shadow-2xs space-y-3">
             <div class="flex items-center justify-between">
-              <h3 class="font-extrabold text-base text-[#352116]">Nhận Xét Buổi Gần Nhất</h3>
-              <button type="button" onclick="switchEnglishSubTab('sessions')" class="text-xs font-bold text-[#3E5247] hover:underline cursor-pointer">Xem tất cả</button>
+              <h3 class="font-extrabold text-base text-[#352116]">Latest Session Feedback</h3>
+              <button type="button" onclick="switchEnglishSubTab('sessions')" class="text-xs font-bold text-[#3E5247] hover:underline cursor-pointer">View all</button>
             </div>
             <div id="engLatestSessionBox"></div>
           </div>
           <div class="lg:col-span-5 bg-[#FFF9F6] rounded-2xl border border-[#BABDB2] p-5 shadow-2xs space-y-3">
             <div class="flex items-center justify-between">
-              <h3 class="font-extrabold text-base text-[#352116]">Từ Cần Ôn Tập</h3>
-              <button type="button" onclick="switchEnglishSubTab('flashcards')" class="text-xs font-bold text-[#3E5247] hover:underline cursor-pointer">Ôn Flashcards</button>
+              <h3 class="font-extrabold text-base text-[#352116]">Words to Practice</h3>
+              <button type="button" onclick="switchEnglishSubTab('flashcards')" class="text-xs font-bold text-[#3E5247] hover:underline cursor-pointer">Practice Flashcards</button>
             </div>
             <div id="engReviewVocabBox"></div>
           </div>
@@ -1240,9 +1240,9 @@
         <div class="flex flex-wrap items-center justify-between gap-3">
           <div class="relative flex-1 min-w-[200px]">
             <i data-lucide="search" class="w-3.5 h-3.5 text-[#9BA59D] absolute left-3 top-1/2 -translate-y-1/2"></i>
-            <input type="search" oninput="onEnglishSessionSearch(this.value)" placeholder="Tìm theo chủ đề, ngày, nhận xét..." class="w-full pl-9 pr-3 py-2 text-xs bg-[#FFF9F6] rounded-xl border border-[#BABDB2] text-[#352116] outline-none focus:border-[#3E5247]">
+            <input type="search" oninput="onEnglishSessionSearch(this.value)" placeholder="Search sessions by topic, date, or feedback..." class="w-full pl-9 pr-3 py-2 text-xs bg-[#FFF9F6] rounded-xl border border-[#BABDB2] text-[#352116] outline-none focus:border-[#3E5247]">
           </div>
-          <button type="button" onclick="openEnglishSessionModal()" class="px-3.5 py-2 rounded-xl bg-[#3E5247] text-[#FFF9F6] text-xs font-bold hover:bg-[#2F4037] cursor-pointer">+ Ghi buổi luyện</button>
+          <button type="button" onclick="openEnglishSessionModal()" class="px-3.5 py-2 rounded-xl bg-[#3E5247] text-[#FFF9F6] text-xs font-bold hover:bg-[#2F4037] cursor-pointer">+ Log Session</button>
         </div>
         <div id="engSessionsList" class="space-y-4"></div>
       </div>
@@ -1252,15 +1252,15 @@
         <div class="flex flex-wrap items-center justify-between gap-3">
           <div class="relative flex-1 min-w-[180px]">
             <i data-lucide="search" class="w-3.5 h-3.5 text-[#9BA59D] absolute left-3 top-1/2 -translate-y-1/2"></i>
-            <input type="search" oninput="onEnglishVocabSearch(this.value)" placeholder="Tìm từ vựng, nghĩa, ví dụ..." class="w-full pl-9 pr-3 py-2 text-xs bg-[#FFF9F6] rounded-xl border border-[#BABDB2] text-[#352116] outline-none focus:border-[#3E5247]">
+            <input type="search" oninput="onEnglishVocabSearch(this.value)" placeholder="Search words, meanings, or examples..." class="w-full pl-9 pr-3 py-2 text-xs bg-[#FFF9F6] rounded-xl border border-[#BABDB2] text-[#352116] outline-none focus:border-[#3E5247]">
           </div>
           <div class="flex flex-wrap items-center gap-1.5">
-            <button type="button" id="engVocabFilter_all" onclick="setEnglishVocabFilter('all')" class="px-3 py-1.5 rounded-xl text-xs font-bold bg-[#3E5247] text-[#FFF9F6] cursor-pointer">Tất cả</button>
-            <button type="button" id="engVocabFilter_new" onclick="setEnglishVocabFilter('new')" class="px-3 py-1.5 rounded-xl text-xs font-semibold bg-[#FFF0E9] text-[#6F7C6B] border border-[#BABDB2] cursor-pointer">Mới</button>
-            <button type="button" id="engVocabFilter_practicing" onclick="setEnglishVocabFilter('practicing')" class="px-3 py-1.5 rounded-xl text-xs font-semibold bg-[#FFF0E9] text-[#6F7C6B] border border-[#BABDB2] cursor-pointer">Đang luyện</button>
-            <button type="button" id="engVocabFilter_mastered" onclick="setEnglishVocabFilter('mastered')" class="px-3 py-1.5 rounded-xl text-xs font-semibold bg-[#FFF0E9] text-[#6F7C6B] border border-[#BABDB2] cursor-pointer">Đã thuộc</button>
+            <button type="button" id="engVocabFilter_all" onclick="setEnglishVocabFilter('all')" class="px-3 py-1.5 rounded-xl text-xs font-bold bg-[#3E5247] text-[#FFF9F6] cursor-pointer">All</button>
+            <button type="button" id="engVocabFilter_new" onclick="setEnglishVocabFilter('new')" class="px-3 py-1.5 rounded-xl text-xs font-semibold bg-[#FFF0E9] text-[#6F7C6B] border border-[#BABDB2] cursor-pointer">New</button>
+            <button type="button" id="engVocabFilter_practicing" onclick="setEnglishVocabFilter('practicing')" class="px-3 py-1.5 rounded-xl text-xs font-semibold bg-[#FFF0E9] text-[#6F7C6B] border border-[#BABDB2] cursor-pointer">Practicing</button>
+            <button type="button" id="engVocabFilter_mastered" onclick="setEnglishVocabFilter('mastered')" class="px-3 py-1.5 rounded-xl text-xs font-semibold bg-[#FFF0E9] text-[#6F7C6B] border border-[#BABDB2] cursor-pointer">Mastered</button>
           </div>
-          <button type="button" onclick="openEnglishVocabModal()" class="px-3.5 py-2 rounded-xl bg-[#3E5247] text-[#FFF9F6] text-xs font-bold hover:bg-[#2F4037] cursor-pointer">+ Thêm từ</button>
+          <button type="button" onclick="openEnglishVocabModal()" class="px-3.5 py-2 rounded-xl bg-[#3E5247] text-[#FFF9F6] text-xs font-bold hover:bg-[#2F4037] cursor-pointer">+ Add Word</button>
         </div>
         <div id="engVocabGrid" class="grid grid-cols-1 md:grid-cols-2 xl:grid-cols-3 gap-4"></div>
       </div>
@@ -1269,27 +1269,27 @@
       <div id="engSubPanel_flashcards" class="hidden max-w-2xl mx-auto space-y-4">
         <div class="flex flex-wrap items-center justify-between gap-2">
           <div class="flex items-center gap-1.5">
-            <button type="button" id="engFcFilter_unmastered" onclick="setEnglishFlashcardFilter('unmastered')" class="px-3 py-1.5 rounded-xl text-xs font-bold bg-[#3E5247] text-[#FFF9F6] cursor-pointer">Chưa thuộc</button>
-            <button type="button" id="engFcFilter_all" onclick="setEnglishFlashcardFilter('all')" class="px-3 py-1.5 rounded-xl text-xs font-semibold bg-[#FFF0E9] text-[#6F7C6B] border border-[#BABDB2] cursor-pointer">Tất cả từ</button>
+            <button type="button" id="engFcFilter_unmastered" onclick="setEnglishFlashcardFilter('unmastered')" class="px-3 py-1.5 rounded-xl text-xs font-bold bg-[#3E5247] text-[#FFF9F6] cursor-pointer">To Learn</button>
+            <button type="button" id="engFcFilter_all" onclick="setEnglishFlashcardFilter('all')" class="px-3 py-1.5 rounded-xl text-xs font-semibold bg-[#FFF0E9] text-[#6F7C6B] border border-[#BABDB2] cursor-pointer">All Words</button>
           </div>
           <div class="flex items-center gap-2">
             <span id="engFcCounter" class="text-xs font-bold text-[#352116] tabular-nums">0 / 0</span>
-            <button type="button" onclick="shuffleEnglishFlashcards()" class="px-3 py-1.5 rounded-xl text-xs font-semibold bg-[#FFF9F6] border border-[#BABDB2] text-[#352116] hover:bg-[#F2E4DC] cursor-pointer">Trộn thẻ</button>
+            <button type="button" onclick="shuffleEnglishFlashcards()" class="px-3 py-1.5 rounded-xl text-xs font-semibold bg-[#FFF9F6] border border-[#BABDB2] text-[#352116] hover:bg-[#F2E4DC] cursor-pointer">Shuffle</button>
           </div>
         </div>
         <div id="engFlashcardContainer"></div>
         <div id="engFlashcardActions" class="flex flex-wrap items-center justify-center gap-2">
-          <button type="button" onclick="moveEnglishFlashcard(-1)" class="px-3.5 py-2 rounded-xl text-xs font-bold bg-[#FFF9F6] border border-[#BABDB2] text-[#352116] hover:bg-[#F2E4DC] cursor-pointer">← Trước</button>
-          <button type="button" onclick="markCurrentEnglishFlashcard('practicing')" class="px-3.5 py-2 rounded-xl text-xs font-bold bg-[#FFF0E9] border border-[#E7A366] text-[#D05D0A] hover:bg-[#F2E4DC] cursor-pointer">Cần luyện thêm</button>
-          <button type="button" onclick="markCurrentEnglishFlashcard('mastered')" class="px-3.5 py-2 rounded-xl text-xs font-bold bg-[#3E5247] text-[#FFF9F6] hover:bg-[#2F4037] cursor-pointer">✓ Đã thuộc</button>
-          <button type="button" onclick="moveEnglishFlashcard(1)" class="px-3.5 py-2 rounded-xl text-xs font-bold bg-[#FFF9F6] border border-[#BABDB2] text-[#352116] hover:bg-[#F2E4DC] cursor-pointer">Sau →</button>
+          <button type="button" onclick="moveEnglishFlashcard(-1)" class="px-3.5 py-2 rounded-xl text-xs font-bold bg-[#FFF9F6] border border-[#BABDB2] text-[#352116] hover:bg-[#F2E4DC] cursor-pointer">← Previous</button>
+          <button type="button" onclick="markCurrentEnglishFlashcard('practicing')" class="px-3.5 py-2 rounded-xl text-xs font-bold bg-[#FFF0E9] border border-[#E7A366] text-[#D05D0A] hover:bg-[#F2E4DC] cursor-pointer">Keep Practicing</button>
+          <button type="button" onclick="markCurrentEnglishFlashcard('mastered')" class="px-3.5 py-2 rounded-xl text-xs font-bold bg-[#3E5247] text-[#FFF9F6] hover:bg-[#2F4037] cursor-pointer">✓ Mastered</button>
+          <button type="button" onclick="moveEnglishFlashcard(1)" class="px-3.5 py-2 rounded-xl text-xs font-bold bg-[#FFF9F6] border border-[#BABDB2] text-[#352116] hover:bg-[#F2E4DC] cursor-pointer">Next →</button>
         </div>
       </div>
     </section>
 
-    <!-- ================= SECTION 4: JOURNAL (Nhật ký) ================= -->
+    <!-- ================= SECTION 4: JOURNAL ================= -->
     <section id="section-journal" class="space-y-6 hidden">
-      <!-- VIEW: JOURNAL (Nhật ký) -->
+      <!-- VIEW: JOURNAL -->
       <div id="notebookJournalView" class="space-y-6">
         <div class="grid grid-cols-1 lg:grid-cols-12 gap-6">
           <!-- Main Journal Card -->
@@ -1298,68 +1298,68 @@
             <div class="flex flex-col sm:flex-row sm:items-center justify-between gap-3 border-b border-[#BABDB2]/60 pb-3">
               <div class="flex items-center gap-2 flex-wrap">
                 <div class="flex items-center gap-1 bg-[#FFF0E9] p-1 rounded-xl border border-[#BABDB2]">
-                  <button onclick="stepJournalDate(-1)" class="p-1 hover:bg-[#FFF9F6] rounded-lg text-[#6F7C6B] hover:text-[#352116] transition cursor-pointer" title="Hôm trước">
+                  <button onclick="stepJournalDate(-1)" class="p-1 hover:bg-[#FFF9F6] rounded-lg text-[#6F7C6B] hover:text-[#352116] transition cursor-pointer" title="Previous day">
                     <i data-lucide="chevron-left" class="w-4 h-4"></i>
                   </button>
                   <input type="date" id="journalDateInput" onchange="loadJournal(this.value)" class="bg-transparent border-none text-xs font-bold text-[#352116] outline-none cursor-pointer px-1">
-                  <button onclick="stepJournalDate(1)" class="p-1 hover:bg-[#FFF9F6] rounded-lg text-[#6F7C6B] hover:text-[#352116] transition cursor-pointer" title="Hôm sau">
+                  <button onclick="stepJournalDate(1)" class="p-1 hover:bg-[#FFF9F6] rounded-lg text-[#6F7C6B] hover:text-[#352116] transition cursor-pointer" title="Next day">
                     <i data-lucide="chevron-right" class="w-4 h-4"></i>
                   </button>
                 </div>
                 <button onclick="jumpJournalToday()" class="px-2.5 py-1 text-xs font-bold rounded-xl bg-[#BABDB2]/60 hover:bg-[#BABDB2] text-[#352116] transition cursor-pointer">
-                  Hôm nay
+                  Today
                 </button>
                 <span id="journalSaveStatus" class="text-[11px] text-[#6F7C6B] font-semibold hidden sm:inline ml-1"></span>
               </div>
 
               <!-- Mood Selectors (5 equal cols on mobile, flexible on sm) -->
               <div class="grid grid-cols-5 gap-1 w-full sm:w-auto sm:flex sm:items-center">
-                <button onclick="setJournalMood('great')" id="moodBtn_great" class="px-1.5 py-1 text-[11px] sm:text-xs font-semibold rounded-xl border border-[#BABDB2] bg-[#FFF9F6] hover:bg-[#EEF1ED] transition cursor-pointer text-center truncate" title="Rất tốt">😄 Tốt</button>
-                <button onclick="setJournalMood('good')" id="moodBtn_good" class="px-1.5 py-1 text-[11px] sm:text-xs font-semibold rounded-xl border border-[#BABDB2] bg-[#FFF9F6] hover:bg-[#EEF1ED] transition cursor-pointer text-center truncate" title="Vui vẻ">😊 Vui</button>
-                <button onclick="setJournalMood('neutral')" id="moodBtn_neutral" class="px-1.5 py-1 text-[11px] sm:text-xs font-semibold rounded-xl border border-[#BABDB2] bg-[#FFF9F6] hover:bg-[#EEF1ED] transition cursor-pointer text-center truncate" title="Bình thường">😐 Ổn</button>
-                <button onclick="setJournalMood('tired')" id="moodBtn_tired" class="px-1.5 py-1 text-[11px] sm:text-xs font-semibold rounded-xl border border-[#BABDB2] bg-[#FFF9F6] hover:bg-[#EEF1ED] transition cursor-pointer text-center truncate" title="Mệt mỏi">🥱 Mệt</button>
-                <button onclick="setJournalMood('stressed')" id="moodBtn_stressed" class="px-1.5 py-1 text-[11px] sm:text-xs font-semibold rounded-xl border border-[#BABDB2] bg-[#FFF9F6] hover:bg-[#EEF1ED] transition cursor-pointer text-center truncate" title="Áp lực">😰 Lo</button>
+                <button onclick="setJournalMood('great')" id="moodBtn_great" class="px-1.5 py-1 text-[11px] sm:text-xs font-semibold rounded-xl border border-[#BABDB2] bg-[#FFF9F6] hover:bg-[#EEF1ED] transition cursor-pointer text-center truncate" title="Great">😄 Great</button>
+                <button onclick="setJournalMood('good')" id="moodBtn_good" class="px-1.5 py-1 text-[11px] sm:text-xs font-semibold rounded-xl border border-[#BABDB2] bg-[#FFF9F6] hover:bg-[#EEF1ED] transition cursor-pointer text-center truncate" title="Good">😊 Good</button>
+                <button onclick="setJournalMood('neutral')" id="moodBtn_neutral" class="px-1.5 py-1 text-[11px] sm:text-xs font-semibold rounded-xl border border-[#BABDB2] bg-[#FFF9F6] hover:bg-[#EEF1ED] transition cursor-pointer text-center truncate" title="Neutral">😐 Okay</button>
+                <button onclick="setJournalMood('tired')" id="moodBtn_tired" class="px-1.5 py-1 text-[11px] sm:text-xs font-semibold rounded-xl border border-[#BABDB2] bg-[#FFF9F6] hover:bg-[#EEF1ED] transition cursor-pointer text-center truncate" title="Tired">🥱 Tired</button>
+                <button onclick="setJournalMood('stressed')" id="moodBtn_stressed" class="px-1.5 py-1 text-[11px] sm:text-xs font-semibold rounded-xl border border-[#BABDB2] bg-[#FFF9F6] hover:bg-[#EEF1ED] transition cursor-pointer text-center truncate" title="Stressed">😰 Stressed</button>
               </div>
             </div>
 
             <!-- Title -->
             <div>
-              <input type="text" id="journalTitleInput" placeholder="Tiêu đề ngày hôm nay..." class="w-full bg-[#FFF0E9] border border-[#BABDB2] rounded-xl px-3.5 py-2 text-xs font-bold text-[#352116] outline-none focus:bg-[#FFF9F6] focus:border-[#6F7C6B] transition">
+              <input type="text" id="journalTitleInput" placeholder="Today's journal title..." class="w-full bg-[#FFF0E9] border border-[#BABDB2] rounded-xl px-3.5 py-2 text-xs font-bold text-[#352116] outline-none focus:bg-[#FFF9F6] focus:border-[#6F7C6B] transition">
             </div>
 
             <!-- Gratitude Prompt -->
             <div class="bg-[#FCF0E3] p-3.5 rounded-xl border border-[#BABDB2]/80 space-y-1">
               <label class="block text-xs font-extrabold text-[#9E4405] flex items-center gap-1.5">
-                <i data-lucide="heart" class="w-3.5 h-3.5 text-[#E7A366] fill-[#E7A366]"></i> Lòng biết ơn
+                <i data-lucide="heart" class="w-3.5 h-3.5 text-[#E7A366] fill-[#E7A366]"></i> Gratitude
               </label>
-              <textarea id="journalGratitudeInput" rows="2" placeholder="Điều bạn cảm thấy may mắn, biết ơn hôm nay..." class="w-full bg-transparent border-none text-xs text-[#352116] outline-none resize-none placeholder-[#9BA59D] font-medium leading-relaxed"></textarea>
+              <textarea id="journalGratitudeInput" rows="2" placeholder="What are you grateful for today..." class="w-full bg-transparent border-none text-xs text-[#352116] outline-none resize-none placeholder-[#9BA59D] font-medium leading-relaxed"></textarea>
             </div>
 
             <!-- Improvement Prompt -->
             <div class="bg-[#EEF1ED] p-3.5 rounded-xl border border-[#CFD5CE] space-y-1">
               <label class="block text-xs font-extrabold text-[#3E5247] flex items-center gap-1.5">
-                <i data-lucide="sparkles" class="w-3.5 h-3.5 text-[#6F7C6B]"></i> Bài học & Cải thiện
+                <i data-lucide="sparkles" class="w-3.5 h-3.5 text-[#6F7C6B]"></i> Lessons & Improvements
               </label>
-              <textarea id="journalImprovementInput" rows="2" placeholder="Bài học hoặc điều cần cải thiện..." class="w-full bg-transparent border-none text-xs text-[#352116] outline-none resize-none placeholder-[#9BA59D] font-medium leading-relaxed"></textarea>
+              <textarea id="journalImprovementInput" rows="2" placeholder="Key lessons or things to improve..." class="w-full bg-transparent border-none text-xs text-[#352116] outline-none resize-none placeholder-[#9BA59D] font-medium leading-relaxed"></textarea>
             </div>
 
             <!-- Freeform Content -->
             <div>
-              <textarea id="journalContentInput" rows="6" placeholder="Ghi chép tự do suy nghĩ trong ngày..." class="w-full bg-[#FFF0E9] border border-[#BABDB2] rounded-xl p-3.5 text-xs font-medium text-[#352116] outline-none focus:bg-[#FFF9F6] focus:border-[#6F7C6B] transition leading-relaxed"></textarea>
+              <textarea id="journalContentInput" rows="6" placeholder="Free-form thoughts for today..." class="w-full bg-[#FFF0E9] border border-[#BABDB2] rounded-xl p-3.5 text-xs font-medium text-[#352116] outline-none focus:bg-[#FFF9F6] focus:border-[#6F7C6B] transition leading-relaxed"></textarea>
             </div>
 
             <!-- Save Button -->
             <div class="flex items-center justify-end pt-1 border-t border-[#BABDB2]/50">
               <button onclick="saveCurrentJournal()" class="inline-flex items-center gap-2 px-5 py-2 rounded-xl bg-[#3E5247] text-[#FFF9F6] hover:bg-[#2F4037] text-xs font-bold shadow-sm transition cursor-pointer">
                 <i data-lucide="save" class="w-3.5 h-3.5"></i>
-                <span>Lưu nhật ký</span>
+                <span>Save Journal</span>
               </button>
             </div>
           </div>
 
           <!-- History Sidebar -->
           <div class="lg:col-span-4 space-y-3">
-            <h4 class="font-bold text-xs text-[#6F7C6B] uppercase tracking-wider">Lịch Sử Nhật Ký</h4>
+            <h4 class="font-bold text-xs text-[#6F7C6B] uppercase tracking-wider">Journal History</h4>
             <div id="journalHistoryList" class="space-y-2 max-h-[600px] overflow-y-auto pr-1">
               <!-- Rendered via life_hub.js -->
             </div>
@@ -1380,7 +1380,7 @@
           <div class="w-8 h-8 rounded-xl bg-[#F2E4DC] text-[#352116] flex items-center justify-center border border-[#BABDB2]">
             <i data-lucide="settings" class="w-4 h-4"></i>
           </div>
-          <h3 class="font-extrabold text-base text-[#352116] tracking-tight">Cài Đặt & Kết Nối SePay</h3>
+          <h3 class="font-extrabold text-base text-[#352116] tracking-tight">Settings & SePay</h3>
         </div>
         <button onclick="closeSettingsModal()" class="text-[#9BA59D] hover:text-[#352116] p-1.5 rounded-xl hover:bg-[#F2E4DC] transition cursor-pointer">
           <i data-lucide="x" class="w-4 h-4"></i>
@@ -1393,13 +1393,13 @@
           <div class="flex items-center justify-between">
             <span class="font-extrabold text-[#3E5247] flex items-center gap-1.5">
               <i data-lucide="landmark" class="w-4 h-4 text-[#6F7C6B]"></i>
-              <span>Đồng Bộ Ngân Hàng SePay (MB Bank)</span>
+              <span>SePay Bank Sync (MB Bank)</span>
             </span>
-            <span id="sepayStatusBadge" class="text-[10px] px-2 py-0.5 rounded-full font-bold bg-[#FFF9F6] text-[#6F7C6B] border border-[#BABDB2]">Chưa cấu hình</span>
+            <span id="sepayStatusBadge" class="text-[10px] px-2 py-0.5 rounded-full font-bold bg-[#FFF9F6] text-[#6F7C6B] border border-[#BABDB2]">Not configured</span>
           </div>
 
           <div>
-            <label class="block font-bold text-[#352116] mb-1 text-[11px]">URL Webhook (dán vào my.sepay.vn)</label>
+            <label class="block font-bold text-[#352116] mb-1 text-[11px]">Webhook URL (paste into my.sepay.vn)</label>
             <div class="flex items-center gap-1.5">
               <input type="text" id="sepayWebhookUrlDisplay" readonly value="https://surgust.io.vn/api/webhook/sepay" class="flex-1 bg-[#FFF9F6] border border-[#BABDB2] rounded-xl px-2.5 py-1.5 text-[11px] font-mono text-[#3E5247] outline-none select-all">
               <button type="button" onclick="copySepayWebhookUrl()" class="px-2.5 py-1.5 rounded-xl bg-[#3E5247] text-[#FFF9F6] text-[11px] font-bold hover:bg-[#2F4037] transition cursor-pointer shrink-0">Copy</button>
@@ -1409,19 +1409,19 @@
           <div class="grid grid-cols-1 sm:grid-cols-2 gap-2">
             <div>
               <label class="block font-bold text-[#352116] mb-1 text-[11px]">SePay API Token</label>
-              <input type="password" id="settingsSepayToken" placeholder="Đặt trên Render hoặc dán tại đây" class="w-full bg-[#FFF9F6] border border-[#BABDB2] rounded-xl px-2.5 py-1.5 text-[11px] font-mono outline-none focus:border-[#6F7C6B] text-[#352116]">
+              <input type="password" id="settingsSepayToken" placeholder="Set on Render or paste here" class="w-full bg-[#FFF9F6] border border-[#BABDB2] rounded-xl px-2.5 py-1.5 text-[11px] font-mono outline-none focus:border-[#6F7C6B] text-[#352116]">
             </div>
             <div>
-              <label class="block font-bold text-[#352116] mb-1 text-[11px]">Số tài khoản MB (tùy chọn)</label>
+              <label class="block font-bold text-[#352116] mb-1 text-[11px]">MB Account Number (optional)</label>
               <input type="text" id="settingsSepayAccount" placeholder="VD: 0987654321" class="w-full bg-[#FFF9F6] border border-[#BABDB2] rounded-xl px-2.5 py-1.5 text-[11px] font-mono outline-none focus:border-[#6F7C6B] text-[#352116]">
             </div>
           </div>
 
           <div class="flex items-center justify-between pt-1">
-            <span id="sepayLastSyncLabel" class="text-[10px] text-[#6F7C6B]">Chưa đồng bộ API</span>
+            <span id="sepayLastSyncLabel" class="text-[10px] text-[#6F7C6B]">Not synced yet</span>
             <button type="button" onclick="syncSePayNow()" class="px-3 py-1.5 text-[11px] font-bold rounded-xl bg-[#3E5247] text-[#FFF9F6] hover:bg-[#2F4037] transition flex items-center gap-1.5 cursor-pointer shadow-2xs">
               <i data-lucide="refresh-cw" class="w-3 h-3"></i>
-              <span>Kéo giao dịch SePay ngay</span>
+              <span>Pull SePay Transactions Now</span>
             </button>
           </div>
         </div>
@@ -1431,20 +1431,20 @@
           <div class="flex items-center justify-between">
             <span class="font-extrabold text-[#3E5247] flex items-center gap-1.5">
               <i data-lucide="sparkles" class="w-4 h-4 text-[#D05D0A]"></i>
-              <span>Quy Tắc Tự Phân Loại</span>
+              <span>Auto-Categorization Rules</span>
             </span>
-            <span id="rulesCountBadge" class="text-[10px] font-bold text-[#6F7C6B]">0 quy tắc</span>
+            <span id="rulesCountBadge" class="text-[10px] font-bold text-[#6F7C6B]">0 rules</span>
           </div>
 
           <div class="flex flex-col sm:flex-row gap-1.5">
-            <input type="text" id="newRulePattern" placeholder="Từ khóa (VD: shopee, grab, winmart...)" class="flex-1 bg-[#FFF9F6] border border-[#BABDB2] rounded-xl px-2.5 py-1.5 text-xs outline-none focus:border-[#6F7C6B] text-[#352116]">
+            <input type="text" id="newRulePattern" placeholder="Keyword (e.g. shopee, grab, winmart...)" class="flex-1 bg-[#FFF9F6] border border-[#BABDB2] rounded-xl px-2.5 py-1.5 text-xs outline-none focus:border-[#6F7C6B] text-[#352116]">
             <select id="newRuleCategory" class="bg-[#FFF9F6] border border-[#BABDB2] rounded-xl px-2.5 py-1.5 text-xs font-semibold text-[#352116] outline-none">
-              <option value="Ăn uống">Ăn uống</option>
-              <option value="Mua sắm">Mua sắm</option>
-              <option value="Di chuyển">Di chuyển</option>
-              <option value="Chuyển khoản nội bộ">Chuyển khoản nội bộ</option>
+              <option value="Ăn uống">Food & Dining</option>
+              <option value="Mua sắm">Shopping</option>
+              <option value="Di chuyển">Transport</option>
+              <option value="Chuyển khoản nội bộ">Internal Transfer</option>
             </select>
-            <button type="button" onclick="addUserRuleFromSettings()" class="px-3 py-1.5 rounded-xl bg-[#3E5247] text-[#FFF9F6] font-bold text-xs hover:bg-[#2F4037] transition cursor-pointer shrink-0">+ Thêm</button>
+            <button type="button" onclick="addUserRuleFromSettings()" class="px-3 py-1.5 rounded-xl bg-[#3E5247] text-[#FFF9F6] font-bold text-xs hover:bg-[#2F4037] transition cursor-pointer shrink-0">+ Add</button>
           </div>
 
           <div id="settingsRulesList" class="max-h-36 overflow-y-auto space-y-1.5 pr-1">
@@ -1455,15 +1455,15 @@
         <!-- 3. PIN SECURITY & GEMINI AI -->
         <div class="grid grid-cols-1 sm:grid-cols-2 gap-3 pt-1">
           <div>
-            <label class="block font-bold text-[#352116] mb-1">Gemini API Key (AI phân loại)</label>
-            <input type="password" id="settingsApiKey" placeholder="Nhập Gemini API Key..." class="w-full bg-[#FFF0E9] border border-[#BABDB2] rounded-xl px-3 py-2 text-xs font-mono outline-none focus:bg-[#FFF9F6] focus:border-[#6F7C6B] text-[#352116] transition">
+            <label class="block font-bold text-[#352116] mb-1">Gemini API Key (AI Categorizer)</label>
+            <input type="password" id="settingsApiKey" placeholder="Enter Gemini API Key..." class="w-full bg-[#FFF0E9] border border-[#BABDB2] rounded-xl px-3 py-2 text-xs font-mono outline-none focus:bg-[#FFF9F6] focus:border-[#6F7C6B] text-[#352116] transition">
           </div>
           <div>
             <label class="font-bold text-[#352116] mb-1 flex items-center justify-between">
-              <span>Mã PIN khóa app (4-6 số)</span>
-              <span id="pinStatusBadge" class="text-[10px] font-bold text-[#6F7C6B]">Đang tắt</span>
+              <span>App Lock PIN (4-6 digits)</span>
+              <span id="pinStatusBadge" class="text-[10px] font-bold text-[#6F7C6B]">Disabled</span>
             </label>
-            <input type="password" inputmode="numeric" id="settingsAppPin" placeholder="Đặt trên Render hoặc nhập tại đây" class="w-full bg-[#FFF0E9] border border-[#BABDB2] rounded-xl px-3 py-2 text-xs font-mono outline-none focus:bg-[#FFF9F6] focus:border-[#6F7C6B] text-[#352116] transition">
+            <input type="password" inputmode="numeric" id="settingsAppPin" placeholder="Set on Render or enter here" class="w-full bg-[#FFF0E9] border border-[#BABDB2] rounded-xl px-3 py-2 text-xs font-mono outline-none focus:bg-[#FFF9F6] focus:border-[#6F7C6B] text-[#352116] transition">
           </div>
         </div>
 
@@ -1471,25 +1471,25 @@
         <div class="pt-2 border-t border-[#BABDB2]/60 flex items-center justify-between gap-2 flex-wrap">
           <button type="button" onclick="triggerCloudSyncNow()" class="px-3 py-1.5 text-xs font-bold rounded-xl bg-[#F2E4DC] text-[#3E5247] hover:bg-[#E7D8CE] transition flex items-center gap-1.5 cursor-pointer">
             <i data-lucide="cloud" class="w-3.5 h-3.5"></i>
-            <span>Đồng bộ Cloud Gist</span>
+            <span>Sync Cloud Gist</span>
           </button>
           <button type="button" id="settingsLockBtn" onclick="lockAppNow()" class="hidden px-3 py-1.5 text-xs font-bold rounded-xl bg-[#FCF0E3] text-[#9E4405] border border-[#E7A366] hover:bg-[#F8E2CA] transition flex items-center gap-1.5 cursor-pointer">
             <i data-lucide="lock" class="w-3.5 h-3.5"></i>
-            <span>Khóa ngay</span>
+            <span>Lock Now</span>
           </button>
           <button type="button" onclick="resetAllData()" class="px-3 py-1.5 text-xs font-bold rounded-xl bg-[#FCEEED] text-[#D05D0A] border border-[#F7D9C4] hover:bg-[#FADBD8] transition flex items-center gap-1.5 cursor-pointer ml-auto">
             <i data-lucide="trash-2" class="w-3.5 h-3.5"></i>
-            <span>Xóa toàn bộ dữ liệu</span>
+            <span>Clear All Data</span>
           </button>
         </div>
       </div>
 
       <div class="flex items-center justify-end gap-2 pt-2 border-t border-[#BABDB2]/60">
         <button onclick="closeSettingsModal()" class="px-4 py-2 text-xs font-bold rounded-xl border border-[#BABDB2] text-[#6F7C6B] hover:text-[#352116] hover:bg-[#F2E4DC] transition cursor-pointer">
-          Đóng
+          Close
         </button>
         <button onclick="saveSettings()" class="px-5 py-2 text-xs font-bold rounded-xl bg-[#3E5247] text-[#FFF9F6] hover:bg-[#2F4037] transition shadow-sm cursor-pointer">
-          Lưu cài đặt
+          Save Settings
         </button>
       </div>
     </div>
@@ -1503,7 +1503,7 @@
           <div class="w-8 h-8 rounded-xl bg-[#F2E4DC] text-[#352116] flex items-center justify-center border border-[#BABDB2]">
             <i data-lucide="plus" class="w-4 h-4"></i>
           </div>
-          <h3 class="font-extrabold text-base text-[#352116] tracking-tight">Thêm Giao Dịch Thủ Công</h3>
+          <h3 class="font-extrabold text-base text-[#352116] tracking-tight">Add Manual Transaction</h3>
         </div>
         <button onclick="closeAddTransactionModal()" class="text-[#9BA59D] hover:text-[#352116] p-1.5 rounded-xl hover:bg-[#F2E4DC] transition">
           <i data-lucide="x" class="w-4 h-4"></i>
@@ -1512,29 +1512,29 @@
 
       <div class="space-y-3 text-xs">
         <div>
-          <label class="block font-bold text-[#352116] mb-1">Ngày giao dịch</label>
+          <label class="block font-bold text-[#352116] mb-1">Transaction Date</label>
           <input type="date" id="transDate" class="w-full bg-[#FFF0E9] border border-[#BABDB2] rounded-xl px-3 py-2 text-xs font-semibold outline-none focus:bg-[#FFF9F6] focus:border-[#6F7C6B] text-[#352116] transition">
         </div>
         <div>
-          <label class="block font-bold text-[#352116] mb-1">Mô tả giao dịch</label>
-          <input type="text" id="transDesc" placeholder="VD: Ăn bún chả, Mua đồ WinMart..." class="w-full bg-[#FFF0E9] border border-[#BABDB2] rounded-xl px-3 py-2 text-xs outline-none focus:bg-[#FFF9F6] focus:border-[#6F7C6B] text-[#352116] transition">
+          <label class="block font-bold text-[#352116] mb-1">Description</label>
+          <input type="text" id="transDesc" placeholder="e.g. Lunch, Grocery shopping..." class="w-full bg-[#FFF0E9] border border-[#BABDB2] rounded-xl px-3 py-2 text-xs outline-none focus:bg-[#FFF9F6] focus:border-[#6F7C6B] text-[#352116] transition">
         </div>
         <div class="grid grid-cols-2 gap-2">
           <div>
-            <label class="block font-bold text-[#352116] mb-1">Số tiền (VNĐ)</label>
+            <label class="block font-bold text-[#352116] mb-1">Amount (VND)</label>
             <input type="number" id="transAmount" placeholder="50000" class="w-full bg-[#FFF0E9] border border-[#BABDB2] rounded-xl px-3 py-2 text-xs outline-none focus:bg-[#FFF9F6] focus:border-[#6F7C6B] text-[#352116] transition">
           </div>
           <div>
-            <label class="block font-bold text-[#352116] mb-1">Loại</label>
+            <label class="block font-bold text-[#352116] mb-1">Type</label>
             <select id="transType" class="w-full bg-[#FFF0E9] border border-[#BABDB2] rounded-xl px-3 py-2 text-xs font-semibold text-[#352116] outline-none">
-              <option value="expense">Chi tiêu (-)</option>
-              <option value="income">Thu nhập (+)</option>
-              <option value="transfer">Chuyển khoản nội bộ (⇄)</option>
+              <option value="expense">Expense (-)</option>
+              <option value="income">Income (+)</option>
+              <option value="transfer">Internal Transfer (⇄)</option>
             </select>
           </div>
         </div>
         <div>
-          <label class="block font-bold text-[#352116] mb-1">Danh mục</label>
+          <label class="block font-bold text-[#352116] mb-1">Category</label>
           <select id="transCategory" class="w-full bg-[#FFF0E9] border border-[#BABDB2] rounded-xl px-3 py-2 text-xs font-semibold text-[#352116] outline-none">
           </select>
         </div>
@@ -1542,10 +1542,10 @@
 
       <div class="flex items-center justify-end gap-2 pt-2">
         <button onclick="closeAddTransactionModal()" class="px-4 py-2 text-xs font-bold rounded-xl border border-[#BABDB2] text-[#6F7C6B] hover:text-[#352116] hover:bg-[#F2E4DC] transition">
-          Hủy bỏ
+          Cancel
         </button>
         <button onclick="saveManualTransaction()" class="px-5 py-2 text-xs font-bold rounded-xl bg-[#3E5247] text-[#FFF9F6] hover:bg-[#2F4037] transition shadow-sm">
-          Thêm mới
+          Add
         </button>
       </div>
     </div>
@@ -1560,8 +1560,8 @@
             <i data-lucide="check-square" class="w-4 h-4"></i>
           </div>
           <div>
-            <h3 class="font-extrabold text-base text-[#352116] tracking-tight" id="todoModalHeader">Công Việc Mới</h3>
-            <p class="text-xs text-[#6F7C6B]">Lên lịch & thiết lập ưu tiên</p>
+            <h3 class="font-extrabold text-base text-[#352116] tracking-tight" id="todoModalHeader">New Task</h3>
+            <p class="text-xs text-[#6F7C6B]">Schedule & set priority</p>
           </div>
         </div>
         <button onclick="closeTodoModal()" class="text-[#9BA59D] hover:text-[#352116] p-1.5 rounded-xl hover:bg-[#F2E4DC] transition">
@@ -1573,49 +1573,49 @@
 
       <div class="space-y-3 text-xs">
         <div>
-          <label class="block font-bold text-[#352116] mb-1">Tên công việc <span class="text-[#D05D0A]">*</span></label>
-          <input type="text" id="todoModalTitle" placeholder="VD: Hoàn thành bài tập, Gặp đối tác..." class="w-full bg-[#FFF0E9] border border-[#BABDB2] rounded-xl px-3 py-2 text-xs font-bold outline-none focus:bg-[#FFF9F6] focus:border-[#6F7C6B] text-[#352116] transition">
+          <label class="block font-bold text-[#352116] mb-1">Task Title <span class="text-[#D05D0A]">*</span></label>
+          <input type="text" id="todoModalTitle" placeholder="e.g. Finish assignment, Team meeting..." class="w-full bg-[#FFF0E9] border border-[#BABDB2] rounded-xl px-3 py-2 text-xs font-bold outline-none focus:bg-[#FFF9F6] focus:border-[#6F7C6B] text-[#352116] transition">
         </div>
 
         <div>
-          <label class="block font-bold text-[#352116] mb-1">Mô tả chi tiết</label>
-          <textarea id="todoModalDesc" rows="2" placeholder="Ghi chú thêm về yêu cầu, checklist hoặc link tài liệu..." class="w-full bg-[#FFF0E9] border border-[#BABDB2] rounded-xl px-3 py-2 text-xs outline-none focus:bg-[#FFF9F6] focus:border-[#6F7C6B] text-[#352116] transition resize-none"></textarea>
+          <label class="block font-bold text-[#352116] mb-1">Details</label>
+          <textarea id="todoModalDesc" rows="2" placeholder="Notes, checklist, or reference links..." class="w-full bg-[#FFF0E9] border border-[#BABDB2] rounded-xl px-3 py-2 text-xs outline-none focus:bg-[#FFF9F6] focus:border-[#6F7C6B] text-[#352116] transition resize-none"></textarea>
         </div>
 
         <div class="grid grid-cols-2 gap-2.5">
           <div>
-            <label class="block font-bold text-[#352116] mb-1">Hạn hoàn thành</label>
+            <label class="block font-bold text-[#352116] mb-1">Due Date</label>
             <input type="date" id="todoModalDueDate" class="w-full bg-[#FFF0E9] border border-[#BABDB2] rounded-xl px-3 py-2 text-xs font-semibold outline-none focus:bg-[#FFF9F6] focus:border-[#6F7C6B] text-[#352116]">
           </div>
           <div>
-            <label class="block font-bold text-[#352116] mb-1">Mức độ ưu tiên</label>
+            <label class="block font-bold text-[#352116] mb-1">Priority</label>
             <select id="todoModalPriority" class="w-full bg-[#FFF0E9] border border-[#BABDB2] rounded-xl px-3 py-2 text-xs font-bold text-[#352116] outline-none">
-              <option value="urgent">🔴 Khẩn cấp</option>
-              <option value="high">🟠 Ưu tiên cao</option>
-              <option value="normal" selected>🟢 Bình thường</option>
-              <option value="low">⚪ Thấp</option>
+              <option value="urgent">🔴 Urgent</option>
+              <option value="high">🟠 High</option>
+              <option value="normal" selected>🟢 Normal</option>
+              <option value="low">⚪ Low</option>
             </select>
           </div>
         </div>
 
         <div>
-          <label class="block font-bold text-[#352116] mb-1">Danh mục</label>
+          <label class="block font-bold text-[#352116] mb-1">Category</label>
           <select id="todoModalCategory" class="w-full bg-[#FFF0E9] border border-[#BABDB2] rounded-xl px-3 py-2 text-xs font-semibold text-[#352116] outline-none">
-            <option value="Công việc">Công việc</option>
-            <option value="Học tập">Học tập</option>
-            <option value="Tài chính">Tài chính</option>
-            <option value="Sức khỏe">Sức khỏe</option>
-            <option value="Cá nhân">Cá nhân</option>
+            <option value="Công việc">Work</option>
+            <option value="Học tập">Study</option>
+            <option value="Tài chính">Finance</option>
+            <option value="Sức khỏe">Health</option>
+            <option value="Cá nhân">Personal</option>
           </select>
         </div>
       </div>
 
       <div class="flex items-center justify-end gap-2 pt-2 border-t border-[#BABDB2]/60">
         <button onclick="closeTodoModal()" class="px-4 py-2 text-xs font-bold rounded-xl border border-[#BABDB2] text-[#6F7C6B] hover:text-[#352116] hover:bg-[#F2E4DC] transition cursor-pointer">
-          Hủy bỏ
+          Cancel
         </button>
         <button onclick="saveTodoModalAction()" class="px-5 py-2 text-xs font-bold rounded-xl bg-[#3E5247] text-[#FFF9F6] hover:bg-[#2F4037] transition shadow-sm cursor-pointer">
-          Lưu công việc
+          Save Task
         </button>
       </div>
     </div>
@@ -1630,8 +1630,8 @@
             <i data-lucide="sparkles" class="w-4 h-4"></i>
           </div>
           <div>
-            <h3 class="font-extrabold text-base text-[#352116] tracking-tight" id="habitModalHeader">Thói Quen Mới</h3>
-            <p class="text-xs text-[#6F7C6B]">Thiết lập kỷ luật & thói quen nguyên tử</p>
+            <h3 class="font-extrabold text-base text-[#352116] tracking-tight" id="habitModalHeader">New Habit</h3>
+            <p class="text-xs text-[#6F7C6B]">Build daily discipline & atomic habits</p>
           </div>
         </div>
         <button onclick="closeHabitModal()" class="text-[#9BA59D] hover:text-[#352116] p-1.5 rounded-xl hover:bg-[#F2E4DC] transition">
@@ -1643,32 +1643,32 @@
 
       <div class="space-y-3 text-xs">
         <div>
-          <label class="block font-bold text-[#352116] mb-1">Tên thói quen <span class="text-[#D05D0A]">*</span></label>
-          <input type="text" id="habitModalName" placeholder="VD: Uống 2L nước, Đọc sách 30p, Đi ngủ trước 23h..." class="w-full bg-[#FFF0E9] border border-[#BABDB2] rounded-xl px-3 py-2 text-xs font-bold outline-none focus:bg-[#FFF9F6] focus:border-[#6F7C6B] text-[#352116] transition">
+          <label class="block font-bold text-[#352116] mb-1">Habit Name <span class="text-[#D05D0A]">*</span></label>
+          <input type="text" id="habitModalName" placeholder="e.g. Drink 2L water, Read 30m, Sleep before 11pm..." class="w-full bg-[#FFF0E9] border border-[#BABDB2] rounded-xl px-3 py-2 text-xs font-bold outline-none focus:bg-[#FFF9F6] focus:border-[#6F7C6B] text-[#352116] transition">
         </div>
 
         <div class="grid grid-cols-2 gap-2.5">
           <div>
-            <label class="block font-bold text-[#352116] mb-1">Biểu tượng</label>
+            <label class="block font-bold text-[#352116] mb-1">Icon</label>
             <select id="habitModalIcon" class="w-full bg-[#FFF0E9] border border-[#BABDB2] rounded-xl px-3 py-2 text-xs font-semibold text-[#352116] outline-none">
               <option value="sparkles">✨ Tinh hoa (Sparkles)</option>
-              <option value="book-open">📖 Đọc sách (Book)</option>
-              <option value="dumbbell">💪 Thể thao / Gym</option>
-              <option value="glass-water">💧 Uống nước</option>
-              <option value="bed">🌙 Giấc ngủ / Nghỉ ngơi</option>
-              <option value="brain">🧠 Tư duy / Học tập</option>
-              <option value="heart">❤️ Sức khỏe / Thiền</option>
-              <option value="target">🎯 Kỷ luật / Mục tiêu</option>
+              <option value="book-open">📖 Reading</option>
+              <option value="dumbbell">💪 Workout / Gym</option>
+              <option value="glass-water">💧 Drink Water</option>
+              <option value="bed">🌙 Sleep / Rest</option>
+              <option value="brain">🧠 Deep Study</option>
+              <option value="heart">❤️ Health / Meditation</option>
+              <option value="target">🎯 Discipline / Goal</option>
             </select>
           </div>
           <div>
-            <label class="block font-bold text-[#352116] mb-1">Mục tiêu (ngày / tuần)</label>
+            <label class="block font-bold text-[#352116] mb-1">Target (days / week)</label>
             <select id="habitModalTargetDays" class="w-full bg-[#FFF0E9] border border-[#BABDB2] rounded-xl px-3 py-2 text-xs font-semibold text-[#352116] outline-none">
-              <option value="7">7 ngày / tuần (Hàng ngày)</option>
-              <option value="6">6 ngày / tuần</option>
-              <option value="5">5 ngày / tuần (Thứ 2 - Thứ 6)</option>
-              <option value="4">4 ngày / tuần</option>
-              <option value="3">3 ngày / tuần</option>
+              <option value="7">7 days / week (Daily)</option>
+              <option value="6">6 days / week</option>
+              <option value="5">5 days / week (Mon–Fri)</option>
+              <option value="4">4 days / week</option>
+              <option value="3">3 days / week</option>
             </select>
           </div>
         </div>
@@ -1676,16 +1676,16 @@
 
       <div class="flex items-center justify-end gap-2 pt-2 border-t border-[#BABDB2]/60">
         <button onclick="closeHabitModal()" class="px-4 py-2 text-xs font-bold rounded-xl border border-[#BABDB2] text-[#6F7C6B] hover:text-[#352116] hover:bg-[#F2E4DC] transition cursor-pointer">
-          Hủy bỏ
+          Cancel
         </button>
         <button onclick="saveHabitModalAction()" class="px-5 py-2 text-xs font-bold rounded-xl bg-[#3E5247] text-[#FFF9F6] hover:bg-[#2F4037] transition shadow-sm cursor-pointer">
-          Lưu thói quen
+          Save Habit
         </button>
       </div>
     </div>
   </div>
 
-  <!-- Global Floating Category Picker Dropdown (Soft Vintage Style, identical to 'Thao tác') -->
+  <!-- Global Floating Category Picker Dropdown -->
   <div id="globalCategoryPicker" style="overscroll-behavior: contain;" class="hidden fixed bg-[#FFF9F6] rounded-2xl shadow-xl border border-[#BABDB2] p-1.5 z-50 dropdown-enter text-xs max-h-72 w-56 overflow-y-auto">
     <!-- Populated dynamically -->
   </div>
@@ -1694,60 +1694,60 @@
   <div id="englishSessionModal" class="hidden fixed inset-0 z-50 bg-black/40 backdrop-blur-xs flex items-center justify-center p-4 overflow-y-auto">
     <div class="w-full max-w-lg bg-[#FFF9F6] border border-[#BABDB2] rounded-3xl p-5 sm:p-6 shadow-xl space-y-4 my-auto">
       <div class="flex items-center justify-between">
-        <h3 id="engSessionModalTitle" class="text-base font-extrabold text-[#352116]">Ghi Buổi Luyện Nói</h3>
+        <h3 id="engSessionModalTitle" class="text-base font-extrabold text-[#352116]">Log Speaking Session</h3>
         <button type="button" onclick="closeEnglishSessionModal()" class="p-1.5 rounded-lg text-[#6F7C6B] hover:text-[#352116] cursor-pointer">✕</button>
       </div>
       <form onsubmit="submitEnglishSession(event)" class="space-y-3 text-xs">
         <input type="hidden" id="engSessionIdInput" />
         <div class="grid grid-cols-2 gap-3">
           <div>
-            <label class="block font-bold text-[#6F7C6B] mb-1">Ngày</label>
+            <label class="block font-bold text-[#6F7C6B] mb-1">Date</label>
             <input type="date" id="engSessionDateInput" required class="w-full px-3 py-2 rounded-xl bg-[#FFF0E9] border border-[#BABDB2] text-[#352116] outline-none">
           </div>
           <div>
-            <label class="block font-bold text-[#6F7C6B] mb-1">Thời lượng</label>
+            <label class="block font-bold text-[#6F7C6B] mb-1">Duration</label>
             <input type="text" id="engSessionDurationInput" placeholder="vd: 5m 20s" class="w-full px-3 py-2 rounded-xl bg-[#FFF0E9] border border-[#BABDB2] text-[#352116] outline-none">
           </div>
         </div>
         <div>
-          <label class="block font-bold text-[#6F7C6B] mb-1">Chủ đề</label>
+          <label class="block font-bold text-[#6F7C6B] mb-1">Topic</label>
           <input type="text" id="engSessionTopicInput" required placeholder="vd: Daily Routine, Part 2 Speaking..." class="w-full px-3 py-2 rounded-xl bg-[#FFF0E9] border border-[#BABDB2] text-[#352116] outline-none">
         </div>
         <div class="grid grid-cols-2 sm:grid-cols-4 gap-2">
           <div>
-            <label class="block font-bold text-[#6F7C6B] mb-1">Phát âm</label>
+            <label class="block font-bold text-[#6F7C6B] mb-1">Pronunciation</label>
             <input type="number" id="engScorePronInput" min="0" max="10" step="0.5" required class="w-full px-2.5 py-2 rounded-xl bg-[#FFF0E9] border border-[#BABDB2] text-[#352116] outline-none">
           </div>
           <div>
-            <label class="block font-bold text-[#6F7C6B] mb-1">Từ vựng</label>
+            <label class="block font-bold text-[#6F7C6B] mb-1">Vocabulary</label>
             <input type="number" id="engScoreVocabInput" min="0" max="10" step="0.5" required class="w-full px-2.5 py-2 rounded-xl bg-[#FFF0E9] border border-[#BABDB2] text-[#352116] outline-none">
           </div>
           <div>
-            <label class="block font-bold text-[#6F7C6B] mb-1">Ngữ pháp</label>
+            <label class="block font-bold text-[#6F7C6B] mb-1">Grammar</label>
             <input type="number" id="engScoreGramInput" min="0" max="10" step="0.5" required class="w-full px-2.5 py-2 rounded-xl bg-[#FFF0E9] border border-[#BABDB2] text-[#352116] outline-none">
           </div>
           <div>
-            <label class="block font-bold text-[#6F7C6B] mb-1">Trôi chảy</label>
+            <label class="block font-bold text-[#6F7C6B] mb-1">Fluency</label>
             <input type="number" id="engScoreFluInput" min="0" max="10" step="0.5" required class="w-full px-2.5 py-2 rounded-xl bg-[#FFF0E9] border border-[#BABDB2] text-[#352116] outline-none">
           </div>
         </div>
         <div>
-          <label class="block font-bold text-[#6F7C6B] mb-1">Nhận xét tổng quan</label>
+          <label class="block font-bold text-[#6F7C6B] mb-1">Overall Feedback</label>
           <textarea id="engSessionFeedbackInput" rows="2" class="w-full px-3 py-2 rounded-xl bg-[#FFF0E9] border border-[#BABDB2] text-[#352116] outline-none"></textarea>
         </div>
         <div class="grid grid-cols-1 sm:grid-cols-2 gap-3">
           <div>
-            <label class="block font-bold text-[#6F7C6B] mb-1">Điểm làm tốt</label>
+            <label class="block font-bold text-[#6F7C6B] mb-1">What Went Well</label>
             <textarea id="engSessionHighlightsInput" rows="2" class="w-full px-3 py-2 rounded-xl bg-[#FFF0E9] border border-[#BABDB2] text-[#352116] outline-none"></textarea>
           </div>
           <div>
-            <label class="block font-bold text-[#6F7C6B] mb-1">Cần cải thiện</label>
+            <label class="block font-bold text-[#6F7C6B] mb-1">Focus for Next Time</label>
             <textarea id="engSessionImprovementsInput" rows="2" class="w-full px-3 py-2 rounded-xl bg-[#FFF0E9] border border-[#BABDB2] text-[#352116] outline-none"></textarea>
           </div>
         </div>
         <div class="flex justify-end gap-2 pt-2">
-          <button type="button" onclick="closeEnglishSessionModal()" class="px-4 py-2 rounded-xl bg-[#FFF0E9] border border-[#BABDB2] font-bold text-[#6F7C6B] cursor-pointer">Hủy</button>
-          <button type="submit" class="px-4 py-2 rounded-xl bg-[#3E5247] text-[#FFF9F6] font-bold hover:bg-[#2F4037] cursor-pointer">Lưu buổi luyện</button>
+          <button type="button" onclick="closeEnglishSessionModal()" class="px-4 py-2 rounded-xl bg-[#FFF0E9] border border-[#BABDB2] font-bold text-[#6F7C6B] cursor-pointer">Cancel</button>
+          <button type="submit" class="px-4 py-2 rounded-xl bg-[#3E5247] text-[#FFF9F6] font-bold hover:bg-[#2F4037] cursor-pointer">Save Session</button>
         </div>
       </form>
     </div>
@@ -1756,64 +1756,64 @@
   <div id="englishVocabModal" class="hidden fixed inset-0 z-50 bg-black/40 backdrop-blur-xs flex items-center justify-center p-4 overflow-y-auto">
     <div class="w-full max-w-md bg-[#FFF9F6] border border-[#BABDB2] rounded-3xl p-5 sm:p-6 shadow-xl space-y-4 my-auto">
       <div class="flex items-center justify-between">
-        <h3 id="engVocabModalTitle" class="text-base font-extrabold text-[#352116]">Thêm Từ Vựng Mới</h3>
+        <h3 id="engVocabModalTitle" class="text-base font-extrabold text-[#352116]">Add Vocabulary</h3>
         <button type="button" onclick="closeEnglishVocabModal()" class="p-1.5 rounded-lg text-[#6F7C6B] hover:text-[#352116] cursor-pointer">✕</button>
       </div>
       <form onsubmit="submitEnglishVocab(event)" class="space-y-3 text-xs">
         <input type="hidden" id="engVocabIdInput" />
         <div class="grid grid-cols-2 gap-3">
           <div>
-            <label class="block font-bold text-[#6F7C6B] mb-1">Từ / Cụm từ</label>
+            <label class="block font-bold text-[#6F7C6B] mb-1">Word or Phrase</label>
             <input type="text" id="engVocabWordInput" required placeholder="vd: commute" class="w-full px-3 py-2 rounded-xl bg-[#FFF0E9] border border-[#BABDB2] text-[#352116] outline-none">
           </div>
           <div>
-            <label class="block font-bold text-[#6F7C6B] mb-1">Phiên âm IPA</label>
+            <label class="block font-bold text-[#6F7C6B] mb-1">IPA Phonetic</label>
             <input type="text" id="engVocabPhoneticInput" placeholder="vd: /kəˈmjuːt/" class="w-full px-3 py-2 rounded-xl bg-[#FFF0E9] border border-[#BABDB2] text-[#352116] outline-none">
           </div>
         </div>
         <div>
-          <label class="block font-bold text-[#6F7C6B] mb-1">Nghĩa</label>
+          <label class="block font-bold text-[#6F7C6B] mb-1">Meaning</label>
           <input type="text" id="engVocabMeaningInput" required class="w-full px-3 py-2 rounded-xl bg-[#FFF0E9] border border-[#BABDB2] text-[#352116] outline-none">
         </div>
         <div>
-          <label class="block font-bold text-[#6F7C6B] mb-1">Câu ví dụ</label>
+          <label class="block font-bold text-[#6F7C6B] mb-1">Example Sentence</label>
           <textarea id="engVocabExampleInput" rows="2" class="w-full px-3 py-2 rounded-xl bg-[#FFF0E9] border border-[#BABDB2] text-[#352116] outline-none"></textarea>
         </div>
         <div>
-          <label class="block font-bold text-[#6F7C6B] mb-1">Ngữ cảnh sử dụng</label>
+          <label class="block font-bold text-[#6F7C6B] mb-1">Context / Usage</label>
           <input type="text" id="engVocabContextInput" class="w-full px-3 py-2 rounded-xl bg-[#FFF0E9] border border-[#BABDB2] text-[#352116] outline-none">
         </div>
         <div class="flex justify-end gap-2 pt-2">
-          <button type="button" onclick="closeEnglishVocabModal()" class="px-4 py-2 rounded-xl bg-[#FFF0E9] border border-[#BABDB2] font-bold text-[#6F7C6B] cursor-pointer">Hủy</button>
-          <button type="submit" class="px-4 py-2 rounded-xl bg-[#3E5247] text-[#FFF9F6] font-bold hover:bg-[#2F4037] cursor-pointer">Lưu từ vựng</button>
+          <button type="button" onclick="closeEnglishVocabModal()" class="px-4 py-2 rounded-xl bg-[#FFF0E9] border border-[#BABDB2] font-bold text-[#6F7C6B] cursor-pointer">Cancel</button>
+          <button type="submit" class="px-4 py-2 rounded-xl bg-[#3E5247] text-[#FFF9F6] font-bold hover:bg-[#2F4037] cursor-pointer">Save Word</button>
         </div>
       </form>
     </div>
   </div>
 
   <!-- ================= MOBILE BOTTOM NAVIGATION (Apple iOS 26 Liquid Glass 5-Tab Track) ================= -->
-  <nav id="mobileBottomNav" role="tablist" aria-label="Điều hướng chính" data-liquid-glass="" style="--lg-count: 5; --lg-index: 0;" class="app-bottom-nav lg-track lg-track--tabbar md:hidden fixed z-40 select-none">
+  <nav id="mobileBottomNav" role="tablist" aria-label="Main navigation" data-liquid-glass="" style="--lg-count: 5; --lg-index: 0;" class="app-bottom-nav lg-track lg-track--tabbar md:hidden fixed z-40 select-none">
     <span id="bottomNavGlass" class="lg-glass lg-track__glass" aria-hidden="true"></span>
     <span id="bottomNavPill" class="lg-track__select" aria-hidden="true"></span>
-    <button type="button" role="tab" data-lg-item="0" data-tab="dashboard" id="mobileNav_dashboard" aria-selected="true" aria-label="Tổng quan" class="lg-track__item">
+    <button type="button" role="tab" data-lg-item="0" data-tab="dashboard" id="mobileNav_dashboard" aria-selected="true" aria-label="Overview" class="lg-track__item">
       <span class="lg-nav__icon"><i data-lucide="layout-dashboard" class="w-5 h-5"></i></span>
-      <span class="lg-nav__label">Tổng quan</span>
+      <span class="lg-nav__label">Overview</span>
     </button>
-    <button type="button" role="tab" data-lg-item="1" data-tab="finance" id="mobileNav_finance" aria-selected="false" aria-label="Tài chính" class="lg-track__item">
+    <button type="button" role="tab" data-lg-item="1" data-tab="finance" id="mobileNav_finance" aria-selected="false" aria-label="Finance" class="lg-track__item">
       <span class="lg-nav__icon"><i data-lucide="wallet" class="w-5 h-5"></i></span>
-      <span class="lg-nav__label">Tài chính</span>
+      <span class="lg-nav__label">Finance</span>
     </button>
-    <button type="button" role="tab" data-lg-item="2" data-tab="todos" id="mobileNav_todos" aria-selected="false" aria-label="Kế hoạch" class="lg-track__item">
+    <button type="button" role="tab" data-lg-item="2" data-tab="todos" id="mobileNav_todos" aria-selected="false" aria-label="Planner" class="lg-track__item">
       <span class="lg-nav__icon"><i data-lucide="check-square" class="w-5 h-5"></i></span>
-      <span class="lg-nav__label">Kế hoạch</span>
+      <span class="lg-nav__label">Planner</span>
     </button>
-    <button type="button" role="tab" data-lg-item="3" data-tab="english" id="mobileNav_english" aria-selected="false" aria-label="Tiếng Anh" class="lg-track__item">
+    <button type="button" role="tab" data-lg-item="3" data-tab="english" id="mobileNav_english" aria-selected="false" aria-label="English" class="lg-track__item">
       <span class="lg-nav__icon"><i data-lucide="mic" class="w-5 h-5"></i></span>
-      <span class="lg-nav__label">Tiếng Anh</span>
+      <span class="lg-nav__label">English</span>
     </button>
-    <button type="button" role="tab" data-lg-item="4" data-tab="journal" id="mobileNav_journal" aria-selected="false" aria-label="Nhật ký" class="lg-track__item">
+    <button type="button" role="tab" data-lg-item="4" data-tab="journal" id="mobileNav_journal" aria-selected="false" aria-label="Journal" class="lg-track__item">
       <span class="lg-nav__icon"><i data-lucide="book-open" class="w-5 h-5"></i></span>
-      <span class="lg-nav__label">Nhật ký</span>
+      <span class="lg-nav__label">Journal</span>
     </button>
     <span id="bottomNavLens" class="lg-glass lg-track__lens" data-lg-mirror-bare="" aria-hidden="true"></span>
   </nav>
@@ -1826,17 +1826,17 @@
       </div>
       <div>
         <h2 class="text-lg font-extrabold text-[#352116] tracking-tight">Life Hub OS</h2>
-        <p class="text-xs text-[#6F7C6B] mt-1">Nhập mã PIN để mở khóa dữ liệu tài chính</p>
+        <p class="text-xs text-[#6F7C6B] mt-1">Enter your PIN to unlock Life Hub OS</p>
       </div>
 
       <form onsubmit="submitPinLogin(event)" class="space-y-4">
-        <input type="password" inputmode="numeric" id="pinLoginInput" autocomplete="current-password" placeholder="Nhập mã PIN..." class="w-full text-center tracking-[0.35em] text-lg font-extrabold bg-[#FFF0E9] border border-[#BABDB2] rounded-2xl px-4 py-3 text-[#352116] outline-none focus:bg-[#FFF9F6] focus:border-[#3E5247] transition">
+        <input type="password" inputmode="numeric" id="pinLoginInput" autocomplete="current-password" placeholder="Enter PIN..." class="w-full text-center tracking-[0.35em] text-lg font-extrabold bg-[#FFF0E9] border border-[#BABDB2] rounded-2xl px-4 py-3 text-[#352116] outline-none focus:bg-[#FFF9F6] focus:border-[#3E5247] transition">
         <p id="pinLoginError" class="hidden text-xs font-bold text-[#D05D0A]"></p>
         <button type="submit" id="pinLoginSubmitBtn" class="w-full py-3 rounded-2xl bg-[#3E5247] text-[#FFF9F6] hover:bg-[#2F4037] font-bold text-sm shadow-sm transition cursor-pointer">
-          Mở khóa
+          Unlock
         </button>
       </form>
-      <p class="text-[10px] text-[#6F7C6B]">Tự động ghi nhớ đăng nhập 30 ngày trên thiết bị này</p>
+      <p class="text-[10px] text-[#6F7C6B]">Remembered for 30 days on this device</p>
     </div>
   </div>
 
@@ -1844,9 +1844,9 @@
   <div id="toastContainer" class="fixed top-4 right-4 z-50 flex flex-col gap-2 pointer-events-none max-w-sm"></div>
 
   <!-- Application Logic -->
-  <script src="/static/js/app.js?v=2.27.1"></script>
-  <script src="/static/js/life_hub.js?v=2.27.1"></script>
-  <script src="/static/js/english_tracker.js?v=2.27.1"></script>
-  <script src="/static/js/liquid_glass_nav.js?v=2.27.1"></script>
+  <script src="/static/js/app.js?v=2.28.0"></script>
+  <script src="/static/js/life_hub.js?v=2.28.0"></script>
+  <script src="/static/js/english_tracker.js?v=2.28.0"></script>
+  <script src="/static/js/liquid_glass_nav.js?v=2.28.0"></script>
 </body>
 </html>

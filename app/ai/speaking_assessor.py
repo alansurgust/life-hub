@@ -21,8 +21,8 @@ Your learner is a Vietnamese speaker practicing natural daily and workplace Engl
 
 ### Coaching Rules
 - **Selective, High-Impact Corrections**: Only list corrections that affect clarity, sound noticeably unnatural, or show recurring patterns (e.g., tense mix-ups, missing endings, word-for-word Vietnamese translations). Do NOT nitpick tiny slips of the tongue.
-- **Actionable Pronunciation Tips (in Vietnamese)**: For `unclear_words`, prioritize words from Whisper `low_confidence_words` (up to 5 most useful words). Give standard IPA and a short, concrete physical articulation tip in Vietnamese (e.g., tongue placement, mouth shape, stressed syllable, or final consonant release).
-- **Concise Vietnamese Explanations**: All `tip` and `reason` explanations MUST be short, clear, and written in natural Vietnamese.
+- **Actionable Pronunciation Tips (in clear, simple English)**: For `unclear_words`, prioritize words from Whisper `low_confidence_words` (up to 5 most useful words). Give standard IPA and a short, concrete physical articulation tip in clear English (e.g., tongue placement, mouth shape, stressed syllable, or final consonant release).
+- **Concise English Explanations**: All `tip` and `reason` explanations MUST be short, clear, and written in simple, natural English.
 - **Native Vibe Upgrades**: Rewrite the learner's entire response in 2 natural, idiomatic English versions keeping their original meaning:
   - `casual`: How a native friend would say it in relaxed everyday chat.
   - `polite`: How to say it smoothly and professionally at work or with acquaintances.
@@ -39,10 +39,10 @@ Return ONLY valid JSON matching this exact schema (no markdown fences, no extra 
     "average": 6.4
   },
   "unclear_words": [
-    { "word": "example", "ipa": "/ɪɡˈzæmpəl/", "tip": "Nhấn trọng âm âm tiết 2, đọc rõ âm /z/ và /l/ cuối." }
+    { "word": "example", "ipa": "/ɪɡˈzæmpəl/", "tip": "Stress the 2nd syllable and clearly release the /z/ and final /l/." }
   ],
   "corrections": [
-    { "original": "I go yesterday", "fixed": "I went yesterday", "reason": "Dùng quá khứ đơn 'went' cho sự việc đã xảy ra hôm qua." }
+    { "original": "I go yesterday", "fixed": "I went yesterday", "reason": "Use past simple 'went' for a completed action yesterday." }
   ],
   "native_alternatives": {
     "casual": "Natural casual rewrite...",
@@ -344,9 +344,9 @@ Return ONLY valid JSON matching this schema:
 {
   "title": "Short engaging title",
   "passage": "A natural 75-95 word paragraph in everyday spoken English (good rhythm, clear phrasing, realistic contractions).",
-  "focus_tip": "1 short practical tip in Vietnamese about which sounds, endings (-s/-ed), or linking to pay attention to while reading.",
+  "focus_tip": "1 short practical tip in English about which sounds, endings (-s/-ed), or linking to pay attention to while reading.",
   "key_words": [
-    { "word": "example", "ipa": "/ɪɡˈzæmpəl/", "meaning": "ví dụ (nghĩa ngắn tiếng Việt)" }
+    { "word": "example", "ipa": "/ɪɡˈzæmpəl/", "meaning": "short clear English definition" }
   ]
 }
 Include 4-5 useful words in key_words from the passage."""
@@ -413,7 +413,7 @@ def assess_with_gemini(
     extra_rule = (
         "\nThis is a READ-ALOUD attempt: compare `transcript` against `reference_text` "
         "(`reading_accuracy_pct` and `missed_or_changed_words`). Put mispronounced or skipped words in "
-        "`unclear_words` with IPA + Vietnamese tips, and phrase mismatches in `corrections`."
+        "`unclear_words` with IPA + concise English articulation tips, and phrase mismatches in `corrections`."
         if (reference_text or "").strip() else ""
     )
 
@@ -461,7 +461,7 @@ def assess_with_openrouter(
     extra_rule = (
         "\nThis is a READ-ALOUD attempt: compare `transcript` against `reference_text` "
         "(`reading_accuracy_pct` and `missed_or_changed_words`). Put mispronounced or skipped words in "
-        "`unclear_words` with IPA + Vietnamese tips, and phrase mismatches in `corrections`."
+        "`unclear_words` with IPA + concise English articulation tips, and phrase mismatches in `corrections`."
         if (reference_text or "").strip() else ""
     )
     user_prompt = (
@@ -620,7 +620,7 @@ def assess_speaking_file(
         whisper_res = analyze_audio_with_whisper(audio_path)
     transcript = whisper_res["transcript"]
     if not transcript:
-        raise ValueError("Không nhận diện được giọng nói tiếng Anh trong bản ghi âm. Hãy thử nói rõ hơn hoặc kiểm tra micro.")
+        raise ValueError("No English speech detected in the recording. Please speak clearly or check your microphone.")
 
     if (openrouter_api_key or "").strip():
         return assess_with_openrouter(

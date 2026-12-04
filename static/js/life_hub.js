@@ -185,6 +185,18 @@ document.addEventListener('click', (e) => {
  */
 
 // Vintage Brand Category Palette
+const TODO_CAT_MAP = {
+  'Công việc': 'Work',
+  'Học tập': 'Study',
+  'Sức khỏe': 'Health',
+  'Cá nhân': 'Personal',
+  'Tài chính': 'Finance',
+  'Khác': 'Other',
+};
+function displayTodoCategory(name) {
+  return TODO_CAT_MAP[name] || name || 'Work';
+}
+
 const VINTAGE_CATEGORY_PALETTE = {
   'Công việc': { color: '#3E5247', bg: '#EEF1ED', border: '#BABDB2', chartColor: '#3E5247', dot: 'bg-[#3E5247]' },
   'Học tập': { color: '#9E4405', bg: '#FCF0E3', border: '#E7A366', chartColor: '#E7A366', dot: 'bg-[#E7A366]' },
@@ -198,7 +210,7 @@ function getCategoryBadgeHtml(catName) {
   const meta = VINTAGE_CATEGORY_PALETTE[catName] || VINTAGE_CATEGORY_PALETTE['Khác'];
   return `<span class="inline-flex items-center gap-1.5 px-2 py-0.5 rounded-lg text-[10px] font-bold border transition shadow-2xs" style="color: ${meta.color}; background-color: ${meta.bg}; border-color: ${meta.border};">
     <span class="w-1.5 h-1.5 rounded-full shrink-0" style="background-color: ${meta.chartColor};"></span>
-    <span>${escapeHtml(catName || 'Công việc')}</span>
+    <span>${escapeHtml(displayTodoCategory(catName || 'Công việc'))}</span>
   </span>`;
 }
 
@@ -245,17 +257,17 @@ function getClientGreeting() {
     const vnFormatter = new Intl.DateTimeFormat('en-US', { timeZone: 'Asia/Ho_Chi_Minh', hour: 'numeric', hour12: false });
     const h = parseInt(vnFormatter.format(new Date()), 10);
     if (!isNaN(h)) {
-      if (h >= 5 && h < 11) return 'Chào buổi sáng!';
-      if (h >= 11 && h < 14) return 'Chào buổi trưa!';
-      if (h >= 14 && h < 18) return 'Chào buổi chiều!';
-      return 'Chào buổi tối!';
+      if (h >= 5 && h < 11) return 'Good morning!';
+      if (h >= 11 && h < 14) return 'Good afternoon!';
+      if (h >= 14 && h < 18) return 'Good afternoon!';
+      return 'Good evening!';
     }
   } catch (e) {}
   const h = new Date().getHours();
-  if (h >= 5 && h < 11) return 'Chào buổi sáng!';
-  if (h >= 11 && h < 14) return 'Chào buổi trưa!';
-  if (h >= 14 && h < 18) return 'Chào buổi chiều!';
-  return 'Chào buổi tối!';
+  if (h >= 5 && h < 11) return 'Good morning!';
+  if (h >= 11 && h < 14) return 'Good afternoon!';
+  if (h >= 14 && h < 18) return 'Good afternoon!';
+  return 'Good evening!';
 }
 
 // Immediate application upon script load
@@ -320,11 +332,11 @@ function toggleHabitMonthView(habitId) {
   if (isHidden) {
     el.classList.remove('hidden');
     if (chev) chev.style.transform = 'rotate(180deg)';
-    if (txt) txt.textContent = 'Thu gọn';
+    if (txt) txt.textContent = 'Collapse';
   } else {
     el.classList.add('hidden');
     if (chev) chev.style.transform = 'rotate(0deg)';
-    if (txt) txt.textContent = 'Lịch tháng';
+    if (txt) txt.textContent = 'Month Grid';
   }
   if (window.lucide) lucide.createIcons();
 }
@@ -577,11 +589,11 @@ function switchLifeTab(tabName) {
 
   // Minimalist, crisp header titles
   const titles = {
-    dashboard: { title: 'Tổng quan', sub: '' },
-    finance: { title: 'Tài chính', sub: '' },
-    todos: { title: 'Kế hoạch', sub: '' },
-    english: { title: 'Tiếng Anh', sub: '' },
-    journal: { title: 'Nhật ký', sub: '' }
+    dashboard: { title: 'Overview', sub: '' },
+    finance: { title: 'Finance', sub: '' },
+    todos: { title: 'Planner', sub: '' },
+    english: { title: 'English', sub: '' },
+    journal: { title: 'Journal', sub: '' }
   };
 
   const pTitle = document.getElementById('pageTitle');
@@ -717,7 +729,7 @@ async function reloadActiveTabData(silent = false) {
   setTimeout(() => {
     if (icon && !silent) icon.classList.remove('animate-spin');
     if (!silent) {
-      showToast('Đã làm mới dữ liệu từ ổ D:\\app\\finance', 'success');
+      showToast('Data refreshed!', 'success');
     }
   }, 500);
 }
@@ -734,7 +746,7 @@ function formatVND(amount) {
 async function loadDashboard() {
   try {
     const res = await fetch('/api/dashboard');
-    if (!res.ok) throw new Error('Không thể tải dữ liệu Dashboard');
+    if (!res.ok) throw new Error('Failed to load Dashboard data');
     const data = await res.json();
     lifeState.dashboardData = data;
     renderDashboard(data);
@@ -750,7 +762,7 @@ async function loadDashboard() {
     if (sideNotes && data.notes) sideNotes.textContent = data.notes.length;
   } catch (err) {
     console.error('Error loading dashboard:', err);
-    showToast('Lỗi tải dữ liệu tổng quan', 'error');
+    showToast('Failed to load overview data', 'error');
   }
 }
 
@@ -765,15 +777,15 @@ function renderDashboard(data) {
 
   if (heroGreeting) heroGreeting.textContent = data.greeting || getClientGreeting();
   if (heroDate) heroDate.textContent = data.today_formatted || '';
-  if (headerDate) headerDate.textContent = data.today_formatted || 'Hôm nay';
+  if (headerDate) headerDate.textContent = data.today_formatted || 'Today';
 
   if (heroQuote) {
     const quotes = [
-      '"Sự kiên trì từng ngày tạo nên những kết quả phi thường."',
-      '"Tập trung vào hiện tại, từng bước nhỏ sẽ đưa bạn đi rất xa."',
-      '"Kỷ luật là cầu nối giữa mục tiêu và thành tựu."',
-      '"Một ngày làm việc hiệu quả bắt đầu từ những thói quen tích cực."',
-      '"Biết ơn những gì đang có và không ngừng nỗ lực vươn lên."'
+      '"Small daily consistency compounds into extraordinary results."',
+      '"Focus on the present; small steps take you far."',
+      '"Discipline is the bridge between goals and accomplishment."',
+      '"A productive day starts with positive daily habits."',
+      '"Be grateful for what you have while striving to grow."'
     ];
     const hour = new Date().getHours();
     const idx = Math.floor(hour / 5) % quotes.length;
@@ -794,39 +806,39 @@ function renderDashboard(data) {
   const pulseTodos = document.getElementById('dashPulseTodos');
   const pulseTodosSub = document.getElementById('dashPulseTodosSub');
   if (pulseTodos && data.todos) {
-    pulseTodos.textContent = `${data.todos.pending_count || 0} việc chờ`;
+    pulseTodos.textContent = `${data.todos.pending_count || 0} pending`;
   }
   if (pulseTodosSub && data.todos) {
     if (!data.todos.total || data.todos.total === 0) {
-      pulseTodosSub.textContent = 'Chưa lên việc hôm nay';
+      pulseTodosSub.textContent = 'No tasks planned today';
     } else if (data.todos.rollover_count > 0 && (!data.todos.completed_count || data.todos.completed_count === 0)) {
-      pulseTodosSub.textContent = `${data.todos.rollover_count} việc tồn đọng từ hôm trước`;
+      pulseTodosSub.textContent = `${data.todos.rollover_count} carried over`;
     } else {
-      pulseTodosSub.textContent = `Đạt ${data.todos.rate}% hôm nay`;
+      pulseTodosSub.textContent = `${data.todos.rate}% done today`;
     }
   }
 
   const pulseHabits = document.getElementById('dashPulseHabits');
   const pulseHabitsSub = document.getElementById('dashPulseHabitsSub');
   if (pulseHabits && data.habits) {
-    pulseHabits.textContent = `${data.habits.completed_today}/${data.habits.total} đã làm`;
+    pulseHabits.textContent = `${data.habits.completed_today}/${data.habits.total} done`;
   }
   if (pulseHabitsSub && data.habits) {
-    pulseHabitsSub.textContent = `Đạt ${data.habits.rate}% hôm nay`;
+    pulseHabitsSub.textContent = `${data.habits.rate}% done today`;
   }
 
   const pulseMood = document.getElementById('dashPulseMood');
   if (pulseMood && data.journal) {
     const moodMap = {
-      great: 'Tuyệt vời ✨',
-      good: 'Tích cực 🌱',
-      neutral: 'Bình thường ☕',
-      tired: 'Mệt mỏi 🥱',
-      stressed: 'Áp lực 😰',
-      low: 'Trầm lắng 🌧️',
-      bad: 'Cần nghỉ ngơi ⚡'
+      great: 'Great ✨',
+      good: 'Good 🌱',
+      neutral: 'Okay ☕',
+      tired: 'Tired 🥱',
+      stressed: 'Stressed 😰',
+      low: 'Low 🌧️',
+      bad: 'Need rest ⚡'
     };
-    pulseMood.textContent = moodMap[data.journal.mood] || 'Chưa ghi chép';
+    pulseMood.textContent = moodMap[data.journal.mood] || 'Not logged';
   }
 
   // 3. To-Do List Container
@@ -836,16 +848,16 @@ function renderDashboard(data) {
       todoContainer.innerHTML = `
         <div class="text-center py-6 px-4 bg-[#FFF0E9] rounded-xl border border-[#BABDB2]/60">
           <i data-lucide="check-circle-2" class="w-7 h-7 text-[#6F7C6B] mx-auto mb-1.5 opacity-80"></i>
-          <p class="text-xs font-bold text-[#352116]">Tuyệt vời! Không còn việc tồn đọng</p>
-          <p class="text-[11px] text-[#6F7C6B] mt-0.5">Bạn có thể thêm việc mới ở ô bên dưới</p>
+          <p class="text-xs font-bold text-[#352116]">All clear! No pending tasks</p>
+          <p class="text-[11px] text-[#6F7C6B] mt-0.5">Add a new task below anytime</p>
         </div>
       `;
     } else {
       const priorityMap = {
-        urgent: { label: 'Khẩn cấp', class: 'bg-[#FCEEED] text-[#D05D0A] border-[#F7D9C4]' },
+        urgent: { label: 'Urgent', class: 'bg-[#FCEEED] text-[#D05D0A] border-[#F7D9C4]' },
         high: { label: 'Cao', class: 'bg-[#FCF0E3] text-[#E7A366] border-[#F5D7B8]' },
-        normal: { label: 'Bình thường', class: 'bg-[#F2E4DC] text-[#3E5247] border-[#BABDB2]' },
-        low: { label: 'Thấp', class: 'bg-[#EEF1ED] text-[#6F7C6B] border-[#CFD5CE]' }
+        normal: { label: 'Normal', class: 'bg-[#F2E4DC] text-[#3E5247] border-[#BABDB2]' },
+        low: { label: 'Low', class: 'bg-[#EEF1ED] text-[#6F7C6B] border-[#CFD5CE]' }
       };
 
       const allTopTodos = data.todos.top_todos || [];
@@ -858,7 +870,7 @@ function renderDashboard(data) {
         return `
           <div class="p-3 rounded-xl bg-[#FFF0E9]/60 hover:bg-[#FFF0E9] border border-[#BABDB2]/70 transition shadow-2xs group flex items-start justify-between gap-2.5">
             <div class="flex items-start gap-2.5 min-w-0 flex-1">
-              <button onclick="toggleTodoFromDash(${t.id})" title="Đánh dấu hoàn thành" class="mt-0.5 w-5 h-5 rounded-full border-2 border-[#6F7C6B] hover:bg-[#6F7C6B] text-white flex items-center justify-center shrink-0 transition cursor-pointer hover:scale-105 active:scale-95">
+              <button onclick="toggleTodoFromDash(${t.id})" title="Mark complete" class="mt-0.5 w-5 h-5 rounded-full border-2 border-[#6F7C6B] hover:bg-[#6F7C6B] text-white flex items-center justify-center shrink-0 transition cursor-pointer hover:scale-105 active:scale-95">
                 <i data-lucide="check" class="w-3 h-3 opacity-0 group-hover:opacity-100 transition"></i>
               </button>
               <div class="min-w-0 flex-1 space-y-1">
@@ -866,14 +878,14 @@ function renderDashboard(data) {
                 <div class="flex items-center gap-1.5 text-[11px] text-[#6F7C6B]">
                   ${getCategoryBadgeHtml(t.category)}
                   <span class="text-[#BABDB2]">•</span>
-                  <span class="${isOverdue ? 'text-[#D05D0A] font-bold' : ''}">${t.due_date ? formatDisplayDate(t.due_date) : 'Không hạn'}</span>
-                  ${t.priority === 'urgent' ? '<span class="text-[#D05D0A] font-bold ml-1">• Khẩn cấp</span>' : (t.priority === 'high' ? '<span class="text-[#E7A366] font-bold ml-1">• Cao</span>' : '')}
-                  ${isOverdue ? '<span class="text-[#D05D0A] font-bold ml-1">• Tồn đọng</span>' : ''}
+                  <span class="${isOverdue ? 'text-[#D05D0A] font-bold' : ''}">${t.due_date ? formatDisplayDate(t.due_date) : 'No due date'}</span>
+                  ${t.priority === 'urgent' ? '<span class="text-[#D05D0A] font-bold ml-1">• Urgent</span>' : (t.priority === 'high' ? '<span class="text-[#E7A366] font-bold ml-1">• High</span>' : '')}
+                  ${isOverdue ? '<span class="text-[#D05D0A] font-bold ml-1">• Overdue</span>' : ''}
                 </div>
               </div>
             </div>
             <div class="flex items-center gap-1 shrink-0 self-center">
-              <button onclick="openTodoModal(${t.id})" class="p-1.5 rounded-lg hover:bg-[#F2E4DC] text-[#6F7C6B] hover:text-[#352116] transition cursor-pointer" title="Chỉnh sửa">
+              <button onclick="openTodoModal(${t.id})" class="p-1.5 rounded-lg hover:bg-[#F2E4DC] text-[#6F7C6B] hover:text-[#352116] transition cursor-pointer" title="Edit">
                 <i data-lucide="edit-3" class="w-3.5 h-3.5"></i>
               </button>
             </div>
@@ -881,7 +893,7 @@ function renderDashboard(data) {
         `;
       }).join('') + (remainingTodosCount > 0 ? `
         <button onclick="switchLifeTab('todos')" class="w-full text-center py-2 text-xs font-bold text-[#6F7C6B] hover:text-[#3E5247] hover:bg-[#FFF0E9] rounded-xl transition cursor-pointer border border-dashed border-[#BABDB2]/80">
-          Xem thêm ${remainingTodosCount} việc còn lại →
+          View ${remainingTodosCount} more tasks →
         </button>
       ` : '');
     }
@@ -898,7 +910,7 @@ function renderDashboard(data) {
   const habitContainer = document.getElementById('dashHabitsListContainer');
   if (habitContainer && data.habits) {
     if (!data.habits.items || data.habits.items.length === 0) {
-      habitContainer.innerHTML = '<p class="col-span-2 text-xs text-[#6F7C6B] text-center py-4">Chưa có thói quen nào. Hãy vào mục Thói quen để tạo!</p>';
+      habitContainer.innerHTML = '<p class="col-span-2 text-xs text-[#6F7C6B] text-center py-4">No habits yet. Go to Habits to create one!</p>';
     } else {
       const allHabitItems = data.habits.items || [];
       const displayHabits = allHabitItems.slice(0, 4);
@@ -909,7 +921,7 @@ function renderDashboard(data) {
         return `
           <div class="flex items-center justify-between p-3 rounded-xl border ${isDone ? 'bg-[#EEF1ED] border-[#CFD5CE]' : 'bg-[#FFF0E9]/60 border-[#BABDB2]/60 hover:bg-[#FFF0E9]'} transition">
             <div class="flex items-center gap-2.5 min-w-0">
-              <button onclick="toggleHabitLogFromDash(${h.id}, '${data.today_str}')" title="${isDone ? 'Bỏ tick hoàn thành' : 'Tick hoàn thành'}" 
+              <button onclick="toggleHabitLogFromDash(${h.id}, '${data.today_str}')" title="${isDone ? 'Uncheck' : 'Check in'}" 
                       class="w-7 h-7 rounded-full flex items-center justify-center shrink-0 transition cursor-pointer ${isDone ? 'bg-[#6F7C6B] text-[#FFF9F6] shadow-xs' : 'border-2 border-[#BABDB2] bg-white hover:border-[#6F7C6B] text-transparent hover:text-[#6F7C6B]'}">
                 <i data-lucide="check" class="w-4 h-4 stroke-[2.5]"></i>
               </button>
@@ -917,7 +929,7 @@ function renderDashboard(data) {
                 <span class="text-xs font-bold text-[#352116] truncate block ${isDone ? 'line-through text-[#6F7C6B]' : ''}">${escapeHtml(h.name)}</span>
                 <span class="inline-flex items-center gap-1 text-[10px] text-[#D05D0A] font-bold mt-0.5">
                   <i data-lucide="flame" class="w-3 h-3 text-[#D05D0A]"></i>
-                  <span>${h.streak} ngày</span>
+                  <span>${h.streak} days</span>
                 </span>
               </div>
             </div>
@@ -926,7 +938,7 @@ function renderDashboard(data) {
       }).join('') + (remainingHabitsCount > 0 ? `
         <div class="col-span-full pt-1">
           <button onclick="switchLifeTab('habits')" class="w-full text-center py-2 text-xs font-bold text-[#6F7C6B] hover:text-[#3E5247] hover:bg-[#FFF0E9] rounded-xl transition cursor-pointer border border-dashed border-[#BABDB2]/80">
-            Xem tất cả ${allHabitItems.length} thói quen →
+            View all ${allHabitItems.length} habits →
           </button>
         </div>
       ` : '');
@@ -950,7 +962,7 @@ function renderDashboard(data) {
     const recentList = document.getElementById('dashRecentTransList');
     if (recentList) {
       if (!data.finance.recent_transactions || data.finance.recent_transactions.length === 0) {
-        recentList.innerHTML = '<p class="text-xs text-[#6F7C6B] text-center py-3">Chưa có giao dịch gần đây</p>';
+        recentList.innerHTML = '<p class="text-xs text-[#6F7C6B] text-center py-3">No recent transactions</p>';
       } else {
         const allRecentTx = data.finance.recent_transactions || [];
         const displayTx = allRecentTx.slice(0, 3);
@@ -976,7 +988,7 @@ function renderDashboard(data) {
           `;
         }).join('') + (remainingTxCount > 0 ? `
           <button onclick="switchLifeTab('finance')" class="w-full text-center py-1.5 text-xs font-bold text-[#6F7C6B] hover:text-[#3E5247] hover:bg-[#FFF0E9] rounded-xl transition cursor-pointer border border-dashed border-[#BABDB2]/80">
-            Xem toàn bộ sổ giao dịch →
+            View all transactions →
           </button>
         ` : '');
       }
@@ -989,10 +1001,10 @@ function renderDashboard(data) {
     if (!data.journal) {
       journalContainer.innerHTML = `
         <div class="text-center py-4 px-3 bg-[#FFF0E9] rounded-xl border border-[#BABDB2]/60">
-          <p class="text-xs font-bold text-[#352116]">Hôm nay chưa viết nhật ký</p>
-          <p class="text-[11px] text-[#6F7C6B] mt-0.5 mb-2">Dành 2 phút ghi lại lòng biết ơn và cảm nhận</p>
+          <p class="text-xs font-bold text-[#352116]">No journal entry today</p>
+          <p class="text-[11px] text-[#6F7C6B] mt-0.5 mb-2">Take 2 minutes to jot down gratitude & thoughts</p>
           <button onclick="switchLifeTab('journal')" class="px-3 py-1.5 rounded-xl bg-[#6F7C6B] text-white text-xs font-bold hover:bg-[#3E5247] transition cursor-pointer">
-            Viết nhật ký ngay
+            Write journal now
           </button>
         </div>
       `;
@@ -1001,16 +1013,16 @@ function renderDashboard(data) {
         <div class="p-3 bg-[#FCF0E3]/70 rounded-xl border border-[#F5D7B8] space-y-1.5">
           <div class="flex items-center gap-1.5 text-[11px] font-bold text-[#9E4405]">
             <i data-lucide="heart" class="w-3.5 h-3.5 text-[#D05D0A]"></i>
-            <span>Lòng biết ơn hôm nay</span>
+            <span>Today's gratitude</span>
           </div>
-          <p class="text-xs text-[#352116] italic leading-relaxed">"${escapeHtml(data.journal.gratitude || 'Chưa ghi')}"</p>
+          <p class="text-xs text-[#352116] italic leading-relaxed">"${escapeHtml(data.journal.gratitude || 'Not written yet')}"</p>
         </div>
 
         ${data.journal.improvement ? `
           <div class="p-3 bg-[#FFF0E9] rounded-xl border border-[#BABDB2]/60 space-y-1">
             <div class="flex items-center gap-1.5 text-[11px] font-bold text-[#3E5247]">
               <i data-lucide="target" class="w-3.5 h-3.5 text-[#6F7C6B]"></i>
-              <span>Bài học / Cần cải thiện</span>
+              <span>Lessons / Improvements</span>
             </div>
             <p class="text-xs text-[#352116] leading-relaxed">${escapeHtml(data.journal.improvement)}</p>
           </div>
@@ -1041,9 +1053,9 @@ async function quickAddTodoFromDash() {
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify(payload)
     });
-    if (!res.ok) throw new Error('Không thể thêm việc');
+    if (!res.ok) throw new Error('Failed to add task');
     input.value = '';
-    showToast('Đã thêm việc cần làm!', 'success');
+    showToast('Task added!', 'success');
     loadDashboard();
     loadTodoStats();
     if (window.scheduleAutoSync) window.scheduleAutoSync(300);
@@ -1056,8 +1068,8 @@ async function toggleTodoFromDash(id) {
   try {
     playTickSound();
     const res = await fetch(`/api/todos/${id}/toggle`, { method: 'PATCH' });
-    if (!res.ok) throw new Error('Không thể cập nhật việc');
-    showToast('Đã cập nhật trạng thái việc!', 'success');
+    if (!res.ok) throw new Error('Failed to update task');
+    showToast('Task status updated!', 'success');
     loadDashboard();
     loadTodoStats();
     if (window.scheduleAutoSync) window.scheduleAutoSync(300);
@@ -1070,8 +1082,8 @@ async function toggleHabitLogFromDash(habitId, date) {
   try {
     playTickSound();
     const res = await fetch(`/api/habits/${habitId}/toggle?date=${date}`, { method: 'POST' });
-    if (!res.ok) throw new Error('Không thể cập nhật thói quen');
-    showToast('Đã cập nhật thói quen hôm nay!', 'success');
+    if (!res.ok) throw new Error('Failed to update habit');
+    showToast('Habit updated!', 'success');
     loadDashboard();
     loadHabits();
     if (window.scheduleAutoSync) window.scheduleAutoSync(300);
@@ -1091,7 +1103,7 @@ async function loadTodos() {
       url += `&category=${encodeURIComponent(lifeState.todoCategory)}`;
     }
     const res = await fetch(url);
-    if (!res.ok) throw new Error('Không thể tải việc cần làm');
+    if (!res.ok) throw new Error('Failed to load tasks');
     lifeState.todos = await res.json();
     renderTodos();
     updateTodoBadges();
@@ -1125,18 +1137,18 @@ function renderTodoStats(stats) {
   
   if (countElem) {
     if (!stats.today_total || stats.today_total === 0) {
-      countElem.textContent = '0 / 0 việc hôm nay (chưa lên plan)';
+      countElem.textContent = '0 / 0 tasks today';
     } else if (stats.rollover_count > 0 && (!stats.today_planned || stats.today_planned === 0)) {
-      countElem.textContent = `${stats.today_completed} / ${stats.today_total} việc (chuyển tiếp từ hôm trước)`;
+      countElem.textContent = `${stats.today_completed} / ${stats.today_total} tasks (carried over)`;
     } else if (stats.rollover_count > 0) {
-      countElem.textContent = `${stats.today_completed} / ${stats.today_total} việc (${stats.rollover_count} từ hôm trước)`;
+      countElem.textContent = `${stats.today_completed} / ${stats.today_total} tasks (${stats.rollover_count} carried over)`;
     } else {
-      countElem.textContent = `${stats.today_completed} / ${stats.today_total} việc hôm nay`;
+      countElem.textContent = `${stats.today_completed} / ${stats.today_total} tasks today`;
     }
   }
 
   if (urgentElem) urgentElem.textContent = stats.urgent_count;
-  if (weekElem) weekElem.textContent = `${stats.week_completed} việc`;
+  if (weekElem) weekElem.textContent = `${stats.week_completed} tasks`;
 }
 
 function renderTodoCharts(stats) {
@@ -1171,7 +1183,7 @@ function renderTodoCharts(stats) {
           labels: stats.chart.labels,
           datasets: [
             {
-              label: 'Hoàn thành',
+              label: 'Completed',
               data: completedData,
               backgroundColor: '#6F7C6B',
               hoverBackgroundColor: '#6F7C6B',
@@ -1184,7 +1196,7 @@ function renderTodoCharts(stats) {
               stack: 'completed'
             },
             {
-              label: 'Tồn đọng cũ',
+              label: 'Carried over',
               data: backlogData,
               backgroundColor: '#D05D0A',
               hoverBackgroundColor: '#B34E06',
@@ -1203,7 +1215,7 @@ function renderTodoCharts(stats) {
               stack: 'workload'
             },
             {
-              label: 'Mới trong ngày',
+              label: 'New today',
               data: newData,
               backgroundColor: '#E7A366',
               hoverBackgroundColor: '#D05D0A',
@@ -1251,7 +1263,7 @@ function renderTodoCharts(stats) {
                 label: function(context) {
                   const label = context.dataset.label || '';
                   const val = context.parsed.y || 0;
-                  return `  ${label}: ${val} việc`;
+                  return `  ${label}: ${val} tasks`;
                 },
                 footer: function(items) {
                   let totalWorkload = 0;
@@ -1261,7 +1273,7 @@ function renderTodoCharts(stats) {
                     if (it.datasetIndex === 1 || it.datasetIndex === 2) totalWorkload += (it.parsed.y || 0);
                   });
                   const rateStr = totalWorkload > 0 ? ` (${Math.round(done / totalWorkload * 100)}%)` : '';
-                  return `──────────────────────\n📌 Tổng việc cần làm: ${totalWorkload} việc | ✓ Đã xong: ${done} việc${rateStr}`;
+                  return `──────────────────────\n📌 Total: ${totalWorkload} tasks | ✓ Done: ${done} tasks${rateStr}`;
                 }
               }
             }
@@ -1296,7 +1308,7 @@ function renderTodoCharts(stats) {
     });
 
     if (todoCharts.category) {
-      todoCharts.category.data.labels = stats.categories.map(c => c.category);
+      todoCharts.category.data.labels = stats.categories.map(c => displayTodoCategory(c.category));
       todoCharts.category.data.datasets[0].data = stats.categories.map(c => c.count);
       todoCharts.category.data.datasets[0].backgroundColor = catColors;
       todoCharts.category.update('none');
@@ -1304,7 +1316,7 @@ function renderTodoCharts(stats) {
       todoCharts.category = new Chart(ctxCat.getContext('2d'), {
       type: 'doughnut',
       data: {
-        labels: stats.categories.map(c => c.category),
+        labels: stats.categories.map(c => displayTodoCategory(c.category)),
         datasets: [{
           data: stats.categories.map(c => c.count),
           backgroundColor: catColors,
@@ -1352,8 +1364,8 @@ function renderTodoList() {
     container.innerHTML = `
       <div class="text-center py-12 text-[#9BA59D]">
         <i data-lucide="check-circle" class="w-12 h-12 mx-auto mb-2 opacity-40"></i>
-        <p class="font-bold text-sm text-[#6F7C6B]">Không có công việc nào trong danh mục này</p>
-        <p class="text-xs">Hãy thêm việc mới hoặc đổi bộ lọc bên trên!</p>
+        <p class="font-bold text-sm text-[#6F7C6B]">No tasks in this category</p>
+        <p class="text-xs">Add a new task or change the filter above!</p>
       </div>
     `;
     if (window.lucide) lucide.createIcons();
@@ -1361,10 +1373,10 @@ function renderTodoList() {
   }
 
   const priorityMeta = {
-    urgent: { label: 'Khẩn cấp', bg: 'bg-[#FCEEED]', text: 'text-[#D05D0A]', border: 'border-[#BABDB2]' },
-    high: { label: 'Ưu tiên cao', bg: 'bg-[#FCF0E3]', text: 'text-[#E7A366]', border: 'border-[#BABDB2]' },
-    normal: { label: 'Bình thường', bg: 'bg-[#EEF1ED]', text: 'text-[#6F7C6B]', border: 'border-[#BABDB2]' },
-    low: { label: 'Thấp', bg: 'bg-[#F2E4DC]', text: 'text-[#6F7C6B]', border: 'border-[#BABDB2]' }
+    urgent: { label: 'Urgent', bg: 'bg-[#FCEEED]', text: 'text-[#D05D0A]', border: 'border-[#BABDB2]' },
+    high: { label: 'High', bg: 'bg-[#FCF0E3]', text: 'text-[#E7A366]', border: 'border-[#BABDB2]' },
+    normal: { label: 'Normal', bg: 'bg-[#EEF1ED]', text: 'text-[#6F7C6B]', border: 'border-[#BABDB2]' },
+    low: { label: 'Low', bg: 'bg-[#F2E4DC]', text: 'text-[#6F7C6B]', border: 'border-[#BABDB2]' }
   };
 
   const todayStr = new Date().toISOString().split('T')[0];
@@ -1380,7 +1392,7 @@ function renderTodoList() {
         <!-- Top Row: Checkbox, Title (full width), Edit & Delete Actions -->
         <div class="flex items-start justify-between gap-2.5">
           <div class="flex items-start gap-2.5 min-w-0 flex-1">
-            <button onclick="toggleTodoWithFeedback(event, ${t.id})" class="min-w-[36px] min-h-[36px] -ml-1 -mt-1 flex items-center justify-center transition shrink-0 cursor-pointer" title="${isDone ? 'Bỏ hoàn thành' : 'Đánh dấu hoàn thành'}">
+            <button onclick="toggleTodoWithFeedback(event, ${t.id})" class="min-w-[36px] min-h-[36px] -ml-1 -mt-1 flex items-center justify-center transition shrink-0 cursor-pointer" title="${isDone ? 'Mark incomplete' : 'Mark complete'}">
               <span class="w-5 h-5 sm:w-6 sm:h-6 rounded-full border-2 ${isDone ? 'bg-[#6F7C6B] border-[#6F7C6B] text-white' : 'border-[#BABDB2] hover:border-[#6F7C6B] bg-transparent'} flex items-center justify-center transition shrink-0 hover:scale-105 active:scale-95">
                 ${isDone ? '<i data-lucide="check" class="w-3.5 h-3.5 stroke-[3]"></i>' : ''}
               </span>
@@ -1393,10 +1405,10 @@ function renderTodoList() {
 
           <!-- Quick Action Buttons: Accessible on mobile -->
           <div class="flex items-center gap-1 shrink-0">
-            <button onclick="openTodoModal(${t.id})" class="p-1.5 rounded-lg text-[#6F7C6B] hover:text-[#6F7C6B] hover:bg-[#EEF1ED] transition cursor-pointer" title="Chỉnh sửa việc">
+            <button onclick="openTodoModal(${t.id})" class="p-1.5 rounded-lg text-[#6F7C6B] hover:text-[#6F7C6B] hover:bg-[#EEF1ED] transition cursor-pointer" title="Edit task">
               <i data-lucide="edit-3" class="w-3.5 h-3.5"></i>
             </button>
-            <button onclick="deleteTodo(${t.id})" class="p-1.5 rounded-lg text-[#9BA59D] hover:text-[#D05D0A] hover:bg-[#FCEEED] transition cursor-pointer" title="Xóa việc">
+            <button onclick="deleteTodo(${t.id})" class="p-1.5 rounded-lg text-[#9BA59D] hover:text-[#D05D0A] hover:bg-[#FCEEED] transition cursor-pointer" title="Delete task">
               <i data-lucide="trash-2" class="w-3.5 h-3.5"></i>
             </button>
           </div>
@@ -1407,9 +1419,9 @@ function renderTodoList() {
           <div class="flex items-center gap-1.5 flex-wrap text-[11px] text-[#6F7C6B]">
             ${getCategoryBadgeHtml(t.category)}
             <span class="text-[#BABDB2]">•</span>
-            <span class="${isOverdue ? 'text-[#D05D0A] font-bold' : 'text-[#6F7C6B]'}">${t.due_date ? formatDisplayDate(t.due_date) : 'Không hạn'}</span>
-            ${t.priority === 'urgent' ? '<span class="text-[10px] font-bold px-2 py-0.5 rounded-full bg-[#FCEEED] text-[#D05D0A] border border-[#BABDB2]/60 ml-1">Khẩn cấp</span>' : (t.priority === 'high' ? '<span class="text-[10px] font-bold px-2 py-0.5 rounded-full bg-[#FCF0E3] text-[#E7A366] border border-[#BABDB2]/60 ml-1">Ưu tiên</span>' : '')}
-            ${isOverdue ? '<span class="text-[10px] font-bold px-2 py-0.5 rounded-full bg-[#FCEEED] text-[#D05D0A] border border-[#F7D9C4] ml-1">Tồn đọng</span>' : ''}
+            <span class="${isOverdue ? 'text-[#D05D0A] font-bold' : 'text-[#6F7C6B]'}">${t.due_date ? formatDisplayDate(t.due_date) : 'No due date'}</span>
+            ${t.priority === 'urgent' ? '<span class="text-[10px] font-bold px-2 py-0.5 rounded-full bg-[#FCEEED] text-[#D05D0A] border border-[#BABDB2]/60 ml-1">Urgent</span>' : (t.priority === 'high' ? '<span class="text-[10px] font-bold px-2 py-0.5 rounded-full bg-[#FCF0E3] text-[#E7A366] border border-[#BABDB2]/60 ml-1">High</span>' : '')}
+            ${isOverdue ? '<span class="text-[10px] font-bold px-2 py-0.5 rounded-full bg-[#FCEEED] text-[#D05D0A] border border-[#F7D9C4] ml-1">Overdue</span>' : ''}
           </div>
         </div>
       </div>
@@ -1425,10 +1437,10 @@ function renderTodoKanban() {
   if (!pendingCol || !inProgCol || !doneCol) return;
 
   const priorityMeta = {
-    urgent: { label: 'Khẩn cấp', bg: 'bg-[#FCEEED]', text: 'text-[#D05D0A]', border: 'border-[#BABDB2]' },
+    urgent: { label: 'Urgent', bg: 'bg-[#FCEEED]', text: 'text-[#D05D0A]', border: 'border-[#BABDB2]' },
     high: { label: 'Cao', bg: 'bg-[#FCF0E3]', text: 'text-[#E7A366]', border: 'border-[#BABDB2]' },
-    normal: { label: 'Bình thường', bg: 'bg-[#EEF1ED]', text: 'text-[#6F7C6B]', border: 'border-[#BABDB2]' },
-    low: { label: 'Thấp', bg: 'bg-[#F2E4DC]', text: 'text-[#6F7C6B]', border: 'border-[#BABDB2]' }
+    normal: { label: 'Normal', bg: 'bg-[#EEF1ED]', text: 'text-[#6F7C6B]', border: 'border-[#BABDB2]' },
+    low: { label: 'Low', bg: 'bg-[#F2E4DC]', text: 'text-[#6F7C6B]', border: 'border-[#BABDB2]' }
   };
 
   const cols = { pending: [], in_progress: [], completed: [] };
@@ -1445,30 +1457,30 @@ function renderTodoKanban() {
         <div class="flex items-start justify-between gap-2">
           <span class="font-bold text-xs text-[#352116] ${isDone ? 'line-through text-[#6F7C6B] opacity-80' : ''}">${escapeHtml(t.title)}</span>
           <div class="flex items-center gap-1 opacity-0 group-hover:opacity-100 transition">
-            <button onclick="openTodoModal(${t.id})" class="p-1 text-[#6F7C6B] hover:text-[#6F7C6B] rounded-lg transition" title="Sửa"><i data-lucide="edit-3" class="w-3 h-3"></i></button>
-            <button onclick="deleteTodo(${t.id})" class="p-1 text-[#9BA59D] hover:text-[#D05D0A] rounded-lg transition" title="Xóa"><i data-lucide="trash-2" class="w-3 h-3"></i></button>
+            <button onclick="openTodoModal(${t.id})" class="p-1 text-[#6F7C6B] hover:text-[#6F7C6B] rounded-lg transition" title="Edit"><i data-lucide="edit-3" class="w-3 h-3"></i></button>
+            <button onclick="deleteTodo(${t.id})" class="p-1 text-[#9BA59D] hover:text-[#D05D0A] rounded-lg transition" title="Delete"><i data-lucide="trash-2" class="w-3 h-3"></i></button>
           </div>
         </div>
         ${t.description ? `<p class="text-[11px] text-[#6F7C6B] line-clamp-2 leading-relaxed">${escapeHtml(t.description)}</p>` : ''}
         <div class="flex items-center justify-between text-[10px] text-[#6F7C6B]">
           <div class="flex items-center gap-1.5">
             ${getCategoryBadgeHtml(t.category)} <span class="px-2 py-0.5 rounded-full border ${pri.bg} ${pri.text} ${pri.border} font-bold">${pri.label}</span>
-            ${!isDone && t.due_date && t.due_date < new Date().toISOString().split('T')[0] ? '<span class="px-1.5 py-0.2 rounded border font-semibold bg-[#FCEEED] text-[#D05D0A] border-[#F7D9C4]">Tồn đọng</span>' : ''}
+            ${!isDone && t.due_date && t.due_date < new Date().toISOString().split('T')[0] ? '<span class="px-1.5 py-0.2 rounded border font-semibold bg-[#FCEEED] text-[#D05D0A] border-[#F7D9C4]">Overdue</span>' : ''}
           </div>
           <span>${formatDisplayDate(t.due_date)}</span>
         </div>
         <div class="flex items-center justify-end pt-2 border-t border-[#BABDB2]/40 text-[11px]">
           <div class="flex items-center gap-1">
             ${t.status === 'pending' ? `
-              <button onclick="updateTodoStatus(${t.id}, 'in_progress')" class="text-[10px] font-bold text-[#E7A366] hover:bg-[#FCF0E3] px-2 py-1 rounded-lg transition cursor-pointer">▶ Làm ngay</button>
+              <button onclick="updateTodoStatus(${t.id}, 'in_progress')" class="text-[10px] font-bold text-[#E7A366] hover:bg-[#FCF0E3] px-2 py-1 rounded-lg transition cursor-pointer">▶ Start</button>
               <button onclick="updateTodoStatus(${t.id}, 'completed')" class="text-[10px] font-bold text-[#6F7C6B] hover:bg-[#EEF1ED] px-2 py-1 rounded-lg transition cursor-pointer">✓ Xong</button>
             ` : ''}
             ${t.status === 'in_progress' ? `
-              <button onclick="updateTodoStatus(${t.id}, 'pending')" class="text-[10px] font-semibold text-[#6F7C6B] hover:bg-[#F2E4DC] px-2 py-1 rounded-lg transition cursor-pointer">⏸ Chờ</button>
+              <button onclick="updateTodoStatus(${t.id}, 'pending')" class="text-[10px] font-semibold text-[#6F7C6B] hover:bg-[#F2E4DC] px-2 py-1 rounded-lg transition cursor-pointer">⏸ Pause</button>
               <button onclick="updateTodoStatus(${t.id}, 'completed')" class="text-[10px] font-bold text-[#6F7C6B] hover:bg-[#EEF1ED] px-2 py-1 rounded-lg transition cursor-pointer">✓ Xong</button>
             ` : ''}
             ${t.status === 'completed' ? `
-              <button onclick="updateTodoStatus(${t.id}, 'pending')" class="text-[10px] font-bold text-[#6F7C6B] hover:underline cursor-pointer">↺ Mở lại</button>
+              <button onclick="updateTodoStatus(${t.id}, 'pending')" class="text-[10px] font-bold text-[#6F7C6B] hover:underline cursor-pointer">↺ Reopen</button>
             ` : ''}
           </div>
         </div>
@@ -1476,9 +1488,9 @@ function renderTodoKanban() {
     `;
   };
 
-  pendingCol.innerHTML = cols.pending.map(renderCard).join('') || '<p class="text-xs text-[#9BA59D] text-center py-4">Trống</p>';
-  inProgCol.innerHTML = cols.in_progress.map(renderCard).join('') || '<p class="text-xs text-[#9BA59D] text-center py-4">Trống</p>';
-  doneCol.innerHTML = cols.completed.map(renderCard).join('') || '<p class="text-xs text-[#9BA59D] text-center py-4">Trống</p>';
+  pendingCol.innerHTML = cols.pending.map(renderCard).join('') || '<p class="text-xs text-[#9BA59D] text-center py-4">Empty</p>';
+  inProgCol.innerHTML = cols.in_progress.map(renderCard).join('') || '<p class="text-xs text-[#9BA59D] text-center py-4">Empty</p>';
+  doneCol.innerHTML = cols.completed.map(renderCard).join('') || '<p class="text-xs text-[#9BA59D] text-center py-4">Empty</p>';
 
   if (window.lucide) lucide.createIcons();
 }
@@ -1544,9 +1556,9 @@ async function quickAddTodo(e) {
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify(payload)
     });
-    if (!res.ok) throw new Error('Không thể thêm việc');
+    if (!res.ok) throw new Error('Failed to add task');
     titleInput.value = '';
-    showToast('Đã thêm việc cần làm!', 'success');
+    showToast('Task added!', 'success');
     loadTodos();
     loadTodoStats();
   } catch (err) {
@@ -1560,7 +1572,7 @@ async function toggleTodo(id) {
 
   try {
     const res = await fetch(`/api/todos/${id}/toggle`, { method: 'PATCH' });
-    if (!res.ok) throw new Error('Không thể cập nhật việc');
+    if (!res.ok) throw new Error('Failed to update task');
     const updated = await res.json();
 
     loadTodos();
@@ -1595,11 +1607,11 @@ async function toggleTodo(id) {
 }
 
 async function deleteTodo(id) {
-  if (!confirm('Bạn có chắc muốn xóa việc này không?')) return;
+  if (!confirm('Delete this task?')) return;
   try {
     const res = await fetch(`/api/todos/${id}`, { method: 'DELETE' });
-    if (!res.ok) throw new Error('Không thể xóa việc');
-    showToast('Đã xóa việc thành công', 'success');
+    if (!res.ok) throw new Error('Failed to delete task');
+    showToast('Task deleted', 'success');
     loadTodos();
     loadTodoStats();
     loadDashboard();
@@ -1617,8 +1629,8 @@ async function updateTodoStatus(id, status) {
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify({ status })
     });
-    if (!res.ok) throw new Error('Không thể cập nhật trạng thái việc');
-    showToast('Đã cập nhật tiến độ công việc!', 'success');
+    if (!res.ok) throw new Error('Failed to update task status');
+    showToast('Task progress updated!', 'success');
     loadTodos();
     loadTodoStats();
     loadDashboard();
@@ -1629,12 +1641,12 @@ async function updateTodoStatus(id, status) {
 }
 
 async function clearCompletedTodosAction() {
-  if (!confirm('Bạn có chắc muốn dọn dẹp tất cả các việc đã hoàn thành không?')) return;
+  if (!confirm('Clear all completed tasks?')) return;
   try {
     const res = await fetch('/api/todos/completed/clear', { method: 'DELETE' });
-    if (!res.ok) throw new Error('Không thể dọn dẹp việc đã xong');
+    if (!res.ok) throw new Error('Failed to clear completed tasks');
     const data = await res.json();
-    showToast(`Đã dọn dẹp ${data.deleted_count || 0} công việc đã xong!`, 'success');
+    showToast(`Cleared ${data.deleted_count || 0} completed tasks!`, 'success');
     loadTodos();
     loadTodoStats();
     loadDashboard();
@@ -1661,7 +1673,7 @@ function openTodoModal(todoId = null) {
     const todo = lifeState.todos.find(t => t.id === todoId);
     if (!todo) return;
     if (idInput) idInput.value = todo.id;
-    if (header) header.textContent = 'Chỉnh Sửa Công Việc';
+    if (header) header.textContent = 'Edit Task';
     if (title) title.value = todo.title;
     if (desc) desc.value = todo.description || '';
     if (due) due.value = todo.due_date || new Date().toISOString().split('T')[0];
@@ -1670,7 +1682,7 @@ function openTodoModal(todoId = null) {
     if (pomo) pomo.value = todo.pomodoro_est || 1;
   } else {
     if (idInput) idInput.value = '';
-    if (header) header.textContent = 'Công Việc Mới';
+    if (header) header.textContent = 'New Task';
     if (title) title.value = '';
     if (desc) desc.value = '';
     if (due) due.value = new Date().toISOString().split('T')[0];
@@ -1697,7 +1709,7 @@ async function saveTodoModalAction() {
   const pomo = parseInt(document.getElementById('todoModalPomoEst')?.value || '1', 10);
 
   if (!title) {
-    showToast('Vui lòng nhập tên công việc!', 'error');
+    showToast('Please enter a task title!', 'error');
     return;
   }
 
@@ -1727,9 +1739,9 @@ async function saveTodoModalAction() {
       });
     }
 
-    if (!res.ok) throw new Error('Không thể lưu công việc');
+    if (!res.ok) throw new Error('Failed to save task');
     closeTodoModal();
-    showToast(isEdit ? 'Đã cập nhật công việc!' : 'Đã tạo công việc mới!', 'success');
+    showToast(isEdit ? 'Task updated!' : 'Task created!', 'success');
     loadTodos();
     loadTodoStats();
     loadDashboard();
@@ -1756,7 +1768,7 @@ async function loadHabits() {
       url += `?month=${encodeURIComponent(lifeState.habitSelectedMonth)}`;
     }
     const res = await fetch(url);
-    if (!res.ok) throw new Error('Không thể tải thói quen');
+    if (!res.ok) throw new Error('Failed to load habits');
     const data = await res.json();
     lifeState.lastHabitData = data;
     lifeState.habits = data.habits || [];
@@ -1821,7 +1833,7 @@ function renderHabits(data) {
   if (mMenu && data.available_months) {
     mMenu.innerHTML = data.available_months.map(ym => {
       const parts = ym.split('-');
-      const label = `Tháng ${parts[1]}/${parts[0]}`;
+      const label = `${parts[1]}/${parts[0]}`;
       const isSelected = ym === data.selected_month;
       return `
         <button onclick="selectHabitMonth('${ym}')" class="w-full text-left px-3 py-1.5 rounded-xl transition text-xs font-semibold cursor-pointer ${
@@ -1861,7 +1873,7 @@ function renderHabits(data) {
 
   const consistencyRate = possibleChecks > 0 ? Math.round((totalChecks / possibleChecks) * 100) : 0;
 
-  if (maxStreakElem) maxStreakElem.textContent = `${maxStreak} ngày`;
+  if (maxStreakElem) maxStreakElem.textContent = `${maxStreak} days`;
   if (todayDoneElem) todayDoneElem.textContent = `${doneToday} / ${habits.length}`;
   if (consistencyElem) animateNumberValue(consistencyElem, consistencyRate, 650, v => `${Math.round(v)}%`);
 
@@ -1892,7 +1904,7 @@ function renderHabits(data) {
 
       if (isToday) {
         return `
-          <button onclick="toggleHabitLogWithFeedback(event, ${h.id}, '${ws.date}')" class="flex items-center justify-center rounded-lg ${isDone ? 'bg-[#6F7C6B] text-white shadow-2xs' : 'border border-[#6F7C6B] bg-[#FFF9F6] text-[#6F7C6B] hover:border-[#3E5247]'} cursor-pointer select-none h-6 text-[10px] font-bold transition" title="Hôm nay (${ws.day}): Bấm để ${isDone ? 'hủy' : 'tích hoàn thành'}">
+          <button onclick="toggleHabitLogWithFeedback(event, ${h.id}, '${ws.date}')" class="flex items-center justify-center rounded-lg ${isDone ? 'bg-[#6F7C6B] text-white shadow-2xs' : 'border border-[#6F7C6B] bg-[#FFF9F6] text-[#6F7C6B] hover:border-[#3E5247]'} cursor-pointer select-none h-6 text-[10px] font-bold transition" title="Today (${ws.day}): Click to ${isDone ? 'undo' : 'check in'}">
             <span>${ws.day}</span>
             ${isDone ? '<i data-lucide="check" class="w-2.5 h-2.5 ml-0.5 stroke-[3]"></i>' : '<i data-lucide="plus" class="w-2.5 h-2.5 ml-0.5 opacity-70"></i>'}
           </button>
@@ -1900,13 +1912,13 @@ function renderHabits(data) {
       } else if (isPast) {
         if (isDone) {
           return `
-            <div class="flex items-center justify-center rounded-lg bg-[#6F7C6B] text-white shadow-2xs select-none transition h-6 text-[10px] font-bold" title="Ngày ${ws.day}: Đã hoàn thành">
+            <div class="flex items-center justify-center rounded-lg bg-[#6F7C6B] text-white shadow-2xs select-none transition h-6 text-[10px] font-bold" title="Day ${ws.day}: Completed">
               <span>${ws.day}</span>
             </div>
           `;
         } else {
           return `
-            <div class="flex items-center justify-center rounded-lg bg-[#FFF0E9]/60 text-[#9BA59D] select-none h-6 text-[10px] font-medium" title="Ngày ${ws.day}: Chưa hoàn thành">
+            <div class="flex items-center justify-center rounded-lg bg-[#FFF0E9]/60 text-[#9BA59D] select-none h-6 text-[10px] font-medium" title="Day ${ws.day}: Incomplete">
               <span>${ws.day}</span>
             </div>
           `;
@@ -1950,7 +1962,7 @@ function renderHabits(data) {
         return `
           <button onclick="toggleHabitLogWithFeedback(event, ${h.id}, '${ws.date}')" 
                class="flex flex-col items-center justify-center py-1 px-0.5 rounded-xl ${isDone ? 'bg-[#6F7C6B] text-white shadow-2xs' : 'border-2 border-[#6F7C6B] bg-[#FFF9F6] text-[#6F7C6B]'} cursor-pointer transition select-none hover:scale-105 active:scale-95" 
-               title="Hôm nay (${ws.day}): Bấm để ${isDone ? 'hủy' : 'hoàn thành'}">
+               title="Today (${ws.day}): Click to ${isDone ? 'undo' : 'check in'}">
             <span class="text-[10px] uppercase font-bold opacity-80">${wdName}</span>
             <span class="text-xs font-extrabold mt-0.5">${ws.day}</span>
             <i data-lucide="${isDone ? 'check' : 'plus'}" class="w-3 h-3 mt-0.5 stroke-[2.5]"></i>
@@ -1960,7 +1972,7 @@ function renderHabits(data) {
         if (isDone) {
           return `
             <div class="flex flex-col items-center justify-center py-1 px-0.5 rounded-xl bg-[#6F7C6B] text-white shadow-2xs select-none transition" 
-                 title="Ngày ${ws.day}: Đã làm">
+                 title="Day ${ws.day}: Done">
               <span class="text-[10px] uppercase font-bold opacity-80">${wdName}</span>
               <span class="text-xs font-bold mt-0.5">${ws.day}</span>
               <i data-lucide="check" class="w-3 h-3 mt-0.5 stroke-[2.5]"></i>
@@ -1969,7 +1981,7 @@ function renderHabits(data) {
         } else {
           return `
             <div class="flex flex-col items-center justify-center py-1 px-0.5 rounded-xl bg-[#FFF0E9] text-[#6F7C6B] select-none border border-[#BABDB2]/60" 
-                 title="Ngày ${ws.day}: Chưa làm">
+                 title="Day ${ws.day}: Not done">
               <span class="text-[10px] uppercase font-semibold">${wdName}</span>
               <span class="text-xs font-semibold mt-0.5">${ws.day}</span>
               <span class="w-1.5 h-1.5 rounded-full bg-[#BABDB2] mt-1"></span>
@@ -1979,7 +1991,7 @@ function renderHabits(data) {
       } else {
         return `
           <div class="flex flex-col items-center justify-center py-1 px-0.5 rounded-xl bg-transparent text-[#BABDB2] select-none" 
-               title="Ngày ${ws.day}">
+               title="Day ${ws.day}">
             <span class="text-[10px] uppercase font-medium">${wdName}</span>
             <span class="text-xs font-medium mt-0.5">${ws.day}</span>
             <span class="w-1 h-1 rounded-full bg-[#BABDB2]/40 mt-1"></span>
@@ -1999,12 +2011,12 @@ function renderHabits(data) {
           </div>
           <div class="space-y-2 flex-1 min-w-0">
             <div class="flex items-start justify-between gap-2">
-              <h4 onclick="editHabit(${h.id})" class="font-bold text-base sm:text-lg text-[#352116] hover:text-[#6F7C6B] cursor-pointer transition break-words leading-snug" title="Nhấp để sửa tên thói quen">${escapeHtml(h.name)}</h4>
+              <h4 onclick="editHabit(${h.id})" class="font-bold text-base sm:text-lg text-[#352116] hover:text-[#6F7C6B] cursor-pointer transition break-words leading-snug" title="Click to rename habit">${escapeHtml(h.name)}</h4>
               <div class="flex items-center gap-1 shrink-0 pt-0.5">
-                <button onclick="editHabit(${h.id})" class="p-1 text-[#9BA59D] hover:text-[#6F7C6B] hover:bg-[#EEF1ED] rounded-lg transition cursor-pointer" title="Sửa tên thói quen">
+                <button onclick="editHabit(${h.id})" class="p-1 text-[#9BA59D] hover:text-[#6F7C6B] hover:bg-[#EEF1ED] rounded-lg transition cursor-pointer" title="Edit habit">
                   <i data-lucide="edit-3" class="w-3.5 h-3.5"></i>
                 </button>
-                <button onclick="deleteHabit(${h.id})" class="p-1 text-[#9BA59D] hover:text-[#D05D0A] hover:bg-[#FCEEED] rounded-lg transition cursor-pointer" title="Xóa thói quen">
+                <button onclick="deleteHabit(${h.id})" class="p-1 text-[#9BA59D] hover:text-[#D05D0A] hover:bg-[#FCEEED] rounded-lg transition cursor-pointer" title="Delete habit">
                   <i data-lucide="trash-2" class="w-3.5 h-3.5"></i>
                 </button>
               </div>
@@ -2013,15 +2025,15 @@ function renderHabits(data) {
             <!-- Streak & Record Badges -->
             <div class="flex items-center gap-2 flex-wrap">
               <span class="inline-flex items-center gap-1 text-xs font-bold text-[#D05D0A] bg-[#FCF0E3] px-2.5 py-0.5 rounded-full border border-[#BABDB2]">
-                <i data-lucide="flame" class="w-3.5 h-3.5 fill-[#D05D0A]"></i> ${h.streak} ngày liên tiếp
+                <i data-lucide="flame" class="w-3.5 h-3.5 fill-[#D05D0A]"></i> ${h.streak} day streak
               </span>
-              <span class="text-xs text-[#6F7C6B]">Kỷ lục: ${h.best_streak} ngày</span>
+              <span class="text-xs text-[#6F7C6B]">Best: ${h.best_streak} days</span>
             </div>
 
             <!-- Progress Bar -->
             <div class="space-y-1 pt-0.5 max-w-sm">
               <div class="flex items-center justify-between text-xs font-semibold text-[#6F7C6B]">
-                <span class="flex items-center gap-1.5"><i data-lucide="calendar-check" class="w-3.5 h-3.5"></i> Tiến độ: <strong>${h.month_completed_count || 0} / ${daysInMonth}</strong> ngày</span>
+                <span class="flex items-center gap-1.5"><i data-lucide="calendar-check" class="w-3.5 h-3.5"></i> Progress: <strong>${h.month_completed_count || 0} / ${daysInMonth}</strong> days</span>
                 <span>${completedRate}%</span>
               </div>
               <div class="h-1.5 w-full bg-[#F2E4DC] rounded-full overflow-hidden border border-[#BABDB2]/60">
@@ -2033,7 +2045,7 @@ function renderHabits(data) {
             <div class="pt-0.5">
               ${h.completed_today ? `
                 <button onclick="toggleHabitLogWithFeedback(event, ${h.id}, '${todayStr}')" class="inline-flex items-center gap-1.5 text-[11px] font-bold text-[#6F7C6B] bg-[#EEF1ED] px-2.5 py-1 rounded-xl border border-[#CFD5CE] transition cursor-pointer">
-                  <i data-lucide="check-circle-2" class="w-3.5 h-3.5"></i> Đã làm ✓
+                  <i data-lucide="check-circle-2" class="w-3.5 h-3.5"></i> Done ✓
                 </button>
               ` : `
                 <button onclick="toggleHabitLogWithFeedback(event, ${h.id}, '${todayStr}')" class="inline-flex items-center gap-1.5 text-[11px] font-bold text-[#6F7C6B] hover:text-[#352116] bg-[#FFF0E9] hover:bg-[#F2E4DC] px-2.5 py-1 rounded-xl border border-[#BABDB2] transition cursor-pointer">
@@ -2049,10 +2061,10 @@ function renderHabits(data) {
           <!-- Mini Grid Header -->
           <div class="flex items-center justify-between pb-0.5">
             <span class="text-[11px] font-bold text-[#3E5247] flex items-center gap-1">
-              <i data-lucide="calendar" class="w-3.5 h-3.5 text-[#6F7C6B]"></i> 7 ngày gần nhất
+              <i data-lucide="calendar" class="w-3.5 h-3.5 text-[#6F7C6B]"></i> Last 7 days
             </span>
             <button onclick="toggleHabitMonthView(${h.id})" class="inline-flex items-center gap-1 text-[11px] font-bold text-[#6F7C6B] hover:text-[#3E5247] bg-[#F2E4DC] hover:bg-[#BABDB2] px-2 py-0.5 rounded-lg border border-[#BABDB2] transition cursor-pointer">
-              <span id="habitMonthToggleText_${h.id}">Lịch tháng</span>
+              <span id="habitMonthToggleText_${h.id}">Month Grid</span>
               <i data-lucide="chevron-down" id="habitMonthChevron_${h.id}" class="w-3 h-3 transition-transform"></i>
             </button>
           </div>
@@ -2065,8 +2077,8 @@ function renderHabits(data) {
           <!-- Expandable Full Month Calendar Grid (Hidden by default) -->
           <div id="habitMonthGrid_${h.id}" class="hidden bg-[#FFF0E9] p-2.5 rounded-xl border border-[#BABDB2] shadow-2xs space-y-1.5 mt-1">
             <div class="flex items-center justify-between text-[10px] font-bold text-[#3E5247] pb-1 border-b border-[#BABDB2]/60">
-              <span>Toàn bộ tháng ${data.month_label}</span>
-              <span class="text-[#6F7C6B]">${h.month_completed_count || 0}/${daysInMonth} ngày</span>
+              <span>Full month ${data.month_label}</span>
+              <span class="text-[#6F7C6B]">${h.month_completed_count || 0}/${daysInMonth} days</span>
             </div>
             <div class="grid grid-cols-7 gap-1 text-center text-[9px] font-bold text-[#6F7C6B] uppercase tracking-wider">
               <span>T2</span><span>T3</span><span>T4</span><span>T5</span><span>T6</span><span>T7</span><span>CN</span>
@@ -2100,12 +2112,12 @@ function renderHabitAreaChart(chartData) {
 
   const titleElem = document.getElementById('habitAreaChartTitle');
   if (titleElem && chartData.month_label) {
-    titleElem.textContent = `Biểu Đồ Miền: Xu Hướng Hoàn Thành Thói Quen (${chartData.month_label})`;
+    titleElem.textContent = `Habit Completion Trend (${chartData.month_label})`;
   }
 
   const badgeText = document.getElementById('habitAvgBadgeText');
   if (badgeText) {
-    badgeText.textContent = `Trung bình: ${avg}/${total} thói quen/ngày (${chartData.month_label})`;
+    badgeText.textContent = `Avg: ${avg}/${total} habits/day (${chartData.month_label})`;
   }
 
   // Destroy previous chart so canvas dimensions always measure correctly on mobile
@@ -2129,7 +2141,7 @@ function renderHabitAreaChart(chartData) {
       labels: chartData.labels,
       datasets: [
         {
-          label: 'Số thói quen hoàn thành',
+          label: 'Completed habits',
           data: completed,
           fill: true,
           backgroundColor: gradient,
@@ -2168,12 +2180,12 @@ function renderHabitAreaChart(chartData) {
           displayColors: false,
           callbacks: {
             title: function(items) {
-              return `Ngày ${items[0].label} (${chartData.month_label})`;
+              return `Day ${items[0].label} (${chartData.month_label})`;
             },
             label: function(context) {
               const val = context.parsed.y;
               const rate = total > 0 ? Math.round((val / total) * 100) : 0;
-              return `Đã hoàn thành: ${val}/${total} thói quen (${rate}%)`;
+              return `Completed: ${val}/${total} habits (${rate}%)`;
             }
           }
         }
@@ -2217,7 +2229,7 @@ async function toggleHabitLog(habitId, date) {
 
   try {
     const res = await fetch(`/api/habits/${habitId}/toggle?date=${date}`, { method: 'POST' });
-    if (!res.ok) throw new Error('Không thể cập nhật thói quen');
+    if (!res.ok) throw new Error('Failed to update habit');
     const resData = await res.json();
 
     loadHabits();
@@ -2261,13 +2273,13 @@ function openHabitModal(habitId = null) {
     const habit = lifeState.habits.find(h => h.id === habitId);
     if (!habit) return;
     if (idInput) idInput.value = habit.id;
-    if (header) header.textContent = 'Chỉnh Sửa Thói Quen';
+    if (header) header.textContent = 'Edit Habit';
     if (nameInput) nameInput.value = habit.name || '';
     if (iconInput) iconInput.value = habit.icon || 'sparkles';
     if (targetDaysInput) targetDaysInput.value = habit.target_days || 7;
   } else {
     if (idInput) idInput.value = '';
-    if (header) header.textContent = 'Thói Quen Mới';
+    if (header) header.textContent = 'New Habit';
     if (nameInput) nameInput.value = '';
     if (iconInput) iconInput.value = 'sparkles';
     if (targetDaysInput) targetDaysInput.value = 7;
@@ -2288,7 +2300,7 @@ async function saveHabitModalAction() {
   const target_days = parseInt(document.getElementById('habitModalTargetDays')?.value) || 7;
 
   if (!name) {
-    showToast('Vui lòng nhập tên thói quen!', 'error');
+    showToast('Please enter a habit name!', 'error');
     return;
   }
 
@@ -2300,16 +2312,16 @@ async function saveHabitModalAction() {
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({ name, icon, target_days })
       });
-      if (!res.ok) throw new Error('Không thể cập nhật thói quen');
-      showToast(`Đã cập nhật thói quen: "${name}"`, 'success');
+      if (!res.ok) throw new Error('Failed to update habit');
+      showToast(`Updated habit: "${name}"`, 'success');
     } else {
       const res = await fetch('/api/habits', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({ name, icon, color: '#6F7C6B', target_days })
       });
-      if (!res.ok) throw new Error('Không thể thêm thói quen');
-      showToast('Đã thêm thói quen mới thành công!', 'success');
+      if (!res.ok) throw new Error('Failed to add habit');
+      showToast('Habit added!', 'success');
     }
     closeHabitModal();
     loadHabits();
@@ -2328,11 +2340,11 @@ function editHabit(id) {
 }
 
 async function deleteHabit(id) {
-  if (!confirm('Bạn có chắc muốn xóa thói quen này không?')) return;
+  if (!confirm('Delete this habit?')) return;
   try {
     const res = await fetch(`/api/habits/${id}`, { method: 'DELETE' });
-    if (!res.ok) throw new Error('Không thể xóa thói quen');
-    showToast('Đã xóa thói quen', 'success');
+    if (!res.ok) throw new Error('Failed to delete habit');
+    showToast('Habit deleted', 'success');
     loadHabits();
     if (window.scheduleAutoSync) window.scheduleAutoSync(300);
   } catch (err) {
@@ -2424,13 +2436,13 @@ async function saveCurrentJournal() {
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify(payload)
     });
-    if (!res.ok) throw new Error('Không thể lưu nhật ký');
-    showToast('Đã lưu nhật ký thành công!', 'success');
+    if (!res.ok) throw new Error('Failed to save journal');
+    showToast('Journal saved!', 'success');
 
     const saveStatus = document.getElementById('journalSaveStatus');
     if (saveStatus) {
       const now = new Date();
-      saveStatus.textContent = `✓ Đã lưu lúc ${String(now.getHours()).padStart(2, '0')}:${String(now.getMinutes()).padStart(2, '0')}`;
+      saveStatus.textContent = `✓ Saved at ${String(now.getHours()).padStart(2, '0')}:${String(now.getMinutes()).padStart(2, '0')}`;
     }
 
     loadJournalHistory();
@@ -2454,16 +2466,16 @@ async function loadJournalHistory() {
 
     const entries = data.entries || [];
     if (entries.length === 0) {
-      container.innerHTML = '<p class="text-xs text-[#9BA59D] py-4 text-center">Chưa có bài viết nào</p>';
+      container.innerHTML = '<p class="text-xs text-[#9BA59D] py-4 text-center">No entries yet</p>';
       return;
     }
 
     const moodIcons = {
-      great: '😄 Rất tốt',
-      good: '😊 Vui vẻ',
-      neutral: '😐 Bình thường',
-      tired: '🥱 Mệt mỏi',
-      stressed: '😰 Căng thẳng'
+      great: '😄 Great',
+      good: '😊 Good',
+      neutral: '😐 Okay',
+      tired: '🥱 Tired',
+      stressed: '😰 Stressed'
     };
 
     container.innerHTML = entries.map(e => `
@@ -2472,7 +2484,7 @@ async function loadJournalHistory() {
           <span class="font-extrabold text-[#352116]">${formatDisplayDate(e.date)}</span>
           <span class="text-[10px] font-bold">${moodIcons[e.mood] || '😊'}</span>
         </div>
-        <p class="font-semibold text-xs text-[#3E5247] truncate">${escapeHtml(e.title || 'Không có tiêu đề')}</p>
+        <p class="font-semibold text-xs text-[#3E5247] truncate">${escapeHtml(e.title || 'Untitled')}</p>
         <p class="text-[11px] text-[#6F7C6B] line-clamp-2">${escapeHtml(e.content || e.gratitude || '')}</p>
       </div>
     `).join('');
@@ -2490,7 +2502,7 @@ async function loadNotes() {
     let url = `/api/notes?category=${encodeURIComponent(lifeState.notesCategory)}`;
     if (lifeState.notesSearch) url += `&q=${encodeURIComponent(lifeState.notesSearch)}`;
     const res = await fetch(url);
-    if (!res.ok) throw new Error('Không thể tải ghi chú');
+    if (!res.ok) throw new Error('Failed to load notes');
     lifeState.notes = await res.json();
     renderNotes();
   } catch (err) {
@@ -2509,8 +2521,8 @@ function renderNotes() {
     container.innerHTML = `
       <div class="col-span-full text-center py-16 text-[#9BA59D]">
         <i data-lucide="sticky-note" class="w-12 h-12 mx-auto mb-2 opacity-40"></i>
-        <p class="font-bold text-sm text-[#6F7C6B]">Không tìm thấy ghi chú nào</p>
-        <p class="text-xs">Bấm "+ Tạo ghi chú" để lưu trữ ý tưởng của bạn!</p>
+        <p class="font-bold text-sm text-[#6F7C6B]">No notes found</p>
+        <p class="text-xs">Click "+ New Note" to capture your ideas!</p>
       </div>
     `;
     if (window.lucide) lucide.createIcons();
@@ -2523,13 +2535,13 @@ function renderNotes() {
         <div class="flex items-center justify-between">
           <span class="text-[10px] font-bold px-2 py-0.5 rounded-full bg-[#F2E4DC] text-[#3E5247] border border-[#BABDB2]">${escapeHtml(n.category)}</span>
           <div class="flex items-center gap-1">
-            <button onclick="copyNoteContent(${n.id})" class="p-1.5 rounded-lg text-[#6F7C6B] hover:text-[#6F7C6B] hover:bg-[#EEF1ED] transition cursor-pointer" title="Sao chép nội dung">
+            <button onclick="copyNoteContent(${n.id})" class="p-1.5 rounded-lg text-[#6F7C6B] hover:text-[#6F7C6B] hover:bg-[#EEF1ED] transition cursor-pointer" title="Copy content">
               <i data-lucide="copy" class="w-3.5 h-3.5"></i>
             </button>
-            <button onclick="togglePinNote(${n.id})" class="p-1.5 rounded-lg text-[#6F7C6B] hover:text-[#E7A366] hover:bg-[#FCF0E3] transition cursor-pointer" title="${n.is_pinned ? 'Bỏ ghim' : 'Ghim lên đầu'}">
+            <button onclick="togglePinNote(${n.id})" class="p-1.5 rounded-lg text-[#6F7C6B] hover:text-[#E7A366] hover:bg-[#FCF0E3] transition cursor-pointer" title="${n.is_pinned ? 'Unpin' : 'Pin to top'}">
               <i data-lucide="pin" class="w-3.5 h-3.5 ${n.is_pinned ? 'fill-[#E7A366] text-[#E7A366]' : ''}"></i>
             </button>
-            <button onclick="deleteNote(${n.id})" class="p-1.5 rounded-lg text-[#9BA59D] hover:text-[#D05D0A] hover:bg-[#FCEEED] transition md:opacity-0 md:group-hover:opacity-100 cursor-pointer" title="Xóa ghi chú">
+            <button onclick="deleteNote(${n.id})" class="p-1.5 rounded-lg text-[#9BA59D] hover:text-[#D05D0A] hover:bg-[#FCEEED] transition md:opacity-0 md:group-hover:opacity-100 cursor-pointer" title="Delete note">
               <i data-lucide="trash-2" class="w-3.5 h-3.5"></i>
             </button>
           </div>
@@ -2540,7 +2552,7 @@ function renderNotes() {
 
       <div class="pt-2 border-t border-[#BABDB2]/40 flex items-center justify-between text-[11px] text-[#9BA59D]">
         <span>${formatDisplayDate(n.updated_at || n.created_at)}</span>
-        <button onclick="openNoteModal(${n.id})" class="font-semibold text-[#6F7C6B] hover:text-[#3E5247] hover:underline cursor-pointer">Mở ghi chú →</button>
+        <button onclick="openNoteModal(${n.id})" class="font-semibold text-[#6F7C6B] hover:text-[#3E5247] hover:underline cursor-pointer">Open note →</button>
       </div>
     </div>
   `).join('');
@@ -2562,14 +2574,14 @@ function openNoteModal(noteId = null) {
     const note = lifeState.notes.find(n => n.id === noteId);
     if (!note) return;
     if (idInput) idInput.value = note.id;
-    if (header) header.textContent = 'Chỉnh Sửa Ghi Chú';
+    if (header) header.textContent = 'Edit Note';
     if (title) title.value = note.title;
     if (cat) cat.value = note.category || 'Ý tưởng';
     if (pinned) pinned.checked = !!note.is_pinned;
     if (content) content.value = note.content || '';
   } else {
     if (idInput) idInput.value = '';
-    if (header) header.textContent = 'Ghi Chú Mới';
+    if (header) header.textContent = 'New Note';
     if (title) title.value = '';
     if (cat) cat.value = 'Ý tưởng';
     if (pinned) pinned.checked = false;
@@ -2592,7 +2604,7 @@ async function saveNoteModalAction() {
   const content = document.getElementById('noteModalContent')?.value.trim() || '';
 
   if (!title) {
-    showToast('Vui lòng nhập tiêu đề ghi chú!', 'error');
+    showToast('Please enter a note title!', 'error');
     return;
   }
 
@@ -2615,9 +2627,9 @@ async function saveNoteModalAction() {
       });
     }
 
-    if (!res.ok) throw new Error('Không thể lưu ghi chú');
+    if (!res.ok) throw new Error('Failed to save note');
     closeNoteModal();
-    showToast(isEdit ? 'Đã cập nhật ghi chú!' : 'Đã tạo ghi chú mới!', 'success');
+    showToast(isEdit ? 'Note updated!' : 'Note created!', 'success');
     loadNotes();
     loadDashboard();
     if (window.scheduleAutoSync) window.scheduleAutoSync();
@@ -2631,9 +2643,9 @@ function copyNoteContent(id) {
   if (!note) return;
   const text = `${note.title}\n\n${note.content || ''}`;
   navigator.clipboard.writeText(text).then(() => {
-    showToast('Đã sao chép nội dung ghi chú vào bộ nhớ tạm!', 'success');
+    showToast('Note copied to clipboard!', 'success');
   }).catch(() => {
-    showToast('Không thể sao chép vào bộ nhớ tạm', 'error');
+    showToast('Failed to copy to clipboard', 'error');
   });
 }
 
@@ -2648,7 +2660,7 @@ async function editNotePrompt(id) {
 async function togglePinNote(id) {
   try {
     const res = await fetch(`/api/notes/${id}/pin`, { method: 'PATCH' });
-    if (!res.ok) throw new Error('Không thể ghim ghi chú');
+    if (!res.ok) throw new Error('Failed to pin note');
     loadNotes();
     loadDashboard();
     if (window.scheduleAutoSync) window.scheduleAutoSync(300);
@@ -2658,11 +2670,11 @@ async function togglePinNote(id) {
 }
 
 async function deleteNote(id) {
-  if (!confirm('Bạn có chắc muốn xóa ghi chú này?')) return;
+  if (!confirm('Delete this note?')) return;
   try {
     const res = await fetch(`/api/notes/${id}`, { method: 'DELETE' });
-    if (!res.ok) throw new Error('Không thể xóa ghi chú');
-    showToast('Đã xóa ghi chú', 'success');
+    if (!res.ok) throw new Error('Failed to delete note');
+    showToast('Note deleted', 'success');
     loadNotes();
     loadDashboard();
     if (window.scheduleAutoSync) window.scheduleAutoSync();
@@ -2796,7 +2808,7 @@ function startPomoForTodo(id, title) {
   lifeState.pomoActiveTodo = { id, title };
   setPomoMode('focus');
   togglePomodoro();
-  showToast(`🎯 Bắt đầu tập trung cho: "${title}"`, 'info');
+  showToast(`🎯 Focus started: "${title}"`, 'info');
 }
 
 function clearActivePomoTask() {
@@ -2965,18 +2977,18 @@ function copyMobileUrl() {
   navigator.clipboard.writeText(input.value).then(() => {
     if (btn) {
       const oldText = btn.textContent;
-      btn.textContent = 'Đã chép! ✓';
+      btn.textContent = 'Copied! ✓';
       btn.classList.add('bg-[#6F7C6B]');
       setTimeout(() => {
         btn.textContent = oldText;
         btn.classList.remove('bg-[#6F7C6B]');
       }, 2000);
     }
-    showToast('Đã sao chép đường dẫn: ' + input.value, 'success');
+    showToast('Copied URL: ' + input.value, 'success');
   }).catch(() => {
     input.select();
     document.execCommand('copy');
-    showToast('Đã sao chép đường dẫn!', 'success');
+    showToast('URL copied!', 'success');
   });
 }
 
@@ -2989,7 +3001,7 @@ async function loadSyncStatus() {
       const input = document.getElementById('settingsCloudUrl');
       const badge = document.getElementById('syncLastTimeBadge');
       if (input && data.cloud_run_url) input.value = data.cloud_run_url;
-      if (badge && data.last_cloud_sync) badge.textContent = `Đã đồng bộ: ${data.last_cloud_sync}`;
+      if (badge && data.last_cloud_sync) badge.textContent = `Synced: ${data.last_cloud_sync}`;
     }
   } catch (err) {
     console.error('Error loading sync status:', err);
@@ -3013,10 +3025,10 @@ async function triggerCloudSyncNow() {
     });
 
     const data = await res.json();
-    if (!res.ok) throw new Error(data.detail || 'Không thể đồng bộ với Cloud');
+    if (!res.ok) throw new Error(data.detail || 'Cloud sync failed');
 
-    showToast(data.message || 'Đã đồng bộ dữ liệu Cloud Gist mới nhất!', 'success');
-    if (badge && data.last_synced) badge.textContent = `Đã đồng bộ: ${data.last_synced}`;
+    showToast(data.message || 'Synced latest Cloud Gist data!', 'success');
+    if (badge && data.last_synced) badge.textContent = `Synced: ${data.last_synced}`;
 
     reloadActiveTabData(true);
   } catch (err) {
@@ -3050,15 +3062,15 @@ function updateSyncStatusUI(status) {
   if (status === 'syncing') {
     dot.className = 'absolute top-1.5 right-1.5 w-2 h-2 rounded-full bg-amber-500 animate-ping ring-1 ring-white';
     if (icon) icon.className = 'w-4 h-4 text-amber-600 animate-pulse';
-    if (container) container.title = 'Đang đồng bộ dữ liệu thời gian thực...';
+    if (container) container.title = 'Syncing in real time...';
   } else if (status === 'synced') {
     dot.className = 'absolute top-1.5 right-1.5 w-2 h-2 rounded-full bg-emerald-500 transition-colors ring-1 ring-white';
     if (icon) icon.className = 'w-4 h-4 text-[#6F7C6B] transition-colors';
-    if (container) container.title = 'Đồng bộ thời gian thực: Đã cập nhật';
+    if (container) container.title = 'Real-time sync: Up to date';
   } else if (status === 'error') {
     dot.className = 'absolute top-1.5 right-1.5 w-2 h-2 rounded-full bg-rose-500 ring-1 ring-white';
     if (icon) icon.className = 'w-4 h-4 text-rose-500';
-    if (container) container.title = 'Lỗi kết nối đồng bộ';
+    if (container) container.title = 'Sync connection error';
   }
 }
 
@@ -3073,9 +3085,9 @@ async function autoCloudSync(silent = true, isBackgroundPoll = false) {
       if (res.ok) {
         const data = await res.json();
         if (data.sepay_inserted > 0) {
-          showToast(`Đã cập nhật +${data.sepay_inserted} giao dịch mới từ SePay`, 'success');
+          showToast(`Synced +${data.sepay_inserted} new SePay transactions`, 'success');
         } else if (!silent) {
-          showToast('Đã đồng bộ dữ liệu mới nhất!', 'success');
+          showToast('Synced latest data!', 'success');
         }
         if (data.has_updates || !silent) {
           reloadActiveTabData(true);
@@ -3103,10 +3115,10 @@ async function autoCloudSync(silent = true, isBackgroundPoll = false) {
       lastAutoSyncTime = Date.now();
       updateSyncStatusUI('synced');
       if (badge && data.last_synced) {
-        badge.textContent = `Đã đồng bộ: ${data.last_synced}`;
+        badge.textContent = `Synced: ${data.last_synced}`;
       }
       if (!silent) {
-        showToast(data.message || 'Đồng bộ 2 chiều thành công!', 'success');
+        showToast(data.message || '2-way sync complete!', 'success');
       }
       // Silently refresh view ONLY if this was a background poll that actually received new items from phone,
       // avoiding canvas chart recreation or scroll jumps right after local user clicks!
@@ -3212,7 +3224,7 @@ async function pullFromCloudSilently() {
     if (res.ok) {
       const data = await res.json();
       const badge = document.getElementById('syncLastTimeBadge');
-      if (badge && data.last_synced) badge.textContent = `Đã đồng bộ: ${data.last_synced}`;
+      if (badge && data.last_synced) badge.textContent = `Synced: ${data.last_synced}`;
       if (data.changes_count > 0) {
         reloadActiveTabData(true);
         console.log('⚡ [Realtime Sync] Desktop pulled new changes from cloud:', data.changes_count);
@@ -3347,7 +3359,7 @@ async function headerPushData() {
 
   try {
     if (isLocal) {
-      showToast('Đang tải toàn bộ dữ liệu lên Cloud...', 'info');
+      showToast('Uploading data to Cloud...', 'info');
       const res = await fetch('/api/sync/push', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
@@ -3357,23 +3369,23 @@ async function headerPushData() {
       try {
         data = await res.json();
       } catch (_) {
-        data = { detail: `HTTP ${res.status}: ${res.statusText || 'Lỗi phản hồi máy chủ'}` };
+        data = { detail: `HTTP ${res.status}: ${res.statusText || 'Server error'}` };
       }
-      if (!res.ok) throw new Error(data.detail || 'Không thể tải dữ liệu lên Cloud');
+      if (!res.ok) throw new Error(data.detail || 'Cloud upload failed');
 
       const badge = document.getElementById('syncLastTimeBadge');
-      if (badge && data.last_synced) badge.textContent = `Đã đồng bộ: ${data.last_synced}`;
+      if (badge && data.last_synced) badge.textContent = `Synced: ${data.last_synced}`;
 
-      showToast(data.message || '✅ Đã tải dữ liệu lên Cloud thành công!', 'success');
+      showToast(data.message || '✅ Uploaded to Cloud!', 'success');
     } else {
-      const proceed = confirm('Bạn có muốn tải tệp sao lưu dữ liệu (.json) lên hệ thống không?');
+      const proceed = confirm('Upload a backup (.json) file?');
       if (proceed) {
         const fileInput = document.getElementById('headerBackupFileInput');
         if (fileInput) fileInput.click();
       }
     }
   } catch (err) {
-    showToast(`Lỗi: ${err.message}`, 'error');
+    showToast(`Error: ${err.message}`, 'error');
   } finally {
     if (icon) icon.classList.remove('animate-spin');
     if (btn) btn.disabled = false;
@@ -3391,7 +3403,7 @@ async function headerPullData() {
 
   try {
     if (isLocal) {
-      showToast('Đang tải dữ liệu từ Cloud về máy...', 'info');
+      showToast('Downloading data from Cloud...', 'info');
       const res = await fetch('/api/sync/pull', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
@@ -3401,19 +3413,19 @@ async function headerPullData() {
       try {
         data = await res.json();
       } catch (_) {
-        data = { detail: `HTTP ${res.status}: ${res.statusText || 'Lỗi phản hồi máy chủ'}` };
+        data = { detail: `HTTP ${res.status}: ${res.statusText || 'Server error'}` };
       }
-      if (!res.ok) throw new Error(data.detail || 'Không thể tải dữ liệu từ Cloud');
+      if (!res.ok) throw new Error(data.detail || 'Cloud download failed');
 
       const badge = document.getElementById('syncLastTimeBadge');
-      if (badge && data.last_synced) badge.textContent = `Đã đồng bộ: ${data.last_synced}`;
+      if (badge && data.last_synced) badge.textContent = `Synced: ${data.last_synced}`;
 
-      showToast(data.message || '✅ Đã tải dữ liệu từ Cloud về máy thành công!', 'success');
+      showToast(data.message || '✅ Downloaded from Cloud!', 'success');
       reloadActiveTabData(true);
     } else {
-      showToast('Đang làm mới & tải tệp dữ liệu về máy...', 'info');
+      showToast('Exporting backup file...', 'info');
       const res = await fetch('/api/sync/export-data');
-      if (!res.ok) throw new Error('Không thể xuất dữ liệu từ máy chủ');
+      if (!res.ok) throw new Error('Failed to export data');
       const data = await res.json();
 
       const blob = new Blob([JSON.stringify(data, null, 2)], { type: 'application/json' });
@@ -3429,10 +3441,10 @@ async function headerPullData() {
       URL.revokeObjectURL(url);
 
       reloadActiveTabData(true);
-      showToast('✅ Đã tải dữ liệu về máy thành công!', 'success');
+      showToast('✅ Backup exported!', 'success');
     }
   } catch (err) {
-    showToast(`Lỗi: ${err.message}`, 'error');
+    showToast(`Error: ${err.message}`, 'error');
   } finally {
     if (icon) icon.classList.remove('animate-spin');
     if (btn) btn.disabled = false;
@@ -3450,7 +3462,7 @@ async function handleHeaderBackupUpload(event) {
   if (btn) btn.disabled = true;
 
   try {
-    showToast('Đang đọc và nạp tệp sao lưu...', 'info');
+    showToast('Reading and importing backup file...', 'info');
     const text = await file.text();
     const payload = JSON.parse(text);
 
@@ -3464,14 +3476,14 @@ async function handleHeaderBackupUpload(event) {
     try {
       data = await res.json();
     } catch (_) {
-      data = { detail: `HTTP ${res.status}: ${res.statusText || 'Lỗi nạp tệp'}` };
+      data = { detail: `HTTP ${res.status}: ${res.statusText || 'Import error'}` };
     }
-    if (!res.ok) throw new Error(data.detail || 'Không thể nhập dữ liệu');
+    if (!res.ok) throw new Error(data.detail || 'Import failed');
 
-    showToast('✅ Đã nạp và cập nhật dữ liệu thành công!', 'success');
+    showToast('✅ Backup imported!', 'success');
     reloadActiveTabData(true);
   } catch (err) {
-    showToast(`Lỗi nạp tệp: ${err.message}`, 'error');
+    showToast(`Import error: ${err.message}`, 'error');
   } finally {
     if (icon) icon.classList.remove('animate-spin');
     if (btn) btn.disabled = false;

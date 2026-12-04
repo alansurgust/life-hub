@@ -41,6 +41,29 @@ let charts = {
 
 // ----------------- UTILITY FUNCTIONS -----------------
 
+const CATEGORY_DISPLAY_MAP = {
+  'Ăn uống': 'Food & Dining',
+  'Mua sắm': 'Shopping',
+  'Di chuyển': 'Transport',
+  'Hóa đơn & Tiện ích': 'Bills & Utilities',
+  'Nhà ở & Sinh hoạt': 'Housing',
+  'Sức khỏe & Y tế': 'Health & Medical',
+  'Giáo dục & Học tập': 'Education',
+  'Giải trí & Du lịch': 'Entertainment',
+  'Gia đình & Cá nhân': 'Family & Personal',
+  'Đầu tư & Tiết kiệm': 'Invest & Savings',
+  'Lương & Thu nhập': 'Salary & Income',
+  'Thưởng & Hoa hồng': 'Bonus & Commission',
+  'Thu nhập khác': 'Other Income',
+  'Chuyển khoản nội bộ': 'Internal Transfer',
+  'Khác': 'Other',
+  'Chưa phân loại': 'Uncategorized',
+};
+
+function displayCategoryName(name) {
+  return CATEGORY_DISPLAY_MAP[name] || name || 'Uncategorized';
+}
+
 function formatMoney(val) {
   if (val === null || val === undefined || isNaN(val)) return '0';
   return Math.round(Number(val)).toLocaleString('vi-VN');
@@ -194,7 +217,7 @@ async function submitPinLogin(e) {
     });
     if (!res.ok) {
       const data = await res.json().catch(() => ({}));
-      throw new Error(data.detail || 'Mã PIN không đúng');
+      throw new Error(data.detail || 'Incorrect PIN');
     }
     window.__appPinLocked = false;
     window.__appPinUnlocked = true;
@@ -225,7 +248,7 @@ async function lockAppNow() {
     await fetch('/api/auth/logout', { method: 'POST' });
     location.reload();
   } catch (err) {
-    showToast('Không thể khóa ứng dụng', 'error');
+    showToast('Cannot lock app', 'error');
   }
 }
 
@@ -237,11 +260,11 @@ async function reloadAllData(silent = false) {
   try {
     await refreshDashboard();
     if (!silent) {
-      showToast('Đã làm mới dữ liệu từ D:\\app\\finance thành công!', 'success');
+      showToast('Data refreshed successfully!', 'success');
     }
   } catch (err) {
     if (!silent) {
-      showToast('Lỗi khi làm mới: ' + err.message, 'error');
+      showToast('Refresh error: ' + err.message, 'error');
     }
   } finally {
     setTimeout(() => {
@@ -322,18 +345,18 @@ async function loadTransactionColumns() {
 
     const stats = data.stats || {};
     const totalBadge = document.getElementById('columnsTotalBadge');
-    if (totalBadge) totalBadge.textContent = `${stats.total_count || 0} mục`;
+    if (totalBadge) totalBadge.textContent = `${stats.total_count || 0} items`;
 
     // 1. Column: Categorized (Đã phân loại)
     const catCountEl = document.getElementById('colCountCategorized');
-    if (catCountEl) catCountEl.textContent = `${stats.categorized_count || 0} giao dịch`;
+    if (catCountEl) catCountEl.textContent = `${stats.categorized_count || 0} transactions`;
     const catAmountEl = document.getElementById('colAmountCategorized');
     if (catAmountEl) catAmountEl.textContent = formatCurrency(stats.categorized_amount || 0);
     renderColumnList('colListCategorized', data.categorized || [], 'categorized');
 
     // 2. Column: Unclassified (Chưa phân loại < 65%)
     const unclassCountEl = document.getElementById('colCountUnclassified');
-    if (unclassCountEl) unclassCountEl.textContent = `${stats.unclassified_count || 0} cần chọn`;
+    if (unclassCountEl) unclassCountEl.textContent = `${stats.unclassified_count || 0} to review`;
     const mColBadge = document.getElementById('mColBadge_unclassified');
     if (mColBadge) mColBadge.textContent = stats.unclassified_count || 0;
     const unclassAmountEl = document.getElementById('colAmountUnclassified');
@@ -342,7 +365,7 @@ async function loadTransactionColumns() {
 
     // 3. Column: Other (Khác)
     const otherCountEl = document.getElementById('colCountOther');
-    if (otherCountEl) otherCountEl.textContent = `${stats.other_count || 0} giao dịch`;
+    if (otherCountEl) otherCountEl.textContent = `${stats.other_count || 0} transactions`;
     const otherAmountEl = document.getElementById('colAmountOther');
     if (otherAmountEl) otherAmountEl.textContent = formatCurrency(stats.other_amount || 0);
     renderColumnList('colListOther', data.other || [], 'other');
@@ -358,13 +381,13 @@ function renderColumnList(containerId, items, columnType) {
   container.innerHTML = '';
 
   if (items.length === 0) {
-    let emptyMsg = 'Không có giao dịch nào';
+    let emptyMsg = 'No transactions found';
     let emptyIcon = 'check-circle';
     if (columnType === 'unclassified') {
-      emptyMsg = 'Tuyệt vời! Không còn giao dịch nào cần duyệt';
+      emptyMsg = 'All caught up! No pending transactions';
       emptyIcon = 'party-popper';
     } else if (columnType === 'other') {
-      emptyMsg = 'Chưa có giao dịch nào ở mục Khác';
+      emptyMsg = 'No transactions in Other';
       emptyIcon = 'inbox';
     }
     container.innerHTML = `
@@ -403,7 +426,7 @@ function renderColumnList(containerId, items, columnType) {
         <div class="flex items-center justify-between gap-1 text-[11px] font-bold text-[#9E4405] bg-[#FCF0E3] px-2.5 py-1 rounded-lg border border-[#E7A366]">
           <div class="flex items-center gap-1.5">
             <i data-lucide="sparkles" class="w-3.5 h-3.5 text-[#E7A366]"></i>
-            <span>Độ chính xác AI: ${confPct}%</span>
+            <span>AI confidence: ${confPct}%</span>
           </div>
           <span class="text-[10px] uppercase tracking-wider text-[#9E4405] bg-[#FFF9F6] px-1.5 py-0.5 rounded font-extrabold border border-[#E7A366]">&lt; 65%</span>
         </div>
@@ -422,7 +445,7 @@ function renderColumnList(containerId, items, columnType) {
         <button type="button" onclick="openCardCategoryPicker(event, ${t.id}, '${columnType}')" id="cardCatBtn-${t.id}" class="w-full flex items-center justify-between bg-[#FCF0E3] hover:bg-[#F9E4CC] border-2 border-[#E7A366] text-[#352116] font-extrabold rounded-xl px-3 py-2 text-xs transition shadow-2xs cursor-pointer focus:ring-2 focus:ring-[#E7A366]">
           <span class="flex items-center gap-1.5 truncate">
             <i data-lucide="sparkles" class="w-3.5 h-3.5 text-[#E7A366] shrink-0"></i>
-            <span class="truncate">Chọn phân loại</span>
+            <span class="truncate">Select category</span>
           </span>
           <i data-lucide="chevron-down" class="w-3.5 h-3.5 text-[#9E4405] shrink-0"></i>
         </button>
@@ -446,7 +469,7 @@ function renderColumnList(containerId, items, columnType) {
             <i data-lucide="calendar" class="w-3.5 h-3.5 text-[#9BA59D] shrink-0"></i>
             <span>${formatDate(t.date)}</span>
           </div>
-          <button onclick="handleDeleteFromColumn(${t.id})" title="Xóa giao dịch này" class="opacity-0 group-hover:opacity-100 hover:text-[#D05D0A] text-[#9BA59D] p-0.5 rounded transition">
+          <button onclick="handleDeleteFromColumn(${t.id})" title="Delete this transaction" class="opacity-0 group-hover:opacity-100 hover:text-[#D05D0A] text-[#9BA59D] p-0.5 rounded transition">
             <i data-lucide="trash-2" class="w-3.5 h-3.5"></i>
           </button>
         </div>
@@ -498,10 +521,10 @@ async function handleColumnCategoryChange(transId, newCategory, sourceColumn) {
       body: JSON.stringify({ category: newCategory })
     });
     const data = await res.json();
-    if (!res.ok) throw new Error(data.detail || 'Lỗi khi cập nhật danh mục');
+    if (!res.ok) throw new Error(data.detail || 'Failed to update category');
 
-    const destName = newCategory === 'Khác' ? 'cột "Mục Khác"' : 'cột "Đã phân loại"';
-    showToast(`Đã chuyển sang ${destName} ("${newCategory}") & AI đã ghi nhớ!`, 'success');
+    const destName = newCategory === 'Khác' ? '"Other"' : '"Categorized"';
+    showToast(`Moved to ${destName} ("${displayCategoryName(newCategory)}") & rule learned!`, 'success');
 
     // Smoothly reload the 3 columns and refresh overview
     await loadTransactionColumns();
@@ -514,22 +537,22 @@ async function handleColumnCategoryChange(transId, newCategory, sourceColumn) {
       card.style.opacity = '1';
       card.style.transform = 'scale(1)';
     }
-    showToast(err.message || 'Lỗi đổi danh mục', 'error');
+    showToast(err.message || 'Failed to change category', 'error');
   }
 }
 
 async function handleDeleteFromColumn(transId) {
-  if (!confirm('Bạn có chắc chắn muốn xóa giao dịch này không?')) return;
+  if (!confirm('Are you sure you want to delete this transaction?')) return;
   try {
     const res = await fetch(`/api/transactions/${transId}`, { method: 'DELETE' });
-    if (!res.ok) throw new Error('Không thể xóa giao dịch');
-    showToast('Đã xóa giao dịch thành công!', 'info');
+    if (!res.ok) throw new Error('Failed to delete transaction');
+    showToast('Transaction deleted!', 'info');
     if (window.scheduleAutoSync) window.scheduleAutoSync();
     await loadTransactionColumns();
     await loadOverview();
     await renderCategoryPieChart();
   } catch (err) {
-    showToast(err.message || 'Lỗi khi xóa giao dịch', 'error');
+    showToast(err.message || 'Failed to delete transaction', 'error');
   }
 }
 
@@ -573,16 +596,16 @@ function switchChartTab(tab) {
     if (btnMonthly) btnMonthly.className = 'px-2.5 py-1 rounded-lg font-semibold text-[#6F7C6B] hover:text-[#352116] transition';
     if (cWeekly) cWeekly.classList.remove('hidden');
     if (cMonthly) cMonthly.classList.add('hidden');
-    if (title) title.textContent = 'Tiến Độ Chi Tiêu Theo Tuần';
-    if (subtitle) subtitle.textContent = 'Theo dõi nhịp độ thu - chi các tuần trong tháng';
+    if (title) title.textContent = 'Weekly Spending Progress';
+    if (subtitle) subtitle.textContent = 'Weekly income & expense pace this month';
     renderWeeklyChart();
   } else {
     if (btnWeekly) btnWeekly.className = 'px-2.5 py-1 rounded-lg font-semibold text-[#6F7C6B] hover:text-[#352116] transition';
     if (btnMonthly) btnMonthly.className = 'px-2.5 py-1 rounded-lg font-bold bg-[#FFF9F6] text-[#352116] shadow-2xs transition';
     if (cWeekly) cWeekly.classList.add('hidden');
     if (cMonthly) cMonthly.classList.remove('hidden');
-    if (title) title.textContent = 'Biến Động Thu - Chi Theo Tháng';
-    if (subtitle) subtitle.textContent = 'So sánh tiến độ tích lũy và dòng tiền qua các tháng';
+    if (title) title.textContent = 'Monthly Income & Expense Trend';
+    if (subtitle) subtitle.textContent = 'Compare net savings and cashflow across months';
     renderMonthlyChart();
   }
 }
@@ -601,11 +624,11 @@ function updateMonthDropdownUI() {
   const label = document.getElementById('monthDropdownLabel');
   if (label) {
     if (!state.selectedMonth || state.selectedMonth === 'all') {
-      label.textContent = state.selectedMonth === 'all' ? 'Toàn bộ thời gian' : 'Đang tải...';
+      label.textContent = state.selectedMonth === 'all' ? 'All Time' : 'Loading...';
     } else {
       const parts = state.selectedMonth.split('-');
       if (parts.length === 2) {
-        label.textContent = `Tháng ${parts[1]}/${parts[0]}`;
+        label.textContent = `${parts[1]}/${parts[0]}`;
       } else {
         label.textContent = state.selectedMonth;
       }
@@ -618,7 +641,7 @@ function updateMonthDropdownUI() {
   const isAll = state.selectedMonth === 'all';
   let html = `
     <button onclick="selectMonth('all')" class="w-full flex items-center justify-between px-3 py-2 rounded-xl text-left transition font-medium ${isAll ? 'bg-[#FCF0E3] text-[#9E4405] font-bold' : 'text-[#352116] hover:bg-[#F2E4DC]'}">
-      <span>Toàn bộ thời gian</span>
+      <span>All Time</span>
       ${isAll ? '<i data-lucide="check" class="w-3.5 h-3.5 text-[#E7A366]"></i>' : ''}
     </button>
   `;
@@ -628,7 +651,7 @@ function updateMonthDropdownUI() {
     const isSelected = state.selectedMonth === m;
     html += `
       <button onclick="selectMonth('${m}')" class="w-full flex items-center justify-between px-3 py-2 rounded-xl text-left transition font-medium ${isSelected ? 'bg-[#FCF0E3] text-[#9E4405] font-bold' : 'text-[#352116] hover:bg-[#F2E4DC]'}">
-        <span>Tháng ${mo}/${yr}</span>
+        <span>${mo}/${yr}</span>
         ${isSelected ? '<i data-lucide="check" class="w-3.5 h-3.5 text-[#E7A366]"></i>' : ''}
       </button>
     `;
@@ -794,7 +817,7 @@ async function loadCategories() {
     const catFilter = document.getElementById('categoryFilter');
     const modalCat = document.getElementById('transCategory');
     if (catFilter) {
-      catFilter.innerHTML = '<option value="all">Tất cả danh mục</option>';
+      catFilter.innerHTML = '<option value="all">All categories</option>';
       state.categories.forEach(cat => {
         const opt = document.createElement('option');
         opt.value = cat.name;
@@ -887,12 +910,12 @@ async function loadOverview() {
     }
 
     const expCountEl = document.getElementById('cardExpenseCount');
-    if (expCountEl) expCountEl.textContent = `${data.total_transactions} giao dịch ghi nhận`;
+    if (expCountEl) expCountEl.textContent = `${data.total_transactions} expense transactions`;
 
     const pieLabel = document.getElementById('pieChartMonthLabel');
     if (pieLabel) {
       if (state.selectedMonth === 'all') {
-        pieLabel.textContent = 'Toàn bộ';
+        pieLabel.textContent = 'All Time';
       } else {
         const [yr, mo] = state.selectedMonth.split('-');
         pieLabel.textContent = `T${mo}/${yr}`;
@@ -934,7 +957,7 @@ async function renderCategoryPieChart() {
 
     noDataEl.classList.add('hidden');
 
-    const labels = breakdown.map(b => b.category);
+    const labels = breakdown.map(b => displayCategoryName(b.category));
     const amounts = breakdown.map(b => b.amount);
     const fallbackPalette = ['#3E5247', '#D05D0A', '#E7A366', '#6F7C6B', '#9BA59D', '#BABDB2', '#B34E06', '#526658', '#C98349'];
     const colors = breakdown.map((b, i) => b.color || fallbackPalette[i % fallbackPalette.length]);
@@ -1055,7 +1078,7 @@ async function renderWeeklyChart() {
         labels: labels,
         datasets: [
           {
-            label: 'Chi tiêu',
+            label: 'Expense',
             data: expenses,
             backgroundColor: '#D05D0A',
             borderRadius: 6,
@@ -1064,7 +1087,7 @@ async function renderWeeklyChart() {
             categoryPercentage: 0.65
           },
           {
-            label: 'Thu nhập',
+            label: 'Income',
             data: incomes,
             backgroundColor: '#6F7C6B',
             borderRadius: 6,
@@ -1182,7 +1205,7 @@ async function renderMonthlyChart() {
     let totalNet = 0;
     months.forEach(m => totalNet += (m.income - m.expense));
     if (summaryEl) {
-      summaryEl.textContent = `Tích lũy ròng: ${formatCurrency(totalNet)}`;
+      summaryEl.textContent = `Net balance: ${formatCurrency(totalNet)}`;
     }
 
     if (charts.monthly) charts.monthly.destroy();
@@ -1193,7 +1216,7 @@ async function renderMonthlyChart() {
         labels: labels,
         datasets: [
           {
-            label: 'Chi tiêu',
+            label: 'Expense',
             data: expenses,
             backgroundColor: '#D05D0A',
             borderRadius: 6,
@@ -1202,7 +1225,7 @@ async function renderMonthlyChart() {
             categoryPercentage: 0.65
           },
           {
-            label: 'Thu nhập',
+            label: 'Income',
             data: incomes,
             backgroundColor: '#6F7C6B',
             borderRadius: 6,
@@ -1321,14 +1344,14 @@ function renderFinanceCalendar(monthStr) {
   const year = parseInt(yStr, 10);
   const month = parseInt(mStr, 10);
 
-  if (label) label.textContent = `Tháng ${mStr}/${yStr}`;
+  if (label) label.textContent = `${mStr}/${yStr}`;
   if (allBtn) {
     allBtn.className = !state.selectedDate
       ? 'px-2.5 py-1 text-[11px] font-bold rounded-xl bg-[#3E5247] text-[#FFF9F6] shadow-2xs transition cursor-pointer'
       : 'px-2.5 py-1 text-[11px] font-bold rounded-xl bg-[#FFF0E9] text-[#352116] border border-[#BABDB2] hover:bg-[#F2E4DC] transition cursor-pointer';
   }
   if (dateBadge) {
-    dateBadge.textContent = state.selectedDate ? formatDate(state.selectedDate) : 'Cả tháng';
+    dateBadge.textContent = state.selectedDate ? formatDate(state.selectedDate) : 'Whole month';
   }
 
   const firstDay = new Date(year, month - 1, 1);
@@ -1389,7 +1412,7 @@ function renderFinanceCalendar(monthStr) {
       `;
     } else {
       const activeDays = Object.keys(state.dailyStats).length;
-      sumEl.innerHTML = `<span>${activeDays} ngày có giao dịch trong tháng</span><span class="font-semibold text-[#3E5247]">Ấn ngày để lọc</span>`;
+      sumEl.innerHTML = `<span>${activeDays} active days this month</span><span class="font-semibold text-[#3E5247]">Click a day to filter</span>`;
     }
   }
 }
@@ -1433,7 +1456,7 @@ async function loadTransactions() {
     const items = data.items || data.transactions || [];
 
     state.totalTransactions = data.total || items.length;
-    if (countBadge) countBadge.textContent = `${state.totalTransactions} mục`;
+    if (countBadge) countBadge.textContent = `${state.totalTransactions} items`;
 
     if (items.length === 0) {
       if (tbody) {
@@ -1443,25 +1466,25 @@ async function loadTransactions() {
               <div class="w-11 h-11 rounded-2xl bg-[#F2E4DC] border border-[#BABDB2] text-[#6F7C6B] flex items-center justify-center mx-auto mb-2.5">
                 <i data-lucide="wallet" class="w-5 h-5"></i>
               </div>
-              <p class="text-xs font-bold text-[#352116]">Chưa có giao dịch nào${state.selectedDate ? ' trong ngày ' + formatDate(state.selectedDate) : ''}</p>
-              <p class="text-[11px] text-[#6F7C6B] mt-1 mb-3">Giao dịch từ MB Bank qua SePay sẽ tự động xuất hiện tại đây.</p>
+              <p class="text-xs font-bold text-[#352116]">No transactions yet${state.selectedDate ? ' on ' + formatDate(state.selectedDate) : ''}</p>
+              <p class="text-[11px] text-[#6F7C6B] mt-1 mb-3">Transactions synced from MB Bank via SePay will appear here automatically.</p>
               <div class="flex items-center justify-center gap-2">
-                ${state.selectedDate ? `<button type="button" onclick="selectFinanceDate(null)" class="px-3 py-1.5 rounded-xl bg-[#F2E4DC] text-[#352116] text-xs font-bold hover:bg-[#E7D8CE] transition cursor-pointer">Xem cả tháng</button>` : ''}
-                <button type="button" onclick="openAddTransactionModal()" class="px-3 py-1.5 rounded-xl bg-[#3E5247] text-[#FFF9F6] text-xs font-bold hover:bg-[#2F4037] transition cursor-pointer">+ Thêm GD</button>
+                ${state.selectedDate ? `<button type="button" onclick="selectFinanceDate(null)" class="px-3 py-1.5 rounded-xl bg-[#F2E4DC] text-[#352116] text-xs font-bold hover:bg-[#E7D8CE] transition cursor-pointer">View whole month</button>` : ''}
+                <button type="button" onclick="openAddTransactionModal()" class="px-3 py-1.5 rounded-xl bg-[#3E5247] text-[#FFF9F6] text-xs font-bold hover:bg-[#2F4037] transition cursor-pointer">+ Add Tx</button>
               </div>
             </td>
           </tr>
         `;
         lucide.createIcons({ root: tbody });
       }
-      if (paginationInfo) paginationInfo.textContent = '0 - 0 của 0';
+      if (paginationInfo) paginationInfo.textContent = '0 - 0 of 0';
       updatePaginationControls();
       return;
     }
 
     const startIdx = (state.currentPage - 1) * state.pageSize + 1;
     const endIdx = Math.min(state.currentPage * state.pageSize, state.totalTransactions);
-    if (paginationInfo) paginationInfo.textContent = `${startIdx} - ${endIdx} của ${state.totalTransactions}`;
+    if (paginationInfo) paginationInfo.textContent = `${startIdx} - ${endIdx} of ${state.totalTransactions}`;
 
     if (tbody) {
       tbody.innerHTML = '';
@@ -1521,7 +1544,7 @@ async function loadTransactions() {
             </span>
           </td>
           <td class="py-2.5 px-1 text-center whitespace-nowrap align-top">
-            <button onclick="deleteTransaction(${t.id})" title="Xóa giao dịch" class="opacity-70 md:opacity-0 md:group-hover:opacity-100 p-1 rounded-lg text-[#6F7C6B] hover:text-[#D05D0A] hover:bg-[#FCEEED] transition cursor-pointer">
+            <button onclick="deleteTransaction(${t.id})" title="Delete transaction" class="opacity-70 md:opacity-0 md:group-hover:opacity-100 p-1 rounded-lg text-[#6F7C6B] hover:text-[#D05D0A] hover:bg-[#FCEEED] transition cursor-pointer">
               <i data-lucide="trash-2" class="w-3.5 h-3.5"></i>
             </button>
           </td>
@@ -1597,24 +1620,24 @@ async function handleInlineCategoryChange(transactionId, newCategory) {
       body: JSON.stringify({ category: newCategory })
     });
     const data = await res.json();
-    if (!res.ok) throw new Error(data.detail || 'Lỗi khi cập nhật danh mục');
+    if (!res.ok) throw new Error(data.detail || 'Failed to update category');
 
-    showToast(`Đã đổi sang "${newCategory}" & AI đã ghi nhớ quy tắc!`, 'success');
+    showToast(`Updated to "${displayCategoryName(newCategory)}" & rule learned!`, 'success');
     await refreshDashboard();
     if (window.scheduleAutoSync) window.scheduleAutoSync(300);
   } catch (err) {
-    showToast(err.message || 'Lỗi khi đổi danh mục', 'error');
+    showToast(err.message || 'Failed to update category', 'error');
   }
 }
 
 async function deleteTransaction(id) {
-  if (!confirm('Bạn có chắc chắn muốn xóa giao dịch này không?')) return;
+  if (!confirm('Are you sure you want to delete this transaction?')) return;
 
   try {
     const res = await fetch(`/api/transactions/${id}`, { method: 'DELETE' });
-    if (!res.ok) throw new Error('Không thể xóa giao dịch');
+    if (!res.ok) throw new Error('Failed to delete transaction');
 
-    showToast('Đã xóa giao dịch thành công!', 'info');
+    showToast('Transaction deleted!', 'info');
     await refreshDashboard();
   } catch (err) {
     showToast(err.message, 'error');
@@ -1689,7 +1712,7 @@ async function submitUploadStatement() {
 
   const btn = document.getElementById('uploadSubmitBtn');
   btn.disabled = true;
-  btn.innerHTML = `<i data-lucide="loader-2" class="w-3.5 h-3.5 animate-spin"></i><span>Đang xử lý & lưu vào D:\\app\\finance...</span>`;
+  btn.innerHTML = `<i data-lucide="loader-2" class="w-3.5 h-3.5 animate-spin"></i><span>Processing & saving...</span>`;
   lucide.createIcons({ root: btn });
 
   try {
@@ -1702,11 +1725,11 @@ async function submitUploadStatement() {
     });
 
     const data = await res.json();
-    if (!res.ok) throw new Error(data.detail || 'Lỗi khi xử lý file sao kê');
+    if (!res.ok) throw new Error(data.detail || 'Statement parsing error');
 
-    let msg = `Thành công: Đã nạp ${data.transaction_count} giao dịch mới vào D:\\app\\finance!`;
+    let msg = `Success: Imported ${data.transaction_count} new transactions!`;
     if (data.duplicate_count > 0) {
-      msg += ` (Đã bỏ qua ${data.duplicate_count} giao dịch trùng)`;
+      msg += ` (Skipped ${data.duplicate_count} duplicates)`;
     }
     showToast(msg, 'success');
 
@@ -1720,10 +1743,10 @@ async function submitUploadStatement() {
     if (window.scheduleAutoSync) window.scheduleAutoSync();
 
   } catch (err) {
-    showToast(err.message || 'Lỗi xử lý file', 'error');
+    showToast(err.message || 'File processing error', 'error');
   } finally {
     btn.disabled = false;
-    btn.innerHTML = `<i data-lucide="arrow-right" class="w-3.5 h-3.5"></i><span>Xử lý & Phân loại</span>`;
+    btn.innerHTML = `<i data-lucide="arrow-right" class="w-3.5 h-3.5"></i><span>Process & Categorize</span>`;
     lucide.createIcons({ root: btn });
   }
 }
@@ -1731,12 +1754,12 @@ async function submitUploadStatement() {
 // ----------------- BULK ACTIONS -----------------
 
 async function seedDemoData() {
-  if (!confirm('Nạp 32 giao dịch mẫu phong phú để kiểm tra thử? Dữ liệu sẽ lưu vào D:\\app\\finance.')) return;
+  if (!confirm('Load 32 sample transactions for testing?')) return;
 
   try {
     const res = await fetch('/api/seed-demo', { method: 'POST' });
     const data = await res.json();
-    showToast(`Đã nạp ${data.count} giao dịch mẫu thành công!`, 'success');
+    showToast(`Loaded ${data.count} sample transactions!`, 'success');
     state.selectedMonth = null;
     await refreshDashboard();
   } catch (err) {
@@ -1746,11 +1769,11 @@ async function seedDemoData() {
 
 async function triggerAICategorize() {
   try {
-    showToast('AI đang quét và phân loại lại giao dịch...', 'info');
+    showToast('AI is scanning and re-categorizing transactions...', 'info');
     const res = await fetch('/api/ai/categorize-pending', { method: 'POST' });
     const data = await res.json();
-    if (!res.ok) throw new Error(data.detail || 'Không thể chạy AI phân loại');
-    showToast(`AI đã hoàn tất phân loại cho ${data.updated_count || 0} giao dịch!`, 'success');
+    if (!res.ok) throw new Error(data.detail || 'AI categorization failed');
+    showToast(`AI categorized ${data.updated_count || 0} transactions!`, 'success');
     await refreshDashboard();
   } catch (err) {
     showToast(err.message, 'error');
@@ -1758,16 +1781,16 @@ async function triggerAICategorize() {
 }
 
 async function resetAllData() {
-  const typed = prompt('CẢNH BÁO: Thao tác này sẽ xóa toàn bộ giao dịch trong cơ sở dữ liệu. Nhập chính xác chữ "XOA" để xác nhận:');
-  if (typed !== 'XOA') {
-    if (typed !== null) showToast('Đã hủy thao tác xóa dữ liệu', 'info');
+  const typed = prompt('WARNING: This will delete all transactions in the database. Type "DELETE" to confirm:');
+  if (typed !== 'DELETE') {
+    if (typed !== null) showToast('Data deletion cancelled', 'info');
     return;
   }
 
   try {
     const res = await fetch('/api/reset-all', { method: 'POST' });
     const data = await res.json();
-    showToast(data.message || 'Đã làm mới dữ liệu thành công!', 'info');
+    showToast(data.message || 'Data refreshed!', 'info');
     state.selectedMonth = null;
     closeSettingsModal();
     await refreshDashboard();
@@ -1785,7 +1808,7 @@ function exportCSV() {
   document.body.appendChild(a);
   a.click();
   a.remove();
-  showToast('Đang tải xuống file báo cáo Excel / CSV...', 'success');
+  showToast('Downloading Excel / CSV report...', 'success');
 }
 
 // ----------------- MANUAL TRANSACTION MODAL -----------------
@@ -1820,7 +1843,7 @@ async function saveManualTransaction() {
   const category = document.getElementById('transCategory').value;
 
   if (!date || !desc || isNaN(amount) || amount <= 0) {
-    showToast('Vui lòng nhập đầy đủ thông tin giao dịch hợp lệ', 'error');
+    showToast('Please enter valid transaction details', 'error');
     return;
   }
 
@@ -1837,9 +1860,9 @@ async function saveManualTransaction() {
       })
     });
 
-    if (!res.ok) throw new Error('Không thể thêm giao dịch');
+    if (!res.ok) throw new Error('Failed to add transaction');
 
-    showToast('Đã thêm giao dịch thành công!', 'success');
+    showToast('Transaction added!', 'success');
     closeAddTransactionModal();
     await refreshDashboard();
     if (window.scheduleAutoSync) window.scheduleAutoSync();
@@ -1872,18 +1895,18 @@ function copySepayWebhookUrl() {
   const input = document.getElementById('sepayWebhookUrlDisplay');
   const val = input ? input.value : 'https://surgust.io.vn/api/webhook/sepay';
   navigator.clipboard?.writeText(val).then(() => {
-    showToast('Đã sao chép URL Webhook SePay!', 'success');
+    showToast('SePay Webhook URL copied!', 'success');
   }).catch(() => {
     if (input) {
       input.select();
       document.execCommand('copy');
-      showToast('Đã sao chép URL Webhook SePay!', 'success');
+      showToast('SePay Webhook URL copied!', 'success');
     }
   });
 }
 
 async function syncSePayNow() {
-  showToast('Đang kéo giao dịch mới từ SePay...', 'info');
+  showToast('Pulling latest transactions from SePay...', 'info');
   try {
     const res = await fetch('/api/sepay/sync', {
       method: 'POST',
@@ -1891,17 +1914,17 @@ async function syncSePayNow() {
       body: JSON.stringify({ limit: 50 })
     });
     const data = await res.json();
-    if (!res.ok) throw new Error(data.detail || 'Không thể đồng bộ SePay');
+    if (!res.ok) throw new Error(data.detail || 'Failed to sync SePay');
 
     const lbl = document.getElementById('sepayLastSyncLabel');
-    if (lbl && data.last_sync) lbl.textContent = `Đồng bộ gần nhất: ${data.last_sync}`;
+    if (lbl && data.last_sync) lbl.textContent = `Last sync: ${data.last_sync}`;
 
     if (data.inserted > 0) {
-      showToast(`Đã đồng bộ thêm ${data.inserted} giao dịch mới từ SePay!`, 'success');
+      showToast(`Synced +${data.inserted} new transactions from SePay!`, 'success');
       await refreshDashboard();
       if (typeof loadDashboard === 'function') loadDashboard();
     } else {
-      showToast(`Đã kiểm tra ${data.fetched || 0} giao dịch — không có giao dịch mới.`, 'info');
+      showToast(`Checked ${data.fetched || 0} transactions — no new items.`, 'info');
     }
   } catch (err) {
     showToast(err.message, 'error');
@@ -1922,7 +1945,7 @@ async function loadUserRulesInSettings() {
   try {
     const res = await fetch('/api/rules');
     const rules = await res.json();
-    if (countBadge) countBadge.textContent = `${rules.length} quy tắc`;
+    if (countBadge) countBadge.textContent = `${rules.length} rules`;
 
     if (!rules.length) {
       container.innerHTML = '<p class="text-[11px] text-[#9BA59D] text-center py-2">Chưa có quy tắc nào. Khi bạn đổi danh mục giao dịch, app cũng sẽ tự học tại đây.</p>';
@@ -1936,7 +1959,7 @@ async function loadUserRulesInSettings() {
           <span class="text-[#9BA59D]">→</span>
           <span class="font-bold text-[#3E5247] shrink-0">${escapeHtml(r.category)}</span>
         </div>
-        <button type="button" onclick="deleteUserRuleFromSettings(${r.id})" class="p-1 text-[#9BA59D] hover:text-[#D05D0A] rounded-lg transition cursor-pointer shrink-0" title="Xóa quy tắc">
+        <button type="button" onclick="deleteUserRuleFromSettings(${r.id})" class="p-1 text-[#9BA59D] hover:text-[#D05D0A] rounded-lg transition cursor-pointer shrink-0" title="Delete rule">
           <i data-lucide="x" class="w-3.5 h-3.5"></i>
         </button>
       </div>
@@ -1953,7 +1976,7 @@ async function addUserRuleFromSettings() {
   const pattern = patEl ? patEl.value.trim() : '';
   const category = catEl ? catEl.value : '';
   if (!pattern || !category) {
-    showToast('Vui lòng nhập từ khóa và chọn danh mục', 'error');
+    showToast('Please enter a keyword and select a category', 'error');
     return;
   }
   try {
@@ -1962,9 +1985,9 @@ async function addUserRuleFromSettings() {
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify({ pattern, category })
     });
-    if (!res.ok) throw new Error('Không thể thêm quy tắc');
+    if (!res.ok) throw new Error('Failed to add rule');
     if (patEl) patEl.value = '';
-    showToast(`Đã lưu quy tắc "${pattern}" → ${category}`, 'success');
+    showToast(`Saved rule "${pattern}" → ${displayCategoryName(category)}`, 'success');
     await loadUserRulesInSettings();
   } catch (err) {
     showToast(err.message, 'error');
@@ -1974,7 +1997,7 @@ async function addUserRuleFromSettings() {
 async function deleteUserRuleFromSettings(ruleId) {
   try {
     const res = await fetch(`/api/rules/${ruleId}`, { method: 'DELETE' });
-    if (!res.ok) throw new Error('Không thể xóa quy tắc');
+    if (!res.ok) throw new Error('Failed to delete rule');
     await loadUserRulesInSettings();
   } catch (err) {
     showToast(err.message, 'error');
@@ -1990,13 +2013,13 @@ async function loadSettings() {
     const sepayBadge = document.getElementById('sepayStatusBadge');
     if (sepayBadge) {
       if (data.sepay_webhook_configured && data.sepay_api_configured) {
-        sepayBadge.textContent = 'Webhook + API sẵn sàng';
+        sepayBadge.textContent = 'Webhook + API Ready';
         sepayBadge.className = 'text-[10px] px-2 py-0.5 rounded-full font-bold bg-[#3E5247] text-[#FFF9F6]';
       } else if (data.sepay_webhook_configured || data.sepay_api_configured) {
-        sepayBadge.textContent = data.sepay_webhook_configured ? 'Đã bật Webhook' : 'Đã bật API';
+        sepayBadge.textContent = data.sepay_webhook_configured ? 'Webhook Active' : 'API Active';
         sepayBadge.className = 'text-[10px] px-2 py-0.5 rounded-full font-bold bg-[#FCF0E3] text-[#9E4405] border border-[#E7A366]';
       } else {
-        sepayBadge.textContent = 'Chưa cấu hình';
+        sepayBadge.textContent = 'Not configured';
         sepayBadge.className = 'text-[10px] px-2 py-0.5 rounded-full font-bold bg-[#FFF9F6] text-[#6F7C6B] border border-[#BABDB2]';
       }
     }
@@ -2005,10 +2028,10 @@ async function loadSettings() {
     if (accInput && data.sepay_account_number) accInput.value = data.sepay_account_number;
 
     const lastSyncEl = document.getElementById('sepayLastSyncLabel');
-    if (lastSyncEl && data.sepay_last_sync) lastSyncEl.textContent = `Đồng bộ gần nhất: ${data.sepay_last_sync}`;
+    if (lastSyncEl && data.sepay_last_sync) lastSyncEl.textContent = `Last sync: ${data.sepay_last_sync}`;
 
     const apiKeyInput = document.getElementById('settingsApiKey');
-    if (apiKeyInput && data.gemini_api_key_masked) apiKeyInput.placeholder = `Đã lưu (${data.gemini_api_key_masked})`;
+    if (apiKeyInput && data.gemini_api_key_masked) apiKeyInput.placeholder = `Saved (${data.gemini_api_key_masked})`;
 
     const sepayTokenInput = document.getElementById('settingsSepayToken');
     if (sepayTokenInput && data.sepay_api_configured) sepayTokenInput.placeholder = data.sepay_api_source === 'env' ? 'Đã đặt qua Render ENV' : 'Đã lưu token';
@@ -2016,7 +2039,7 @@ async function loadSettings() {
     const pinInput = document.getElementById('settingsAppPin');
     const pinBadge = document.getElementById('pinStatusBadge');
     if (pinBadge) {
-      pinBadge.textContent = data.pin_enabled ? (data.pin_source === 'env' ? 'Bật (ENV)' : 'Đang bật') : 'Đang tắt';
+      pinBadge.textContent = data.pin_enabled ? (data.pin_source === 'env' ? 'Enabled (ENV)' : 'Enabled') : 'Disabled';
       pinBadge.className = data.pin_enabled ? 'text-[10px] font-bold text-[#3E5247]' : 'text-[10px] font-bold text-[#6F7C6B]';
     }
     if (pinInput && data.pin_enabled) pinInput.placeholder = data.pin_source === 'env' ? 'Đặt qua Render ENV' : 'Đã đặt PIN (nhập mới để đổi)';
@@ -2044,9 +2067,9 @@ async function saveSettings() {
       body: JSON.stringify(payload)
     });
 
-    if (!res.ok) throw new Error('Không thể lưu cài đặt');
+    if (!res.ok) throw new Error('Failed to save settings');
 
-    showToast('Đã lưu cài đặt thành công!', 'success');
+    showToast('Settings saved!', 'success');
     closeSettingsModal();
     await loadSettings();
   } catch (err) {
