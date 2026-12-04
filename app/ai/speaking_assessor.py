@@ -472,6 +472,8 @@ def assess_speaking_file(
 ) -> Dict[str, Any]:
     if (groq_api_key or "").strip():
         whisper_res = analyze_audio_with_groq(audio_path, groq_api_key.strip())
+    elif os.environ.get("RENDER") or os.environ.get("RENDER_EXTERNAL_URL"):
+        raise ValueError("Trên Render Free (512MB RAM) cần cấu hình biến GROQ_API_KEY để chuyển giọng nói thành văn bản (tránh tràn bộ nhớ).")
     else:
         whisper_res = analyze_audio_with_whisper(audio_path)
     transcript = whisper_res["transcript"]
