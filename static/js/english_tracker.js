@@ -33,6 +33,8 @@ const engState = {
   lastRecordedBlob: null,
   lastRecordedMime: 'audio/webm',
   lastRecordedName: '',
+  practiceMode: 'free',
+  currentPassage: null,
 };
 
 const ENG_SERIES_META = [
@@ -954,6 +956,77 @@ function stopEnglishRecording() {
   }
 }
 
+function setEnglishPracticeMode(mode) {
+  engState.practiceMode = mode === 'read' ? 'read' : 'free';
+  const btnFree = document.getElementById('engModeBtn_free');
+  const btnRead = document.getElementById('engModeBtn_read');
+  const box = document.getElementById('engReadAloudBox');
+  if (btnFree) {
+    btnFree.className = engState.practiceMode === 'free'
+      ? 'px-3 py-1.5 rounded-lg text-xs font-bold bg-[#3E5247] text-[#FFF9F6] cursor-pointer'
+      : 'px-3 py-1.5 rounded-lg text-xs font-semibold text-[#6F7C6B] hover:text-[#352116] cursor-pointer';
+  }
+  if (btnRead) {
+    btnRead.className = engState.practiceMode === 'read'
+      ? 'px-3 py-1.5 rounded-lg text-xs font-bold bg-[#3E5247] text-[#FFF9F6] cursor-pointer'
+      : 'px-3 py-1.5 rounded-lg text-xs font-semibold text-[#6F7C6B] hover:text-[#352116] cursor-pointer';
+  }
+  if (box) {
+    if (engState.practiceMode === 'read') box.classList.remove('hidden');
+    else box.classList.add('hidden');
+  }
+}
+
+async function generateEnglishPassage() {
+  const btn = document.getElementById('engGenPassageBtn');
+  const card = document.getElementById('engPassageCard');
+  const level = document.getElementById('engPassageLevel')?.value || 'B1-B2';
+  const topic = (document.getElementById('engPracticeTopicInput')?.value || '').trim();
+
+  if (btn) {
+    btn.disabled = true;
+    btn.textContent = '⏳ Đang tạo đoạn...';
+  }
+  try {
+    const p = await _engApi('/api/english/generate-passage', {
+      method: 'POST',
+      body: JSON.stringify({ topic, level }),
+    });
+    engState.currentPassage = p;
+    if (card) {
+      const kws = Array.isArray(p.key_words) ? p.key_words : [];
+      card.innerHTML = `
+        <div class="flex flex-wrap items-center justify-between gap-2 border-b border-[#F2E4DC] pb-2">
+          <h4 class="font-extrabold text-sm text-[#352116]">${_engEsc(p.title)}</h4>
+          <button type="button" onclick="speakEnglishText('${_engEsc(p.passage).replace(/'/g, "\\'")}')" class="px-3 py-1 rounded-xl bg-[#EEF1ED] text-[#3E5247] border border-[#CFD5CE] text-xs font-bold cursor-pointer">🔊 Nghe mẫu</button>
+        </div>
+        <p class="text-sm sm:text-base text-[#352116] leading-relaxed font-medium select-text">${_engEsc(p.passage)}</p>
+        ${p.focus_tip ? `<p class="text-xs text-[#D05D0A] bg-[#FFF0E9] rounded-xl px-3 py-2 border border-[#E7A366]/60">💡 ${_engEsc(p.focus_tip)}</p>` : ''}
+        ${kws.length ? `
+          <div class="flex flex-wrap gap-1.5 pt-1">
+            ${kws.map(k => `
+              <button type="button" onclick="speakEnglishText('${_engEsc(k.word).replace(/'/g, "\\'")}')" title="${_engEsc(k.meaning)}"
+                class="inline-flex items-center gap-1 px-2.5 py-1 rounded-lg bg-[#FFF0E9] border border-[#BABDB2] text-[11px] text-[#352116] hover:bg-[#F2E4DC] cursor-pointer">
+                <strong>${_engEsc(k.word)}</strong>
+                ${k.ipa ? `<span class="font-mono text-[#6F7C6B]">${_engEsc(k.ipa)}</span>` : ''}
+                <span>🔊</span>
+              </button>
+            `).join('')}
+          </div>
+        ` : ''}
+      `;
+      card.classList.remove('hidden');
+    }
+  } catch (err) {
+    _engToast(err.message, 'error');
+  } finally {
+    if (btn) {
+      btn.disabled = false;
+      btn.textContent = '✨ Tạo đoạn đọc mới';
+    }
+  }
+}
+
 async function retryLastEnglishAssessment() {
   if (!engState.lastRecordedBlob) return;
   await submitRecordedAudio(
@@ -1018,8 +1091,13 @@ async function submitRecordedAudio(blob, mime, customFilename = '') {
   const form = new FormData();
   form.append('file', blob, uploadName);
   const topicInput = document.getElementById('engPracticeTopicInput');
-  form.append('topic', (topicInput?.value || '').trim());
+  const effectiveTopic = (topicInput?.value || '').trim()
+    || (engState.practiceMode === 'read' && engState.currentPassage?.title ? `Đọc mẫu: ${engState.currentPassage.title}` : '');
+  form.append('topic', effectiveTopic);
   form.append('question', engState.activeFollowUpQuestion || '');
+  if (engState.practiceMode === 'read' && engState.currentPassage?.passage) {
+    form.append('reference_text', engState.currentPassage.passage);
+  }
 
   const controller = new AbortController();
   const timeoutId = setTimeout(() => controller.abort(), 90000);
@@ -1066,6 +1144,7 @@ function renderEnglishAssessment(r) {
       <div class="flex flex-wrap items-center justify-between gap-3 border-b border-[#BABDB2]/60 pb-4">
         <div class="flex items-center gap-3 flex-wrap">
           <span class="px-3.5 py-1.5 rounded-2xl bg-[#3E5247] text-[#FFF9F6] text-sm font-extrabold tabular-nums">TB: ${Number(sc.average || 0).toFixed(1)} / 10</span>
+          ${r.mode === 'read_aloud' && r.accuracy_pct !== undefined ? `<span class="px-3 py-1 rounded-xl bg-[#EEF1ED] border border-[#CFD5CE] text-xs font-extrabold text-[#3E5247] tabular-nums">🎯 Khớp đoạn mẫu: ${r.accuracy_pct}%</span>` : ''}
           <span class="px-3 py-1 rounded-xl bg-[#FFF0E9] border border-[#BABDB2] text-xs font-bold text-[#352116] tabular-nums">${m.wpm || 0} WPM</span>
           <span class="px-3 py-1 rounded-xl bg-[#FFF0E9] border border-[#BABDB2] text-xs font-bold text-[#D05D0A] tabular-nums">${m.hesitations || 0} lần ngập ngừng (&gt;0.6s)</span>
           ${r.drive?.saved ? `<a href="${_engEsc(r.drive.url || '#')}" target="_blank" rel="noopener" class="px-3 py-1 rounded-xl bg-[#EEF1ED] border border-[#CFD5CE] text-xs font-bold text-[#3E5247] hover:underline">☁️ Đã lưu Google Drive</a>` : ''}

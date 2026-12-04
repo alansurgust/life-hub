@@ -3165,11 +3165,53 @@ def import_english_data(payload: EnglishImportPayload):
     sync_manager.broadcast({"event": "data_changed", "tab": "english", "action": "import", "timestamp": datetime.datetime.now().isoformat()})
     return {"data": data}
 
+class EnglishPassageRequest(BaseModel):
+    topic: Optional[str] = ""
+    level: Optional[str] = "B1-B2"
+
+@app.post("/api/english/generate-passage")
+async def generate_english_passage_endpoint(payload: Optional[EnglishPassageRequest] = None):
+    from app.ai.speaking_assessor import generate_reading_passage
+
+    openrouter_key = os.environ.get("OPENROUTER_API_KEY", "").strip()
+    gemini_key = os.environ.get("GEMINI_API_KEY", "").strip()
+    if not openrouter_key or not gemini_key:
+        conn = get_db_connection()
+        try:
+            if not openrouter_key:
+                row = conn.execute("SELECT value FROM settings WHERE key = 'openrouter_api_key'").fetchone()
+                if row and row["value"]:
+                    openrouter_key = str(row["value"]).strip()
+            if not gemini_key:
+                row = conn.execute("SELECT value FROM settings WHERE key = 'gemini_api_key'").fetchone()
+                if row and row["value"]:
+                    gemini_key = str(row["value"]).strip()
+        finally:
+            conn.close()
+
+    if not openrouter_key and not gemini_key:
+        raise HTTPException(status_code=400, detail="Chưa cấu hình OPENROUTER_API_KEY hoặc GEMINI_API_KEY.")
+
+    topic = (payload.topic if payload else "") or ""
+    level = (payload.level if payload else "") or "B1-B2"
+    try:
+        return await asyncio.to_thread(
+            generate_reading_passage,
+            topic,
+            level,
+            gemini_key,
+            openrouter_key,
+        )
+    except Exception as ex:
+        logger.exception(f"[GeneratePassage] Failed: {ex}")
+        raise HTTPException(status_code=500, detail=f"Không tạo được đoạn đọc: {ex}")
+
 @app.post("/api/assess-speaking")
 async def assess_speaking_endpoint(
     file: UploadFile = File(...),
     topic: str = Form(""),
     question: str = Form(""),
+    reference_text: str = Form(""),
 ):
     import tempfile
     from app.ai.speaking_assessor import assess_speaking_file, upload_audio_to_gdrive
@@ -3230,6 +3272,7 @@ async def assess_speaking_endpoint(
             openrouter_key,
             "",
             groq_key,
+            (reference_text or "").strip(),
         )
         if gdrive_webhook:
             drive_coro = asyncio.to_thread(

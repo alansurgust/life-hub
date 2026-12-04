@@ -227,22 +227,43 @@ def _normalize_assessment_payload(
     }
 
 
-def assess_with_gemini(
+def _compute_reading_accuracy(reference_text: str, transcript: str) -> Dict[str, Any]:
+    from difflib import SequenceMatcher
+    ref_words = re.findall(r"[a-zA-Z0-9']+", (reference_text or "").lower())
+    hyp_words = re.findall(r"[a-zA-Z0-9']+", (transcript or "").lower())
+    if not ref_words:
+        return {"accuracy_pct": 0, "missed_or_changed": []}
+
+    sm = SequenceMatcher(None, ref_words, hyp_words)
+    matched = sum(block.size for block in sm.get_matching_blocks())
+    acc_pct = int(round((matched / len(ref_words)) * 100))
+
+    missed = []
+    seen = set()
+    for tag, i1, i2, j1, j2 in sm.get_opcodes():
+        if tag in ("replace", "delete"):
+            for w in ref_words[i1:i2]:
+                if len(w) >= 2 and w not in seen:
+                    seen.add(w)
+                    missed.append(w)
+                    if len(missed) >= 10:
+                        break
+        if len(missed) >= 10:
+            break
+    return {"accuracy_pct": min(100, max(0, acc_pct)), "missed_or_changed": missed}
+
+
+def _build_assessment_payload(
     transcript: str,
     wpm: int,
     hesitations: int,
     low_confidence_words: List[Dict[str, Any]],
-    api_key: str,
     topic: str = "",
     question: str = "",
+    reference_text: str = "",
 ) -> Dict[str, Any]:
-    """
-    Calls Gemini 2.5 Flash via the official `google-genai` SDK with structured JSON output.
-    """
-    from google import genai
-    from google.genai import types
-
-    user_payload = {
+    payload: Dict[str, Any] = {
+        "mode": "read_aloud" if (reference_text or "").strip() else "free_speaking",
         "topic": topic or "Everyday English Speaking Practice",
         "prompt_question": question or "",
         "transcript": transcript,
@@ -252,40 +273,20 @@ def assess_with_gemini(
             "low_confidence_words": low_confidence_words,
         },
     }
-
-    client = genai.Client(api_key=api_key)
-    response = client.models.generate_content(
-        model="gemini-2.5-flash",
-        contents=(
-            "Analyze the following English speaking attempt and return the JSON assessment strictly "
-            "following the schema in your instructions:\n\n"
-            + json.dumps(user_payload, ensure_ascii=False, indent=2)
-        ),
-        config=types.GenerateContentConfig(
-            system_instruction=SPEAKING_COACH_SYSTEM_INSTRUCTION,
-            response_mime_type="application/json",
-            temperature=0.4,
-        ),
-    )
-
-    raw_text = getattr(response, "text", "") or ""
-    parsed = _parse_json_response(raw_text)
-    return _normalize_assessment_payload(parsed, transcript, wpm, hesitations)
+    if (reference_text or "").strip():
+        ra = _compute_reading_accuracy(reference_text, transcript)
+        payload["reference_text"] = reference_text.strip()
+        payload["reading_accuracy_pct"] = ra["accuracy_pct"]
+        payload["missed_or_changed_words"] = ra["missed_or_changed"]
+    return payload
 
 
-def assess_with_openrouter(
-    transcript: str,
-    wpm: int,
-    hesitations: int,
-    low_confidence_words: List[Dict[str, Any]],
+def _call_openrouter_json(
+    system_prompt: str,
+    user_prompt: str,
     api_key: str,
-    topic: str = "",
-    question: str = "",
     model: str = "",
 ) -> Dict[str, Any]:
-    """
-    Calls OpenRouter chat completions API with automatic fallback across live models.
-    """
     import httpx
 
     primary = (model or os.environ.get("OPENROUTER_MODEL", "google/gemini-2.5-flash-lite")).strip() or "google/gemini-2.5-flash-lite"
@@ -293,17 +294,6 @@ def assess_with_openrouter(
     for m in [primary, "google/gemini-2.5-flash-lite", "google/gemini-3-flash-preview", "google/gemini-3.5-flash", "openai/gpt-4o-mini"]:
         if m and m not in candidate_models:
             candidate_models.append(m)
-
-    user_payload = {
-        "topic": topic or "Everyday English Speaking Practice",
-        "prompt_question": question or "",
-        "transcript": transcript,
-        "metrics": {
-            "wpm": wpm,
-            "hesitations_over_0_6s": hesitations,
-            "low_confidence_words": low_confidence_words,
-        },
-    }
 
     last_err = ""
     for target_model in candidate_models:
@@ -320,15 +310,8 @@ def assess_with_openrouter(
                 "temperature": 0.4,
                 "response_format": {"type": "json_object"},
                 "messages": [
-                    {"role": "system", "content": SPEAKING_COACH_SYSTEM_INSTRUCTION},
-                    {
-                        "role": "user",
-                        "content": (
-                            "Analyze the following English speaking attempt and return the JSON assessment strictly "
-                            "following the schema in your instructions:\n\n"
-                            + json.dumps(user_payload, ensure_ascii=False, indent=2)
-                        ),
-                    },
+                    {"role": "system", "content": system_prompt},
+                    {"role": "user", "content": user_prompt},
                 ],
             },
             timeout=45.0,
@@ -336,8 +319,7 @@ def assess_with_openrouter(
         if res.status_code == 200:
             body = res.json()
             raw_text = (((body.get("choices") or [{}])[0]).get("message") or {}).get("content") or ""
-            parsed = _parse_json_response(raw_text)
-            return _normalize_assessment_payload(parsed, transcript, wpm, hesitations)
+            return _parse_json_response(raw_text)
 
         last_err = f"OpenRouter API lỗi HTTP {res.status_code}: {res.text[:200]}"
         if res.status_code in (404, 429, 503):
@@ -346,6 +328,153 @@ def assess_with_openrouter(
         raise RuntimeError(last_err)
 
     raise RuntimeError(last_err or "Không có model OpenRouter khả dụng.")
+
+
+def generate_reading_passage(
+    topic: str = "",
+    level: str = "B1-B2",
+    api_key: str = "",
+    openrouter_api_key: str = "",
+) -> Dict[str, Any]:
+    """
+    Generates a natural ~75-95 word English read-aloud passage with IPA key words and a Vietnamese focus tip.
+    """
+    sys_prompt = """You are an English speaking coach creating a short, natural everyday read-aloud passage (75–95 words) for a Vietnamese learner.
+Return ONLY valid JSON matching this schema:
+{
+  "title": "Short engaging title",
+  "passage": "A natural 75-95 word paragraph in everyday spoken English (good rhythm, clear phrasing, realistic contractions).",
+  "focus_tip": "1 short practical tip in Vietnamese about which sounds, endings (-s/-ed), or linking to pay attention to while reading.",
+  "key_words": [
+    { "word": "example", "ipa": "/ɪɡˈzæmpəl/", "meaning": "ví dụ (nghĩa ngắn tiếng Việt)" }
+  ]
+}
+Include 4-5 useful words in key_words from the passage."""
+
+    user_prompt = (
+        f"Create a fresh read-aloud English passage.\n"
+        f"- Level: {level or 'B1-B2'}\n"
+        f"- Topic: {topic.strip() if topic and topic.strip() else 'Everyday life, work, tech, or personal growth (pick an engaging random topic)'}"
+    )
+
+    if (openrouter_api_key or "").strip():
+        parsed = _call_openrouter_json(sys_prompt, user_prompt, openrouter_api_key.strip())
+    else:
+        from google import genai
+        from google.genai import types
+        client = genai.Client(api_key=api_key)
+        response = client.models.generate_content(
+            model="gemini-2.5-flash",
+            contents=user_prompt,
+            config=types.GenerateContentConfig(
+                system_instruction=sys_prompt,
+                response_mime_type="application/json",
+                temperature=0.7,
+            ),
+        )
+        parsed = _parse_json_response(getattr(response, "text", "") or "")
+
+    kw_clean = []
+    for k in parsed.get("key_words") or []:
+        if isinstance(k, dict) and str(k.get("word") or "").strip():
+            kw_clean.append({
+                "word": str(k.get("word")).strip(),
+                "ipa": str(k.get("ipa") or "").strip(),
+                "meaning": str(k.get("meaning") or "").strip(),
+            })
+
+    return {
+        "title": str(parsed.get("title") or "Daily Read-Aloud Practice").strip(),
+        "passage": str(parsed.get("passage") or "").strip(),
+        "focus_tip": str(parsed.get("focus_tip") or "").strip(),
+        "key_words": kw_clean,
+    }
+
+
+def assess_with_gemini(
+    transcript: str,
+    wpm: int,
+    hesitations: int,
+    low_confidence_words: List[Dict[str, Any]],
+    api_key: str,
+    topic: str = "",
+    question: str = "",
+    reference_text: str = "",
+) -> Dict[str, Any]:
+    """
+    Calls Gemini 2.5 Flash via the official `google-genai` SDK with structured JSON output.
+    """
+    from google import genai
+    from google.genai import types
+
+    user_payload = _build_assessment_payload(
+        transcript, wpm, hesitations, low_confidence_words, topic, question, reference_text
+    )
+    extra_rule = (
+        "\nThis is a READ-ALOUD attempt: compare `transcript` against `reference_text` "
+        "(`reading_accuracy_pct` and `missed_or_changed_words`). Put mispronounced or skipped words in "
+        "`unclear_words` with IPA + Vietnamese tips, and phrase mismatches in `corrections`."
+        if (reference_text or "").strip() else ""
+    )
+
+    client = genai.Client(api_key=api_key)
+    response = client.models.generate_content(
+        model="gemini-2.5-flash",
+        contents=(
+            "Analyze the following English speaking attempt and return the JSON assessment strictly "
+            "following the schema in your instructions:" + extra_rule + "\n\n"
+            + json.dumps(user_payload, ensure_ascii=False, indent=2)
+        ),
+        config=types.GenerateContentConfig(
+            system_instruction=SPEAKING_COACH_SYSTEM_INSTRUCTION,
+            response_mime_type="application/json",
+            temperature=0.4,
+        ),
+    )
+
+    raw_text = getattr(response, "text", "") or ""
+    parsed = _parse_json_response(raw_text)
+    res = _normalize_assessment_payload(parsed, transcript, wpm, hesitations)
+    if (reference_text or "").strip():
+        res["mode"] = "read_aloud"
+        res["accuracy_pct"] = user_payload.get("reading_accuracy_pct", 0)
+    return res
+
+
+def assess_with_openrouter(
+    transcript: str,
+    wpm: int,
+    hesitations: int,
+    low_confidence_words: List[Dict[str, Any]],
+    api_key: str,
+    topic: str = "",
+    question: str = "",
+    model: str = "",
+    reference_text: str = "",
+) -> Dict[str, Any]:
+    """
+    Calls OpenRouter chat completions API with automatic fallback across live models.
+    """
+    user_payload = _build_assessment_payload(
+        transcript, wpm, hesitations, low_confidence_words, topic, question, reference_text
+    )
+    extra_rule = (
+        "\nThis is a READ-ALOUD attempt: compare `transcript` against `reference_text` "
+        "(`reading_accuracy_pct` and `missed_or_changed_words`). Put mispronounced or skipped words in "
+        "`unclear_words` with IPA + Vietnamese tips, and phrase mismatches in `corrections`."
+        if (reference_text or "").strip() else ""
+    )
+    user_prompt = (
+        "Analyze the following English speaking attempt and return the JSON assessment strictly "
+        "following the schema in your instructions:" + extra_rule + "\n\n"
+        + json.dumps(user_payload, ensure_ascii=False, indent=2)
+    )
+    parsed = _call_openrouter_json(SPEAKING_COACH_SYSTEM_INSTRUCTION, user_prompt, api_key, model)
+    res = _normalize_assessment_payload(parsed, transcript, wpm, hesitations)
+    if (reference_text or "").strip():
+        res["mode"] = "read_aloud"
+        res["accuracy_pct"] = user_payload.get("reading_accuracy_pct", 0)
+    return res
 
 
 def analyze_audio_with_groq(audio_path: str, groq_api_key: str) -> Dict[str, Any]:
@@ -481,6 +610,7 @@ def assess_speaking_file(
     openrouter_api_key: str = "",
     openrouter_model: str = "",
     groq_api_key: str = "",
+    reference_text: str = "",
 ) -> Dict[str, Any]:
     if (groq_api_key or "").strip():
         whisper_res = analyze_audio_with_groq(audio_path, groq_api_key.strip())
@@ -502,6 +632,7 @@ def assess_speaking_file(
             topic=topic,
             question=question,
             model=openrouter_model,
+            reference_text=reference_text,
         )
 
     return assess_with_gemini(
@@ -512,4 +643,5 @@ def assess_speaking_file(
         api_key=api_key,
         topic=topic,
         question=question,
+        reference_text=reference_text,
     )
