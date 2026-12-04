@@ -687,7 +687,7 @@
     lens.appendChild(glCanvas);
     const glRenderer = createWebGLLensRenderer(glCanvas);
 
-    const tabs = ['dashboard', 'finance', 'todos', 'habits', 'notebook'];
+    const tabs = ['dashboard', 'finance', 'todos', 'journal'];
     const count = tabs.length;
     const overhang = 14;
     const spread = 0.42;

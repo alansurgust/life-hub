@@ -39,6 +39,8 @@ DEFAULT_CATEGORIES = [
     {"name": "Lương & Thu nhập", "type": "income", "color": "#6F7C6B", "icon": "wallet"},
     {"name": "Thưởng & Hoa hồng", "type": "income", "color": "#E7A366", "icon": "gift"},
     {"name": "Thu nhập khác", "type": "income", "color": "#3E5247", "icon": "arrow-down-left"},
+    # Transfer category (excluded from Income & Expense totals)
+    {"name": "Chuyển khoản nội bộ", "type": "transfer", "color": "#9BA59D", "icon": "arrow-left-right"},
 ]
 
 def get_db_connection():
@@ -48,6 +50,96 @@ def get_db_connection():
     conn.execute("PRAGMA busy_timeout = 30000")
     conn.execute("PRAGMA foreign_keys = ON")
     return conn
+
+def _migrate_transfer_type(conn):
+    """Safely upgrade existing transactions and categories tables to support type='transfer'."""
+    cursor = conn.cursor()
+    needs_tx = False
+    needs_cat = False
+
+    cursor.execute("SELECT sql FROM sqlite_master WHERE type='table' AND name='transactions'")
+    row_tx = cursor.fetchone()
+    if row_tx and row_tx[0] and "'transfer'" not in row_tx[0]:
+        needs_tx = True
+
+    cursor.execute("SELECT sql FROM sqlite_master WHERE type='table' AND name='categories'")
+    row_cat = cursor.fetchone()
+    if row_cat and row_cat[0] and "'transfer'" not in row_cat[0]:
+        needs_cat = True
+
+    if not needs_tx and not needs_cat:
+        return
+
+    cursor.execute("PRAGMA foreign_keys = OFF")
+    try:
+        if needs_tx:
+            # Ensure updated_at column exists before explicit column copy
+            try:
+                cursor.execute("ALTER TABLE transactions ADD COLUMN updated_at DATETIME")
+            except Exception:
+                pass
+            cursor.execute("""
+            CREATE TABLE transactions_new (
+                id INTEGER PRIMARY KEY AUTOINCREMENT,
+                statement_id INTEGER REFERENCES statements(id) ON DELETE CASCADE,
+                date TEXT NOT NULL,
+                month TEXT NOT NULL,
+                week TEXT NOT NULL,
+                type TEXT NOT NULL CHECK (type IN ('expense', 'income', 'transfer')),
+                amount REAL NOT NULL,
+                category TEXT NOT NULL,
+                description TEXT NOT NULL,
+                raw_description TEXT,
+                ref_no TEXT,
+                balance REAL,
+                ai_confidence REAL DEFAULT 0.8,
+                is_manual_category INTEGER DEFAULT 0,
+                created_at DATETIME DEFAULT CURRENT_TIMESTAMP,
+                updated_at DATETIME DEFAULT CURRENT_TIMESTAMP
+            )
+            """)
+            cursor.execute("""
+            INSERT INTO transactions_new (
+                id, statement_id, date, month, week, type, amount, category,
+                description, raw_description, ref_no, balance, ai_confidence,
+                is_manual_category, created_at, updated_at
+            )
+            SELECT
+                id, statement_id, date, month, week, type, amount, category,
+                description, raw_description, ref_no, balance, ai_confidence,
+                is_manual_category, created_at, COALESCE(updated_at, created_at, CURRENT_TIMESTAMP)
+            FROM transactions
+            """)
+            cursor.execute("DROP TABLE transactions")
+            cursor.execute("ALTER TABLE transactions_new RENAME TO transactions")
+            cursor.execute("CREATE INDEX IF NOT EXISTS idx_trans_month ON transactions(month)")
+            cursor.execute("CREATE INDEX IF NOT EXISTS idx_trans_date ON transactions(date)")
+            cursor.execute("CREATE INDEX IF NOT EXISTS idx_trans_category ON transactions(category)")
+            cursor.execute("CREATE INDEX IF NOT EXISTS idx_trans_type ON transactions(type)")
+            cursor.execute("CREATE INDEX IF NOT EXISTS idx_trans_manual_conf ON transactions(is_manual_category, ai_confidence)")
+            cursor.execute("CREATE INDEX IF NOT EXISTS idx_trans_month_type ON transactions(month, type)")
+
+        if needs_cat:
+            cursor.execute("""
+            CREATE TABLE categories_new (
+                id INTEGER PRIMARY KEY AUTOINCREMENT,
+                name TEXT UNIQUE NOT NULL,
+                type TEXT NOT NULL CHECK (type IN ('expense', 'income', 'transfer')),
+                color TEXT DEFAULT '#3E5247',
+                icon TEXT DEFAULT 'tag'
+            )
+            """)
+            cursor.execute("""
+            INSERT INTO categories_new (id, name, type, color, icon)
+            SELECT id, name, type, color, icon FROM categories
+            """)
+            cursor.execute("DROP TABLE categories")
+            cursor.execute("ALTER TABLE categories_new RENAME TO categories")
+
+        conn.commit()
+    finally:
+        cursor.execute("PRAGMA foreign_keys = ON")
+
 
 def init_db():
     conn = get_db_connection()
@@ -75,7 +167,7 @@ def init_db():
         date TEXT NOT NULL, -- YYYY-MM-DD
         month TEXT NOT NULL, -- YYYY-MM
         week TEXT NOT NULL, -- YYYY-Www
-        type TEXT NOT NULL CHECK (type IN ('expense', 'income')),
+        type TEXT NOT NULL CHECK (type IN ('expense', 'income', 'transfer')),
         amount REAL NOT NULL,
         category TEXT NOT NULL,
         description TEXT NOT NULL,
@@ -94,7 +186,7 @@ def init_db():
     CREATE TABLE IF NOT EXISTS categories (
         id INTEGER PRIMARY KEY AUTOINCREMENT,
         name TEXT UNIQUE NOT NULL,
-        type TEXT NOT NULL CHECK (type IN ('expense', 'income')),
+        type TEXT NOT NULL CHECK (type IN ('expense', 'income', 'transfer')),
         color TEXT DEFAULT '#3E5247',
         icon TEXT DEFAULT 'tag'
     )
@@ -118,6 +210,9 @@ def init_db():
     )
     """)
 
+    # Migrate existing tables to allow 'transfer' type BEFORE inserting default categories
+    _migrate_transfer_type(conn)
+
     # Insert default categories if table is empty or missing
     cursor.execute("SELECT COUNT(*) FROM categories")
     if cursor.fetchone()[0] == 0:
@@ -140,7 +235,12 @@ def init_db():
         "gemini_model": "gemini-2.5-flash",
         "openai_api_key": "",
         "openai_model": "gpt-4o-mini",
-        "ollama_endpoint": "http://localhost:11434"
+        "ollama_endpoint": "http://localhost:11434",
+        "sepay_api_token": "",
+        "sepay_account_number": "",
+        "sepay_last_sync": "",
+        "sepay_webhook_api_key": "",
+        "app_pin": ""
     }
     for k, v in default_settings.items():
         cursor.execute("INSERT OR IGNORE INTO settings (key, value) VALUES (?, ?)", (k, v))

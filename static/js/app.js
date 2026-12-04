@@ -159,10 +159,99 @@ document.addEventListener('DOMContentLoaded', async () => {
     closeCardCategoryPicker();
   }, true);
 
-  await loadCategories();
-  await loadSettings();
-  await refreshDashboard();
+  window.__appPinLocked = false;
+  window.__appPinUnlocked = false;
+  const unlocked = await checkPinAuth();
+  if (unlocked) {
+    window.__appPinUnlocked = true;
+    await loadCategories();
+    await loadSettings();
+    await refreshDashboard();
+    window.dispatchEvent(new Event('app:unlocked'));
+  }
 });
+
+async function checkPinAuth() {
+  try {
+    const res = await fetch('/api/auth/status');
+    const data = await res.json();
+    const sideLock = document.getElementById('sidebarLockBtn');
+    const setLock = document.getElementById('settingsLockBtn');
+    if (data.pin_enabled) {
+      if (sideLock) sideLock.classList.remove('hidden');
+      if (setLock) setLock.classList.remove('hidden');
+    }
+    if (data.pin_enabled && !data.authenticated) {
+      window.__appPinLocked = true;
+      const overlay = document.getElementById('pinLockOverlay');
+      if (overlay) {
+        overlay.classList.remove('hidden');
+        if (window.lucide) lucide.createIcons({ root: overlay });
+        setTimeout(() => document.getElementById('pinLoginInput')?.focus(), 80);
+      }
+      return false;
+    }
+    window.__appPinLocked = false;
+    return true;
+  } catch (e) {
+    window.__appPinLocked = false;
+    return true;
+  }
+}
+
+async function submitPinLogin(e) {
+  if (e) e.preventDefault();
+  const input = document.getElementById('pinLoginInput');
+  const errEl = document.getElementById('pinLoginError');
+  const btn = document.getElementById('pinLoginSubmitBtn');
+  const pin = input ? input.value.trim() : '';
+  if (!pin) return;
+
+  if (btn) btn.disabled = true;
+  if (errEl) errEl.classList.add('hidden');
+
+  try {
+    const res = await fetch('/api/auth/login', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ pin })
+    });
+    if (!res.ok) {
+      const data = await res.json().catch(() => ({}));
+      throw new Error(data.detail || 'Mã PIN không đúng');
+    }
+    window.__appPinLocked = false;
+    window.__appPinUnlocked = true;
+    const overlay = document.getElementById('pinLockOverlay');
+    if (overlay) overlay.classList.add('hidden');
+    if (input) input.value = '';
+
+    await loadCategories();
+    await loadSettings();
+    await refreshDashboard();
+    window.dispatchEvent(new Event('app:unlocked'));
+  } catch (err) {
+    if (errEl) {
+      errEl.textContent = err.message;
+      errEl.classList.remove('hidden');
+    }
+    if (input) {
+      input.value = '';
+      input.focus();
+    }
+  } finally {
+    if (btn) btn.disabled = false;
+  }
+}
+
+async function lockAppNow() {
+  try {
+    await fetch('/api/auth/logout', { method: 'POST' });
+    location.reload();
+  } catch (err) {
+    showToast('Không thể khóa ứng dụng', 'error');
+  }
+}
 
 // One-click Reload function for Header button
 async function reloadAllData(silent = false) {
@@ -317,12 +406,15 @@ function renderColumnList(containerId, items, columnType) {
     card.id = `trans-card-${t.id}`;
 
     const isExp = t.type === 'expense';
-    const amountSign = isExp ? '-' : '+';
+    const isTransfer = t.type === 'transfer';
+    const amountSign = isTransfer ? '⇄ ' : (isExp ? '-' : '+');
     const amountFormatted = `${amountSign}${formatMoney(t.amount)} ₫`;
 
-    const amountBadgeClass = isExp 
-      ? 'inline-flex items-center justify-end font-black text-xs sm:text-[13px] text-[#D05D0A] bg-[#FCEEED] border border-[#F7D9C4] px-2.5 py-1 rounded-lg tabular-nums tracking-tight whitespace-nowrap'
-      : 'inline-flex items-center justify-end font-black text-xs sm:text-[13px] text-[#6F7C6B] bg-[#EEF1ED] border border-[#CFD5CE] px-2.5 py-1 rounded-lg tabular-nums tracking-tight whitespace-nowrap';
+    const amountBadgeClass = isTransfer
+      ? 'inline-flex items-center justify-end font-black text-xs sm:text-[13px] text-[#3E5247] bg-[#F2E4DC] border border-[#BABDB2] px-2.5 py-1 rounded-lg tabular-nums tracking-tight whitespace-nowrap'
+      : (isExp
+        ? 'inline-flex items-center justify-end font-black text-xs sm:text-[13px] text-[#D05D0A] bg-[#FCEEED] border border-[#F7D9C4] px-2.5 py-1 rounded-lg tabular-nums tracking-tight whitespace-nowrap'
+        : 'inline-flex items-center justify-end font-black text-xs sm:text-[13px] text-[#6F7C6B] bg-[#EEF1ED] border border-[#CFD5CE] px-2.5 py-1 rounded-lg tabular-nums tracking-tight whitespace-nowrap');
 
     // Different card styling based on column
     let cardBorder = 'border-[#BABDB2] hover:border-[#9BA59D] bg-[#FFF9F6]';
@@ -1221,8 +1313,11 @@ async function loadTransactions() {
       tbody.innerHTML = '';
       items.forEach(t => {
         const isExp = t.type === 'expense';
-        const amountSign = isExp ? '-' : '+';
-        const amountClass = isExp ? 'text-[#D05D0A] font-bold tabular-nums' : 'text-[#6F7C6B] font-bold tabular-nums';
+        const isTransfer = t.type === 'transfer';
+        const amountSign = isTransfer ? '⇄ ' : (isExp ? '-' : '+');
+        const amountClass = isTransfer
+          ? 'text-[#3E5247] font-bold tabular-nums'
+          : (isExp ? 'text-[#D05D0A] font-bold tabular-nums' : 'text-[#6F7C6B] font-bold tabular-nums');
 
         const catObj = state.categories.find(c => c.name === t.category);
         const catColor = catObj ? catObj.color : '#3E5247';
@@ -1492,13 +1587,18 @@ async function triggerAICategorize() {
 }
 
 async function resetAllData() {
-  if (!confirm('CẢNH BÁO: Thao tác này sẽ xóa toàn bộ giao dịch trong D:\\app\\finance\\expense_data.db để làm mới lại từ đầu. Bạn có chắc không?')) return;
+  const typed = prompt('CẢNH BÁO: Thao tác này sẽ xóa toàn bộ giao dịch trong cơ sở dữ liệu. Nhập chính xác chữ "XOA" để xác nhận:');
+  if (typed !== 'XOA') {
+    if (typed !== null) showToast('Đã hủy thao tác xóa dữ liệu', 'info');
+    return;
+  }
 
   try {
     const res = await fetch('/api/reset-all', { method: 'POST' });
     const data = await res.json();
     showToast(data.message || 'Đã làm mới dữ liệu thành công!', 'info');
     state.selectedMonth = null;
+    closeSettingsModal();
     await refreshDashboard();
   } catch (err) {
     showToast(err.message, 'error');
@@ -1576,7 +1676,7 @@ async function saveManualTransaction() {
   }
 }
 
-// ----------------- SETTINGS MODAL -----------------
+// ----------------- SETTINGS MODAL, SEPAY & USER RULES -----------------
 
 function openSettingsModal() {
   if (typeof openAnimatedModal === 'function') openAnimatedModal('settingsModal');
@@ -1584,6 +1684,8 @@ function openSettingsModal() {
     const modal = document.getElementById('settingsModal');
     if (modal) modal.classList.remove('hidden');
   }
+  loadSettings();
+  loadUserRulesInSettings();
 }
 
 function closeSettingsModal() {
@@ -1594,25 +1696,175 @@ function closeSettingsModal() {
   }
 }
 
+function copySepayWebhookUrl() {
+  const input = document.getElementById('sepayWebhookUrlDisplay');
+  const val = input ? input.value : 'https://surgust.io.vn/api/webhook/sepay';
+  navigator.clipboard?.writeText(val).then(() => {
+    showToast('Đã sao chép URL Webhook SePay!', 'success');
+  }).catch(() => {
+    if (input) {
+      input.select();
+      document.execCommand('copy');
+      showToast('Đã sao chép URL Webhook SePay!', 'success');
+    }
+  });
+}
+
+async function syncSePayNow() {
+  showToast('Đang kéo giao dịch mới từ SePay...', 'info');
+  try {
+    const res = await fetch('/api/sepay/sync', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ limit: 50 })
+    });
+    const data = await res.json();
+    if (!res.ok) throw new Error(data.detail || 'Không thể đồng bộ SePay');
+
+    const lbl = document.getElementById('sepayLastSyncLabel');
+    if (lbl && data.last_sync) lbl.textContent = `Đồng bộ gần nhất: ${data.last_sync}`;
+
+    if (data.inserted > 0) {
+      showToast(`Đã đồng bộ thêm ${data.inserted} giao dịch mới từ SePay!`, 'success');
+      await refreshDashboard();
+      if (typeof loadDashboard === 'function') loadDashboard();
+    } else {
+      showToast(`Đã kiểm tra ${data.fetched || 0} giao dịch — không có giao dịch mới.`, 'info');
+    }
+  } catch (err) {
+    showToast(err.message, 'error');
+  }
+}
+
+async function loadUserRulesInSettings() {
+  const container = document.getElementById('settingsRulesList');
+  const countBadge = document.getElementById('rulesCountBadge');
+  const catSelect = document.getElementById('newRuleCategory');
+  if (catSelect && state.categories && state.categories.length > 0) {
+    const currentVal = catSelect.value;
+    catSelect.innerHTML = state.categories.map(c => `<option value="${escapeHtml(c.name)}">${escapeHtml(c.name)}</option>`).join('');
+    if (currentVal) catSelect.value = currentVal;
+  }
+  if (!container) return;
+
+  try {
+    const res = await fetch('/api/rules');
+    const rules = await res.json();
+    if (countBadge) countBadge.textContent = `${rules.length} quy tắc`;
+
+    if (!rules.length) {
+      container.innerHTML = '<p class="text-[11px] text-[#9BA59D] text-center py-2">Chưa có quy tắc nào. Khi bạn đổi danh mục giao dịch, app cũng sẽ tự học tại đây.</p>';
+      return;
+    }
+
+    container.innerHTML = rules.map(r => `
+      <div class="flex items-center justify-between gap-2 bg-[#FFF9F6] border border-[#BABDB2]/80 rounded-xl px-2.5 py-1.5 text-[11px]">
+        <div class="min-w-0 flex-1 flex items-center gap-1.5">
+          <span class="font-mono font-bold text-[#352116] truncate">${escapeHtml(r.pattern)}</span>
+          <span class="text-[#9BA59D]">→</span>
+          <span class="font-bold text-[#3E5247] shrink-0">${escapeHtml(r.category)}</span>
+        </div>
+        <button type="button" onclick="deleteUserRuleFromSettings(${r.id})" class="p-1 text-[#9BA59D] hover:text-[#D05D0A] rounded-lg transition cursor-pointer shrink-0" title="Xóa quy tắc">
+          <i data-lucide="x" class="w-3.5 h-3.5"></i>
+        </button>
+      </div>
+    `).join('');
+    if (window.lucide) lucide.createIcons({ root: container });
+  } catch (err) {
+    console.error('Failed to load rules', err);
+  }
+}
+
+async function addUserRuleFromSettings() {
+  const patEl = document.getElementById('newRulePattern');
+  const catEl = document.getElementById('newRuleCategory');
+  const pattern = patEl ? patEl.value.trim() : '';
+  const category = catEl ? catEl.value : '';
+  if (!pattern || !category) {
+    showToast('Vui lòng nhập từ khóa và chọn danh mục', 'error');
+    return;
+  }
+  try {
+    const res = await fetch('/api/rules', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ pattern, category })
+    });
+    if (!res.ok) throw new Error('Không thể thêm quy tắc');
+    if (patEl) patEl.value = '';
+    showToast(`Đã lưu quy tắc "${pattern}" → ${category}`, 'success');
+    await loadUserRulesInSettings();
+  } catch (err) {
+    showToast(err.message, 'error');
+  }
+}
+
+async function deleteUserRuleFromSettings(ruleId) {
+  try {
+    const res = await fetch(`/api/rules/${ruleId}`, { method: 'DELETE' });
+    if (!res.ok) throw new Error('Không thể xóa quy tắc');
+    await loadUserRulesInSettings();
+  } catch (err) {
+    showToast(err.message, 'error');
+  }
+}
+
 async function loadSettings() {
   try {
     const res = await fetch('/api/settings');
+    if (!res.ok) return;
     const data = await res.json();
-    if (data.ai_provider) {
-      document.getElementById('settingsProvider').value = data.ai_provider;
+
+    const sepayBadge = document.getElementById('sepayStatusBadge');
+    if (sepayBadge) {
+      if (data.sepay_webhook_configured && data.sepay_api_configured) {
+        sepayBadge.textContent = 'Webhook + API sẵn sàng';
+        sepayBadge.className = 'text-[10px] px-2 py-0.5 rounded-full font-bold bg-[#3E5247] text-[#FFF9F6]';
+      } else if (data.sepay_webhook_configured || data.sepay_api_configured) {
+        sepayBadge.textContent = data.sepay_webhook_configured ? 'Đã bật Webhook' : 'Đã bật API';
+        sepayBadge.className = 'text-[10px] px-2 py-0.5 rounded-full font-bold bg-[#FCF0E3] text-[#9E4405] border border-[#E7A366]';
+      } else {
+        sepayBadge.textContent = 'Chưa cấu hình';
+        sepayBadge.className = 'text-[10px] px-2 py-0.5 rounded-full font-bold bg-[#FFF9F6] text-[#6F7C6B] border border-[#BABDB2]';
+      }
     }
+
+    const accInput = document.getElementById('settingsSepayAccount');
+    if (accInput && data.sepay_account_number) accInput.value = data.sepay_account_number;
+
+    const lastSyncEl = document.getElementById('sepayLastSyncLabel');
+    if (lastSyncEl && data.sepay_last_sync) lastSyncEl.textContent = `Đồng bộ gần nhất: ${data.sepay_last_sync}`;
+
+    const apiKeyInput = document.getElementById('settingsApiKey');
+    if (apiKeyInput && data.gemini_api_key_masked) apiKeyInput.placeholder = `Đã lưu (${data.gemini_api_key_masked})`;
+
+    const sepayTokenInput = document.getElementById('settingsSepayToken');
+    if (sepayTokenInput && data.sepay_api_configured) sepayTokenInput.placeholder = data.sepay_api_source === 'env' ? 'Đã đặt qua Render ENV' : 'Đã lưu token';
+
+    const pinInput = document.getElementById('settingsAppPin');
+    const pinBadge = document.getElementById('pinStatusBadge');
+    if (pinBadge) {
+      pinBadge.textContent = data.pin_enabled ? (data.pin_source === 'env' ? 'Bật (ENV)' : 'Đang bật') : 'Đang tắt';
+      pinBadge.className = data.pin_enabled ? 'text-[10px] font-bold text-[#3E5247]' : 'text-[10px] font-bold text-[#6F7C6B]';
+    }
+    if (pinInput && data.pin_enabled) pinInput.placeholder = data.pin_source === 'env' ? 'Đặt qua Render ENV' : 'Đã đặt PIN (nhập mới để đổi)';
   } catch (err) {
     console.error('Failed to load settings', err);
   }
 }
 
 async function saveSettings() {
-  const provider = document.getElementById('settingsProvider').value;
-  const apiKey = document.getElementById('settingsApiKey').value.trim();
+  const apiKey = document.getElementById('settingsApiKey')?.value.trim() || '';
+  const sepayToken = document.getElementById('settingsSepayToken')?.value.trim() || '';
+  const sepayAccount = document.getElementById('settingsSepayAccount')?.value.trim() || '';
+  const appPin = document.getElementById('settingsAppPin')?.value.trim() || '';
 
   try {
-    const payload = { ai_provider: provider };
-    if (apiKey) payload.api_key = apiKey;
+    const payload = { ai_provider: 'gemini' };
+    if (apiKey) payload.gemini_api_key = apiKey;
+    if (sepayToken) payload.sepay_api_token = sepayToken;
+    if (sepayAccount) payload.sepay_account_number = sepayAccount;
+    if (appPin) payload.app_pin = appPin;
 
     const res = await fetch('/api/settings', {
       method: 'POST',
@@ -1622,8 +1874,9 @@ async function saveSettings() {
 
     if (!res.ok) throw new Error('Không thể lưu cài đặt');
 
-    showToast('Đã lưu cấu hình AI thành công!', 'success');
+    showToast('Đã lưu cài đặt thành công!', 'success');
     closeSettingsModal();
+    await loadSettings();
   } catch (err) {
     showToast(err.message, 'error');
   }

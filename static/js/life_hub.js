@@ -210,8 +210,9 @@ function getCategoryBadgeHtml(catName) {
 }
 
 let lifeState = {
-  currentTab: 'dashboard', // dashboard, finance, todos, habits, journal, notes
-  notebookSubTab: 'journal', // journal or notes for mobile 5-tab nav
+  currentTab: 'dashboard', // dashboard, finance, todos, journal
+  plannerSubTab: 'todos', // todos or habits inside Kế hoạch tab
+  notebookSubTab: 'journal',
   dashboardData: null,
   todos: [],
   todoFilter: 'all', // all, today, week, urgent, completed
@@ -477,11 +478,51 @@ function switchNotebookSubTab(sub) {
   if (window.lucide) lucide.createIcons();
 }
 
+function switchPlannerSubTab(sub) {
+  const target = sub === 'habits' ? 'habits' : 'todos';
+  lifeState.plannerSubTab = target;
+  const tView = document.getElementById('plannerTodosView');
+  const hView = document.getElementById('plannerHabitsView');
+  const tBtn = document.getElementById('subtabBtnTodos');
+  const hBtn = document.getElementById('subtabBtnHabits');
+  const btnNewTodo = document.getElementById('headerBtnNewTodo');
+  const btnClearTodos = document.getElementById('headerBtnClearTodos');
+  const btnNewHabit = document.getElementById('headerBtnNewHabit');
+
+  if (target === 'todos') {
+    if (tView) tView.classList.remove('hidden');
+    if (hView) hView.classList.add('hidden');
+    if (tBtn) tBtn.className = 'flex items-center gap-1.5 px-4 py-1.5 rounded-xl text-xs font-bold transition cursor-pointer bg-[#FFF9F6] text-[#3E5247] shadow-2xs border border-[#BABDB2]/80';
+    if (hBtn) hBtn.className = 'flex items-center gap-1.5 px-4 py-1.5 rounded-xl text-xs font-medium transition cursor-pointer text-[#6F7C6B] hover:text-[#352116]';
+    if (btnNewTodo) btnNewTodo.classList.remove('hidden');
+    if (btnClearTodos) btnClearTodos.classList.remove('hidden');
+    if (btnNewHabit) btnNewHabit.classList.add('hidden');
+    if (!lifeState.todos || lifeState.todos.length === 0) renderTodoSkeletons();
+    loadTodos();
+    loadTodoStats();
+  } else {
+    if (tView) tView.classList.add('hidden');
+    if (hView) hView.classList.remove('hidden');
+    if (hBtn) hBtn.className = 'flex items-center gap-1.5 px-4 py-1.5 rounded-xl text-xs font-bold transition cursor-pointer bg-[#FFF9F6] text-[#3E5247] shadow-2xs border border-[#BABDB2]/80';
+    if (tBtn) tBtn.className = 'flex items-center gap-1.5 px-4 py-1.5 rounded-xl text-xs font-medium transition cursor-pointer text-[#6F7C6B] hover:text-[#352116]';
+    if (btnNewTodo) btnNewTodo.classList.add('hidden');
+    if (btnClearTodos) btnClearTodos.classList.add('hidden');
+    if (btnNewHabit) {
+      btnNewHabit.classList.remove('hidden');
+      btnNewHabit.classList.add('md:inline-flex');
+    }
+    if (!lifeState.habits || lifeState.habits.length === 0) renderHabitSkeletons();
+    loadHabits();
+  }
+  if (window.lucide) lucide.createIcons();
+}
+
 function switchLifeTab(tabName) {
-  // Support legacy routing for journal and notes
-  if (tabName === 'journal' || tabName === 'notes') {
-    lifeState.notebookSubTab = tabName;
-    tabName = 'notebook';
+  if (tabName === 'habits') {
+    lifeState.plannerSubTab = 'habits';
+    tabName = 'todos';
+  } else if (tabName === 'notebook' || tabName === 'notes') {
+    tabName = 'journal';
   }
 
   const prevTab = lifeState.currentTab;
@@ -494,8 +535,11 @@ function switchLifeTab(tabName) {
   document.body.scrollTop = 0;
 
   if (prevTab === tabName) {
-    if (tabName === 'notebook') {
-      switchNotebookSubTab(lifeState.notebookSubTab || 'journal');
+    if (tabName === 'todos') {
+      switchPlannerSubTab(lifeState.plannerSubTab || 'todos');
+    } else if (tabName === 'journal') {
+      loadJournal(lifeState.currentJournalDate);
+      loadJournalHistory();
     }
     return;
   }
@@ -503,13 +547,13 @@ function switchLifeTab(tabName) {
   const currentTransitionId = ++tabSwitchTransitionId;
   lifeState.currentTab = tabName;
 
-  // 5 standard unified tabs everywhere: Desktop & Mobile
-  const tabs = ['dashboard', 'finance', 'todos', 'habits', 'notebook'];
+  // 4 standard unified tabs everywhere: Desktop & Mobile
+  const tabs = ['dashboard', 'finance', 'todos', 'journal'];
 
   // Immediately spring slide navigation indicator pill on both desktop & mobile
   updateSlidingPills(tabName);
 
-  // Update sidebar active classes immediately (keep z-10 and transparent background so sliding pill shows cleanly behind)
+  // Update sidebar active classes immediately
   tabs.forEach(t => {
     const btn = document.getElementById(`navTab${t.charAt(0).toUpperCase() + t.slice(1)}`);
     if (btn) {
@@ -526,8 +570,6 @@ function switchLifeTab(tabName) {
   if (dashBadge) dashBadge.className = tabName === 'dashboard' ? 'text-[10px] px-2 py-0.5 rounded-full font-bold bg-white/20 text-[#FFF9F6]' : 'text-[10px] px-2 py-0.5 rounded-full font-bold bg-[#BABDB2] text-[#352116]';
   const todosBadge = document.getElementById('sidebarTodosBadge');
   if (todosBadge) todosBadge.className = tabName === 'todos' ? 'text-[10px] px-2 py-0.5 rounded-full font-bold bg-white/20 text-[#FFF9F6]' : 'text-[10px] px-2 py-0.5 rounded-full font-bold bg-[#BABDB2] text-[#352116]';
-  const habitsBadge = document.getElementById('sidebarHabitsBadge');
-  if (habitsBadge) habitsBadge.className = tabName === 'habits' ? 'text-[10px] px-2 py-0.5 rounded-full font-bold bg-white/20 text-[#FFF9F6]' : 'text-[10px] px-2 py-0.5 rounded-full font-bold bg-[#BABDB2] text-[#352116]';
 
   // Update mobile bottom navigation bar active button state for Liquid Glass Track
   tabs.forEach(t => {
@@ -537,13 +579,12 @@ function switchLifeTab(tabName) {
     }
   });
 
-  // Minimalist, crisp single-word header titles
+  // Minimalist, crisp header titles
   const titles = {
     dashboard: { title: 'Tổng quan', sub: '' },
     finance: { title: 'Tài chính', sub: '' },
-    todos: { title: 'Việc làm', sub: '' },
-    habits: { title: 'Thói quen', sub: '' },
-    notebook: { title: 'Sổ tay', sub: '' }
+    todos: { title: 'Kế hoạch', sub: '' },
+    journal: { title: 'Nhật ký', sub: '' }
   };
 
   const pTitle = document.getElementById('pageTitle');
@@ -552,7 +593,7 @@ function switchLifeTab(tabName) {
   if (pSub) pSub.textContent = '';
 
   // Toggle Header action button groups
-  const ctrlGroups = ['Dashboard', 'Finance', 'Todos', 'Habits', 'Notebook'];
+  const ctrlGroups = ['Dashboard', 'Finance', 'Todos', 'Journal'];
   ctrlGroups.forEach(g => {
     const ctrl = document.getElementById(`header${g}Controls`);
     if (ctrl) {
@@ -568,14 +609,10 @@ function switchLifeTab(tabName) {
   if (tabName === 'dashboard') {
     loadDashboard();
   } else if (tabName === 'todos') {
-    if (!lifeState.todos || lifeState.todos.length === 0) renderTodoSkeletons();
-    loadTodos();
-    loadTodoStats();
-  } else if (tabName === 'habits') {
-    if (!lifeState.habits || lifeState.habits.length === 0) renderHabitSkeletons();
-    loadHabits();
-  } else if (tabName === 'notebook') {
-    switchNotebookSubTab(lifeState.notebookSubTab || 'journal');
+    switchPlannerSubTab(lifeState.plannerSubTab || 'todos');
+  } else if (tabName === 'journal') {
+    loadJournal(lifeState.currentJournalDate);
+    loadJournalHistory();
   }
 
   const oldSec = document.getElementById(`section-${prevTab}`);
@@ -869,9 +906,6 @@ function renderDashboard(data) {
               </div>
             </div>
             <div class="flex items-center gap-1 shrink-0 self-center">
-              <button onclick="startPomoForTodo(${t.id}, '${escapeHtml(t.title)}')" class="p-1.5 rounded-lg hover:bg-[#FCEEED] text-[#D05D0A] transition cursor-pointer" title="Tập trung Pomodoro">
-                <i data-lucide="timer" class="w-3.5 h-3.5"></i>
-              </button>
               <button onclick="openTodoModal(${t.id})" class="p-1.5 rounded-lg hover:bg-[#F2E4DC] text-[#6F7C6B] hover:text-[#352116] transition cursor-pointer" title="Chỉnh sửa">
                 <i data-lucide="edit-3" class="w-3.5 h-3.5"></i>
               </button>
@@ -1421,21 +1455,12 @@ function renderTodoList() {
 
         <!-- Bottom Row: Clean Minimalist Typographic Line -->
         <div class="flex items-center justify-between gap-2 flex-wrap pt-0.5 text-xs">
-          <!-- Left: Clean Typographic Metadata -->
           <div class="flex items-center gap-1.5 flex-wrap text-[11px] text-[#6F7C6B]">
             ${getCategoryBadgeHtml(t.category)}
             <span class="text-[#BABDB2]">•</span>
             <span class="${isOverdue ? 'text-[#D05D0A] font-bold' : 'text-[#6F7C6B]'}">${t.due_date ? formatDisplayDate(t.due_date) : 'Không hạn'}</span>
             ${t.priority === 'urgent' ? '<span class="text-[10px] font-bold px-2 py-0.5 rounded-full bg-[#FCEEED] text-[#D05D0A] border border-[#BABDB2]/60 ml-1">Khẩn cấp</span>' : (t.priority === 'high' ? '<span class="text-[10px] font-bold px-2 py-0.5 rounded-full bg-[#FCF0E3] text-[#E7A366] border border-[#BABDB2]/60 ml-1">Ưu tiên</span>' : '')}
             ${isOverdue ? '<span class="text-[10px] font-bold px-2 py-0.5 rounded-full bg-[#FCEEED] text-[#D05D0A] border border-[#F7D9C4] ml-1">Tồn đọng</span>' : ''}
-          </div>
-
-          <!-- Right: Pomodoro Quick Trigger -->
-          <div class="flex items-center gap-2 text-xs">
-            <button onclick="startPomoForTodo(${t.id}, '${escapeHtml(t.title)}')" class="inline-flex items-center gap-1 text-[11px] font-semibold text-[#6F7C6B] hover:text-[#D05D0A] px-2 py-0.5 rounded-lg hover:bg-[#FCEEED] transition cursor-pointer" title="Bắt đầu Pomodoro">
-              <i data-lucide="timer" class="w-3.5 h-3.5 text-[#D05D0A]"></i>
-              <span>${t.pomodoro_done || 0}/${t.pomodoro_est || 1}</span>
-            </button>
           </div>
         </div>
       </div>
@@ -1483,10 +1508,7 @@ function renderTodoKanban() {
           </div>
           <span>${formatDisplayDate(t.due_date)}</span>
         </div>
-        <div class="flex items-center justify-between pt-2 border-t border-[#BABDB2]/40 text-[11px]">
-          <button onclick="startPomoForTodo(${t.id}, '${escapeHtml(t.title)}')" class="inline-flex items-center gap-1 text-[10px] font-bold text-[#D05D0A] hover:bg-[#FCEEED] px-2 py-1 rounded-lg transition cursor-pointer" title="Tập trung Pomodoro">
-            <i data-lucide="timer" class="w-3 h-3"></i> ${t.pomodoro_done || 0}/${t.pomodoro_est || 1}
-          </button>
+        <div class="flex items-center justify-end pt-2 border-t border-[#BABDB2]/40 text-[11px]">
           <div class="flex items-center gap-1">
             ${t.status === 'pending' ? `
               <button onclick="updateTodoStatus(${t.id}, 'in_progress')" class="text-[10px] font-bold text-[#E7A366] hover:bg-[#FCF0E3] px-2 py-1 rounded-lg transition cursor-pointer">▶ Làm ngay</button>
@@ -3279,11 +3301,11 @@ window.scheduleAutoSync = function(delayMs = 80) {
   }, delayMs);
 };
 
-document.addEventListener('DOMContentLoaded', () => {
-  initRippleEffects();
-  initAllCustomSelects();
-  setTimeout(() => updateSlidingPills(lifeState.currentTab || 'dashboard'), 100);
-  // Handle direct tab deep-linking via hash or query param (e.g. ?tab=habits or #habits)
+function _bootLifeHubProtected() {
+  if (window.__lifeHubBooted) return;
+  window.__lifeHubBooted = true;
+
+  // Handle direct tab deep-linking via hash or query param
   const urlParams = new URLSearchParams(window.location.search);
   const initialTab = urlParams.get('tab') || window.location.hash.replace('#', '');
   if (initialTab && ['dashboard', 'finance', 'todos', 'habits', 'journal', 'notes', 'notebook'].includes(initialTab)) {
@@ -3300,6 +3322,7 @@ document.addEventListener('DOMContentLoaded', () => {
 
   // Auto-sync when app window gets focused (throttled to at least 60s apart)
   window.addEventListener('focus', () => {
+    if (window.__appPinLocked) return;
     if (Date.now() - lastAutoSyncTime > 60000) {
       autoCloudSync(true, true);
     }
@@ -3307,6 +3330,7 @@ document.addEventListener('DOMContentLoaded', () => {
 
   // Reload active tab when user returns to app/tab (crucial on mobile phones)
   document.addEventListener('visibilitychange', () => {
+    if (window.__appPinLocked) return;
     if (document.visibilityState === 'visible') {
       const isLocal = isLocalEnvironment();
       if (isLocal) {
@@ -3325,8 +3349,18 @@ document.addEventListener('DOMContentLoaded', () => {
   setTimeout(() => {
     loadTodoStats();
     loadHabits();
-    loadNotes();
   }, 300);
+}
+
+document.addEventListener('DOMContentLoaded', () => {
+  initRippleEffects();
+  initAllCustomSelects();
+  setTimeout(() => updateSlidingPills(lifeState.currentTab || 'dashboard'), 100);
+
+  if (window.__appPinUnlocked) {
+    _bootLifeHubProtected();
+  }
+  window.addEventListener('app:unlocked', _bootLifeHubProtected);
 
   // Close habit month dropdown when clicking outside
   document.addEventListener('click', (e) => {

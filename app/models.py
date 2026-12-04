@@ -25,6 +25,17 @@ class SettingsUpdate(BaseModel):
     openai_api_key: Optional[str] = None
     openai_model: Optional[str] = None
     ollama_endpoint: Optional[str] = None
+    sepay_api_token: Optional[str] = None
+    sepay_account_number: Optional[str] = None
+    sepay_webhook_api_key: Optional[str] = None
+    app_pin: Optional[str] = None
+
+class PinLoginRequest(BaseModel):
+    pin: str
+
+class SePaySyncRequest(BaseModel):
+    limit: Optional[int] = 50
+    account_number: Optional[str] = None
 
 class RawTextUpload(BaseModel):
     text: str

@@ -75,7 +75,7 @@
     <aside id="appSidebar" class="w-64 bg-[#F5E6DF] border-r border-[#BABDB2] flex flex-col justify-between shrink-0 select-none z-40 hidden md:flex">
       <div class="flex flex-col">
 
-        <!-- Navigation Links (Dashboard + 5 Life Sections) -->
+        <!-- Navigation Links (4 Unified Tabs: Tổng quan, Tài chính, Kế hoạch, Nhật ký) -->
         <nav class="p-3 space-y-1 text-sm font-semibold relative select-none">
           <div id="sidebarNavPill" class="sidebar-nav-pill opacity-0"></div>
           <button onclick="switchLifeTab('dashboard')" id="navTabDashboard" class="relative z-10 w-full flex items-center justify-between px-3.5 py-2.5 rounded-xl transition cursor-pointer text-[#FFF9F6] bg-transparent tap-spring">
@@ -91,84 +91,41 @@
               <i data-lucide="wallet" class="w-4 h-4"></i>
               <span>Tài chính</span>
             </div>
-            
           </button>
 
           <button onclick="switchLifeTab('todos')" id="navTabTodos" class="relative z-10 w-full flex items-center justify-between px-3.5 py-2.5 rounded-xl transition cursor-pointer text-[#6F7C6B] hover:text-[#352116] hover:bg-[#E2E5DE] tap-spring">
             <div class="flex items-center gap-3">
               <i data-lucide="check-square" class="w-4 h-4"></i>
-              <span>Việc cần làm</span>
+              <span>Kế hoạch</span>
             </div>
-            <span class="text-[10px] px-2 py-0.5 rounded-full font-bold bg-[#BABDB2] text-[#352116]" id="sidebarTodosBadge">4</span>
+            <span class="text-[10px] px-2 py-0.5 rounded-full font-bold bg-[#BABDB2] text-[#352116]" id="sidebarTodosBadge">0</span>
           </button>
 
-          <button onclick="switchLifeTab('habits')" id="navTabHabits" class="relative z-10 w-full flex items-center justify-between px-3.5 py-2.5 rounded-xl transition cursor-pointer text-[#6F7C6B] hover:text-[#352116] hover:bg-[#E2E5DE] tap-spring">
-            <div class="flex items-center gap-3">
-              <i data-lucide="flame" class="w-4 h-4 text-[#6F7C6B]"></i>
-              <span>Thói quen</span>
-            </div>
-            <span class="text-[10px] px-2 py-0.5 rounded-full font-bold bg-[#BABDB2] text-[#352116]" id="sidebarHabitsBadge">5</span>
-          </button>
-
-          <button onclick="switchLifeTab('notebook')" id="navTabNotebook" class="relative z-10 w-full flex items-center justify-between px-3.5 py-2.5 rounded-xl transition cursor-pointer text-[#6F7C6B] hover:text-[#352116] hover:bg-[#E2E5DE] tap-spring">
+          <button onclick="switchLifeTab('journal')" id="navTabJournal" class="relative z-10 w-full flex items-center justify-between px-3.5 py-2.5 rounded-xl transition cursor-pointer text-[#6F7C6B] hover:text-[#352116] hover:bg-[#E2E5DE] tap-spring">
             <div class="flex items-center gap-3">
               <i data-lucide="book-open" class="w-4 h-4"></i>
-              <span>Sổ tay</span>
+              <span>Nhật ký</span>
             </div>
-            <span class="text-[10px] px-2 py-0.5 rounded-full font-bold bg-[#BABDB2] text-[#352116] hidden" id="sidebarNotebookBadge"></span>
           </button>
         </nav>
       </div>
 
-      <!-- Bottom Sidebar: Pomodoro Focus Widget (Super Productivity) & Storage info -->
-      <div class="p-3 border-t border-[#BABDB2] space-y-3">
-        <!-- Pomodoro Widget -->
-        <div class="bg-[#FFF9F6] border border-[#BABDB2] rounded-2xl p-3 shadow-2xs">
-          <div class="flex items-center justify-between text-xs text-[#6F7C6B] font-bold mb-1.5">
-            <span class="flex items-center gap-1.5 text-[#D05D0A]">
-              <i data-lucide="timer" class="w-3.5 h-3.5"></i> Pomodoro Focus
-            </span>
-            <span id="pomoSessionCount" class="text-[10px] px-1.5 py-0.5 bg-[#F2E4DC] rounded text-[#3E5247]">0 phiên</span>
-          </div>
-          <div class="flex items-center justify-between">
-            <div id="pomoTimeDisplay" class="text-2xl font-extrabold text-[#352116] tabular-nums tracking-tight">25:00</div>
-            <div class="flex items-center gap-1">
-              <button onclick="togglePomodoro()" id="pomoToggleBtn" class="animate-shine p-2 rounded-xl bg-[#6F7C6B] text-white hover:bg-[#3E5247] transition shadow-2xs cursor-pointer tap-spring" title="Bắt đầu / Tạm dừng">
-                <i data-lucide="play" id="pomoPlayIcon" class="w-3.5 h-3.5"></i>
-              </button>
-              <button onclick="resetPomodoro()" class="p-2 rounded-xl hover:bg-[#F2E4DC] text-[#6F7C6B] transition cursor-pointer" title="Đặt lại">
-                <i data-lucide="rotate-ccw" class="w-3.5 h-3.5"></i>
-              </button>
-            </div>
-          </div>
-
-          <!-- Pomodoro Mode Selector (25m Focus / 5m Break / 15m Long Break) -->
-          <div class="grid grid-cols-3 gap-1 mt-2.5 pt-2 border-t border-[#BABDB2]/60 text-[10px] font-bold text-center">
-            <button onclick="setPomoMode('focus')" id="pomoMode_focus" title="Tập trung 25 phút" class="py-1 rounded-lg bg-[#3E5247] text-[#FFF9F6] shadow-2xs transition cursor-pointer">25m</button>
-            <button onclick="setPomoMode('short')" id="pomoMode_short" title="Nghỉ ngắn 5 phút" class="py-1 rounded-lg text-[#6F7C6B] hover:text-[#352116] hover:bg-[#F2E4DC] transition cursor-pointer">5m</button>
-            <button onclick="setPomoMode('long')" id="pomoMode_long" title="Nghỉ dài 15 phút" class="py-1 rounded-lg text-[#6F7C6B] hover:text-[#352116] hover:bg-[#F2E4DC] transition cursor-pointer">15m</button>
-          </div>
-
-          <!-- Active Linked Task Banner -->
-          <div id="pomoActiveTaskBanner" class="hidden mt-2 pt-1.5 border-t border-[#BABDB2]/60 flex items-center justify-between text-[11px] text-[#6F7C6B]">
-            <span class="truncate flex-1 mr-1">🎯 <strong id="pomoActiveTaskTitle" class="text-[#352116]">...</strong></span>
-            <button onclick="clearActivePomoTask()" class="text-[#9BA59D] hover:text-[#D05D0A] text-xs p-0.5 cursor-pointer" title="Hủy liên kết">✕</button>
-          </div>
-        </div>
-
-        <!-- Mobile Link Pill Button -->
-        <button onclick="openMobileConnectModal()" class="w-full flex items-center justify-center gap-2 px-3 py-2 rounded-xl bg-[#6F7C6B]/10 hover:bg-[#6F7C6B]/20 text-[#6F7C6B] border border-[#6F7C6B]/25 text-xs font-bold transition cursor-pointer">
-          <i data-lucide="smartphone" class="w-3.5 h-3.5"></i>
-          <span>Link iPhone / iPad</span>
+      <!-- Bottom Sidebar: Storage info & Settings -->
+      <div class="p-3 border-t border-[#BABDB2] space-y-2.5">
+        <button onclick="openSettingsModal()" class="w-full flex items-center justify-between px-3 py-2 rounded-xl bg-[#FFF9F6] hover:bg-[#F2E4DC] text-[#352116] border border-[#BABDB2] text-xs font-bold transition cursor-pointer shadow-2xs">
+          <span class="flex items-center gap-2">
+            <i data-lucide="settings" class="w-3.5 h-3.5 text-[#6F7C6B]"></i>
+            <span>Cài đặt & SePay</span>
+          </span>
+          <i data-lucide="chevron-right" class="w-3.5 h-3.5 text-[#9BA59D]"></i>
         </button>
 
-        <!-- Storage Info & Settings -->
         <div class="flex items-center justify-between px-1 text-xs text-[#6F7C6B]">
           <span class="text-[10px] font-semibold text-[#3E5247] flex items-center gap-1">
-            <i data-lucide="hard-drive" class="w-3 h-3 text-[#6F7C6B]"></i> D:\app\finance
+            <i data-lucide="shield-check" class="w-3 h-3 text-[#6F7C6B]"></i> surgust.io.vn
           </span>
-          <button onclick="openSettingsModal()" class="p-1.5 rounded-lg hover:bg-[#E2E5DE] text-[#6F7C6B] hover:text-[#352116] transition cursor-pointer" title="Cài đặt">
-            <i data-lucide="settings" class="w-3.5 h-3.5"></i>
+          <button id="sidebarLockBtn" onclick="lockAppNow()" class="hidden p-1.5 rounded-lg hover:bg-[#E2E5DE] text-[#6F7C6B] hover:text-[#D05D0A] transition cursor-pointer" title="Khóa ứng dụng (PIN)">
+            <i data-lucide="lock" class="w-3.5 h-3.5"></i>
           </button>
         </div>
       </div>
@@ -224,6 +181,12 @@
                 </button>
               </div>
 
+              <!-- Sync SePay Button (Desktop) -->
+              <button onclick="syncSePayNow()" class="hidden md:inline-flex items-center gap-1.5 text-xs font-bold px-2.5 sm:px-3 py-1.5 sm:py-2 rounded-xl bg-[#EEF1ED] text-[#3E5247] hover:bg-[#E2E8E0] border border-[#CFD5CE] shadow-2xs transition cursor-pointer">
+                <i data-lucide="refresh-cw" class="w-3.5 h-3.5"></i>
+                <span class="hidden lg:inline">Đồng bộ SePay</span>
+              </button>
+
               <!-- Upload Statement Button (Desktop only) -->
               <button onclick="openUploadModal()" class="hidden md:inline-flex items-center gap-1.5 sm:gap-2 text-xs font-bold px-2.5 sm:px-3.5 py-1.5 sm:py-2 rounded-xl bg-[#3E5247] text-[#FFF9F6] hover:bg-[#2F4037] shadow-sm transition cursor-pointer">
                 <i data-lucide="upload-cloud" class="w-4 h-4"></i>
@@ -239,9 +202,9 @@
                 </button>
 
                 <div id="actionMenuDropdown" class="hidden absolute right-0 mt-2 w-56 bg-[#FFF9F6] rounded-2xl shadow-xl border border-[#BABDB2] p-1.5 z-50 dropdown-enter text-xs">
-                  <button onclick="seedDemoData(); toggleActionMenu();" class="w-full flex items-center gap-2.5 px-3 py-2 rounded-xl hover:bg-[#FCF0E3] text-[#352116] hover:text-[#9E4405] transition font-medium cursor-pointer">
-                    <i data-lucide="sparkles" class="w-4 h-4 text-[#E7A366]"></i>
-                    <span>Nạp 32 giao dịch mẫu</span>
+                  <button onclick="syncSePayNow(); toggleActionMenu();" class="w-full flex items-center gap-2.5 px-3 py-2 rounded-xl hover:bg-[#EEF1ED] text-[#352116] hover:text-[#3E5247] transition font-medium cursor-pointer">
+                    <i data-lucide="refresh-cw" class="w-4 h-4 text-[#6F7C6B]"></i>
+                    <span>Đồng bộ SePay ngay</span>
                   </button>
                   <button onclick="triggerAICategorize(); toggleActionMenu();" class="w-full flex items-center gap-2.5 px-3 py-2 rounded-xl hover:bg-[#EEF1ED] text-[#352116] hover:text-[#3E5247] transition font-medium cursor-pointer">
                     <i data-lucide="bot" class="w-4 h-4 text-[#6F7C6B]"></i>
@@ -251,56 +214,33 @@
                     <i data-lucide="download" class="w-4 h-4 text-[#6F7C6B]"></i>
                     <span>Xuất dữ liệu Excel / CSV</span>
                   </button>
-                  <div class="border-t border-[#BABDB2]/60 my-1"></div>
-                  <button onclick="resetAllData(); toggleActionMenu();" class="w-full flex items-center gap-2.5 px-3 py-2 rounded-xl hover:bg-[#FCEEED] text-[#D05D0A] transition font-medium cursor-pointer">
-                    <i data-lucide="rotate-ccw" class="w-4 h-4 text-[#D05D0A]"></i>
-                    <span>Xóa & Đặt lại từ đầu</span>
-                  </button>
                 </div>
               </div>
             </div>
 
-            <!-- 2. Todos Tab Controls (Desktop only) -->
+            <!-- 2. Planner (Todos + Habits) Tab Controls (Desktop only) -->
             <div id="headerTodosControls" class="hidden flex items-center gap-2">
-              <button onclick="openTodoModal()" class="animate-shine hidden md:inline-flex items-center gap-1.5 text-xs font-bold px-3 py-1.5 sm:px-3.5 sm:py-2 rounded-xl bg-[#3E5247] text-[#FFF9F6] hover:bg-[#2F4037] shadow-sm transition cursor-pointer tap-spring">
+              <button onclick="openTodoModal()" id="headerBtnNewTodo" class="animate-shine hidden md:inline-flex items-center gap-1.5 text-xs font-bold px-3 py-1.5 sm:px-3.5 sm:py-2 rounded-xl bg-[#3E5247] text-[#FFF9F6] hover:bg-[#2F4037] shadow-sm transition cursor-pointer tap-spring">
                 <i data-lucide="plus" class="w-4 h-4"></i>
                 <span class="hidden sm:inline">Việc mới</span>
               </button>
-              <button onclick="clearCompletedTodosAction()" class="hidden md:inline-flex items-center gap-1.5 text-xs font-semibold px-2.5 sm:px-3 py-1.5 sm:py-2 rounded-xl bg-[#FFF9F6] text-[#6F7C6B] hover:text-[#D05D0A] hover:bg-[#FCEEED] border border-[#BABDB2] transition cursor-pointer" title="Dọn dẹp công việc đã hoàn thành">
+              <button onclick="clearCompletedTodosAction()" id="headerBtnClearTodos" class="hidden md:inline-flex items-center gap-1.5 text-xs font-semibold px-2.5 sm:px-3 py-1.5 sm:py-2 rounded-xl bg-[#FFF9F6] text-[#6F7C6B] hover:text-[#D05D0A] hover:bg-[#FCEEED] border border-[#BABDB2] transition cursor-pointer" title="Dọn dẹp công việc đã hoàn thành">
                 <i data-lucide="check-check" class="w-4 h-4 text-[#6F7C6B]"></i>
                 <span class="hidden md:inline">Dọn việc xong</span>
               </button>
-            </div>
-
-            <!-- 3. Habits Tab Controls (Desktop only) -->
-            <div id="headerHabitsControls" class="hidden flex items-center gap-2">
-              <button onclick="quickAddHabit()" class="animate-shine hidden md:inline-flex items-center gap-1.5 text-xs font-bold px-3 py-1.5 sm:px-3.5 sm:py-2 rounded-xl bg-[#3E5247] text-[#FFF9F6] hover:bg-[#2F4037] shadow-sm transition cursor-pointer tap-spring">
+              <button onclick="quickAddHabit()" id="headerBtnNewHabit" class="animate-shine hidden items-center gap-1.5 text-xs font-bold px-3 py-1.5 sm:px-3.5 sm:py-2 rounded-xl bg-[#3E5247] text-[#FFF9F6] hover:bg-[#2F4037] shadow-sm transition cursor-pointer tap-spring">
                 <i data-lucide="plus" class="w-4 h-4"></i>
                 <span class="hidden sm:inline">Thói quen mới</span>
               </button>
             </div>
 
-            <!-- 4. Journal Tab Controls (Desktop only) -->
+            <!-- 3. Journal Tab Controls (Desktop only) -->
             <div id="headerJournalControls" class="hidden flex items-center gap-2">
               <button onclick="saveCurrentJournal()" class="animate-shine hidden md:inline-flex items-center gap-1.5 text-xs font-bold px-3 py-1.5 sm:px-3.5 sm:py-2 rounded-xl bg-[#6F7C6B] text-[#FFF9F6] hover:bg-[#3E5247] shadow-sm transition cursor-pointer tap-spring">
                 <i data-lucide="save" class="w-4 h-4"></i>
                 <span>Lưu trang</span>
               </button>
             </div>
-
-            <!-- 5. Notes Tab Controls (Desktop only) -->
-            <div id="headerNotesControls" class="hidden flex items-center gap-2">
-              <button onclick="openNoteModal()" class="animate-shine hidden md:inline-flex items-center gap-1.5 text-xs font-bold px-3 py-1.5 sm:px-3.5 sm:py-2 rounded-xl bg-[#3E5247] text-[#FFF9F6] hover:bg-[#2F4037] shadow-sm transition cursor-pointer tap-spring">
-                <i data-lucide="plus" class="w-4 h-4"></i>
-                <span class="hidden sm:inline">Ghi chú mới</span>
-              </button>
-            </div>
-
-            <!-- Mobile Pomodoro Header Trigger (Hidden on mobile as requested) -->
-            <button onclick="toggleMobilePomodoro()" id="mobilePomoHeaderBtn" class="hidden items-center gap-1 px-2 h-9 rounded-xl bg-[#FFF9F6] hover:bg-[#F2E4DC] border border-[#BABDB2] shadow-2xs shrink-0 transition text-xs font-bold text-[#6F7C6B] cursor-pointer" title="Đồng hồ Pomodoro">
-              <i data-lucide="timer" class="w-4 h-4 text-[#D05D0A]"></i>
-              <span id="mobilePomoHeaderTime" class="tabular-nums">25:00</span>
-            </button>
 
             <!-- Mobile Quick Settings Button (Hidden on mobile as requested) -->
             <button onclick="openSettingsModal()" class="hidden w-9 h-9 rounded-xl items-center justify-center bg-[#FFF9F6] hover:bg-[#F2E4DC] border border-[#BABDB2] shadow-2xs shrink-0 transition text-[#6F7C6B] hover:text-[#352116] cursor-pointer" title="Cài đặt">
@@ -725,6 +665,17 @@
             <input type="text" id="columnSearchInput" oninput="onColumnSearchChange()" placeholder="Tìm kiếm nhanh..." class="w-full pl-9 pr-3 py-1.5 text-xs bg-[#FFF0E9] rounded-xl border border-[#BABDB2] focus:bg-[#FFF9F6] focus:border-[#6F7C6B] text-[#352116] outline-none transition">
           </div>
 
+          <!-- Sync SePay (Mobile & Quick Access) -->
+          <button onclick="syncSePayNow()" class="md:hidden inline-flex items-center gap-1 px-2.5 py-1.5 text-xs font-bold rounded-xl bg-[#EEF1ED] text-[#3E5247] border border-[#CFD5CE] shadow-2xs cursor-pointer" title="Đồng bộ SePay">
+            <i data-lucide="refresh-cw" class="w-3.5 h-3.5"></i>
+            <span>SePay</span>
+          </button>
+
+          <!-- Settings quick button (Mobile) -->
+          <button onclick="openSettingsModal()" class="md:hidden inline-flex items-center justify-center p-1.5 text-xs font-bold rounded-xl bg-[#FFF0E9] text-[#352116] border border-[#BABDB2] shadow-2xs cursor-pointer" title="Cài đặt">
+            <i data-lucide="settings" class="w-3.5 h-3.5"></i>
+          </button>
+
           <!-- Add manual transaction -->
           <button onclick="openAddTransactionModal()" class="inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-bold rounded-xl bg-[#3E5247] text-[#FFF9F6] hover:bg-[#2F4037] transition shadow-2xs">
             <i data-lucide="plus" class="w-3.5 h-3.5"></i>
@@ -860,6 +811,7 @@
             <option value="all">Tất cả loại</option>
             <option value="expense">Chi tiêu</option>
             <option value="income">Thu nhập</option>
+            <option value="transfer">Chuyển nội bộ</option>
           </select>
 
           <!-- Category filter -->
@@ -926,8 +878,24 @@
 
     </section>
 
-    <!-- ================= SECTION 2: TO-DO & PRODUCTIVITY TRACKING (Vikunja & Super Productivity) ================= -->
+    <!-- ================= SECTION 2: PLANNER (Unified Kế hoạch: Việc làm & Thói quen) ================= -->
     <section id="section-todos" class="space-y-6 hidden">
+      <!-- Minimalist Segmented Pill Switcher (Việc làm | Thói quen) -->
+      <div class="flex items-center justify-center -mt-1 mb-2">
+        <div class="inline-flex p-1 bg-[#F2E4DC] rounded-2xl border border-[#BABDB2] gap-1 shadow-2xs">
+          <button onclick="switchPlannerSubTab('todos')" id="subtabBtnTodos" class="flex items-center gap-1.5 px-4 py-1.5 rounded-xl text-xs font-bold transition cursor-pointer bg-[#FFF9F6] text-[#3E5247] shadow-2xs border border-[#BABDB2]/80">
+            <i data-lucide="check-square" class="w-3.5 h-3.5 text-[#6F7C6B]"></i>
+            <span>Việc làm</span>
+          </button>
+          <button onclick="switchPlannerSubTab('habits')" id="subtabBtnHabits" class="flex items-center gap-1.5 px-4 py-1.5 rounded-xl text-xs font-medium transition cursor-pointer text-[#6F7C6B] hover:text-[#352116]">
+            <i data-lucide="flame" class="w-3.5 h-3.5"></i>
+            <span>Thói quen</span>
+          </button>
+        </div>
+      </div>
+
+      <!-- SUB-VIEW 1: TODOS (Việc cần làm) -->
+      <div id="plannerTodosView" class="space-y-6">
       <!-- 3 KPI Cards -->
       <div class="grid grid-cols-1 md:grid-cols-3 gap-4 sm:gap-5">
         <!-- Today Completion -->
@@ -1078,10 +1046,10 @@
           </div>
         </div>
       </div>
-    </section>
+      </div>
 
-    <!-- ================= SECTION 3: HABITS & STREAKS (Habitica) ================= -->
-    <section id="section-habits" class="space-y-6 hidden">
+      <!-- SUB-VIEW 2: HABITS (Thói quen) -->
+      <div id="plannerHabitsView" class="space-y-6 hidden">
       <!-- 3 KPI Cards -->
       <div class="grid grid-cols-1 md:grid-cols-3 gap-4 sm:gap-5">
         <div class="bg-[#FFF9F6] p-5 sm:p-6 rounded-2xl border border-[#BABDB2] shadow-2xs card-hover flex flex-col justify-between">
@@ -1200,25 +1168,12 @@
       <div id="habitListContainer" class="space-y-4">
         <!-- Rendered via life_hub.js -->
       </div>
+      </div>
     </section>
 
-    <!-- ================= SECTION 4: NOTEBOOK (Unified Sổ tay: Nhật ký & Ghi chú) ================= -->
-    <section id="section-notebook" class="space-y-6 hidden">
-      <!-- Minimalist Segmented Pill Switcher (Nhật ký | Ghi chú) -->
-      <div class="flex items-center justify-center -mt-1 mb-2">
-        <div class="inline-flex p-1 bg-[#F2E4DC] rounded-2xl border border-[#BABDB2] gap-1 shadow-2xs">
-          <button onclick="switchNotebookSubTab('journal')" id="subtabBtnJournal" class="flex items-center gap-1.5 px-4 py-1.5 rounded-xl text-xs font-bold transition cursor-pointer bg-[#FFF9F6] text-[#3E5247] shadow-2xs border border-[#BABDB2]/80">
-            <i data-lucide="book-open" class="w-3.5 h-3.5 text-[#6F7C6B]"></i>
-            <span>Nhật ký</span>
-          </button>
-          <button onclick="switchNotebookSubTab('notes')" id="subtabBtnNotes" class="flex items-center gap-1.5 px-4 py-1.5 rounded-xl text-xs font-medium transition cursor-pointer text-[#6F7C6B] hover:text-[#352116]">
-            <i data-lucide="sticky-note" class="w-3.5 h-3.5"></i>
-            <span>Ghi chú</span>
-          </button>
-        </div>
-      </div>
-
-      <!-- VIEW 1: JOURNAL (Nhật ký) -->
+    <!-- ================= SECTION 3: JOURNAL (Nhật ký) ================= -->
+    <section id="section-journal" class="space-y-6 hidden">
+      <!-- VIEW: JOURNAL (Nhật ký) -->
       <div id="notebookJournalView" class="space-y-6">
         <div class="grid grid-cols-1 lg:grid-cols-12 gap-6">
           <!-- Main Journal Card -->
@@ -1295,37 +1250,6 @@
           </div>
         </div>
       </div>
-
-      <!-- VIEW 2: NOTES (Ghi chú) -->
-      <div id="notebookNotesView" class="space-y-5 hidden">
-        <!-- Search & Category Filters -->
-        <div class="flex flex-col sm:flex-row sm:items-center justify-between gap-3 bg-[#FFF9F6] p-3.5 rounded-2xl border border-[#BABDB2] shadow-2xs">
-          <div class="flex items-center gap-2 flex-1 max-w-md bg-[#FFF0E9] px-3 py-1.5 rounded-xl border border-[#BABDB2]">
-            <i data-lucide="search" class="w-3.5 h-3.5 text-[#6F7C6B]"></i>
-            <input type="text" oninput="searchNotes(this.value)" placeholder="Tìm kiếm ghi chú..." class="w-full bg-transparent border-none text-xs font-semibold text-[#352116] outline-none placeholder-[#9BA59D]">
-          </div>
-
-          <div class="flex items-center gap-2 flex-wrap">
-            <div class="flex items-center gap-1 bg-[#F2E4DC] p-1 rounded-xl border border-[#BABDB2]">
-              <button onclick="setNoteFilter('all')" id="noteFilterBtn_all" class="px-2.5 py-1 text-xs font-bold rounded-lg bg-[#3E5247] text-[#FFF9F6] shadow-2xs cursor-pointer">Tất cả</button>
-              <button onclick="setNoteFilter('Ý tưởng')" id="noteFilterBtn_Ý tưởng" class="px-2.5 py-1 text-xs font-semibold text-[#6F7C6B] hover:text-[#352116] cursor-pointer">Ý tưởng</button>
-              <button onclick="setNoteFilter('Công việc')" id="noteFilterBtn_Công việc" class="px-2.5 py-1 text-xs font-semibold text-[#6F7C6B] hover:text-[#352116] cursor-pointer">Công việc</button>
-              <button onclick="setNoteFilter('Học tập')" id="noteFilterBtn_Học tập" class="px-2.5 py-1 text-xs font-semibold text-[#6F7C6B] hover:text-[#352116] cursor-pointer">Học tập</button>
-              <button onclick="setNoteFilter('Tài chính')" id="noteFilterBtn_Tài chính" class="px-2.5 py-1 text-xs font-semibold text-[#6F7C6B] hover:text-[#352116] cursor-pointer">Tài chính</button>
-            </div>
-
-            <button onclick="openNoteModal()" class="inline-flex items-center gap-1.5 px-3.5 py-1.5 rounded-xl bg-[#3E5247] text-[#FFF9F6] hover:bg-[#2F4037] text-xs font-bold shadow-xs transition cursor-pointer">
-              <i data-lucide="plus" class="w-3.5 h-3.5"></i>
-              <span>Tạo ghi chú</span>
-            </button>
-          </div>
-        </div>
-
-        <!-- Notes Grid Container -->
-        <div id="notesGridContainer" class="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-4">
-          <!-- Rendered via life_hub.js -->
-        </div>
-      </div>
     </section>
 
   </main>
@@ -1383,126 +1307,124 @@
     </div>
   </div>
 
-  <!-- ================= SETTINGS MODAL ================= -->
+  <!-- ================= SETTINGS MODAL (SePay, User Rules, PIN & AI) ================= -->
   <div id="settingsModal" class="hidden fixed inset-0 z-50 flex items-end sm:items-center justify-center bg-[#352116]/45 backdrop-blur-sm p-0 sm:p-4 modal-overlay-animate">
-    <div class="bg-[#FFF9F6] rounded-t-[28px] sm:rounded-3xl max-w-md w-full p-5 sm:p-6 shadow-2xl border border-[#BABDB2] relative space-y-4 modal-dialog-content modal-content-animate modal-dialog-bottomsheet"><div class="sheet-handle md:hidden"></div>
+    <div class="bg-[#FFF9F6] rounded-t-[28px] sm:rounded-3xl max-w-lg w-full p-5 sm:p-6 shadow-2xl border border-[#BABDB2] relative space-y-4 modal-dialog-content modal-content-animate modal-dialog-bottomsheet"><div class="sheet-handle md:hidden"></div>
       <div class="flex items-center justify-between border-b border-[#BABDB2]/70 pb-3">
         <div class="flex items-center gap-2">
           <div class="w-8 h-8 rounded-xl bg-[#F2E4DC] text-[#352116] flex items-center justify-center border border-[#BABDB2]">
             <i data-lucide="settings" class="w-4 h-4"></i>
           </div>
-          <h3 class="font-extrabold text-base text-[#352116] tracking-tight">Cấu Hình AI Phân Loại</h3>
+          <h3 class="font-extrabold text-base text-[#352116] tracking-tight">Cài Đặt & Kết Nối SePay</h3>
         </div>
-        <button onclick="closeSettingsModal()" class="text-[#9BA59D] hover:text-[#352116] p-1.5 rounded-xl hover:bg-[#F2E4DC] transition">
+        <button onclick="closeSettingsModal()" class="text-[#9BA59D] hover:text-[#352116] p-1.5 rounded-xl hover:bg-[#F2E4DC] transition cursor-pointer">
           <i data-lucide="x" class="w-4 h-4"></i>
         </button>
       </div>
 
-      <div class="space-y-3 text-xs">
-        <div>
-          <label class="block font-bold text-[#352116] mb-1">Mô Hình AI (LLM)</label>
-          <select id="settingsProvider" class="w-full bg-[#FFF0E9] border border-[#BABDB2] rounded-xl px-3 py-2 text-xs font-semibold text-[#352116] outline-none">
-            <option value="gemini">Google Gemini (Miễn phí & Tối ưu)</option>
-            <option value="openai">OpenAI ChatGPT (GPT-4o-mini)</option>
-          </select>
-        </div>
-
-        <div>
-          <label class="block font-bold text-[#352116] mb-1">API Key</label>
-          <input type="password" id="settingsApiKey" placeholder="Nhập API Key nếu muốn dùng AI đám mây" class="w-full bg-[#FFF0E9] border border-[#BABDB2] rounded-xl px-3 py-2 text-xs font-mono outline-none focus:bg-[#FFF9F6] focus:border-[#6F7C6B] text-[#352116] transition">
-          <p class="text-[11px] text-[#6F7C6B] mt-1">Dữ liệu được lưu tại: <strong class="text-[#352116] font-mono">D:\app\finance\expense_data.db</strong></p>
-        </div>
-
-        <!-- Google Cloud Run Sync Section -->
-        <div class="pt-3 border-t border-[#BABDB2]/60 space-y-2">
+      <div class="space-y-4 text-xs">
+        <!-- 1. SEPAY INTEGRATION -->
+        <div class="bg-[#EEF1ED]/70 border border-[#CFD5CE] rounded-2xl p-3.5 space-y-2.5">
           <div class="flex items-center justify-between">
-            <label class="block font-bold text-[#3E5247] flex items-center gap-1.5">
-              <i data-lucide="cloud" class="w-4 h-4 text-[#6F7C6B]"></i>
-              <span>Đồng Bộ Google Cloud Run (2 chiều)</span>
-            </label>
-            <span id="syncLastTimeBadge" class="text-[10px] text-[#6F7C6B] font-medium">Chưa đồng bộ</span>
+            <span class="font-extrabold text-[#3E5247] flex items-center gap-1.5">
+              <i data-lucide="landmark" class="w-4 h-4 text-[#6F7C6B]"></i>
+              <span>Đồng Bộ Ngân Hàng SePay (MB Bank)</span>
+            </span>
+            <span id="sepayStatusBadge" class="text-[10px] px-2 py-0.5 rounded-full font-bold bg-[#FFF9F6] text-[#6F7C6B] border border-[#BABDB2]">Chưa cấu hình</span>
           </div>
-          <div class="flex items-center gap-2">
-            <input type="url" id="settingsCloudUrl" placeholder="https://life-hub-xxxx.a.run.app" class="flex-1 bg-[#FFF0E9] border border-[#BABDB2] rounded-xl px-3 py-2 text-xs font-mono outline-none focus:bg-[#FFF9F6] focus:border-[#6F7C6B] text-[#352116] transition">
-            <button onclick="triggerCloudSyncNow()" id="btnTriggerSync" class="px-3 py-2 text-xs font-bold rounded-xl bg-[#6F7C6B] text-white hover:bg-[#3E5247] transition flex items-center gap-1.5 cursor-pointer shrink-0 shadow-2xs">
-              <i data-lucide="refresh-cw" id="syncSpinIcon" class="w-3.5 h-3.5"></i>
-              <span>Đồng bộ ngay</span>
+
+          <div>
+            <label class="block font-bold text-[#352116] mb-1 text-[11px]">URL Webhook (dán vào my.sepay.vn)</label>
+            <div class="flex items-center gap-1.5">
+              <input type="text" id="sepayWebhookUrlDisplay" readonly value="https://surgust.io.vn/api/webhook/sepay" class="flex-1 bg-[#FFF9F6] border border-[#BABDB2] rounded-xl px-2.5 py-1.5 text-[11px] font-mono text-[#3E5247] outline-none select-all">
+              <button type="button" onclick="copySepayWebhookUrl()" class="px-2.5 py-1.5 rounded-xl bg-[#3E5247] text-[#FFF9F6] text-[11px] font-bold hover:bg-[#2F4037] transition cursor-pointer shrink-0">Copy</button>
+            </div>
+          </div>
+
+          <div class="grid grid-cols-1 sm:grid-cols-2 gap-2">
+            <div>
+              <label class="block font-bold text-[#352116] mb-1 text-[11px]">SePay API Token</label>
+              <input type="password" id="settingsSepayToken" placeholder="Đặt trên Render hoặc dán tại đây" class="w-full bg-[#FFF9F6] border border-[#BABDB2] rounded-xl px-2.5 py-1.5 text-[11px] font-mono outline-none focus:border-[#6F7C6B] text-[#352116]">
+            </div>
+            <div>
+              <label class="block font-bold text-[#352116] mb-1 text-[11px]">Số tài khoản MB (tùy chọn)</label>
+              <input type="text" id="settingsSepayAccount" placeholder="VD: 0987654321" class="w-full bg-[#FFF9F6] border border-[#BABDB2] rounded-xl px-2.5 py-1.5 text-[11px] font-mono outline-none focus:border-[#6F7C6B] text-[#352116]">
+            </div>
+          </div>
+
+          <div class="flex items-center justify-between pt-1">
+            <span id="sepayLastSyncLabel" class="text-[10px] text-[#6F7C6B]">Chưa đồng bộ API</span>
+            <button type="button" onclick="syncSePayNow()" class="px-3 py-1.5 text-[11px] font-bold rounded-xl bg-[#3E5247] text-[#FFF9F6] hover:bg-[#2F4037] transition flex items-center gap-1.5 cursor-pointer shadow-2xs">
+              <i data-lucide="refresh-cw" class="w-3 h-3"></i>
+              <span>Kéo giao dịch SePay ngay</span>
             </button>
           </div>
-          <p class="text-[10px] text-[#6F7C6B] leading-relaxed">
-            Nhập đường link Cloud Run sau khi triển khai. Nhấn <strong>Đồng bộ ngay</strong> để kéo mọi dữ liệu bạn nhập trên iPhone về máy tính và ngược lại!
-          </p>
         </div>
-      </div>
 
-      <div class="flex items-center justify-end gap-2 pt-2">
-        <button onclick="closeSettingsModal()" class="px-4 py-2 text-xs font-bold rounded-xl border border-[#BABDB2] text-[#6F7C6B] hover:text-[#352116] hover:bg-[#F2E4DC] transition">
-          Đóng
-        </button>
-        <button onclick="saveSettings()" class="px-5 py-2 text-xs font-bold rounded-xl bg-[#3E5247] text-[#FFF9F6] hover:bg-[#2F4037] transition shadow-sm">
-          Lưu cài đặt
-        </button>
-      </div>
-    </div>
-  </div>
+        <!-- 2. USER RULES MANAGER -->
+        <div class="border border-[#BABDB2] bg-[#FFF0E9]/60 rounded-2xl p-3.5 space-y-2.5">
+          <div class="flex items-center justify-between">
+            <span class="font-extrabold text-[#3E5247] flex items-center gap-1.5">
+              <i data-lucide="sparkles" class="w-4 h-4 text-[#D05D0A]"></i>
+              <span>Quy Tắc Tự Phân Loại</span>
+            </span>
+            <span id="rulesCountBadge" class="text-[10px] font-bold text-[#6F7C6B]">0 quy tắc</span>
+          </div>
 
-  <!-- ================= MOBILE CONNECT MODAL ================= -->
-  <div id="mobileConnectModal" class="hidden fixed inset-0 z-50 flex items-end sm:items-center justify-center bg-[#352116]/45 backdrop-blur-sm p-0 sm:p-4 modal-overlay-animate">
-    <div class="bg-[#FFF9F6] rounded-t-[28px] sm:rounded-3xl max-w-lg w-full p-6 shadow-2xl border border-[#BABDB2] relative space-y-4 max-h-[90vh] overflow-y-auto modal-content-animate modal-dialog-bottomsheet"><div class="sheet-handle md:hidden"></div>
-      <div class="flex items-center justify-between border-b border-[#BABDB2]/70 pb-3">
-        <div class="flex items-center gap-2.5">
-          <div class="w-9 h-9 rounded-xl bg-[#6F7C6B]/15 border border-[#6F7C6B]/30 text-[#6F7C6B] flex items-center justify-center">
-            <i data-lucide="smartphone" class="w-5 h-5"></i>
+          <div class="flex flex-col sm:flex-row gap-1.5">
+            <input type="text" id="newRulePattern" placeholder="Từ khóa (VD: shopee, grab, winmart...)" class="flex-1 bg-[#FFF9F6] border border-[#BABDB2] rounded-xl px-2.5 py-1.5 text-xs outline-none focus:border-[#6F7C6B] text-[#352116]">
+            <select id="newRuleCategory" class="bg-[#FFF9F6] border border-[#BABDB2] rounded-xl px-2.5 py-1.5 text-xs font-semibold text-[#352116] outline-none">
+              <option value="Ăn uống">Ăn uống</option>
+              <option value="Mua sắm">Mua sắm</option>
+              <option value="Di chuyển">Di chuyển</option>
+              <option value="Chuyển khoản nội bộ">Chuyển khoản nội bộ</option>
+            </select>
+            <button type="button" onclick="addUserRuleFromSettings()" class="px-3 py-1.5 rounded-xl bg-[#3E5247] text-[#FFF9F6] font-bold text-xs hover:bg-[#2F4037] transition cursor-pointer shrink-0">+ Thêm</button>
+          </div>
+
+          <div id="settingsRulesList" class="max-h-36 overflow-y-auto space-y-1.5 pr-1">
+            <!-- Populated dynamically -->
+          </div>
+        </div>
+
+        <!-- 3. PIN SECURITY & GEMINI AI -->
+        <div class="grid grid-cols-1 sm:grid-cols-2 gap-3 pt-1">
+          <div>
+            <label class="block font-bold text-[#352116] mb-1">Gemini API Key (AI phân loại)</label>
+            <input type="password" id="settingsApiKey" placeholder="Nhập Gemini API Key..." class="w-full bg-[#FFF0E9] border border-[#BABDB2] rounded-xl px-3 py-2 text-xs font-mono outline-none focus:bg-[#FFF9F6] focus:border-[#6F7C6B] text-[#352116] transition">
           </div>
           <div>
-            <h3 class="font-extrabold text-base text-[#352116] tracking-tight">Kết Nối iPhone & iPad</h3>
-            <p class="text-[11px] text-[#6F7C6B]">Mở ứng dụng trên điện thoại qua Wi-Fi</p>
+            <label class="block font-bold text-[#352116] mb-1 flex items-center justify-between">
+              <span>Mã PIN khóa app (4-6 số)</span>
+              <span id="pinStatusBadge" class="text-[10px] font-bold text-[#6F7C6B]">Đang tắt</span>
+            </label>
+            <input type="password" inputmode="numeric" id="settingsAppPin" placeholder="Đặt trên Render hoặc nhập tại đây" class="w-full bg-[#FFF0E9] border border-[#BABDB2] rounded-xl px-3 py-2 text-xs font-mono outline-none focus:bg-[#FFF9F6] focus:border-[#6F7C6B] text-[#352116] transition">
           </div>
         </div>
-        <button onclick="closeMobileConnectModal()" class="text-[#9BA59D] hover:text-[#352116] p-1.5 rounded-xl hover:bg-[#F2E4DC] transition cursor-pointer">
-          <i data-lucide="x" class="w-4 h-4"></i>
-        </button>
-      </div>
 
-      <!-- QR Code & Link Container -->
-      <div class="text-center py-2 space-y-3">
-        <div class="inline-block p-3 rounded-2xl bg-white border border-[#BABDB2] shadow-xs">
-          <img id="mobileQrImg" src="" alt="Mã QR kết nối điện thoại" class="w-48 h-48 mx-auto rounded-xl">
-        </div>
-        <div class="space-y-1">
-          <p class="text-xs font-bold text-[#352116]">Quét mã QR bằng Camera iPhone / iPad</p>
-          <p class="text-[11px] text-[#6F7C6B]">Hoặc truy cập trực tiếp bằng trình duyệt Safari:</p>
-        </div>
-        <div class="flex items-center gap-2 bg-[#FFF0E9] p-2 rounded-xl border border-[#BABDB2]">
-          <input type="text" id="mobileConnectUrlInput" readonly class="bg-transparent text-xs font-bold text-[#6F7C6B] flex-1 outline-none px-2 select-all">
-          <button onclick="copyMobileUrl()" id="mobileCopyBtn" class="px-3 py-1.5 text-xs font-bold rounded-lg bg-[#3E5247] text-[#FFF9F6] hover:bg-[#2F4037] transition cursor-pointer shrink-0">
-            Sao chép
+        <!-- Cloud Sync & Danger Zone -->
+        <div class="pt-2 border-t border-[#BABDB2]/60 flex items-center justify-between gap-2 flex-wrap">
+          <button type="button" onclick="triggerCloudSyncNow()" class="px-3 py-1.5 text-xs font-bold rounded-xl bg-[#F2E4DC] text-[#3E5247] hover:bg-[#E7D8CE] transition flex items-center gap-1.5 cursor-pointer">
+            <i data-lucide="cloud" class="w-3.5 h-3.5"></i>
+            <span>Đồng bộ Cloud Gist</span>
+          </button>
+          <button type="button" id="settingsLockBtn" onclick="lockAppNow()" class="hidden px-3 py-1.5 text-xs font-bold rounded-xl bg-[#FCF0E3] text-[#9E4405] border border-[#E7A366] hover:bg-[#F8E2CA] transition flex items-center gap-1.5 cursor-pointer">
+            <i data-lucide="lock" class="w-3.5 h-3.5"></i>
+            <span>Khóa ngay</span>
+          </button>
+          <button type="button" onclick="resetAllData()" class="px-3 py-1.5 text-xs font-bold rounded-xl bg-[#FCEEED] text-[#D05D0A] border border-[#F5C6C3] hover:bg-[#FADBD8] transition flex items-center gap-1.5 cursor-pointer ml-auto">
+            <i data-lucide="trash-2" class="w-3.5 h-3.5"></i>
+            <span>Xóa toàn bộ dữ liệu</span>
           </button>
         </div>
       </div>
 
-      <!-- 3-Step Setup Instructions -->
-      <div class="bg-[#EEF1ED] p-4 rounded-2xl border border-[#CFD5CE] space-y-2 text-xs text-[#352116]">
-        <h4 class="font-bold text-[#3E5247] flex items-center gap-1.5">
-          <i data-lucide="sparkles" class="w-3.5 h-3.5 text-[#6F7C6B]"></i>
-          <span>Cách cài thành ứng dụng toàn màn hình trên iPhone / iPad:</span>
-        </h4>
-        <ol class="space-y-1.5 text-[11px] text-[#3E5247] list-decimal list-inside leading-relaxed">
-          <li>Đảm bảo điện thoại đang kết nối <strong>cùng Wi-Fi</strong> với laptop.</li>
-          <li>Mở link bằng <strong>Safari</strong> trên iPhone/iPad.</li>
-          <li>Bấm nút <strong>Chia sẻ (Share)</strong> ở thanh dưới Safari -> Chọn <strong>"Thêm vào MH chính" (Add to Home Screen)</strong>.</li>
-        </ol>
-      </div>
-
-      <!-- Cloud 24/7 notice -->
-      <div class="bg-[#FCF0E3] p-3 rounded-2xl border border-[#F5D7B8] text-[11px] text-[#9E4405] leading-relaxed flex items-start gap-2">
-        <i data-lucide="info" class="w-4 h-4 text-[#E7A366] shrink-0 mt-0.5"></i>
-        <span><strong>Lưu ý:</strong> Khi kết nối qua Wi-Fi nội bộ, laptop đóng vai trò máy chủ nên cần mở máy. Nếu bạn muốn dùng 24/7 ở bất kỳ đâu ngay cả khi <strong>laptop tắt nguồn</strong>, chúng tôi có thể thiết lập đưa dữ liệu lên Cloud (Render/Railway) miễn phí cho bạn.</span>
-      </div>
-
-      <div class="flex justify-end pt-1">
-        <button onclick="closeMobileConnectModal()" class="px-5 py-2 text-xs font-bold rounded-xl bg-[#3E5247] text-[#FFF9F6] hover:bg-[#2F4037] transition cursor-pointer">
-          Đã hiểu
+      <div class="flex items-center justify-end gap-2 pt-2 border-t border-[#BABDB2]/60">
+        <button onclick="closeSettingsModal()" class="px-4 py-2 text-xs font-bold rounded-xl border border-[#BABDB2] text-[#6F7C6B] hover:text-[#352116] hover:bg-[#F2E4DC] transition cursor-pointer">
+          Đóng
+        </button>
+        <button onclick="saveSettings()" class="px-5 py-2 text-xs font-bold rounded-xl bg-[#3E5247] text-[#FFF9F6] hover:bg-[#2F4037] transition shadow-sm cursor-pointer">
+          Lưu cài đặt
         </button>
       </div>
     </div>
@@ -1542,6 +1464,7 @@
             <select id="transType" class="w-full bg-[#FFF0E9] border border-[#BABDB2] rounded-xl px-3 py-2 text-xs font-semibold text-[#352116] outline-none">
               <option value="expense">Chi tiêu (-)</option>
               <option value="income">Thu nhập (+)</option>
+              <option value="transfer">Chuyển khoản nội bộ (⇄)</option>
             </select>
           </div>
         </div>
@@ -1610,21 +1533,15 @@
           </div>
         </div>
 
-        <div class="grid grid-cols-2 gap-2.5">
-          <div>
-            <label class="block font-bold text-[#352116] mb-1">Danh mục</label>
-            <select id="todoModalCategory" class="w-full bg-[#FFF0E9] border border-[#BABDB2] rounded-xl px-3 py-2 text-xs font-semibold text-[#352116] outline-none">
-              <option value="Công việc">Công việc</option>
-              <option value="Học tập">Học tập</option>
-              <option value="Tài chính">Tài chính</option>
-              <option value="Sức khỏe">Sức khỏe</option>
-              <option value="Cá nhân">Cá nhân</option>
-            </select>
-          </div>
-          <div>
-            <label class="block font-bold text-[#352116] mb-1">Ước tính Pomodoro (25p)</label>
-            <input type="number" id="todoModalPomoEst" min="1" max="20" value="1" class="w-full bg-[#FFF0E9] border border-[#BABDB2] rounded-xl px-3 py-2 text-xs font-bold text-[#352116] outline-none">
-          </div>
+        <div>
+          <label class="block font-bold text-[#352116] mb-1">Danh mục</label>
+          <select id="todoModalCategory" class="w-full bg-[#FFF0E9] border border-[#BABDB2] rounded-xl px-3 py-2 text-xs font-semibold text-[#352116] outline-none">
+            <option value="Công việc">Công việc</option>
+            <option value="Học tập">Học tập</option>
+            <option value="Tài chính">Tài chính</option>
+            <option value="Sức khỏe">Sức khỏe</option>
+            <option value="Cá nhân">Cá nhân</option>
+          </select>
         </div>
       </div>
 
@@ -1634,68 +1551,6 @@
         </button>
         <button onclick="saveTodoModalAction()" class="px-5 py-2 text-xs font-bold rounded-xl bg-[#3E5247] text-[#FFF9F6] hover:bg-[#2F4037] transition shadow-sm cursor-pointer">
           Lưu công việc
-        </button>
-      </div>
-    </div>
-  </div>
-
-  <!-- ================= NOTE MODAL (CREATE / EDIT) ================= -->
-  <div id="noteModal" class="hidden fixed inset-0 z-50 flex items-end sm:items-center justify-center bg-[#352116]/45 backdrop-blur-sm p-0 sm:p-4 modal-overlay-animate">
-    <div class="bg-[#FFF9F6] rounded-t-[28px] sm:rounded-3xl max-w-lg w-full p-5 sm:p-6 shadow-2xl border border-[#BABDB2] relative space-y-4 modal-dialog-content modal-content-animate modal-dialog-bottomsheet"><div class="sheet-handle md:hidden"></div>
-      <div class="flex items-center justify-between border-b border-[#BABDB2]/70 pb-3">
-        <div class="flex items-center gap-2">
-          <div class="w-8 h-8 rounded-xl bg-[#F2E4DC] text-[#3E5247] flex items-center justify-center border border-[#BABDB2]">
-            <i data-lucide="sticky-note" class="w-4 h-4"></i>
-          </div>
-          <div>
-            <h3 class="font-extrabold text-base text-[#352116] tracking-tight" id="noteModalHeader">Ghi Chú Mới</h3>
-            <p class="text-xs text-[#6F7C6B]">Lưu trữ tri thức & ý tưởng (Second Brain)</p>
-          </div>
-        </div>
-        <button onclick="closeNoteModal()" class="text-[#9BA59D] hover:text-[#352116] p-1.5 rounded-xl hover:bg-[#F2E4DC] transition">
-          <i data-lucide="x" class="w-4 h-4"></i>
-        </button>
-      </div>
-
-      <input type="hidden" id="noteModalId" value="">
-
-      <div class="space-y-3 text-xs">
-        <div>
-          <label class="block font-bold text-[#352116] mb-1">Tiêu đề ghi chú <span class="text-[#D05D0A]">*</span></label>
-          <input type="text" id="noteModalTitle" placeholder="VD: Quy tắc đầu tư, Kỹ thuật Pomodoro..." class="w-full bg-[#FFF0E9] border border-[#BABDB2] rounded-xl px-3 py-2 text-xs font-bold outline-none focus:bg-[#FFF9F6] focus:border-[#6F7C6B] text-[#352116] transition">
-        </div>
-
-        <div class="grid grid-cols-2 gap-2.5">
-          <div>
-            <label class="block font-bold text-[#352116] mb-1">Chủ đề / Danh mục</label>
-            <select id="noteModalCategory" class="w-full bg-[#FFF0E9] border border-[#BABDB2] rounded-xl px-3 py-2 text-xs font-semibold text-[#352116] outline-none">
-              <option value="Ý tưởng">Ý tưởng</option>
-              <option value="Công việc">Công việc</option>
-              <option value="Học tập">Học tập</option>
-              <option value="Tài chính">Tài chính</option>
-              <option value="Cá nhân">Cá nhân</option>
-            </select>
-          </div>
-          <div class="flex items-end pb-1.5">
-            <label class="flex items-center gap-2 cursor-pointer select-none">
-              <input type="checkbox" id="noteModalIsPinned" class="rounded accent-[#6F7C6B] w-4 h-4 cursor-pointer">
-              <span class="text-xs font-bold text-[#352116]">Ghim lên đầu trang</span>
-            </label>
-          </div>
-        </div>
-
-        <div>
-          <label class="block font-bold text-[#352116] mb-1">Nội dung ghi chú</label>
-          <textarea id="noteModalContent" rows="6" placeholder="Viết nội dung, gạch đầu dòng, công thức hoặc đoạn văn bản cần nhớ..." class="w-full bg-[#FFF0E9] border border-[#BABDB2] rounded-xl p-3 text-xs outline-none focus:bg-[#FFF9F6] focus:border-[#6F7C6B] text-[#352116] transition resize-none leading-relaxed"></textarea>
-        </div>
-      </div>
-
-      <div class="flex items-center justify-end gap-2 pt-2 border-t border-[#BABDB2]/60">
-        <button onclick="closeNoteModal()" class="px-4 py-2 text-xs font-bold rounded-xl border border-[#BABDB2] text-[#6F7C6B] hover:text-[#352116] hover:bg-[#F2E4DC] transition cursor-pointer">
-          Hủy bỏ
-        </button>
-        <button onclick="saveNoteModalAction()" class="px-5 py-2 text-xs font-bold rounded-xl bg-[#3E5247] text-[#FFF9F6] hover:bg-[#2F4037] transition shadow-sm cursor-pointer">
-          Lưu ghi chú
         </button>
       </div>
     </div>
@@ -1770,8 +1625,8 @@
     <!-- Populated dynamically -->
   </div>
 
-  <!-- ================= MOBILE BOTTOM NAVIGATION (Apple iOS 26 Liquid Glass Interactive Lens Track) ================= -->
-  <nav id="mobileBottomNav" role="tablist" aria-label="Điều hướng chính" data-liquid-glass="" style="--lg-count: 5; --lg-index: 0;" class="app-bottom-nav lg-track lg-track--tabbar md:hidden fixed z-40 select-none">
+  <!-- ================= MOBILE BOTTOM NAVIGATION (Apple iOS 26 Liquid Glass 4-Tab Track) ================= -->
+  <nav id="mobileBottomNav" role="tablist" aria-label="Điều hướng chính" data-liquid-glass="" style="--lg-count: 4; --lg-index: 0;" class="app-bottom-nav lg-track lg-track--tabbar md:hidden fixed z-40 select-none">
     <span id="bottomNavGlass" class="lg-glass lg-track__glass" aria-hidden="true"></span>
     <span id="bottomNavPill" class="lg-track__select" aria-hidden="true"></span>
     <button type="button" role="tab" data-lg-item="0" data-tab="dashboard" id="mobileNav_dashboard" aria-selected="true" aria-label="Tổng quan" class="lg-track__item">
@@ -1782,27 +1637,45 @@
       <span class="lg-nav__icon"><i data-lucide="wallet" class="w-5 h-5"></i></span>
       <span class="lg-nav__label">Tài chính</span>
     </button>
-    <button type="button" role="tab" data-lg-item="2" data-tab="todos" id="mobileNav_todos" aria-selected="false" aria-label="Việc làm" class="lg-track__item">
+    <button type="button" role="tab" data-lg-item="2" data-tab="todos" id="mobileNav_todos" aria-selected="false" aria-label="Kế hoạch" class="lg-track__item">
       <span class="lg-nav__icon"><i data-lucide="check-square" class="w-5 h-5"></i></span>
-      <span class="lg-nav__label">Việc làm</span>
+      <span class="lg-nav__label">Kế hoạch</span>
     </button>
-    <button type="button" role="tab" data-lg-item="3" data-tab="habits" id="mobileNav_habits" aria-selected="false" aria-label="Thói quen" class="lg-track__item">
-      <span class="lg-nav__icon"><i data-lucide="flame" class="w-5 h-5"></i></span>
-      <span class="lg-nav__label">Thói quen</span>
-    </button>
-    <button type="button" role="tab" data-lg-item="4" data-tab="notebook" id="mobileNav_notebook" aria-selected="false" aria-label="Sổ tay" class="lg-track__item">
+    <button type="button" role="tab" data-lg-item="3" data-tab="journal" id="mobileNav_journal" aria-selected="false" aria-label="Nhật ký" class="lg-track__item">
       <span class="lg-nav__icon"><i data-lucide="book-open" class="w-5 h-5"></i></span>
-      <span class="lg-nav__label">Sổ tay</span>
+      <span class="lg-nav__label">Nhật ký</span>
     </button>
     <span id="bottomNavLens" class="lg-glass lg-track__lens" data-lg-mirror-bare="" aria-hidden="true"></span>
   </nav>
+
+  <!-- ================= PIN LOCK OVERLAY ================= -->
+  <div id="pinLockOverlay" class="hidden fixed inset-0 z-[999] bg-[#FFF0E9] flex items-center justify-center p-4 select-none">
+    <div class="w-full max-w-xs bg-[#FFF9F6] border border-[#BABDB2] rounded-3xl p-6 shadow-xl text-center space-y-5">
+      <div class="w-12 h-12 rounded-2xl bg-[#EEF1ED] border border-[#CFD5CE] text-[#3E5247] flex items-center justify-center mx-auto">
+        <i data-lucide="lock" class="w-6 h-6"></i>
+      </div>
+      <div>
+        <h2 class="text-lg font-extrabold text-[#352116] tracking-tight">Life Hub OS</h2>
+        <p class="text-xs text-[#6F7C6B] mt-1">Nhập mã PIN để mở khóa dữ liệu tài chính</p>
+      </div>
+
+      <form onsubmit="submitPinLogin(event)" class="space-y-4">
+        <input type="password" inputmode="numeric" id="pinLoginInput" autocomplete="current-password" placeholder="Nhập mã PIN..." class="w-full text-center tracking-[0.35em] text-lg font-extrabold bg-[#FFF0E9] border border-[#BABDB2] rounded-2xl px-4 py-3 text-[#352116] outline-none focus:bg-[#FFF9F6] focus:border-[#3E5247] transition">
+        <p id="pinLoginError" class="hidden text-xs font-bold text-[#D05D0A]"></p>
+        <button type="submit" id="pinLoginSubmitBtn" class="w-full py-3 rounded-2xl bg-[#3E5247] text-[#FFF9F6] hover:bg-[#2F4037] font-bold text-sm shadow-sm transition cursor-pointer">
+          Mở khóa
+        </button>
+      </form>
+      <p class="text-[10px] text-[#9BA59D]">Tự động ghi nhớ đăng nhập 30 ngày trên thiết bị này</p>
+    </div>
+  </div>
 
   <!-- Toast Container -->
   <div id="toastContainer" class="fixed top-4 right-4 z-50 flex flex-col gap-2 pointer-events-none max-w-sm"></div>
 
   <!-- Application Logic -->
-  <script src="/static/js/app.js?v=2.21.1"></script>
-  <script src="/static/js/life_hub.js?v=2.21.1"></script>
-  <script src="/static/js/liquid_glass_nav.js?v=2.21.1"></script>
+  <script src="/static/js/app.js?v=2.22.0"></script>
+  <script src="/static/js/life_hub.js?v=2.22.0"></script>
+  <script src="/static/js/liquid_glass_nav.js?v=2.22.0"></script>
 </body>
 </html>

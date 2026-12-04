@@ -1,5 +1,7 @@
 import os
 import sys
+import hmac
+import hashlib
 import threading
 import io
 import csv
@@ -11,15 +13,16 @@ import calendar
 from typing import Optional, List
 import asyncio
 from pydantic import BaseModel
-from fastapi import FastAPI, UploadFile, File, Form, Query, HTTPException, Depends, WebSocket, WebSocketDisconnect
+from fastapi import FastAPI, UploadFile, File, Form, Query, HTTPException, Depends, WebSocket, WebSocketDisconnect, Request
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.staticfiles import StaticFiles
-from fastapi.responses import FileResponse, StreamingResponse
+from fastapi.responses import FileResponse, StreamingResponse, JSONResponse
 
 from app.database import get_db_connection, init_db
 from app.models import (
     TransactionCreate, TransactionUpdate, SettingsUpdate, RawTextUpload, UserRuleCreate, CategoryUpdate,
-    TodoCreate, TodoUpdate, TodoStatusUpdate, HabitCreate, HabitUpdate, JournalEntryCreate, NoteCreate, NoteUpdate
+    TodoCreate, TodoUpdate, TodoStatusUpdate, HabitCreate, HabitUpdate, JournalEntryCreate, NoteCreate, NoteUpdate,
+    PinLoginRequest, SePaySyncRequest
 )
 from app.parsers.csv_parser import parse_csv_statement
 from app.parsers.excel_parser import parse_excel_statement
@@ -66,6 +69,96 @@ async def no_stale_cache_middleware(request, call_next):
     elif path.startswith("/static/") and (path.endswith(".js") or path.endswith(".css")):
         response.headers["Cache-Control"] = "no-cache, must-revalidate"
     return response
+
+# ================= PIN LOCK SECURITY & HEALTHCHECK =================
+PIN_COOKIE_NAME = "lh_auth"
+
+def _get_configured_pin() -> tuple[str, str]:
+    env_pin = os.environ.get("APP_PIN", "").strip()
+    if env_pin:
+        return env_pin, "env"
+    try:
+        conn = get_db_connection()
+        c = conn.cursor()
+        c.execute("SELECT value FROM settings WHERE key = 'app_pin'")
+        row = c.fetchone()
+        conn.close()
+        db_pin = (row["value"] if row and row["value"] else "").strip()
+        if db_pin:
+            return db_pin, "db"
+    except Exception:
+        pass
+    return "", "none"
+
+def _make_pin_token(pin: str) -> str:
+    return hmac.new(pin.encode("utf-8"), b"lifehub-pin-v1", hashlib.sha256).hexdigest()
+
+def _is_cookie_valid(cookie_val: Optional[str], pin: str) -> bool:
+    if not pin:
+        return True
+    if not cookie_val:
+        return False
+    expected = _make_pin_token(pin)
+    return hmac.compare_digest(cookie_val, expected)
+
+@app.middleware("http")
+async def pin_auth_middleware(request: Request, call_next):
+    path = request.url.path
+    if not path.startswith("/api/"):
+        return await call_next(request)
+
+    exempt_paths = {"/api/health", "/api/webhook/sepay", "/api/auth/status", "/api/auth/login", "/api/auth/logout"}
+    if path in exempt_paths:
+        return await call_next(request)
+
+    pin, _ = _get_configured_pin()
+    if not pin:
+        return await call_next(request)
+
+    cookie_val = request.cookies.get(PIN_COOKIE_NAME)
+    if not _is_cookie_valid(cookie_val, pin):
+        return JSONResponse({"detail": "PIN required", "locked": True}, status_code=401)
+
+    return await call_next(request)
+
+@app.get("/api/health")
+def health_check():
+    return {"status": "ok", "timestamp": get_vn_now().isoformat()}
+
+@app.get("/api/auth/status")
+def auth_status(request: Request):
+    pin, source = _get_configured_pin()
+    cookie_val = request.cookies.get(PIN_COOKIE_NAME)
+    return {
+        "pin_enabled": bool(pin),
+        "authenticated": _is_cookie_valid(cookie_val, pin),
+        "pin_source": source
+    }
+
+@app.post("/api/auth/login")
+def auth_login(payload: PinLoginRequest):
+    pin, _ = _get_configured_pin()
+    if not pin:
+        return {"status": "ok", "pin_enabled": False}
+    if not hmac.compare_digest(payload.pin.strip(), pin):
+        raise HTTPException(status_code=401, detail="Mã PIN không đúng")
+    resp = JSONResponse({"status": "ok", "authenticated": True})
+    resp.set_cookie(
+        key=PIN_COOKIE_NAME,
+        value=_make_pin_token(pin),
+        max_age=30 * 86400,
+        httponly=True,
+        samesite="lax",
+        secure=is_cloud_instance(),
+        path="/"
+    )
+    return resp
+
+@app.post("/api/auth/logout")
+def auth_logout():
+    resp = JSONResponse({"status": "ok", "authenticated": False})
+    resp.delete_cookie(key=PIN_COOKIE_NAME, path="/")
+    return resp
 
 # ================= REALTIME WEBSOCKET SYNC MANAGER =================
 class HabitToggleDelta(BaseModel):
@@ -236,6 +329,10 @@ async def startup_cloud_listener():
 
 @app.websocket("/ws/sync")
 async def websocket_sync_endpoint(websocket: WebSocket):
+    pin, _ = _get_configured_pin()
+    if pin and not _is_cookie_valid(websocket.cookies.get(PIN_COOKIE_NAME), pin):
+        await websocket.close(code=4401)
+        return
     await sync_manager.connect(websocket)
     try:
         while True:
@@ -621,10 +718,11 @@ def get_transactions(
 @app.post("/api/transactions")
 def create_transaction(item: TransactionCreate):
     date_iso, month_iso, week_iso = parse_vietnamese_date(item.date)
+    tx_type = "transfer" if item.category == "Chuyển khoản nội bộ" else item.type
 
     conn = get_db_connection()
     c = conn.cursor()
-    trans_uid = f"{date_iso}||{item.amount}||{item.type}||{item.description}"
+    trans_uid = f"{date_iso}||{item.amount}||{tx_type}||{item.description}"
     c.execute("DELETE FROM deleted_records WHERE table_name = 'transactions' AND record_uid = ?", (trans_uid,))
     c.execute("""
         INSERT INTO transactions (
@@ -632,7 +730,7 @@ def create_transaction(item: TransactionCreate):
             description, raw_description, ref_no, is_manual_category, ai_confidence, updated_at
         ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, 1, 1.0, CURRENT_TIMESTAMP)
     """, (
-        date_iso, month_iso, week_iso, item.type, item.amount, item.category,
+        date_iso, month_iso, week_iso, tx_type, item.amount, item.category,
         item.description, item.raw_description or item.description, item.ref_no or ""
     ))
     new_id = c.lastrowid
@@ -695,11 +793,19 @@ def update_transaction_category(trans_id: int, payload: CategoryUpdate):
         conn.close()
         raise HTTPException(status_code=404, detail="Transaction not found")
 
+    new_type = current["type"]
+    if new_category == "Chuyển khoản nội bộ":
+        new_type = "transfer"
+    elif current["type"] == "transfer":
+        c.execute("SELECT type FROM categories WHERE name = ?", (new_category,))
+        cat_row = c.fetchone()
+        new_type = cat_row["type"] if (cat_row and cat_row["type"] in ("expense", "income")) else "expense"
+
     c.execute("""
         UPDATE transactions
-        SET category = ?, is_manual_category = 1, ai_confidence = 1.0, updated_at = CURRENT_TIMESTAMP
+        SET category = ?, type = ?, is_manual_category = 1, ai_confidence = 1.0, updated_at = CURRENT_TIMESTAMP
         WHERE id = ?
-    """, (new_category, trans_id))
+    """, (new_category, new_type, trans_id))
     conn.commit()
 
     # Re-fetch updated row with category color & icon
@@ -1129,7 +1235,7 @@ def add_rule(rule: UserRuleCreate):
     """, (rule.pattern.lower().strip(), rule.category))
     conn.commit()
     conn.close()
-    sync_manager.broadcast({"event": "data_changed", "tab": "finance", "action": "delete_statement", "statement_id": statement_id, "timestamp": datetime.datetime.now().isoformat()})
+    sync_manager.broadcast({"event": "data_changed", "tab": "finance", "action": "add_rule", "timestamp": datetime.datetime.now().isoformat()})
     return {"status": "success"}
 
 @app.delete("/api/rules/{rule_id}")
@@ -1141,6 +1247,219 @@ def delete_rule(rule_id: int):
     conn.close()
     return {"status": "success"}
 
+def _get_sepay_config() -> dict:
+    conn = get_db_connection()
+    c = conn.cursor()
+    c.execute("SELECT key, value FROM settings WHERE key IN ('sepay_api_token', 'sepay_account_number', 'sepay_last_sync', 'sepay_webhook_api_key', 'app_pin')")
+    db_cfg = {r["key"]: (r["value"] or "").strip() for r in c.fetchall()}
+    conn.close()
+
+    env_webhook = os.environ.get("SEPAY_WEBHOOK_API_KEY", "").strip()
+    env_token = os.environ.get("SEPAY_API_TOKEN", "").strip()
+    env_pin = os.environ.get("APP_PIN", "").strip()
+
+    return {
+        "webhook_key": env_webhook or db_cfg.get("sepay_webhook_api_key", ""),
+        "webhook_source": "env" if env_webhook else ("db" if db_cfg.get("sepay_webhook_api_key") else "none"),
+        "api_token": env_token or db_cfg.get("sepay_api_token", ""),
+        "api_source": "env" if env_token else ("db" if db_cfg.get("sepay_api_token") else "none"),
+        "account_number": os.environ.get("SEPAY_ACCOUNT_NUMBER", "").strip() or db_cfg.get("sepay_account_number", ""),
+        "last_sync": db_cfg.get("sepay_last_sync", ""),
+        "pin_enabled": bool(env_pin or db_cfg.get("app_pin", "")),
+        "pin_source": "env" if env_pin else ("db" if db_cfg.get("app_pin") else "none"),
+    }
+
+async def ingest_sepay_transactions(items: list[dict], source: str = "sepay") -> dict:
+    if not items:
+        return {"inserted": 0, "skipped": 0}
+
+    conn = get_db_connection()
+    c = conn.cursor()
+
+    candidates = []
+    skipped = 0
+
+    for item in items:
+        if not isinstance(item, dict):
+            continue
+        raw_amount = item.get("transferAmount") or item.get("amount_out") or item.get("amount_in") or 0
+        try:
+            amount = float(raw_amount)
+        except Exception:
+            amount = 0.0
+        if amount <= 0:
+            skipped += 1
+            continue
+
+        t_type_raw = str(item.get("transferType") or "").strip().lower()
+        if t_type_raw == "in" or (not t_type_raw and float(item.get("amount_in") or 0) > 0):
+            tx_type = "income"
+        else:
+            tx_type = "expense"
+
+        raw_date = str(item.get("transactionDate") or item.get("transaction_date") or "").strip()
+        date_part = raw_date.split(" ")[0].split("T")[0] if raw_date else get_vn_today().isoformat()
+        date_iso, month_iso, week_iso = parse_vietnamese_date(date_part)
+
+        raw_desc = str(item.get("content") or item.get("description") or item.get("transaction_content") or "Giao dịch SePay").strip()
+        if not raw_desc:
+            raw_desc = "Giao dịch SePay"
+
+        ref_no = str(item.get("referenceCode") or item.get("reference_number") or "").strip()
+        if not ref_no and item.get("id"):
+            ref_no = f"sepay_{item.get('id')}"
+
+        balance = None
+        if item.get("accumulated") is not None:
+            try:
+                balance = float(item.get("accumulated"))
+            except Exception:
+                balance = None
+
+        # 1. Duplicate check by ref_no
+        if ref_no:
+            c.execute("SELECT id FROM transactions WHERE ref_no = ?", (ref_no,))
+            if c.fetchone():
+                skipped += 1
+                continue
+
+        # 2. Duplicate check by date + amount + description
+        c.execute("SELECT date, amount, description FROM transactions WHERE date = ? AND ABS(amount - ?) < 1", (date_iso, amount))
+        existing_same_day = [dict(r) for r in c.fetchall()]
+        if is_duplicate_transaction({"date": date_iso, "amount": amount, "description": raw_desc}, existing_same_day):
+            skipped += 1
+            continue
+
+        # 3. Check deletion tombstone
+        trans_uid = f"{date_iso}||{amount}||{tx_type}||{raw_desc}"
+        c.execute("SELECT 1 FROM deleted_records WHERE table_name = 'transactions' AND record_uid = ?", (trans_uid,))
+        if c.fetchone():
+            skipped += 1
+            continue
+
+        candidates.append({
+            "date": date_iso,
+            "month": month_iso,
+            "week": week_iso,
+            "type": tx_type,
+            "amount": amount,
+            "description": raw_desc,
+            "raw_description": raw_desc,
+            "ref_no": ref_no,
+            "balance": balance,
+        })
+
+    if not candidates:
+        conn.close()
+        return {"inserted": 0, "skipped": skipped}
+
+    categorized = await batch_categorize_transactions(candidates)
+    inserted = 0
+    for tx in categorized:
+        cat = tx.get("category") or "Chưa phân loại"
+        tx_type = "transfer" if cat == "Chuyển khoản nội bộ" else tx.get("type", "expense")
+        c.execute("""
+            INSERT INTO transactions (
+                date, month, week, type, amount, category,
+                description, raw_description, ref_no, balance,
+                ai_confidence, is_manual_category, updated_at
+            ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, CURRENT_TIMESTAMP)
+        """, (
+            tx["date"], tx["month"], tx["week"], tx_type, tx["amount"], cat,
+            tx["description"], tx["raw_description"], tx["ref_no"], tx["balance"],
+            tx.get("ai_confidence", 0.8), 1 if tx.get("is_manual_category") else 0
+        ))
+        inserted += 1
+
+    conn.commit()
+    conn.close()
+
+    if inserted > 0:
+        sync_manager.broadcast({
+            "event": "data_changed",
+            "tab": "finance",
+            "action": "sepay_ingest",
+            "source": source,
+            "inserted": inserted,
+            "timestamp": datetime.datetime.now().isoformat()
+        })
+
+    return {"inserted": inserted, "skipped": skipped}
+
+@app.post("/api/webhook/sepay")
+async def sepay_webhook(request: Request):
+    cfg = _get_sepay_config()
+    expected_key = cfg["webhook_key"]
+    if expected_key:
+        auth_header = (request.headers.get("Authorization") or "").strip()
+        provided = auth_header
+        for prefix in ("Apikey ", "apikey ", "Bearer ", "bearer "):
+            if provided.startswith(prefix):
+                provided = provided[len(prefix):].strip()
+                break
+        if not provided or not hmac.compare_digest(provided, expected_key):
+            raise HTTPException(status_code=401, detail="Invalid SePay API Key")
+
+    try:
+        payload = await request.json()
+    except Exception:
+        raise HTTPException(status_code=400, detail="Invalid JSON payload")
+
+    items = payload if isinstance(payload, list) else [payload]
+    res = await ingest_sepay_transactions(items, source="sepay_webhook")
+    return {"success": True, **res}
+
+@app.post("/api/sepay/sync")
+async def sync_sepay_transactions(payload: Optional[SePaySyncRequest] = None):
+    import httpx
+    cfg = _get_sepay_config()
+    token = cfg["api_token"]
+    if not token:
+        raise HTTPException(status_code=400, detail="Chưa cấu hình SEPAY_API_TOKEN trong Render hoặc Cài đặt")
+
+    limit = payload.limit if (payload and payload.limit) else 50
+    acc_num = (payload.account_number if (payload and payload.account_number) else cfg["account_number"]).strip()
+
+    params = {"limit": min(max(limit, 1), 200)}
+    if acc_num:
+        params["account_number"] = acc_num
+
+    try:
+        async with httpx.AsyncClient(timeout=20.0) as client:
+            res = await client.get(
+                "https://my.sepay.vn/userapi/transactions/list",
+                headers={"Authorization": f"Bearer {token}", "Accept": "application/json"},
+                params=params
+            )
+    except Exception as e:
+        raise HTTPException(status_code=502, detail=f"Không thể kết nối SePay API: {e}")
+
+    if res.status_code == 401:
+        raise HTTPException(status_code=401, detail="SePay API Token không hợp lệ hoặc đã hết hạn")
+    if res.status_code != 200:
+        raise HTTPException(status_code=502, detail=f"SePay API trả lỗi HTTP {res.status_code}")
+
+    data = res.json()
+    txs = data.get("transactions") or []
+    ingest_res = await ingest_sepay_transactions(txs, source="sepay_api")
+
+    now_str = get_vn_now().strftime("%H:%M - %d/%m/%Y")
+    conn = get_db_connection()
+    c = conn.cursor()
+    c.execute(
+        "INSERT INTO settings (key, value) VALUES ('sepay_last_sync', ?) ON CONFLICT(key) DO UPDATE SET value = excluded.value",
+        (now_str,)
+    )
+    conn.commit()
+    conn.close()
+
+    return {
+        "status": "success",
+        "fetched": len(txs),
+        "last_sync": now_str,
+        **ingest_res
+    }
+
 @app.get("/api/settings")
 def get_settings():
     conn = get_db_connection()
@@ -1148,14 +1467,21 @@ def get_settings():
     c.execute("SELECT key, value FROM settings")
     settings = {r["key"]: r["value"] for r in c.fetchall()}
     conn.close()
-    # Mask API keys for security in UI display
+    cfg = _get_sepay_config()
+    # Mask secret keys for security in UI display
     masked = dict(settings)
-    if masked.get("gemini_api_key"):
-        k = masked["gemini_api_key"]
-        masked["gemini_api_key_masked"] = k[:4] + "..." + k[-4:] if len(k) > 8 else "***"
-    if masked.get("openai_api_key"):
-        k = masked["openai_api_key"]
-        masked["openai_api_key_masked"] = k[:4] + "..." + k[-4:] if len(k) > 8 else "***"
+    for secret_key in ("gemini_api_key", "openai_api_key", "sepay_api_token", "sepay_webhook_api_key", "app_pin"):
+        raw_val = masked.pop(secret_key, "")
+        if raw_val:
+            masked[f"{secret_key}_masked"] = raw_val[:4] + "..." + raw_val[-4:] if len(raw_val) > 8 else "••••"
+    masked["sepay_webhook_configured"] = bool(cfg["webhook_key"])
+    masked["sepay_webhook_source"] = cfg["webhook_source"]
+    masked["sepay_api_configured"] = bool(cfg["api_token"])
+    masked["sepay_api_source"] = cfg["api_source"]
+    masked["sepay_account_number"] = cfg["account_number"]
+    masked["sepay_last_sync"] = cfg["last_sync"]
+    masked["pin_enabled"] = cfg["pin_enabled"]
+    masked["pin_source"] = cfg["pin_source"]
     return masked
 
 @app.post("/api/settings")
@@ -1163,9 +1489,13 @@ def update_settings(payload: SettingsUpdate):
     conn = get_db_connection()
     c = conn.cursor()
     updates = payload.dict(exclude_unset=True)
+    secret_fields = {"gemini_api_key", "openai_api_key", "sepay_api_token", "sepay_webhook_api_key", "app_pin"}
     for k, v in updates.items():
-        if v is not None:
-            c.execute("INSERT INTO settings (key, value) VALUES (?, ?) ON CONFLICT(key) DO UPDATE SET value = excluded.value", (k, v))
+        if v is None:
+            continue
+        if k in secret_fields and str(v).strip() == "":
+            continue
+        c.execute("INSERT INTO settings (key, value) VALUES (?, ?) ON CONFLICT(key) DO UPDATE SET value = excluded.value", (k, str(v).strip()))
     conn.commit()
     conn.close()
     return {"status": "success"}
