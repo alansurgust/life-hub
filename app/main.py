@@ -3506,13 +3506,14 @@ def import_sync_data(payload: dict):
 
         # 1. Transactions merge (with Last-Write-Wins updated_at check and created_at preservation)
         for t in payload.get("transactions", []):
+            t_ref = str(t.get("ref_no") or "").strip()
             trans_uid = f"{t.get('date')}||{t.get('amount')}||{t.get('type')}||{t.get('description')}"
-            if ("transactions", trans_uid) in del_records:
+            if ("transactions", trans_uid) in del_records or (t_ref and ("transactions", f"{trans_uid}||{t_ref}") in del_records):
                 continue
             c.execute("""
                 SELECT id, category, is_manual_category, updated_at, created_at FROM transactions 
-                WHERE date = ? AND amount = ? AND type = ? AND description = ?
-            """, (t.get("date"), t.get("amount"), t.get("type"), t.get("description")))
+                WHERE date = ? AND amount = ? AND type = ? AND description = ? AND COALESCE(ref_no, '') = ?
+            """, (t.get("date"), t.get("amount"), t.get("type"), t.get("description"), t_ref))
             row = c.fetchone()
             if not row:
                 c.execute("""
