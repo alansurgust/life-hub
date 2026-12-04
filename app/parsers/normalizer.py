@@ -196,10 +196,12 @@ def is_duplicate_transaction(candidate: Dict[str, Any], existing_rows: List[Dict
         if abs(ex_amount - cand_amount) > 0.5:
             continue
 
-        # 1. Exact reference match (if ref exists and is meaningful)
+        # 1. Exact reference match (if both have meaningful refs, distinct refs mean distinct transactions)
         ex_ref = str(ex.get("ref_no", "")).strip().lower()
-        if cand_ref and ex_ref and len(cand_ref) >= 4 and cand_ref == ex_ref:
-            return True
+        if cand_ref and ex_ref and len(cand_ref) >= 4 and len(ex_ref) >= 4:
+            if cand_ref == ex_ref:
+                return True
+            continue
 
         # 2. Balance match if available
         ex_bal = ex.get("balance")
