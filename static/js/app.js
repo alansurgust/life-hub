@@ -1439,8 +1439,11 @@ async function loadTransactions() {
         const catColor = catObj ? catObj.color : '#3E5247';
 
         let timeStr = '';
-        if (t.created_at && t.created_at.includes(' ')) {
-          timeStr = t.created_at.split(' ')[1].slice(0, 5);
+        if (t.created_at) {
+          const tsPart = t.created_at.includes(' ')
+            ? t.created_at.split(' ')[1]
+            : (t.created_at.includes('T') ? t.created_at.split('T')[1] : '');
+          if (tsPart) timeStr = tsPart.slice(0, 5);
         }
 
         const tr = document.createElement('tr');

@@ -748,7 +748,7 @@ def get_transactions(
         FROM transactions t
         LEFT JOIN categories c ON t.category = c.name
         {where_str}
-        ORDER BY t.date DESC, t.id DESC
+        ORDER BY t.date DESC, t.created_at DESC, t.id DESC
         LIMIT ? OFFSET ?
     """
     c.execute(query, params + [limit, offset])
@@ -766,14 +766,15 @@ def create_transaction(item: TransactionCreate):
     c = conn.cursor()
     trans_uid = f"{date_iso}||{item.amount}||{tx_type}||{item.description}"
     c.execute("DELETE FROM deleted_records WHERE table_name = 'transactions' AND record_uid = ?", (trans_uid,))
+    created_at_vn = f"{date_iso} {get_vn_now().strftime('%H:%M:%S')}"
     c.execute("""
         INSERT INTO transactions (
             date, month, week, type, amount, category, 
-            description, raw_description, ref_no, is_manual_category, ai_confidence, updated_at
-        ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, 1, 1.0, CURRENT_TIMESTAMP)
+            description, raw_description, ref_no, is_manual_category, ai_confidence, created_at, updated_at
+        ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, 1, 1.0, ?, CURRENT_TIMESTAMP)
     """, (
         date_iso, month_iso, week_iso, tx_type, item.amount, item.category,
-        item.description, item.raw_description or item.description, item.ref_no or ""
+        item.description, item.raw_description or item.description, item.ref_no or "", created_at_vn
     ))
     new_id = c.lastrowid
     conn.commit()
@@ -1337,6 +1338,7 @@ async def ingest_sepay_transactions(items: list[dict], source: str = "sepay") ->
 
     candidates = []
     skipped = 0
+    updated_times = 0
 
     def _parse_amount(val) -> float:
         if val is None:
@@ -1348,6 +1350,43 @@ async def ingest_sepay_transactions(items: list[dict], source: str = "sepay") ->
             return float(s)
         except Exception:
             return 0.0
+
+    def _parse_sepay_datetime(raw_date: str) -> tuple[str, str, str, str, bool]:
+        """Parse SePay transactionDate/transaction_date into (date_iso, month_iso, week_iso, tx_datetime_vn, has_explicit_time)."""
+        raw = (raw_date or "").strip()
+        has_time = ":" in raw
+        if raw:
+            # Check explicit timezone suffix (Z or +HH:MM / -HH:MM after date part)
+            has_tz = raw.endswith("Z") or ("+" in raw[10:]) or ("-" in raw[10:])
+            if has_tz:
+                try:
+                    iso_str = raw[:-1] + "+00:00" if raw.endswith("Z") else raw
+                    dt = datetime.datetime.fromisoformat(iso_str)
+                    dt_vn = dt.astimezone(VN_TZ)
+                    d_iso = dt_vn.date().isoformat()
+                    d_iso, m_iso, w_iso = parse_vietnamese_date(d_iso)
+                    return d_iso, m_iso, w_iso, dt_vn.strftime("%Y-%m-%d %H:%M:%S"), True
+                except Exception:
+                    pass
+
+        date_part = raw.split(" ")[0].split("T")[0] if raw else get_vn_today().isoformat()
+        d_iso, m_iso, w_iso = parse_vietnamese_date(date_part)
+        time_part = ""
+        if has_time:
+            sep = "T" if "T" in raw and (" " not in raw or raw.index("T") < raw.index(" ")) else " "
+            after = raw.split(sep, 1)[1].strip() if sep in raw else ""
+            # Strip fractional seconds or trailing chars
+            after = after.split(".")[0].strip()
+            parts = after.split(":")
+            if len(parts) >= 2 and parts[0].isdigit() and parts[1].isdigit():
+                hh = parts[0].zfill(2)[:2]
+                mm = parts[1].zfill(2)[:2]
+                ss = parts[2].zfill(2)[:2] if len(parts) >= 3 and parts[2].isdigit() else "00"
+                time_part = f"{hh}:{mm}:{ss}"
+
+        if not time_part:
+            time_part = get_vn_now().strftime("%H:%M:%S")
+        return d_iso, m_iso, w_iso, f"{d_iso} {time_part}", bool(has_time)
 
     for item in items:
         if not isinstance(item, dict):
@@ -1371,8 +1410,7 @@ async def ingest_sepay_transactions(items: list[dict], source: str = "sepay") ->
             continue
 
         raw_date = str(item.get("transactionDate") or item.get("transaction_date") or "").strip()
-        date_part = raw_date.split(" ")[0].split("T")[0] if raw_date else get_vn_today().isoformat()
-        date_iso, month_iso, week_iso = parse_vietnamese_date(date_part)
+        date_iso, month_iso, week_iso, tx_datetime, has_explicit_time = _parse_sepay_datetime(raw_date)
 
         # Skip any old transactions before sepay_start_date (default 2026-12-04)
         if start_date and date_iso < start_date:
@@ -1394,17 +1432,34 @@ async def ingest_sepay_transactions(items: list[dict], source: str = "sepay") ->
             except Exception:
                 balance = None
 
-        # 1. Duplicate check by ref_no
+        # 1. Duplicate check by ref_no (also auto-repair wrong sync timestamps)
         if ref_no:
-            c.execute("SELECT id FROM transactions WHERE ref_no = ?", (ref_no,))
-            if c.fetchone():
+            c.execute("SELECT id, created_at FROM transactions WHERE ref_no = ?", (ref_no,))
+            existing_ref = c.fetchone()
+            if existing_ref:
+                if has_explicit_time and existing_ref["created_at"] != tx_datetime:
+                    c.execute(
+                        "UPDATE transactions SET created_at = ?, updated_at = CURRENT_TIMESTAMP WHERE id = ?",
+                        (tx_datetime, existing_ref["id"])
+                    )
+                    updated_times += 1
                 skipped += 1
                 continue
 
-        # 2. Duplicate check by date + amount + description
-        c.execute("SELECT date, amount, description FROM transactions WHERE date = ? AND ABS(amount - ?) < 1", (date_iso, amount))
+        # 2. Duplicate check by date + amount + description (also auto-repair wrong sync timestamps)
+        c.execute("SELECT id, date, amount, description, created_at FROM transactions WHERE date = ? AND ABS(amount - ?) < 1", (date_iso, amount))
         existing_same_day = [dict(r) for r in c.fetchall()]
         if is_duplicate_transaction({"date": date_iso, "amount": amount, "description": raw_desc}, existing_same_day):
+            if has_explicit_time:
+                for ex in existing_same_day:
+                    if is_duplicate_transaction({"date": date_iso, "amount": amount, "description": raw_desc}, [ex]):
+                        if ex.get("created_at") != tx_datetime:
+                            c.execute(
+                                "UPDATE transactions SET created_at = ?, updated_at = CURRENT_TIMESTAMP WHERE id = ?",
+                                (tx_datetime, ex["id"])
+                            )
+                            updated_times += 1
+                        break
             skipped += 1
             continue
 
@@ -1425,35 +1480,35 @@ async def ingest_sepay_transactions(items: list[dict], source: str = "sepay") ->
             "raw_description": raw_desc,
             "ref_no": ref_no,
             "balance": balance,
+            "created_at": tx_datetime,
         })
 
-    if not candidates:
-        conn.close()
-        return {"inserted": 0, "skipped": skipped}
-
-    categorized = await batch_categorize_transactions(candidates)
     inserted = 0
-    for tx in categorized:
-        cat = tx.get("category") or "Chưa phân loại"
-        tx_type = "transfer" if cat == "Chuyển khoản nội bộ" else tx.get("type", "expense")
-        c.execute("""
-            INSERT INTO transactions (
-                date, month, week, type, amount, category,
-                description, raw_description, ref_no, balance,
-                ai_confidence, is_manual_category, updated_at
-            ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, CURRENT_TIMESTAMP)
-        """, (
-            tx["date"], tx["month"], tx["week"], tx_type, tx["amount"], cat,
-            tx["description"], tx["raw_description"], tx["ref_no"], tx["balance"],
-            tx.get("ai_confidence", 0.8), 1 if tx.get("is_manual_category") else 0
-        ))
-        inserted += 1
+    if candidates:
+        categorized = await batch_categorize_transactions(candidates)
+        for tx in categorized:
+            cat = tx.get("category") or "Chưa phân loại"
+            tx_type = "transfer" if cat == "Chuyển khoản nội bộ" else tx.get("type", "expense")
+            c.execute("""
+                INSERT INTO transactions (
+                    date, month, week, type, amount, category,
+                    description, raw_description, ref_no, balance,
+                    ai_confidence, is_manual_category, created_at, updated_at
+                ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, CURRENT_TIMESTAMP)
+            """, (
+                tx["date"], tx["month"], tx["week"], tx_type, tx["amount"], cat,
+                tx["description"], tx["raw_description"], tx["ref_no"], tx["balance"],
+                tx.get("ai_confidence", 0.8), 1 if tx.get("is_manual_category") else 0,
+                tx.get("created_at") or get_vn_now().strftime("%Y-%m-%d %H:%M:%S")
+            ))
+            inserted += 1
 
-    conn.commit()
+    if inserted > 0 or updated_times > 0:
+        conn.commit()
     conn.close()
 
     gist_synced = False
-    if inserted > 0:
+    if inserted > 0 or updated_times > 0:
         try:
             from app.cloud_persistence import save_data_to_gist_sync
             gist_synced = bool(await asyncio.to_thread(save_data_to_gist_sync, export_sync_data()))
@@ -1466,10 +1521,11 @@ async def ingest_sepay_transactions(items: list[dict], source: str = "sepay") ->
             "action": "sepay_ingest",
             "source": source,
             "inserted": inserted,
+            "updated_times": updated_times,
             "timestamp": datetime.datetime.now().isoformat()
         })
 
-    return {"inserted": inserted, "skipped": skipped, "gist_synced": gist_synced}
+    return {"inserted": inserted, "skipped": skipped, "updated_times": updated_times, "gist_synced": gist_synced}
 
 @app.post("/api/webhook/sepay")
 async def sepay_webhook(request: Request):
@@ -1558,6 +1614,7 @@ async def refresh_latest_data():
     global _last_auto_sepay_refresh_ts
     gist_changes = 0
     sepay_inserted = 0
+    sepay_updated = 0
     last_sync = ""
 
     # 1. Always restore latest from GitHub Gist
@@ -1578,6 +1635,7 @@ async def refresh_latest_data():
         try:
             sepay_res = await _fetch_sepay_from_api(limit=30)
             sepay_inserted = sepay_res.get("inserted", 0)
+            sepay_updated = sepay_res.get("updated_times", 0)
             last_sync = sepay_res.get("last_sync", "")
         except Exception as ex:
             logger.debug(f"[RefreshLatest] SePay auto-sync skipped: {ex}")
@@ -1586,8 +1644,9 @@ async def refresh_latest_data():
         "status": "ok",
         "gist_changes": gist_changes,
         "sepay_inserted": sepay_inserted,
+        "sepay_updated": sepay_updated,
         "last_sync": last_sync,
-        "has_updates": (gist_changes > 0 or sepay_inserted > 0)
+        "has_updates": (gist_changes > 0 or sepay_inserted > 0 or sepay_updated > 0)
     }
 
 @app.get("/api/settings")
@@ -2881,14 +2940,14 @@ def import_sync_data(payload: dict):
                 ))
                 changes_count += 1
             else:
-                inc_created = t.get("created_at")
-                if inc_created and row["created_at"] and inc_created < row["created_at"]:
-                    c.execute("UPDATE transactions SET created_at = ? WHERE id = ?", (inc_created, row["id"]))
-                    changes_count += 1
                 rem_up = str(t.get("updated_at") or "")
                 loc_up = str(row["updated_at"] or "")
                 if rem_up and loc_up and rem_up < loc_up:
                     continue
+                inc_created = t.get("created_at")
+                if rem_up and loc_up and rem_up > loc_up and inc_created and inc_created != row["created_at"]:
+                    c.execute("UPDATE transactions SET created_at = ?, updated_at = ? WHERE id = ?", (inc_created, rem_up, row["id"]))
+                    changes_count += 1
                 if t.get("is_manual_category") == 1 and (row["category"] != t.get("category") or row["is_manual_category"] == 0):
                     c.execute("UPDATE transactions SET category = ?, is_manual_category = 1, updated_at = ? WHERE id = ?",
                               (t.get("category"), rem_up or datetime.datetime.now().isoformat(), row["id"]))
