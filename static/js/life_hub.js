@@ -31,13 +31,6 @@ function updateSlidingPills(activeTabKey) {
     sidebarPill.style.transform = `translateY(${topOffset}px)`;
     sidebarPill.style.height = `${height}px`;
     sidebarPill.classList.remove('opacity-0');
-
-    const icon = activeDesktopBtn.querySelector('i, svg');
-    if (icon) {
-      icon.classList.remove('animate-spring-icon');
-      void icon.offsetWidth;
-      icon.classList.add('animate-spring-icon');
-    }
   }
 }
 
@@ -628,12 +621,12 @@ function switchLifeTab(tabName) {
   const showNewSection = () => {
     if (currentTransitionId !== tabSwitchTransitionId) return;
 
-    // Reset scroll to top again on section mount
+    // Reset scroll to top
     const sa = document.getElementById('mainScrollArea');
     if (sa) sa.scrollTop = 0;
     window.scrollTo(0, 0);
 
-    // Hide all sections except target tab
+    // Instant tab switch (zero exit/enter lag)
     tabs.forEach(t => {
       const s = document.getElementById(`section-${t}`);
       if (s) {
@@ -645,86 +638,37 @@ function switchLifeTab(tabName) {
       }
     });
 
-    if (newSec) {
-      const newBoxes = getBoxChildren(newSec);
-      newBoxes.forEach((box, idx) => {
-        box.classList.remove('tab-box-exit');
-        box.classList.add('tab-box-enter');
-        box.style.animationDelay = `${idx * 25}ms`;
-      });
-
-      const enterDuration = 260 + newBoxes.length * 25 + 30;
-      setTimeout(() => {
-        if (currentTransitionId !== tabSwitchTransitionId) return;
-        newBoxes.forEach(box => {
-          box.classList.remove('tab-box-enter');
-          box.style.animationDelay = '';
-        });
-      }, enterDuration);
-    }
-
-    if (tabName === 'habits') {
-      setTimeout(() => {
-        if (currentTransitionId !== tabSwitchTransitionId) return;
-        if (lifeState.lastHabitData && lifeState.lastHabitData.chart) {
-          renderHabitAreaChart(lifeState.lastHabitData.chart);
-        } else {
-          loadHabits();
-        }
-      }, 60);
-    } else if (tabName === 'todos') {
-      setTimeout(() => {
-        if (currentTransitionId !== tabSwitchTransitionId) return;
-        if (lifeState.todoStats) {
-          renderTodoCharts(lifeState.todoStats);
-        } else {
-          loadTodoStats();
-        }
-      }, 50);
+    if (tabName === 'todos') {
+      if (lifeState.plannerSubTab === 'habits' && habitCharts && habitCharts.area) {
+        habitCharts.area.resize();
+      } else if (todoCharts) {
+        if (todoCharts.velocity) todoCharts.velocity.resize();
+        if (todoCharts.category) todoCharts.category.resize();
+      }
     } else if (tabName === 'finance') {
-      setTimeout(() => {
-        if (currentTransitionId !== tabSwitchTransitionId) return;
-        if (typeof state !== 'undefined') {
-          if (!state.selectedMonth && state.availableMonths && state.availableMonths.length > 0) {
-            state.selectedMonth = state.availableMonths[0];
-            if (typeof updateMonthDropdownUI === 'function') updateMonthDropdownUI();
-            if (typeof refreshDashboard === 'function') {
-              refreshDashboard();
-              return;
-            }
+      if (typeof state !== 'undefined') {
+        if (!state.selectedMonth && state.availableMonths && state.availableMonths.length > 0) {
+          state.selectedMonth = state.availableMonths[0];
+          if (typeof updateMonthDropdownUI === 'function') updateMonthDropdownUI();
+          if (typeof refreshDashboard === 'function') {
+            refreshDashboard();
+            return;
           }
         }
-        if (typeof renderCategoryPieChart === 'function') renderCategoryPieChart();
-        if (typeof renderActiveTrendChart === 'function') renderActiveTrendChart();
-      }, 50);
+      }
+      // Resize existing charts smoothly without re-animating / lagging
+      if (typeof charts !== 'undefined') {
+        if (charts.pie) charts.pie.resize();
+        if (charts.monthly) charts.monthly.resize();
+        if (charts.weekly) charts.weekly.resize();
+      }
     }
 
     if (window.lucide) lucide.createIcons();
-    initAllCustomSelects();
-    syncAllCustomSelects();
   };
 
-  if (oldSec && !oldSec.classList.contains('hidden') && oldBoxes.length > 0) {
-    oldBoxes.forEach((box, idx) => {
-      box.classList.remove('tab-box-enter');
-      box.classList.add('tab-box-exit');
-      box.style.animationDelay = `${idx * 15}ms`;
-    });
-
-    const exitDuration = 120 + oldBoxes.length * 15;
-    setTimeout(() => {
-      if (currentTransitionId !== tabSwitchTransitionId) return;
-      oldBoxes.forEach(box => {
-        box.classList.remove('tab-box-exit');
-        box.style.animationDelay = '';
-      });
-      showNewSection();
-    updateSlidingPills(tabName);
-    }, exitDuration);
-  } else {
-    showNewSection();
-    updateSlidingPills(tabName);
-  }
+  showNewSection();
+  updateSlidingPills(tabName);
 }
 
 function reloadActiveTabData(silent = false) {
@@ -1049,24 +993,6 @@ function renderDashboard(data) {
           </div>
         ` : ''}
       `;
-    }
-  }
-
-  // 7. Notes Card
-  const notesContainer = document.getElementById('dashNotesContainer');
-  if (notesContainer) {
-    if (!data.notes || data.notes.length === 0) {
-      notesContainer.innerHTML = '<p class="text-xs text-[#6F7C6B] text-center py-3">Chưa có ghi chú nào</p>';
-    } else {
-      notesContainer.innerHTML = data.notes.slice(0, 3).map(n => `
-        <div onclick="openNoteModal(${n.id})" class="p-2.5 rounded-xl bg-[#FFF0E9]/60 hover:bg-[#FFF0E9] border border-[#BABDB2]/50 hover:border-[#6F7C6B] transition cursor-pointer group">
-          <div class="flex items-center justify-between gap-1 mb-1">
-            <span class="font-bold text-[#352116] text-xs truncate group-hover:text-[#6F7C6B] transition">${escapeHtml(n.title)}</span>
-            <span class="text-[9px] px-1.5 py-0.5 rounded font-bold bg-[#F2E4DC] text-[#3E5247] shrink-0">${escapeHtml(n.category)}</span>
-          </div>
-          <p class="text-[11px] text-[#6F7C6B] line-clamp-2 leading-relaxed">${escapeHtml(n.content || '')}</p>
-        </div>
-      `).join('');
     }
   }
 

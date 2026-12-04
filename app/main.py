@@ -654,11 +654,48 @@ def get_stats_categories(month: Optional[str] = Query(None), type: str = "expens
     finally:
         conn.close()
 
+@app.get("/api/stats/daily")
+def get_stats_daily(month: Optional[str] = Query(None)):
+    """Returns daily income, expense, transfer, and count breakdown for a calendar month."""
+    conn = get_db_connection()
+    try:
+        c = conn.cursor()
+        target_month = month
+        if not target_month or target_month == "all":
+            target_month = get_vn_now().strftime("%Y-%m")
+
+        c.execute("""
+            SELECT
+                date,
+                SUM(CASE WHEN type = 'expense' THEN amount ELSE 0 END) as expense,
+                SUM(CASE WHEN type = 'income' THEN amount ELSE 0 END) as income,
+                SUM(CASE WHEN type = 'transfer' THEN amount ELSE 0 END) as transfer,
+                COUNT(*) as count
+            FROM transactions
+            WHERE month = ?
+            GROUP BY date
+            ORDER BY date ASC
+        """, (target_month,))
+        rows = c.fetchall()
+
+        days = {}
+        for r in rows:
+            days[r["date"]] = {
+                "expense": r["expense"] or 0,
+                "income": r["income"] or 0,
+                "transfer": r["transfer"] or 0,
+                "count": r["count"] or 0
+            }
+        return {"month": target_month, "days": days}
+    finally:
+        conn.close()
+
 # ----------------- TRANSACTIONS APIS -----------------
 
 @app.get("/api/transactions")
 def get_transactions(
     month: Optional[str] = Query(None),
+    date: Optional[str] = Query(None),
     week: Optional[str] = Query(None),
     category: Optional[str] = Query(None),
     type: Optional[str] = Query(None),
@@ -672,7 +709,10 @@ def get_transactions(
     filters = []
     params = []
 
-    if month and month != "all":
+    if date:
+        filters.append("t.date = ?")
+        params.append(date)
+    elif month and month != "all":
         filters.append("t.month = ?")
         params.append(month)
     if week and week != "all":
@@ -701,6 +741,7 @@ def get_transactions(
             t.id, t.statement_id, t.date, t.month, t.week, t.type,
             t.amount, t.category, t.description, t.raw_description,
             t.ref_no, t.balance, t.ai_confidence, t.is_manual_category,
+            t.created_at,
             COALESCE(c.color, '#6F7C6B') as color,
             COALESCE(c.icon, 'tag') as icon
         FROM transactions t

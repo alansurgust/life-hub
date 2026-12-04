@@ -36,12 +36,14 @@ window.switchMobileKanbanCol = function(colName) {
 // Global State
 let state = {
   selectedMonth: null, // Auto-selects latest uploaded month on load
+  selectedDate: null, // YYYY-MM-DD when clicking a calendar day, or null for whole month
+  dailyStats: {},
   availableMonths: [],
   selectedCategory: 'all',
   selectedType: 'all',
   searchQuery: '',
   columnSearchQuery: '',
-  viewMode: 'columns', // 'columns' or 'table'
+  viewMode: 'table', // Single table + calendar layout
   currentPage: 1,
   pageSize: 25,
   totalTransactions: 0,
@@ -279,7 +281,7 @@ async function refreshDashboard() {
   await Promise.all([
     renderCategoryPieChart(),
     renderActiveTrendChart(),
-    loadTransactionColumns(),
+    loadDailyStats(),
     loadTransactions()
   ]);
 }
@@ -679,6 +681,7 @@ function toggleMonthDropdown(e) {
 
 function selectMonth(val) {
   state.selectedMonth = val;
+  state.selectedDate = null;
   state.currentPage = 1;
   const menu = document.getElementById('monthDropdownMenu');
   if (menu) menu.classList.add('hidden');
@@ -689,6 +692,7 @@ function selectMonth(val) {
 function stepMonth(dir) {
   const months = state.availableMonths;
   if (!months || months.length === 0) return;
+  state.selectedDate = null;
 
   if (!state.selectedMonth || state.selectedMonth === 'all') {
     if (dir < 0) {
@@ -1269,7 +1273,126 @@ async function renderMonthlyChart() {
   }
 }
 
-// ----------------- TRANSACTIONS TABLE & PAGINATION -----------------
+// ----------------- INTERACTIVE DAILY CALENDAR & TRANSACTIONS TABLE -----------------
+
+function formatCompactMoney(val) {
+  const n = Math.round(Number(val) || 0);
+  if (n >= 1000000) return (n / 1000000).toFixed(1).replace(/\.0$/, '') + 'M';
+  if (n >= 1000) return Math.round(n / 1000) + 'k';
+  return String(n);
+}
+
+async function loadDailyStats() {
+  try {
+    let url = '/api/stats/daily';
+    if (state.selectedMonth && state.selectedMonth !== 'all') {
+      url += `?month=${encodeURIComponent(state.selectedMonth)}`;
+    }
+    const res = await fetch(url);
+    const data = await res.json();
+    state.dailyStats = data.days || {};
+    renderFinanceCalendar(data.month);
+  } catch (err) {
+    console.error('Failed to load daily stats', err);
+  }
+}
+
+function renderFinanceCalendar(monthStr) {
+  const grid = document.getElementById('financeCalendarGrid');
+  const label = document.getElementById('calendarMonthLabel');
+  const allBtn = document.getElementById('btnCalendarAllMonth');
+  const sumEl = document.getElementById('calendarSelectedSummary');
+  const dateBadge = document.getElementById('selectedDateBadge');
+  if (!grid) return;
+
+  const targetMonth = monthStr && monthStr !== 'all' ? monthStr : new Date().toISOString().slice(0, 7);
+  const [yStr, mStr] = targetMonth.split('-');
+  const year = parseInt(yStr, 10);
+  const month = parseInt(mStr, 10);
+
+  if (label) label.textContent = `Tháng ${mStr}/${yStr}`;
+  if (allBtn) {
+    allBtn.className = !state.selectedDate
+      ? 'px-2.5 py-1 text-[11px] font-bold rounded-xl bg-[#3E5247] text-[#FFF9F6] shadow-2xs transition cursor-pointer'
+      : 'px-2.5 py-1 text-[11px] font-bold rounded-xl bg-[#FFF0E9] text-[#352116] border border-[#BABDB2] hover:bg-[#F2E4DC] transition cursor-pointer';
+  }
+  if (dateBadge) {
+    dateBadge.textContent = state.selectedDate ? formatDate(state.selectedDate) : 'Cả tháng';
+  }
+
+  const firstDay = new Date(year, month - 1, 1);
+  // Convert Sunday=0..Saturday=6 into Monday=0..Sunday=6
+  const startOffset = (firstDay.getDay() + 6) % 7;
+  const daysInMonth = new Date(year, month, 0).getDate();
+  const todayStr = new Date().toISOString().slice(0, 10);
+
+  let html = '';
+  for (let i = 0; i < startOffset; i++) {
+    html += '<div class="h-12 rounded-xl bg-transparent"></div>';
+  }
+
+  for (let d = 1; d <= daysInMonth; d++) {
+    const dd = String(d).padStart(2, '0');
+    const dateKey = `${yStr}-${mStr}-${dd}`;
+    const info = state.dailyStats[dateKey];
+    const isSelected = state.selectedDate === dateKey;
+    const isToday = todayStr === dateKey;
+
+    let cellClass = 'bg-[#FFF0E9]/60 border-[#BABDB2]/50 text-[#352116] hover:bg-[#F2E4DC]';
+    if (isSelected) {
+      cellClass = 'bg-[#3E5247] border-[#3E5247] text-[#FFF9F6] shadow-xs';
+    } else if (isToday) {
+      cellClass = 'bg-[#EEF1ED] border-[#3E5247] text-[#352116] font-extrabold';
+    } else if (info && info.count > 0) {
+      cellClass = 'bg-[#FFF9F6] border-[#BABDB2] text-[#352116] hover:border-[#3E5247]';
+    }
+
+    const expText = info && info.expense > 0
+      ? `<span class="text-[9px] font-bold ${isSelected ? 'text-[#FCD7B6]' : 'text-[#D05D0A]'} leading-none">-${formatCompactMoney(info.expense)}</span>`
+      : '';
+    const incDot = info && info.income > 0
+      ? `<span class="w-1.5 h-1.5 rounded-full ${isSelected ? 'bg-[#A7D7B8]' : 'bg-[#6F7C6B]'}"></span>`
+      : '';
+
+    html += `
+      <button type="button" onclick="selectFinanceDate('${dateKey}')" class="h-12 rounded-xl border p-1 flex flex-col items-center justify-between transition cursor-pointer ${cellClass}">
+        <div class="w-full flex items-center justify-between px-0.5">
+          <span class="text-[11px] font-bold leading-none">${d}</span>
+          ${incDot}
+        </div>
+        <div class="w-full text-center truncate">${expText || (info && info.count > 0 ? `<span class="text-[9px] opacity-70">${info.count} gd</span>` : '')}</div>
+      </button>
+    `;
+  }
+  grid.innerHTML = html;
+
+  if (sumEl) {
+    if (state.selectedDate) {
+      const info = state.dailyStats[state.selectedDate] || { expense: 0, income: 0, count: 0 };
+      sumEl.innerHTML = `
+        <span class="font-bold text-[#352116]">${formatDate(state.selectedDate)} (${info.count} GD)</span>
+        <span class="flex items-center gap-2 font-bold tabular-nums">
+          <span class="text-[#D05D0A]">-${formatMoney(info.expense)}₫</span>
+          <span class="text-[#6F7C6B]">+${formatMoney(info.income)}₫</span>
+        </span>
+      `;
+    } else {
+      const activeDays = Object.keys(state.dailyStats).length;
+      sumEl.innerHTML = `<span>${activeDays} ngày có giao dịch trong tháng</span><span class="font-semibold text-[#3E5247]">Ấn ngày để lọc</span>`;
+    }
+  }
+}
+
+function selectFinanceDate(dateStr) {
+  if (dateStr && state.selectedDate === dateStr) {
+    state.selectedDate = null;
+  } else {
+    state.selectedDate = dateStr;
+  }
+  state.currentPage = 1;
+  renderFinanceCalendar(state.selectedMonth);
+  loadTransactions();
+}
 
 async function loadTransactions() {
   const tbody = document.getElementById('transactionTableBody');
@@ -1277,7 +1400,9 @@ async function loadTransactions() {
   const paginationInfo = document.getElementById('paginationInfo');
 
   let url = `/api/transactions?page=${state.currentPage}&limit=${state.pageSize}`;
-  if (state.selectedMonth && state.selectedMonth !== 'all') {
+  if (state.selectedDate) {
+    url += `&date=${encodeURIComponent(state.selectedDate)}`;
+  } else if (state.selectedMonth && state.selectedMonth !== 'all') {
     url += `&month=${encodeURIComponent(state.selectedMonth)}`;
   }
   if (state.selectedType && state.selectedType !== 'all') {
@@ -1299,7 +1424,7 @@ async function loadTransactions() {
     if (countBadge) countBadge.textContent = `${state.totalTransactions} mục`;
 
     if (items.length === 0) {
-      if (tbody) tbody.innerHTML = `<tr><td colspan="5" class="py-8 text-center text-[#9BA59D] text-xs">Không tìm thấy giao dịch nào</td></tr>`;
+      if (tbody) tbody.innerHTML = `<tr><td colspan="5" class="py-8 text-center text-[#9BA59D] text-xs">Không có giao dịch nào${state.selectedDate ? ' trong ngày ' + formatDate(state.selectedDate) : ''}</td></tr>`;
       if (paginationInfo) paginationInfo.textContent = '0 - 0 của 0';
       updatePaginationControls();
       return;
@@ -1322,11 +1447,17 @@ async function loadTransactions() {
         const catObj = state.categories.find(c => c.name === t.category);
         const catColor = catObj ? catObj.color : '#3E5247';
 
+        let timeStr = '';
+        if (t.created_at && t.created_at.includes(' ')) {
+          timeStr = t.created_at.split(' ')[1].slice(0, 5);
+        }
+
         const tr = document.createElement('tr');
         tr.className = 'hover:bg-[#FFF0E9]/70 transition group';
         tr.innerHTML = `
           <td class="py-2.5 px-4 font-semibold text-[#6F7C6B] whitespace-nowrap">
-            ${formatDate(t.date)}
+            <div>${formatDate(t.date)}</div>
+            ${timeStr ? `<div class="text-[10px] text-[#9BA59D] font-normal">${timeStr}</div>` : ''}
           </td>
           <td class="py-2.5 px-4 max-w-xs md:max-w-md">
             <div class="font-bold text-[#352116] text-xs truncate" title="${escapeHtml(t.raw_description || t.description)}">
