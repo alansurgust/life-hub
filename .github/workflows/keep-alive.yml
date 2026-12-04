@@ -1,0 +1,18 @@
+name: Render Keep-Alive Ping
+
+on:
+  schedule:
+    - cron: '*/10 * * * *'
+  workflow_dispatch:
+
+jobs:
+  ping:
+    runs-on: ubuntu-latest
+    timeout-minutes: 2
+    steps:
+      - name: Ping Life Hub OS Health Endpoint
+        run: |
+          echo "Pinging https://surgust.io.vn/api/health ..."
+          curl -fsS --retry 3 --retry-delay 5 --max-time 30 -w "\nHTTP %{http_code} in %{time_total}s\n" https://surgust.io.vn/api/health
+          echo "HEAD check ..."
+          curl -fsSI --max-time 15 https://surgust.io.vn/api/health | head -n 5

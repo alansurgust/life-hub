@@ -122,7 +122,7 @@ async def pin_auth_middleware(request: Request, call_next):
 
     return await call_next(request)
 
-@app.get("/api/health")
+@app.api_route("/api/health", methods=["GET", "HEAD"])
 def health_check():
     from app.cloud_persistence import get_gist_status
     return {"status": "ok", "timestamp": get_vn_now().isoformat(), "gist": get_gist_status()}
@@ -328,6 +328,19 @@ async def startup_cloud_listener():
                     retry_delay = min(retry_delay * 1.5, 30)
 
         asyncio.create_task(_cloud_ws_worker())
+    else:
+        async def _cloud_keep_alive_worker():
+            import httpx
+            await asyncio.sleep(120)
+            while True:
+                try:
+                    async with httpx.AsyncClient(timeout=15.0) as client:
+                        await client.get("https://surgust.io.vn/api/health")
+                except Exception as ka_err:
+                    logger.debug(f"[Keep-Alive] Self-ping error: {ka_err}")
+                await asyncio.sleep(600)
+
+        asyncio.create_task(_cloud_keep_alive_worker())
 
 @app.websocket("/ws/sync")
 async def websocket_sync_endpoint(websocket: WebSocket):
@@ -4084,7 +4097,7 @@ def get_sync_status():
 if os.path.exists(STATIC_DIR):
     app.mount("/static", StaticFiles(directory=STATIC_DIR), name="static")
 
-@app.get("/")
+@app.api_route("/", methods=["GET", "HEAD"])
 def serve_index():
     index_file = os.path.join(STATIC_DIR, "index.html")
     if os.path.exists(index_file):
