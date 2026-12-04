@@ -347,13 +347,12 @@ def analyze_audio_with_groq(audio_path: str, groq_api_key: str) -> Dict[str, Any
             "https://api.groq.com/openai/v1/audio/transcriptions",
             headers={"Authorization": f"Bearer {groq_api_key}"},
             files={"file": (fname, f, "application/octet-stream")},
-            data=[
-                ("model", "whisper-large-v3-turbo"),
-                ("language", "en"),
-                ("response_format", "verbose_json"),
-                ("timestamp_granularities[]", "word"),
-                ("timestamp_granularities[]", "segment"),
-            ],
+            data={
+                "model": "whisper-large-v3-turbo",
+                "language": "en",
+                "response_format": "verbose_json",
+                "timestamp_granularities[]": ["word", "segment"],
+            },
             timeout=45.0,
         )
     if res.status_code != 200:
