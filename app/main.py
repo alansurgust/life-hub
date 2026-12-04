@@ -1338,23 +1338,37 @@ async def ingest_sepay_transactions(items: list[dict], source: str = "sepay") ->
     candidates = []
     skipped = 0
 
+    def _parse_amount(val) -> float:
+        if val is None:
+            return 0.0
+        s = str(val).replace(",", "").strip()
+        if not s:
+            return 0.0
+        try:
+            return float(s)
+        except Exception:
+            return 0.0
+
     for item in items:
         if not isinstance(item, dict):
             continue
-        raw_amount = item.get("transferAmount") or item.get("amount_out") or item.get("amount_in") or 0
-        try:
-            amount = float(raw_amount)
-        except Exception:
-            amount = 0.0
-        if amount <= 0:
+        t_amt = _parse_amount(item.get("transferAmount"))
+        amt_in = _parse_amount(item.get("amount_in"))
+        amt_out = _parse_amount(item.get("amount_out"))
+        t_type_raw = str(item.get("transferType") or "").strip().lower()
+
+        if t_amt > 0:
+            amount = t_amt
+            tx_type = "income" if t_type_raw == "in" else "expense"
+        elif amt_in > 0:
+            amount = amt_in
+            tx_type = "income"
+        elif amt_out > 0:
+            amount = amt_out
+            tx_type = "expense"
+        else:
             skipped += 1
             continue
-
-        t_type_raw = str(item.get("transferType") or "").strip().lower()
-        if t_type_raw == "in" or (not t_type_raw and float(item.get("amount_in") or 0) > 0):
-            tx_type = "income"
-        else:
-            tx_type = "expense"
 
         raw_date = str(item.get("transactionDate") or item.get("transaction_date") or "").strip()
         date_part = raw_date.split(" ")[0].split("T")[0] if raw_date else get_vn_today().isoformat()
@@ -1374,9 +1388,9 @@ async def ingest_sepay_transactions(items: list[dict], source: str = "sepay") ->
             ref_no = f"sepay_{item.get('id')}"
 
         balance = None
-        if item.get("accumulated") is not None:
+        if item.get("accumulated") not in (None, ""):
             try:
-                balance = float(item.get("accumulated"))
+                balance = _parse_amount(item.get("accumulated"))
             except Exception:
                 balance = None
 
