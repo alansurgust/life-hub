@@ -1048,14 +1048,18 @@ async function renderWeeklyChart() {
             data: expenses,
             backgroundColor: '#D05D0A',
             borderRadius: 6,
-            barPercentage: 0.6
+            maxBarThickness: 32,
+            barPercentage: 0.7,
+            categoryPercentage: 0.65
           },
           {
             label: 'Thu nhập',
             data: incomes,
             backgroundColor: '#6F7C6B',
             borderRadius: 6,
-            barPercentage: 0.6
+            maxBarThickness: 32,
+            barPercentage: 0.7,
+            categoryPercentage: 0.65
           }
         ]
       },
@@ -1094,6 +1098,11 @@ async function renderWeeklyChart() {
             padding: 10,
             cornerRadius: 8,
             callbacks: {
+              title: (items) => {
+                const idx = items?.[0]?.dataIndex ?? 0;
+                const w = weeks[idx];
+                return w?.week_range ? `${w.week_label} (${w.week_range})` : (items?.[0]?.label || '');
+              },
               label: (ctx) => ` ${ctx.dataset.label}: ${formatCurrency(ctx.raw)}`
             }
           }
@@ -1170,14 +1179,18 @@ async function renderMonthlyChart() {
             data: expenses,
             backgroundColor: '#D05D0A',
             borderRadius: 6,
-            barPercentage: 0.6
+            maxBarThickness: 32,
+            barPercentage: 0.7,
+            categoryPercentage: 0.65
           },
           {
             label: 'Thu nhập',
             data: incomes,
             backgroundColor: '#6F7C6B',
             borderRadius: 6,
-            barPercentage: 0.6
+            maxBarThickness: 32,
+            barPercentage: 0.7,
+            categoryPercentage: 0.65
           }
         ]
       },
@@ -1216,6 +1229,11 @@ async function renderMonthlyChart() {
             padding: 10,
             cornerRadius: 8,
             callbacks: {
+              title: (items) => {
+                const idx = items?.[0]?.dataIndex ?? 0;
+                const w = weeks[idx];
+                return w?.week_range ? `${w.week_label} (${w.week_range})` : (items?.[0]?.label || '');
+              },
               label: (ctx) => ` ${ctx.dataset.label}: ${formatCurrency(ctx.raw)}`
             }
           }

@@ -566,43 +566,60 @@ def get_stats_monthly():
 
 @app.get("/api/stats/weekly")
 def get_stats_weekly(month: Optional[str] = Query(None)):
-    """Returns weekly expense and income breakdown for a selected month."""
+    """Returns weekly expense and income breakdown for a selected month (pre-allocated 4 or 5 weeks)."""
+    import calendar
     conn = get_db_connection()
     try:
         c = conn.cursor()
 
-        # If no month specified, pick latest
+        # If no month specified, pick latest transaction month or current VN month
         if not month or month == "all":
             c.execute("SELECT month FROM transactions ORDER BY month DESC LIMIT 1")
             m_row = c.fetchone()
-            month = m_row["month"] if m_row else ""
+            month = m_row["month"] if m_row else get_vn_today().strftime("%Y-%m")
 
-        if not month:
-            return []
+        try:
+            year_num, mon_num = map(int, month.split("-")[:2])
+            num_days = calendar.monthrange(year_num, mon_num)[1]
+        except Exception:
+            today = get_vn_today()
+            year_num, mon_num = today.year, today.month
+            num_days = calendar.monthrange(year_num, mon_num)[1]
+            month = f"{year_num:04d}-{mon_num:02d}"
+
+        num_weeks = (num_days + 6) // 7  # 4 weeks for 28-day Feb, 5 weeks for 29-31 day months
+        buckets = []
+        for idx in range(1, num_weeks + 1):
+            start_day = (idx - 1) * 7 + 1
+            end_day = min(idx * 7, num_days)
+            buckets.append({
+                "week_label": f"Tuần {idx}",
+                "week_range": f"{start_day:02d}–{end_day:02d}/{mon_num:02d}",
+                "week_code": f"{month}-W{idx}",
+                "expense": 0.0,
+                "income": 0.0,
+                "count": 0
+            })
 
         c.execute("""
-            SELECT 
-                week,
-                SUM(CASE WHEN type = 'expense' THEN amount ELSE 0 END) as expense,
-                SUM(CASE WHEN type = 'income' THEN amount ELSE 0 END) as income,
-                COUNT(*) as count
+            SELECT date, type, amount
             FROM transactions
             WHERE month = ?
-            GROUP BY week
-            ORDER BY week ASC
         """, (month,))
-        rows = c.fetchall()
+        for r in c.fetchall():
+            try:
+                day_num = int(str(r["date"]).split("-")[2])
+            except Exception:
+                continue
+            w_idx = min(max((day_num - 1) // 7, 0), num_weeks - 1)
+            amt = float(r["amount"] or 0)
+            if r["type"] == "expense":
+                buckets[w_idx]["expense"] += amt
+            elif r["type"] == "income":
+                buckets[w_idx]["income"] += amt
+            buckets[w_idx]["count"] += 1
 
-        result = []
-        for idx, r in enumerate(rows, start=1):
-            result.append({
-                "week_label": f"Tuần {idx}",
-                "week_code": r["week"],
-                "expense": r["expense"] or 0,
-                "income": r["income"] or 0,
-                "count": r["count"]
-            })
-        return result
+        return buckets
     finally:
         conn.close()
 
