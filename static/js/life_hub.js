@@ -489,7 +489,10 @@ function switchPlannerSubTab(sub) {
     if (hBtn) hBtn.className = 'flex items-center gap-1.5 px-4 py-1.5 rounded-xl text-xs font-medium transition cursor-pointer text-[#6F7C6B] hover:text-[#352116]';
     if (btnNewTodo) btnNewTodo.classList.remove('hidden');
     if (btnClearTodos) btnClearTodos.classList.remove('hidden');
-    if (btnNewHabit) btnNewHabit.classList.add('hidden');
+    if (btnNewHabit) {
+      btnNewHabit.classList.remove('md:inline-flex');
+      btnNewHabit.classList.add('hidden');
+    }
     if (!lifeState.todos || lifeState.todos.length === 0) renderTodoSkeletons();
     loadTodos();
     loadTodoStats();
@@ -686,17 +689,15 @@ async function reloadActiveTabData(silent = false) {
   } else if (lifeState.currentTab === 'finance') {
     if (typeof reloadAllData === 'function') reloadAllData(silent);
   } else if (lifeState.currentTab === 'todos') {
-    loadTodos();
-    loadTodoStats();
-  } else if (lifeState.currentTab === 'habits') {
-    loadHabits();
-  } else if (lifeState.currentTab === 'notebook' || lifeState.currentTab === 'journal' || lifeState.currentTab === 'notes') {
-    if ((lifeState.notebookSubTab || 'journal') === 'journal') {
-      loadJournal(lifeState.currentJournalDate);
-      loadJournalHistory();
+    if (lifeState.plannerSubTab === 'habits') {
+      loadHabits();
     } else {
-      loadNotes();
+      loadTodos();
+      loadTodoStats();
     }
+  } else if (lifeState.currentTab === 'journal') {
+    loadJournal(lifeState.currentJournalDate);
+    loadJournalHistory();
   }
 
   setTimeout(() => {
@@ -806,6 +807,8 @@ function renderDashboard(data) {
       great: 'Tuyệt vời ✨',
       good: 'Tích cực 🌱',
       neutral: 'Bình thường ☕',
+      tired: 'Mệt mỏi 🥱',
+      stressed: 'Áp lực 😰',
       low: 'Trầm lắng 🌧️',
       bad: 'Cần nghỉ ngơi ⚡'
     };
@@ -974,7 +977,7 @@ function renderDashboard(data) {
         <div class="text-center py-4 px-3 bg-[#FFF0E9] rounded-xl border border-[#BABDB2]/60">
           <p class="text-xs font-bold text-[#352116]">Hôm nay chưa viết nhật ký</p>
           <p class="text-[11px] text-[#6F7C6B] mt-0.5 mb-2">Dành 2 phút ghi lại lòng biết ơn và cảm nhận</p>
-          <button onclick="switchLifeTab('notebook')" class="px-3 py-1.5 rounded-xl bg-[#6F7C6B] text-white text-xs font-bold hover:bg-[#3E5247] transition cursor-pointer">
+          <button onclick="switchLifeTab('journal')" class="px-3 py-1.5 rounded-xl bg-[#6F7C6B] text-white text-xs font-bold hover:bg-[#3E5247] transition cursor-pointer">
             Viết nhật ký ngay
           </button>
         </div>
@@ -1850,8 +1853,9 @@ function renderHabits(data) {
 
   // Render Area Chart (Biểu đồ miền xu hướng cả tháng)
   if (data.chart) {
-    const sec = document.getElementById('section-habits');
-    if (sec && !sec.classList.contains('hidden')) {
+    const todoSec = document.getElementById('section-todos');
+    const habView = document.getElementById('plannerHabitsView');
+    if (todoSec && !todoSec.classList.contains('hidden') && habView && !habView.classList.contains('hidden')) {
       renderHabitAreaChart(data.chart);
     }
   }
@@ -2070,8 +2074,9 @@ function renderHabitAreaChart(chartData) {
   const canvas = document.getElementById('habitAreaChart');
   if (!canvas) return;
 
-  const sec = document.getElementById('section-habits');
-  if (sec && sec.classList.contains('hidden')) {
+  const todoSec = document.getElementById('section-todos');
+  const habView = document.getElementById('plannerHabitsView');
+  if ((todoSec && todoSec.classList.contains('hidden')) || (habView && habView.classList.contains('hidden'))) {
     return; // Will be rendered when unhidden
   }
 
@@ -2978,36 +2983,28 @@ async function loadSyncStatus() {
 }
 
 async function triggerCloudSyncNow() {
-  const input = document.getElementById('settingsCloudUrl');
   const btn = document.getElementById('btnTriggerSync');
   const icon = document.getElementById('syncSpinIcon');
   const badge = document.getElementById('syncLastTimeBadge');
-
-  const cloudUrl = input ? input.value.trim() : '';
-  if (!cloudUrl) {
-    showToast('Vui lòng nhập link Cloud Run trước khi đồng bộ', 'warning');
-    if (input) input.focus();
-    return;
-  }
 
   if (icon) icon.classList.add('animate-spin');
   if (btn) btn.disabled = true;
 
   try {
-    const res = await fetch('/api/sync/trigger', {
+    const endpoint = isLocalEnvironment() ? '/api/sync/trigger' : '/api/sync/refresh-latest';
+    const res = await fetch(endpoint, {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ cloud_url: cloudUrl })
+      body: JSON.stringify({})
     });
 
     const data = await res.json();
     if (!res.ok) throw new Error(data.detail || 'Không thể đồng bộ với Cloud');
 
-    showToast(data.message || 'Đồng bộ 2 chiều thành công!', 'success');
+    showToast(data.message || 'Đã đồng bộ dữ liệu Cloud Gist mới nhất!', 'success');
     if (badge && data.last_synced) badge.textContent = `Đã đồng bộ: ${data.last_synced}`;
 
-    // Reload active tab data to reflect changes
-    reloadActiveTabData();
+    reloadActiveTabData(true);
   } catch (err) {
     showToast(err.message, 'error');
   } finally {
@@ -3321,17 +3318,15 @@ document.addEventListener('DOMContentLoaded', () => {
 
     // Escape key closes open modals
     if (e.key === 'Escape') {
-      closeTodoModal();
-      closeNoteModal();
-      if (typeof closeUploadModal === 'function') closeUploadModal();
+      if (typeof closeTodoModal === 'function') closeTodoModal();
+      if (typeof closeHabitModal === 'function') closeHabitModal();
       if (typeof closeSettingsModal === 'function') closeSettingsModal();
       if (typeof closeAddTransactionModal === 'function') closeAddTransactionModal();
-      if (typeof closeMobileConnectModal === 'function') closeMobileConnectModal();
     }
   });
 
   // Modal Backdrop Click to Close
-  ['todoModal', 'noteModal', 'uploadModal', 'settingsModal', 'addTransactionModal', 'mobileConnectModal'].forEach(id => {
+  ['todoModal', 'habitModal', 'settingsModal', 'addTransactionModal'].forEach(id => {
     const modal = document.getElementById(id);
     if (modal) {
       modal.addEventListener('click', (e) => {

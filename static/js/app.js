@@ -1,36 +1,9 @@
 
-window.switchMobileKanbanCol = function(colName) {
-  const cols = ['unclassified', 'categorized', 'other'];
-  cols.forEach(c => {
-    const colEl = document.getElementById(kanbanCol_);
-    const btnEl = document.getElementById(mColBtn_);
-    if (colEl) {
-      if (c === colName) {
-        colEl.classList.remove('max-md:hidden');
-        colEl.classList.remove('hidden');
-        colEl.classList.add('flex');
-      } else {
-        colEl.classList.add('max-md:hidden');
-        colEl.classList.add('hidden');
-      }
-      colEl.classList.add('md:flex');
-    }
-    if (btnEl) {
-      if (c === colName) {
-        btnEl.className = 'flex-1 py-2 text-xs font-bold rounded-xl transition bg-[#3E5247] text-[#FFF9F6] shadow-xs cursor-pointer';
-      } else {
-        btnEl.className = 'flex-1 py-2 text-xs font-bold rounded-xl transition text-[#6F7C6B] hover:text-[#352116] cursor-pointer';
-      }
-    }
-  });
-};
 /**
  * Finance - Client-side Application Logic v2.0
  * Features:
- * - 3-Column Categorization Board (Đã phân loại, Chưa phân loại < 65%, Khác)
- * - Instant automatic column transition on category change
- * - One-click Header Reload
- * - Instant offline startup & D:\app\finance data storage
+ * - Interactive Daily Calendar + Single Transaction Table
+ * - SePay 2-Layer Sync + User Rules + PIN Security
  */
 
 // Global State
@@ -595,20 +568,20 @@ function switchChartTab(tab) {
   const subtitle = document.getElementById('trendChartHeaderSubtitle');
 
   if (tab === 'weekly') {
-    btnWeekly.className = 'px-2.5 py-1 rounded-lg font-bold bg-[#FFF9F6] text-[#352116] shadow-2xs transition';
-    btnMonthly.className = 'px-2.5 py-1 rounded-lg font-semibold text-[#6F7C6B] hover:text-[#352116] transition';
-    cWeekly.classList.remove('hidden');
-    cMonthly.classList.add('hidden');
-    title.textContent = 'Tiến Độ Chi Tiêu Theo Tuần';
-    subtitle.textContent = 'Theo dõi nhịp độ thu - chi các tuần trong tháng';
+    if (btnWeekly) btnWeekly.className = 'px-2.5 py-1 rounded-lg font-bold bg-[#FFF9F6] text-[#352116] shadow-2xs transition';
+    if (btnMonthly) btnMonthly.className = 'px-2.5 py-1 rounded-lg font-semibold text-[#6F7C6B] hover:text-[#352116] transition';
+    if (cWeekly) cWeekly.classList.remove('hidden');
+    if (cMonthly) cMonthly.classList.add('hidden');
+    if (title) title.textContent = 'Tiến Độ Chi Tiêu Theo Tuần';
+    if (subtitle) subtitle.textContent = 'Theo dõi nhịp độ thu - chi các tuần trong tháng';
     renderWeeklyChart();
   } else {
-    btnWeekly.className = 'px-2.5 py-1 rounded-lg font-semibold text-[#6F7C6B] hover:text-[#352116] transition';
-    btnMonthly.className = 'px-2.5 py-1 rounded-lg font-bold bg-[#FFF9F6] text-[#352116] shadow-2xs transition';
-    cWeekly.classList.add('hidden');
-    cMonthly.classList.remove('hidden');
-    title.textContent = 'Biến Động Thu - Chi Theo Tháng';
-    subtitle.textContent = 'So sánh tiến độ tích lũy và dòng tiền qua các tháng';
+    if (btnWeekly) btnWeekly.className = 'px-2.5 py-1 rounded-lg font-semibold text-[#6F7C6B] hover:text-[#352116] transition';
+    if (btnMonthly) btnMonthly.className = 'px-2.5 py-1 rounded-lg font-bold bg-[#FFF9F6] text-[#352116] shadow-2xs transition';
+    if (cWeekly) cWeekly.classList.add('hidden');
+    if (cMonthly) cMonthly.classList.remove('hidden');
+    if (title) title.textContent = 'Biến Động Thu - Chi Theo Tháng';
+    if (subtitle) subtitle.textContent = 'So sánh tiến độ tích lũy và dòng tiền qua các tháng';
     renderMonthlyChart();
   }
 }
@@ -1399,7 +1372,8 @@ async function loadTransactions() {
   const countBadge = document.getElementById('tableCountBadge');
   const paginationInfo = document.getElementById('paginationInfo');
 
-  let url = `/api/transactions?page=${state.currentPage}&limit=${state.pageSize}`;
+  const offset = (state.currentPage - 1) * state.pageSize;
+  let url = `/api/transactions?offset=${offset}&limit=${state.pageSize}`;
   if (state.selectedDate) {
     url += `&date=${encodeURIComponent(state.selectedDate)}`;
   } else if (state.selectedMonth && state.selectedMonth !== 'all') {
@@ -1424,7 +1398,24 @@ async function loadTransactions() {
     if (countBadge) countBadge.textContent = `${state.totalTransactions} mục`;
 
     if (items.length === 0) {
-      if (tbody) tbody.innerHTML = `<tr><td colspan="5" class="py-8 text-center text-[#9BA59D] text-xs">Không có giao dịch nào${state.selectedDate ? ' trong ngày ' + formatDate(state.selectedDate) : ''}</td></tr>`;
+      if (tbody) {
+        tbody.innerHTML = `
+          <tr>
+            <td colspan="5" class="py-10 px-4 text-center">
+              <div class="w-11 h-11 rounded-2xl bg-[#F2E4DC] border border-[#BABDB2] text-[#6F7C6B] flex items-center justify-center mx-auto mb-2.5">
+                <i data-lucide="wallet" class="w-5 h-5"></i>
+              </div>
+              <p class="text-xs font-bold text-[#352116]">Chưa có giao dịch nào${state.selectedDate ? ' trong ngày ' + formatDate(state.selectedDate) : ''}</p>
+              <p class="text-[11px] text-[#6F7C6B] mt-1 mb-3">Giao dịch từ MB Bank qua SePay sẽ tự động xuất hiện tại đây.</p>
+              <div class="flex items-center justify-center gap-2">
+                ${state.selectedDate ? `<button type="button" onclick="selectFinanceDate(null)" class="px-3 py-1.5 rounded-xl bg-[#F2E4DC] text-[#352116] text-xs font-bold hover:bg-[#E7D8CE] transition cursor-pointer">Xem cả tháng</button>` : ''}
+                <button type="button" onclick="openAddTransactionModal()" class="px-3 py-1.5 rounded-xl bg-[#3E5247] text-[#FFF9F6] text-xs font-bold hover:bg-[#2F4037] transition cursor-pointer">+ Thêm GD</button>
+              </div>
+            </td>
+          </tr>
+        `;
+        lucide.createIcons({ root: tbody });
+      }
       if (paginationInfo) paginationInfo.textContent = '0 - 0 của 0';
       updatePaginationControls();
       return;
@@ -1455,34 +1446,41 @@ async function loadTransactions() {
         const tr = document.createElement('tr');
         tr.className = 'hover:bg-[#FFF0E9]/70 transition group';
         tr.innerHTML = `
-          <td class="py-2.5 px-4 font-semibold text-[#6F7C6B] whitespace-nowrap">
+          <td class="py-2.5 px-2.5 sm:px-4 font-semibold text-[#6F7C6B] whitespace-nowrap align-top">
             <div>${formatDate(t.date)}</div>
-            ${timeStr ? `<div class="text-[10px] text-[#9BA59D] font-normal">${timeStr}</div>` : ''}
+            ${timeStr ? `<div class="text-[10px] text-[#6F7C6B]/80 font-normal">${timeStr}</div>` : ''}
           </td>
-          <td class="py-2.5 px-4 max-w-xs md:max-w-md">
+          <td class="py-2.5 px-2.5 sm:px-4 max-w-[140px] sm:max-w-xs md:max-w-md">
             <div class="font-bold text-[#352116] text-xs truncate" title="${escapeHtml(t.raw_description || t.description)}">
               ${escapeHtml(t.description || t.raw_description)}
             </div>
             ${t.raw_description && t.raw_description !== t.description ? `
-              <div class="text-[10px] text-[#9BA59D] truncate mt-0.5" title="${escapeHtml(t.raw_description)}">
+              <div class="text-[10px] text-[#6F7C6B] truncate mt-0.5" title="${escapeHtml(t.raw_description)}">
                 ${escapeHtml(t.raw_description)}
               </div>
             ` : ''}
+            <div class="sm:hidden mt-1.5">
+              <button type="button" onclick="openCardCategoryPicker(event, ${t.id}, 'table')" class="inline-flex items-center gap-1 bg-[#FFF0E9] border border-[#BABDB2] rounded-lg px-2 py-0.5 text-[10px] font-semibold text-[#352116] cursor-pointer">
+                <span class="w-2 h-2 rounded-full shrink-0" style="background-color: ${catColor}"></span>
+                <span>${escapeHtml(t.category)}</span>
+                <i data-lucide="chevron-down" class="w-3 h-3 text-[#6F7C6B]"></i>
+              </button>
+            </div>
           </td>
-          <td class="py-2.5 px-4 whitespace-nowrap">
+          <td class="py-2.5 px-4 whitespace-nowrap hidden sm:table-cell">
             <button type="button" onclick="openCardCategoryPicker(event, ${t.id}, 'table')" id="tableCatBtn-${t.id}" class="inline-flex items-center gap-1.5 bg-[#FFF0E9] hover:bg-[#F2E4DC] border border-[#BABDB2] rounded-xl px-2.5 py-1 text-xs font-semibold text-[#352116] transition cursor-pointer shadow-2xs">
               <span class="w-2.5 h-2.5 rounded-full shrink-0 shadow-2xs" style="background-color: ${catColor}"></span>
               <span>${escapeHtml(t.category)}</span>
               <i data-lucide="chevron-down" class="w-3.5 h-3.5 text-[#6F7C6B]"></i>
             </button>
           </td>
-          <td class="py-2.5 px-4 text-right whitespace-nowrap">
+          <td class="py-2.5 px-2.5 sm:px-4 text-right whitespace-nowrap">
             <span class="${amountClass}">
               ${amountSign}${formatMoney(t.amount)} ₫
             </span>
           </td>
-          <td class="py-2.5 px-4 text-center whitespace-nowrap">
-            <button onclick="deleteTransaction(${t.id})" title="Xóa giao dịch" class="opacity-70 md:opacity-0 md:group-hover:opacity-100 p-1.5 rounded-lg text-[#9BA59D] hover:text-[#D05D0A] hover:bg-[#FCEEED] transition cursor-pointer">
+          <td class="py-2.5 px-2 sm:px-4 text-center whitespace-nowrap">
+            <button onclick="deleteTransaction(${t.id})" title="Xóa giao dịch" class="opacity-70 md:opacity-0 md:group-hover:opacity-100 p-1.5 rounded-lg text-[#6F7C6B] hover:text-[#D05D0A] hover:bg-[#FCEEED] transition cursor-pointer">
               <i data-lucide="trash-2" class="w-3.5 h-3.5"></i>
             </button>
           </td>
@@ -1708,9 +1706,10 @@ async function seedDemoData() {
 async function triggerAICategorize() {
   try {
     showToast('AI đang quét và phân loại lại giao dịch...', 'info');
-    const res = await fetch('/api/categorize-all', { method: 'POST' });
+    const res = await fetch('/api/ai/categorize-pending', { method: 'POST' });
     const data = await res.json();
-    showToast(`AI đã hoàn tất phân loại cho ${data.categorized_count} giao dịch!`, 'success');
+    if (!res.ok) throw new Error(data.detail || 'Không thể chạy AI phân loại');
+    showToast(`AI đã hoàn tất phân loại cho ${data.updated_count || 0} giao dịch!`, 'success');
     await refreshDashboard();
   } catch (err) {
     showToast(err.message, 'error');
@@ -1737,10 +1736,11 @@ async function resetAllData() {
 }
 
 function exportCSV() {
-  const url = `/api/export/csv?month=${encodeURIComponent(state.selectedMonth)}`;
+  const m = state.selectedMonth || 'all';
+  const url = `/api/export/csv?month=${encodeURIComponent(m)}`;
   const a = document.createElement('a');
   a.href = url;
-  a.download = `bao_cao_chi_tieu_${state.selectedMonth || 'all'}.csv`;
+  a.download = `bao_cao_chi_tieu_${m}.csv`;
   document.body.appendChild(a);
   a.click();
   a.remove();

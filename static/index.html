@@ -621,7 +621,7 @@
     <div class="grid grid-cols-1 lg:grid-cols-12 gap-5 items-start">
 
       <!-- LEFT (1/3): INTERACTIVE DAILY CALENDAR -->
-      <div id="financeCalendarCard" class="lg:col-span-4 bg-[#FFF9F6] rounded-2xl border border-[#BABDB2] shadow-2xs p-4 sm:p-5 space-y-3.5">
+      <div id="financeCalendarCard" class="lg:col-span-4 lg:sticky lg:top-[4.75rem] bg-[#FFF9F6] rounded-2xl border border-[#BABDB2] shadow-2xs p-4 sm:p-5 space-y-3.5">
         <div class="flex items-center justify-between border-b border-[#BABDB2]/70 pb-3">
           <div class="flex items-center gap-2">
             <div class="w-8 h-8 rounded-xl bg-[#EEF1ED] text-[#3E5247] flex items-center justify-center border border-[#CFD5CE]">
@@ -719,11 +719,11 @@
           <table class="w-full text-left text-xs border-collapse">
             <thead>
               <tr class="bg-[#FFF0E9] border-b border-[#BABDB2] text-[#6F7C6B] font-bold uppercase tracking-wider text-[10px]">
-                <th class="py-3 px-4 w-28">Thời gian</th>
-                <th class="py-3 px-4">Nội Dung Giao Dịch</th>
-                <th class="py-3 px-4 w-44">Danh Mục</th>
-                <th class="py-3 px-4 text-right w-32">Số Tiền</th>
-                <th class="py-3 px-4 text-center w-12"></th>
+                <th class="py-3 px-2.5 sm:px-4 w-20 sm:w-28">Thời gian</th>
+                <th class="py-3 px-2.5 sm:px-4">Nội Dung Giao Dịch</th>
+                <th class="py-3 px-4 w-44 hidden sm:table-cell">Danh Mục</th>
+                <th class="py-3 px-2.5 sm:px-4 text-right w-24 sm:w-32">Số Tiền</th>
+                <th class="py-3 px-2 sm:px-4 text-center w-9 sm:w-12"></th>
               </tr>
             </thead>
             <tbody id="transactionTableBody" class="divide-y divide-[#F2E4DC]">
@@ -916,7 +916,7 @@
             <div id="kanbanColPending" class="space-y-2"></div>
           </div>
           <div class="bg-[#FCF0E3] p-4 rounded-2xl border border-[#BABDB2] space-y-3">
-            <div class="flex items-center justify-between font-extrabold text-xs text-[#E7A366] border-b border-[#BABDB2] pb-2">
+            <div class="flex items-center justify-between font-extrabold text-xs text-[#9E4405] border-b border-[#BABDB2] pb-2">
               <span>⚡ Đang làm (In Progress)</span>
             </div>
             <div id="kanbanColInProgress" class="space-y-2"></div>
@@ -1140,8 +1140,8 @@
 </div>
 
   <!-- ================= SETTINGS MODAL (SePay, User Rules, PIN & AI) ================= -->
-  <div id="settingsModal" class="hidden fixed inset-0 z-50 flex items-end sm:items-center justify-center bg-[#352116]/45 backdrop-blur-sm p-0 sm:p-4 modal-overlay-animate">
-    <div class="bg-[#FFF9F6] rounded-t-[28px] sm:rounded-3xl max-w-lg w-full p-5 sm:p-6 shadow-2xl border border-[#BABDB2] relative space-y-4 modal-dialog-content modal-content-animate modal-dialog-bottomsheet"><div class="sheet-handle md:hidden"></div>
+  <div id="settingsModal" class="hidden fixed inset-0 z-50 flex items-end md:items-center justify-center bg-[#352116]/45 backdrop-blur-sm p-0 md:p-4 modal-overlay-animate">
+    <div class="bg-[#FFF9F6] rounded-t-[28px] md:rounded-3xl max-w-lg w-full p-5 sm:p-6 shadow-2xl border border-[#BABDB2] relative space-y-4 modal-dialog-content modal-content-animate modal-dialog-bottomsheet"><div class="sheet-handle md:hidden"></div>
       <div class="flex items-center justify-between border-b border-[#BABDB2]/70 pb-3">
         <div class="flex items-center gap-2">
           <div class="w-8 h-8 rounded-xl bg-[#F2E4DC] text-[#352116] flex items-center justify-center border border-[#BABDB2]">
@@ -1226,7 +1226,7 @@
             <input type="password" id="settingsApiKey" placeholder="Nhập Gemini API Key..." class="w-full bg-[#FFF0E9] border border-[#BABDB2] rounded-xl px-3 py-2 text-xs font-mono outline-none focus:bg-[#FFF9F6] focus:border-[#6F7C6B] text-[#352116] transition">
           </div>
           <div>
-            <label class="block font-bold text-[#352116] mb-1 flex items-center justify-between">
+            <label class="font-bold text-[#352116] mb-1 flex items-center justify-between">
               <span>Mã PIN khóa app (4-6 số)</span>
               <span id="pinStatusBadge" class="text-[10px] font-bold text-[#6F7C6B]">Đang tắt</span>
             </label>
@@ -1244,7 +1244,7 @@
             <i data-lucide="lock" class="w-3.5 h-3.5"></i>
             <span>Khóa ngay</span>
           </button>
-          <button type="button" onclick="resetAllData()" class="px-3 py-1.5 text-xs font-bold rounded-xl bg-[#FCEEED] text-[#D05D0A] border border-[#F5C6C3] hover:bg-[#FADBD8] transition flex items-center gap-1.5 cursor-pointer ml-auto">
+          <button type="button" onclick="resetAllData()" class="px-3 py-1.5 text-xs font-bold rounded-xl bg-[#FCEEED] text-[#D05D0A] border border-[#F7D9C4] hover:bg-[#FADBD8] transition flex items-center gap-1.5 cursor-pointer ml-auto">
             <i data-lucide="trash-2" class="w-3.5 h-3.5"></i>
             <span>Xóa toàn bộ dữ liệu</span>
           </button>
@@ -1481,8 +1481,8 @@
   </nav>
 
   <!-- ================= PIN LOCK OVERLAY ================= -->
-  <div id="pinLockOverlay" class="hidden fixed inset-0 z-[999] bg-[#FFF0E9] flex items-center justify-center p-4 select-none">
-    <div class="w-full max-w-xs bg-[#FFF9F6] border border-[#BABDB2] rounded-3xl p-6 shadow-xl text-center space-y-5">
+  <div id="pinLockOverlay" class="hidden fixed inset-0 z-[999] bg-[#FFF0E9] flex items-center justify-center p-4 overflow-y-auto select-none">
+    <div class="w-full max-w-xs bg-[#FFF9F6] border border-[#BABDB2] rounded-3xl p-6 shadow-xl text-center space-y-5 my-auto">
       <div class="w-12 h-12 rounded-2xl bg-[#EEF1ED] border border-[#CFD5CE] text-[#3E5247] flex items-center justify-center mx-auto">
         <i data-lucide="lock" class="w-6 h-6"></i>
       </div>
@@ -1498,7 +1498,7 @@
           Mở khóa
         </button>
       </form>
-      <p class="text-[10px] text-[#9BA59D]">Tự động ghi nhớ đăng nhập 30 ngày trên thiết bị này</p>
+      <p class="text-[10px] text-[#6F7C6B]">Tự động ghi nhớ đăng nhập 30 ngày trên thiết bị này</p>
     </div>
   </div>
 
@@ -1506,8 +1506,8 @@
   <div id="toastContainer" class="fixed top-4 right-4 z-50 flex flex-col gap-2 pointer-events-none max-w-sm"></div>
 
   <!-- Application Logic -->
-  <script src="/static/js/app.js?v=2.24.0"></script>
-  <script src="/static/js/life_hub.js?v=2.24.1"></script>
+  <script src="/static/js/app.js?v=2.24.2"></script>
+  <script src="/static/js/life_hub.js?v=2.24.2"></script>
   <script src="/static/js/liquid_glass_nav.js?v=2.24.0"></script>
 </body>
 </html>

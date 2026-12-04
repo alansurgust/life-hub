@@ -1212,6 +1212,7 @@ def reset_all_data():
     c.execute("DELETE FROM statements")
     conn.commit()
     conn.close()
+    sync_manager.broadcast({"event": "data_changed", "tab": "finance", "action": "reset_all", "timestamp": datetime.datetime.now().isoformat()})
     return {"status": "success", "message": "Đã xóa sạch toàn bộ giao dịch và sao kê trong hệ thống."}
 
 @app.post("/api/ai/categorize-pending")
@@ -1287,6 +1288,19 @@ def delete_rule(rule_id: int):
     c.execute("DELETE FROM user_rules WHERE id = ?", (rule_id,))
     conn.commit()
     conn.close()
+    new_pin = str(updates.get("app_pin") or "").strip()
+    if new_pin:
+        resp = JSONResponse({"status": "success"})
+        resp.set_cookie(
+            key=PIN_COOKIE_NAME,
+            value=_make_pin_token(new_pin),
+            max_age=30 * 86400,
+            httponly=True,
+            samesite="lax",
+            secure=is_cloud_instance(),
+            path="/"
+        )
+        return resp
     return {"status": "success"}
 
 def _get_sepay_config() -> dict:
@@ -1601,6 +1615,19 @@ def update_settings(payload: SettingsUpdate):
         c.execute("INSERT INTO settings (key, value) VALUES (?, ?) ON CONFLICT(key) DO UPDATE SET value = excluded.value", (k, str(v).strip()))
     conn.commit()
     conn.close()
+    new_pin = str(updates.get("app_pin") or "").strip()
+    if new_pin:
+        resp = JSONResponse({"status": "success"})
+        resp.set_cookie(
+            key=PIN_COOKIE_NAME,
+            value=_make_pin_token(new_pin),
+            max_age=30 * 86400,
+            httponly=True,
+            samesite="lax",
+            secure=is_cloud_instance(),
+            path="/"
+        )
+        return resp
     return {"status": "success"}
 
 @app.get("/api/statements")
@@ -1621,6 +1648,19 @@ def delete_statement(statement_id: int):
     c.execute("DELETE FROM statements WHERE id = ?", (statement_id,))
     conn.commit()
     conn.close()
+    new_pin = str(updates.get("app_pin") or "").strip()
+    if new_pin:
+        resp = JSONResponse({"status": "success"})
+        resp.set_cookie(
+            key=PIN_COOKIE_NAME,
+            value=_make_pin_token(new_pin),
+            max_age=30 * 86400,
+            httponly=True,
+            samesite="lax",
+            secure=is_cloud_instance(),
+            path="/"
+        )
+        return resp
     return {"status": "success"}
 
 # ----------------- SEED SAMPLE DEMO DATA -----------------
@@ -3019,7 +3059,7 @@ def push_to_cloud(payload: dict = None):
             conn.close()
 
     if not cloud_url:
-        raise HTTPException(status_code=400, detail="Vui lòng cung cấp Cloud Run / Render URL")
+        cloud_url = "https://surgust.io.vn"
 
     local_data = export_sync_data()
     import httpx
@@ -3120,7 +3160,7 @@ def trigger_cloud_sync(payload: dict = None):
             conn.close()
 
     if not cloud_url:
-        raise HTTPException(status_code=400, detail="Vui lòng cung cấp Cloud Run / Render URL")
+        cloud_url = "https://surgust.io.vn"
 
     import httpx
     try:
