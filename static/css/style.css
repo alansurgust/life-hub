@@ -492,11 +492,13 @@ html, body {
   }
 }
 
-@media (min-width: 769px) {
+@media (min-width: 768px) {
   #mainScrollArea {
     padding-bottom: 0 !important;
   }
-  .app-bottom-nav {
+  #mobileBottomNav,
+  .app-bottom-nav,
+  .app-bottom-nav.lg-track:not([data-lg-copy]) {
     display: none !important;
   }
 }
