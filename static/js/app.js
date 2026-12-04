@@ -1446,41 +1446,41 @@ async function loadTransactions() {
         const tr = document.createElement('tr');
         tr.className = 'hover:bg-[#FFF0E9]/70 transition group';
         tr.innerHTML = `
-          <td class="py-2.5 px-2.5 sm:px-4 font-semibold text-[#6F7C6B] whitespace-nowrap align-top">
+          <td class="py-2.5 px-2 sm:px-3 font-semibold text-[#6F7C6B] whitespace-nowrap align-top">
             <div>${formatDate(t.date)}</div>
             ${timeStr ? `<div class="text-[10px] text-[#6F7C6B]/80 font-normal">${timeStr}</div>` : ''}
           </td>
-          <td class="py-2.5 px-2.5 sm:px-4 max-w-[140px] sm:max-w-xs md:max-w-md">
-            <div class="font-bold text-[#352116] text-xs truncate" title="${escapeHtml(t.raw_description || t.description)}">
+          <td class="py-2.5 px-2 sm:px-3 align-top">
+            <div class="font-bold text-[#352116] text-xs whitespace-normal break-words leading-snug line-clamp-3" title="${escapeHtml(t.raw_description || t.description)}">
               ${escapeHtml(t.description || t.raw_description)}
             </div>
             ${t.raw_description && t.raw_description !== t.description ? `
-              <div class="text-[10px] text-[#6F7C6B] truncate mt-0.5" title="${escapeHtml(t.raw_description)}">
+              <div class="text-[10px] text-[#6F7C6B] whitespace-normal break-words leading-snug line-clamp-2 mt-0.5" title="${escapeHtml(t.raw_description)}">
                 ${escapeHtml(t.raw_description)}
               </div>
             ` : ''}
             <div class="sm:hidden mt-1.5">
-              <button type="button" onclick="openCardCategoryPicker(event, ${t.id}, 'table')" class="inline-flex items-center gap-1 bg-[#FFF0E9] border border-[#BABDB2] rounded-lg px-2 py-0.5 text-[10px] font-semibold text-[#352116] cursor-pointer">
+              <button type="button" onclick="openCardCategoryPicker(event, ${t.id}, 'table')" class="inline-flex items-center gap-1 max-w-full bg-[#FFF0E9] border border-[#BABDB2] rounded-lg px-2 py-0.5 text-[10px] font-semibold text-[#352116] cursor-pointer">
                 <span class="w-2 h-2 rounded-full shrink-0" style="background-color: ${catColor}"></span>
-                <span>${escapeHtml(t.category)}</span>
-                <i data-lucide="chevron-down" class="w-3 h-3 text-[#6F7C6B]"></i>
+                <span class="truncate">${escapeHtml(t.category)}</span>
+                <i data-lucide="chevron-down" class="w-3 h-3 text-[#6F7C6B] shrink-0"></i>
               </button>
             </div>
           </td>
-          <td class="py-2.5 px-4 whitespace-nowrap hidden sm:table-cell">
-            <button type="button" onclick="openCardCategoryPicker(event, ${t.id}, 'table')" id="tableCatBtn-${t.id}" class="inline-flex items-center gap-1.5 bg-[#FFF0E9] hover:bg-[#F2E4DC] border border-[#BABDB2] rounded-xl px-2.5 py-1 text-xs font-semibold text-[#352116] transition cursor-pointer shadow-2xs">
-              <span class="w-2.5 h-2.5 rounded-full shrink-0 shadow-2xs" style="background-color: ${catColor}"></span>
-              <span>${escapeHtml(t.category)}</span>
-              <i data-lucide="chevron-down" class="w-3.5 h-3.5 text-[#6F7C6B]"></i>
+          <td class="py-2.5 px-2 align-top hidden sm:table-cell">
+            <button type="button" onclick="openCardCategoryPicker(event, ${t.id}, 'table')" id="tableCatBtn-${t.id}" class="inline-flex items-center gap-1.5 max-w-full bg-[#FFF0E9] hover:bg-[#F2E4DC] border border-[#BABDB2] rounded-xl px-2 py-1 text-[11px] font-semibold text-[#352116] transition cursor-pointer shadow-2xs">
+              <span class="w-2 h-2 rounded-full shrink-0 shadow-2xs" style="background-color: ${catColor}"></span>
+              <span class="truncate">${escapeHtml(t.category)}</span>
+              <i data-lucide="chevron-down" class="w-3 h-3 text-[#6F7C6B] shrink-0"></i>
             </button>
           </td>
-          <td class="py-2.5 px-2.5 sm:px-4 text-right whitespace-nowrap">
-            <span class="${amountClass}">
+          <td class="py-2.5 px-2 sm:px-3 text-right whitespace-nowrap align-top">
+            <span class="${amountClass} text-xs">
               ${amountSign}${formatMoney(t.amount)} ₫
             </span>
           </td>
-          <td class="py-2.5 px-2 sm:px-4 text-center whitespace-nowrap">
-            <button onclick="deleteTransaction(${t.id})" title="Xóa giao dịch" class="opacity-70 md:opacity-0 md:group-hover:opacity-100 p-1.5 rounded-lg text-[#6F7C6B] hover:text-[#D05D0A] hover:bg-[#FCEEED] transition cursor-pointer">
+          <td class="py-2.5 px-1 text-center whitespace-nowrap align-top">
+            <button onclick="deleteTransaction(${t.id})" title="Xóa giao dịch" class="opacity-70 md:opacity-0 md:group-hover:opacity-100 p-1 rounded-lg text-[#6F7C6B] hover:text-[#D05D0A] hover:bg-[#FCEEED] transition cursor-pointer">
               <i data-lucide="trash-2" class="w-3.5 h-3.5"></i>
             </button>
           </td>

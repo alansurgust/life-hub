@@ -3052,6 +3052,7 @@ async function autoCloudSync(silent = true, isBackgroundPoll = false) {
   const isLocal = isLocalEnvironment();
   if (isSyncing) return;
   if (!isLocal) {
+    lastAutoSyncTime = Date.now();
     // On surgust.io.vn: pull latest from GitHub Gist AND fetch any new SePay MB transactions
     try {
       const res = await fetch('/api/sync/refresh-latest', { method: 'POST' });
@@ -3252,27 +3253,6 @@ function _bootLifeHubProtected() {
   setTimeout(() => {
     initRealtimeSync();
   }, 200);
-
-  // Auto-sync when app window gets focused (throttled to at least 60s apart)
-  window.addEventListener('focus', () => {
-    if (window.__appPinLocked) return;
-    if (Date.now() - lastAutoSyncTime > 60000) {
-      autoCloudSync(true, true);
-    }
-  });
-
-  // Reload active tab when user returns to app/tab (crucial on mobile phones)
-  document.addEventListener('visibilitychange', () => {
-    if (window.__appPinLocked) return;
-    if (document.visibilityState === 'visible') {
-      const isLocal = isLocalEnvironment();
-      if (isLocal) {
-        autoCloudSync(true);
-      } else {
-        reloadActiveTabData(true);
-      }
-    }
-  });
 
   // Load initial Dashboard data
   loadDashboard();
