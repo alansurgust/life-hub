@@ -3176,7 +3176,8 @@ async def assess_speaking_endpoint(
 
     openrouter_key = os.environ.get("OPENROUTER_API_KEY", "").strip()
     gemini_key = os.environ.get("GEMINI_API_KEY", "").strip()
-    if not openrouter_key or not gemini_key:
+    groq_key = os.environ.get("GROQ_API_KEY", "").strip()
+    if not openrouter_key or not gemini_key or not groq_key:
         conn = get_db_connection()
         try:
             if not openrouter_key:
@@ -3187,6 +3188,10 @@ async def assess_speaking_endpoint(
                 row = conn.execute("SELECT value FROM settings WHERE key = 'gemini_api_key'").fetchone()
                 if row and row["value"]:
                     gemini_key = str(row["value"]).strip()
+            if not groq_key:
+                row = conn.execute("SELECT value FROM settings WHERE key = 'groq_api_key'").fetchone()
+                if row and row["value"]:
+                    groq_key = str(row["value"]).strip()
         finally:
             conn.close()
 
@@ -3218,6 +3223,8 @@ async def assess_speaking_endpoint(
             (topic or "").strip(),
             (question or "").strip(),
             openrouter_key,
+            "",
+            groq_key,
         )
         return result
     except ValueError as ve:

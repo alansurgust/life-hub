@@ -84,11 +84,13 @@ def analyze_audio_with_whisper(audio_path: str) -> Dict[str, Any]:
     - low_confidence_words (words with probability < 0.7)
     """
     model = _get_whisper_model()
+    is_cloud = bool(os.environ.get("RENDER") or os.environ.get("RENDER_EXTERNAL_URL"))
     segments, info = model.transcribe(
         audio_path,
         language="en",
+        beam_size=1,
         word_timestamps=True,
-        vad_filter=True,
+        vad_filter=(not is_cloud),
     )
 
     transcript_parts: List[str] = []
@@ -333,6 +335,75 @@ def assess_with_openrouter(
     return _normalize_assessment_payload(parsed, transcript, wpm, hesitations)
 
 
+def analyze_audio_with_groq(audio_path: str, groq_api_key: str) -> Dict[str, Any]:
+    """
+    Uses Groq's ultra-fast `whisper-large-v3-turbo` with word timestamps (~1-2s for 5 min audio, 0MB local RAM).
+    """
+    import httpx
+
+    fname = os.path.basename(audio_path) or "recording.webm"
+    with open(audio_path, "rb") as f:
+        res = httpx.post(
+            "https://api.groq.com/openai/v1/audio/transcriptions",
+            headers={"Authorization": f"Bearer {groq_api_key}"},
+            files={"file": (fname, f, "application/octet-stream")},
+            data=[
+                ("model", "whisper-large-v3-turbo"),
+                ("language", "en"),
+                ("response_format", "verbose_json"),
+                ("timestamp_granularities[]", "word"),
+                ("timestamp_granularities[]", "segment"),
+            ],
+            timeout=45.0,
+        )
+    if res.status_code != 200:
+        raise RuntimeError(f"Groq Whisper API lỗi HTTP {res.status_code}: {res.text[:200]}")
+
+    body = res.json()
+    transcript = str(body.get("text") or "").strip()
+    words = body.get("words") or []
+    total_words = len(words)
+
+    if total_words > 0:
+        first_s = float(words[0].get("start") or 0.0)
+        last_e = float(words[-1].get("end") or 0.0)
+        span_sec = max(last_e - first_s, 1.0)
+        dur_sec = max(float(body.get("duration") or 0.0), span_sec, 1.0)
+        effective_sec = span_sec if span_sec >= 2.0 else dur_sec
+        wpm = int(round((total_words / effective_sec) * 60.0))
+    else:
+        wpm = 0
+
+    hesitations = 0
+    for i in range(1, total_words):
+        gap = float(words[i].get("start") or 0.0) - float(words[i - 1].get("end") or 0.0)
+        if gap > 0.6:
+            hesitations += 1
+
+    low_confidence_words: List[Dict[str, Any]] = []
+    seen_low = set()
+    for seg in body.get("segments") or []:
+        avg_lp = seg.get("avg_logprob")
+        if avg_lp is not None and float(avg_lp) < -0.45:
+            for tok in str(seg.get("text") or "").split():
+                cleaned = re.sub(r"^[^a-zA-Z0-9']+|[^a-zA-Z0-9']+$", "", tok)
+                key = cleaned.lower()
+                if len(key) >= 3 and key not in seen_low:
+                    seen_low.add(key)
+                    low_confidence_words.append({"word": cleaned, "probability": 0.6})
+                    if len(low_confidence_words) >= 8:
+                        break
+        if len(low_confidence_words) >= 8:
+            break
+
+    return {
+        "transcript": transcript,
+        "wpm": wpm,
+        "hesitations": hesitations,
+        "low_confidence_words": low_confidence_words,
+    }
+
+
 def assess_speaking_file(
     audio_path: str,
     api_key: str = "",
@@ -340,8 +411,12 @@ def assess_speaking_file(
     question: str = "",
     openrouter_api_key: str = "",
     openrouter_model: str = "",
+    groq_api_key: str = "",
 ) -> Dict[str, Any]:
-    whisper_res = analyze_audio_with_whisper(audio_path)
+    if (groq_api_key or "").strip():
+        whisper_res = analyze_audio_with_groq(audio_path, groq_api_key.strip())
+    else:
+        whisper_res = analyze_audio_with_whisper(audio_path)
     transcript = whisper_res["transcript"]
     if not transcript:
         raise ValueError("Không nhận diện được giọng nói tiếng Anh trong bản ghi âm. Hãy thử nói rõ hơn hoặc kiểm tra micro.")

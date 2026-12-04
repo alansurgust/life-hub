@@ -30,6 +30,8 @@ const engState = {
   recordSeconds: 0,
   lastAssessment: null,
   activeFollowUpQuestion: '',
+  lastRecordedBlob: null,
+  lastRecordedMime: 'audio/webm',
 };
 
 const ENG_SERIES_META = [
@@ -951,12 +953,21 @@ function stopEnglishRecording() {
   }
 }
 
+async function retryLastEnglishAssessment() {
+  if (!engState.lastRecordedBlob) return;
+  await submitRecordedAudio(engState.lastRecordedBlob, engState.lastRecordedMime || 'audio/webm');
+}
+
 async function submitRecordedAudio(blob, mime) {
+  engState.lastRecordedBlob = blob;
+  engState.lastRecordedMime = mime;
   const loadingEl = document.getElementById('engAssessLoading');
   const resultEl = document.getElementById('engAssessResult');
   const statusEl = document.getElementById('engRecordStatus');
+  const retryBtn = document.getElementById('engRetryAssessBtn');
   if (loadingEl) loadingEl.classList.remove('hidden');
   if (resultEl) resultEl.classList.add('hidden');
+  if (retryBtn) retryBtn.classList.remove('hidden');
 
   const ext = mime.includes('wav') ? 'wav' : (mime.includes('ogg') ? 'ogg' : 'webm');
   const form = new FormData();
@@ -965,8 +976,11 @@ async function submitRecordedAudio(blob, mime) {
   form.append('topic', (topicInput?.value || '').trim());
   form.append('question', engState.activeFollowUpQuestion || '');
 
+  const controller = new AbortController();
+  const timeoutId = setTimeout(() => controller.abort(), 90000);
+
   try {
-    const res = await fetch('/api/assess-speaking', { method: 'POST', body: form });
+    const res = await fetch('/api/assess-speaking', { method: 'POST', body: form, signal: controller.signal });
     const data = await res.json().catch(() => ({}));
     if (!res.ok) throw new Error(data.detail || data.error || 'Chấm điểm thất bại');
 
@@ -979,12 +993,16 @@ async function submitRecordedAudio(blob, mime) {
       statusEl.className = 'text-[11px] font-bold px-3 py-1 rounded-full bg-[#EEF1ED] text-[#3E5247] border border-[#CFD5CE]';
     }
   } catch (err) {
-    _engToast(err.message, 'error');
+    const msg = err.name === 'AbortError'
+      ? 'Quá thời gian xử lý (90s). Hãy thêm GROQ_API_KEY trên Render để chấm nhanh 2 giây, rồi bấm "Chấm lại bản ghi này".'
+      : err.message;
+    _engToast(msg, 'error');
     if (statusEl) {
-      statusEl.textContent = 'Sẵn sàng thu âm';
-      statusEl.className = 'text-[11px] font-bold px-3 py-1 rounded-full bg-[#EEF1ED] text-[#3E5247] border border-[#CFD5CE]';
+      statusEl.textContent = 'Lỗi / Quá thời gian — có thể bấm Chấm lại';
+      statusEl.className = 'text-[11px] font-bold px-3 py-1 rounded-full bg-[#FCEEED] text-[#D05D0A] border border-[#E7A366]';
     }
   } finally {
+    clearTimeout(timeoutId);
     if (loadingEl) loadingEl.classList.add('hidden');
   }
 }
