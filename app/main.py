@@ -3172,12 +3172,13 @@ async def assess_speaking_endpoint(
     question: str = Form(""),
 ):
     import tempfile
-    from app.ai.speaking_assessor import assess_speaking_file
+    from app.ai.speaking_assessor import assess_speaking_file, upload_audio_to_gdrive
 
     openrouter_key = os.environ.get("OPENROUTER_API_KEY", "").strip()
     gemini_key = os.environ.get("GEMINI_API_KEY", "").strip()
     groq_key = os.environ.get("GROQ_API_KEY", "").strip()
-    if not openrouter_key or not gemini_key or not groq_key:
+    gdrive_webhook = os.environ.get("GDRIVE_WEBHOOK_URL", "").strip()
+    if not openrouter_key or not gemini_key or not groq_key or not gdrive_webhook:
         conn = get_db_connection()
         try:
             if not openrouter_key:
@@ -3192,6 +3193,10 @@ async def assess_speaking_endpoint(
                 row = conn.execute("SELECT value FROM settings WHERE key = 'groq_api_key'").fetchone()
                 if row and row["value"]:
                     groq_key = str(row["value"]).strip()
+            if not gdrive_webhook:
+                row = conn.execute("SELECT value FROM settings WHERE key = 'gdrive_webhook_url'").fetchone()
+                if row and row["value"]:
+                    gdrive_webhook = str(row["value"]).strip()
         finally:
             conn.close()
 
@@ -3207,7 +3212,7 @@ async def assess_speaking_endpoint(
 
     orig_name = (file.filename or "recording.webm").strip()
     _, ext = os.path.splitext(orig_name)
-    if ext.lower() not in (".webm", ".wav", ".ogg", ".mp3", ".m4a"):
+    if ext.lower() not in (".webm", ".wav", ".ogg", ".mp3", ".m4a", ".aac", ".flac"):
         ext = ".webm"
 
     tmp_path = None
@@ -3216,7 +3221,7 @@ async def assess_speaking_endpoint(
             tmp.write(audio_bytes)
             tmp_path = tmp.name
 
-        result = await asyncio.to_thread(
+        assess_coro = asyncio.to_thread(
             assess_speaking_file,
             tmp_path,
             gemini_key,
@@ -3226,6 +3231,21 @@ async def assess_speaking_endpoint(
             "",
             groq_key,
         )
+        if gdrive_webhook:
+            drive_coro = asyncio.to_thread(
+                upload_audio_to_gdrive,
+                audio_bytes,
+                orig_name,
+                file.content_type or "audio/webm",
+                gdrive_webhook,
+                (topic or "").strip(),
+            )
+            result, drive_res = await asyncio.gather(assess_coro, drive_coro)
+        else:
+            result = await assess_coro
+            drive_res = {"saved": False, "error": "not_configured"}
+
+        result["drive"] = drive_res
         return result
     except ValueError as ve:
         raise HTTPException(status_code=400, detail=str(ve))
@@ -3240,6 +3260,40 @@ async def assess_speaking_endpoint(
                 os.remove(tmp_path)
             except Exception:
                 pass
+
+
+@app.post("/api/english/upload-drive")
+async def upload_english_drive_endpoint(
+    file: UploadFile = File(...),
+    topic: str = Form(""),
+):
+    from app.ai.speaking_assessor import upload_audio_to_gdrive
+
+    gdrive_webhook = os.environ.get("GDRIVE_WEBHOOK_URL", "").strip()
+    if not gdrive_webhook:
+        conn = get_db_connection()
+        try:
+            row = conn.execute("SELECT value FROM settings WHERE key = 'gdrive_webhook_url'").fetchone()
+            if row and row["value"]:
+                gdrive_webhook = str(row["value"]).strip()
+        finally:
+            conn.close()
+
+    if not gdrive_webhook:
+        raise HTTPException(status_code=400, detail="Chưa cấu hình GDRIVE_WEBHOOK_URL trong Render Environment.")
+
+    audio_bytes = await file.read()
+    if not audio_bytes:
+        raise HTTPException(status_code=400, detail="File ghi âm bị rỗng.")
+
+    return await asyncio.to_thread(
+        upload_audio_to_gdrive,
+        audio_bytes,
+        file.filename or "recording.webm",
+        file.content_type or "audio/webm",
+        gdrive_webhook,
+        (topic or "").strip(),
+    )
 
 # =========================================================================
 # SECTION 7: TWO-WAY CLOUD RUN SYNC

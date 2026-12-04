@@ -32,6 +32,7 @@ const engState = {
   activeFollowUpQuestion: '',
   lastRecordedBlob: null,
   lastRecordedMime: 'audio/webm',
+  lastRecordedName: '',
 };
 
 const ENG_SERIES_META = [
@@ -955,23 +956,67 @@ function stopEnglishRecording() {
 
 async function retryLastEnglishAssessment() {
   if (!engState.lastRecordedBlob) return;
-  await submitRecordedAudio(engState.lastRecordedBlob, engState.lastRecordedMime || 'audio/webm');
+  await submitRecordedAudio(
+    engState.lastRecordedBlob,
+    engState.lastRecordedMime || 'audio/webm',
+    engState.lastRecordedName || ''
+  );
 }
 
-async function submitRecordedAudio(blob, mime) {
+function downloadLastEnglishRecording() {
+  if (!engState.lastRecordedBlob) return;
+  const mime = engState.lastRecordedMime || 'audio/webm';
+  const ext = mime.includes('wav') ? 'wav' : (mime.includes('ogg') ? 'ogg' : (mime.includes('mp4') || mime.includes('m4a') ? 'm4a' : (mime.includes('mpeg') || mime.includes('mp3') ? 'mp3' : 'webm')));
+  const fname = engState.lastRecordedName || `SpeakUp_${new Date().toISOString().slice(0, 16).replace('T', '_').replace(':', '-')}.${ext}`;
+  const url = URL.createObjectURL(engState.lastRecordedBlob);
+  const a = document.createElement('a');
+  a.href = url;
+  a.download = fname;
+  document.body.appendChild(a);
+  a.click();
+  a.remove();
+  setTimeout(() => URL.revokeObjectURL(url), 1000);
+}
+
+async function handleEnglishAudioUpload(event) {
+  const file = event.target?.files?.[0];
+  if (!file) return;
+  const audioEl = document.getElementById('engAudioPreview');
+  if (audioEl) {
+    audioEl.src = URL.createObjectURL(file);
+    audioEl.classList.remove('hidden');
+  }
+  const timerEl = document.getElementById('engRecordTimer');
+  if (timerEl) {
+    const mb = (file.size / (1024 * 1024)).toFixed(1);
+    timerEl.textContent = `${mb} MB`;
+  }
+  engState.recordSeconds = 0;
+  try {
+    await submitRecordedAudio(file, file.type || 'audio/mpeg', file.name);
+  } finally {
+    event.target.value = '';
+  }
+}
+
+async function submitRecordedAudio(blob, mime, customFilename = '') {
   engState.lastRecordedBlob = blob;
   engState.lastRecordedMime = mime;
+  engState.lastRecordedName = customFilename;
   const loadingEl = document.getElementById('engAssessLoading');
   const resultEl = document.getElementById('engAssessResult');
   const statusEl = document.getElementById('engRecordStatus');
   const retryBtn = document.getElementById('engRetryAssessBtn');
+  const dlBtn = document.getElementById('engDownloadAudioBtn');
   if (loadingEl) loadingEl.classList.remove('hidden');
   if (resultEl) resultEl.classList.add('hidden');
   if (retryBtn) retryBtn.classList.remove('hidden');
+  if (dlBtn) dlBtn.classList.remove('hidden');
 
-  const ext = mime.includes('wav') ? 'wav' : (mime.includes('ogg') ? 'ogg' : 'webm');
+  const ext = mime.includes('wav') ? 'wav' : (mime.includes('ogg') ? 'ogg' : (mime.includes('mp4') || mime.includes('m4a') ? 'm4a' : (mime.includes('mpeg') || mime.includes('mp3') ? 'mp3' : 'webm')));
+  const uploadName = customFilename || `speaking.${ext}`;
   const form = new FormData();
-  form.append('file', blob, `speaking.${ext}`);
+  form.append('file', blob, uploadName);
   const topicInput = document.getElementById('engPracticeTopicInput');
   form.append('topic', (topicInput?.value || '').trim());
   form.append('question', engState.activeFollowUpQuestion || '');
@@ -1023,6 +1068,7 @@ function renderEnglishAssessment(r) {
           <span class="px-3.5 py-1.5 rounded-2xl bg-[#3E5247] text-[#FFF9F6] text-sm font-extrabold tabular-nums">TB: ${Number(sc.average || 0).toFixed(1)} / 10</span>
           <span class="px-3 py-1 rounded-xl bg-[#FFF0E9] border border-[#BABDB2] text-xs font-bold text-[#352116] tabular-nums">${m.wpm || 0} WPM</span>
           <span class="px-3 py-1 rounded-xl bg-[#FFF0E9] border border-[#BABDB2] text-xs font-bold text-[#D05D0A] tabular-nums">${m.hesitations || 0} lần ngập ngừng (&gt;0.6s)</span>
+          ${r.drive?.saved ? `<a href="${_engEsc(r.drive.url || '#')}" target="_blank" rel="noopener" class="px-3 py-1 rounded-xl bg-[#EEF1ED] border border-[#CFD5CE] text-xs font-bold text-[#3E5247] hover:underline">☁️ Đã lưu Google Drive</a>` : ''}
         </div>
         <button type="button" onclick="saveAssessmentAsSession()" class="px-4 py-2 rounded-xl bg-[#3E5247] hover:bg-[#2F4037] text-[#FFF9F6] text-xs font-bold shadow-2xs cursor-pointer">💾 Lưu vào Buổi luyện</button>
       </div>

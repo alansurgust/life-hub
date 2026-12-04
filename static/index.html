@@ -1119,12 +1119,22 @@
 
           <div class="flex flex-col items-center justify-center py-6 px-4 rounded-2xl bg-[#FFF0E9]/60 border border-dashed border-[#BABDB2] space-y-4">
             <div class="text-3xl sm:text-4xl font-extrabold text-[#352116] tabular-nums tracking-wider" id="engRecordTimer">00:00</div>
-            <button type="button" id="engRecordBtn" onclick="toggleEnglishRecording()" class="inline-flex items-center gap-2.5 px-6 py-3.5 rounded-2xl bg-[#3E5247] hover:bg-[#2F4037] text-[#FFF9F6] font-extrabold text-sm shadow-md transition cursor-pointer">
-              <i data-lucide="mic" class="w-5 h-5"></i>
-              <span id="engRecordBtnLabel">Bắt đầu thu âm</span>
-            </button>
+            <div class="flex flex-wrap items-center justify-center gap-3">
+              <button type="button" id="engRecordBtn" onclick="toggleEnglishRecording()" class="inline-flex items-center gap-2.5 px-6 py-3.5 rounded-2xl bg-[#3E5247] hover:bg-[#2F4037] text-[#FFF9F6] font-extrabold text-sm shadow-md transition cursor-pointer">
+                <i data-lucide="mic" class="w-5 h-5"></i>
+                <span id="engRecordBtnLabel">Bắt đầu thu âm</span>
+              </button>
+              <label class="inline-flex items-center gap-2 px-4 py-3.5 rounded-2xl bg-[#FFF9F6] hover:bg-[#F2E4DC] text-[#352116] border border-[#BABDB2] font-bold text-xs sm:text-sm shadow-2xs transition cursor-pointer">
+                <i data-lucide="upload" class="w-4 h-4 text-[#3E5247]"></i>
+                <span>Tải file audio lên</span>
+                <input type="file" id="engUploadAudioInput" accept="audio/*,.webm,.wav,.mp3,.m4a,.ogg,.aac" onchange="handleEnglishAudioUpload(event)" hidden />
+              </label>
+            </div>
             <audio id="engAudioPreview" controls class="hidden w-full max-w-md mt-2"></audio>
-            <button type="button" id="engRetryAssessBtn" onclick="retryLastEnglishAssessment()" class="hidden px-4 py-2 rounded-xl bg-[#FFF9F6] border border-[#BABDB2] text-xs font-bold text-[#352116] hover:bg-[#F2E4DC] cursor-pointer">🔄 Chấm lại bản ghi này</button>
+            <div class="flex flex-wrap items-center justify-center gap-2">
+              <button type="button" id="engDownloadAudioBtn" onclick="downloadLastEnglishRecording()" class="hidden px-4 py-2 rounded-xl bg-[#EEF1ED] border border-[#CFD5CE] text-xs font-bold text-[#3E5247] hover:bg-[#E2E8E0] cursor-pointer">⬇️ Tải về máy</button>
+              <button type="button" id="engRetryAssessBtn" onclick="retryLastEnglishAssessment()" class="hidden px-4 py-2 rounded-xl bg-[#FFF9F6] border border-[#BABDB2] text-xs font-bold text-[#352116] hover:bg-[#F2E4DC] cursor-pointer">🔄 Chấm lại bản ghi này</button>
+            </div>
           </div>
 
           <div id="engAssessLoading" class="hidden py-8 text-center space-y-2">
@@ -1812,9 +1822,9 @@
   <div id="toastContainer" class="fixed top-4 right-4 z-50 flex flex-col gap-2 pointer-events-none max-w-sm"></div>
 
   <!-- Application Logic -->
-  <script src="/static/js/app.js?v=2.26.2"></script>
-  <script src="/static/js/life_hub.js?v=2.26.2"></script>
-  <script src="/static/js/english_tracker.js?v=2.26.2"></script>
-  <script src="/static/js/liquid_glass_nav.js?v=2.26.2"></script>
+  <script src="/static/js/app.js?v=2.27.0"></script>
+  <script src="/static/js/life_hub.js?v=2.27.0"></script>
+  <script src="/static/js/english_tracker.js?v=2.27.0"></script>
+  <script src="/static/js/liquid_glass_nav.js?v=2.27.0"></script>
 </body>
 </html>

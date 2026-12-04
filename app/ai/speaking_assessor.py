@@ -404,6 +404,63 @@ def analyze_audio_with_groq(audio_path: str, groq_api_key: str) -> Dict[str, Any
     }
 
 
+def upload_audio_to_gdrive(
+    audio_bytes: bytes,
+    filename: str,
+    mime_type: str,
+    webhook_url: str,
+    topic: str = "",
+) -> Dict[str, Any]:
+    """
+    Uploads recorded/uploaded audio to Google Drive via a Google Apps Script Web App (`GDRIVE_WEBHOOK_URL`).
+    Never raises — returns {"saved": True/False, ...}.
+    """
+    import base64
+    import datetime
+    import httpx
+
+    url = (webhook_url or "").strip()
+    if not url:
+        return {"saved": False, "error": "not_configured"}
+
+    _, ext = os.path.splitext(filename or "recording.webm")
+    if not ext:
+        ext = ".webm"
+
+    slug = re.sub(r"[^a-zA-Z0-9_-]+", "_", (topic or "").strip()).strip("_")[:32]
+    vn_now = datetime.datetime.now(datetime.timezone(datetime.timedelta(hours=7)))
+    ts = vn_now.strftime("%Y-%m-%d_%H-%M-%S")
+    clean_name = f"SpeakUp_{ts}{'_' + slug if slug else ''}{ext.lower()}"
+
+    try:
+        b64 = base64.b64encode(audio_bytes).decode("ascii")
+        res = httpx.post(
+            url,
+            json={
+                "filename": clean_name,
+                "mimeType": mime_type or "audio/webm",
+                "folder": "SpeakUp Recordings",
+                "data": b64,
+            },
+            follow_redirects=True,
+            timeout=30.0,
+        )
+        if res.status_code == 200:
+            body = res.json()
+            if body.get("ok"):
+                return {
+                    "saved": True,
+                    "filename": body.get("name") or clean_name,
+                    "url": body.get("url") or "",
+                    "id": body.get("id") or "",
+                }
+            return {"saved": False, "error": str(body.get("error") or "drive_error")}
+        return {"saved": False, "error": f"HTTP {res.status_code}"}
+    except Exception as ex:
+        logger.warning(f"[SpeakUp -> Drive] Upload failed: {ex}")
+        return {"saved": False, "error": str(ex)[:120]}
+
+
 def assess_speaking_file(
     audio_path: str,
     api_key: str = "",
