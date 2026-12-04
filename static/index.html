@@ -289,9 +289,15 @@
           <div class="bg-gradient-to-br from-[#FFF9F6] via-[#FFF0E9] to-[#F2E4DC] p-6 sm:p-7 rounded-3xl border border-[#BABDB2] shadow-xs relative overflow-hidden">
             <div class="relative z-10 flex flex-col lg:flex-row lg:items-center justify-between gap-6">
               <div>
-                <div class="inline-flex items-center gap-2 px-3 py-1 rounded-full bg-[#BABDB2]/60 text-[#3E5247] text-xs font-bold mb-2">
-                  <span class="w-2 h-2 rounded-full bg-[#6F7C6B] animate-pulse"></span>
-                  <span id="dashHeroDate">Monday, 11/02/2026</span>
+                <div class="flex flex-wrap items-center gap-2 mb-2">
+                  <div class="inline-flex items-center gap-2 px-3 py-1 rounded-full bg-[#BABDB2]/60 text-[#3E5247] text-xs font-bold">
+                    <span class="w-2 h-2 rounded-full bg-[#6F7C6B] animate-pulse"></span>
+                    <span id="dashHeroDate">Monday, 11/02/2026</span>
+                  </div>
+                  <button type="button" id="dashWeeklyReviewBtn" onclick="generateWeeklyAiReview()" class="inline-flex items-center gap-1.5 px-3 py-1 rounded-full bg-[#3E5247] hover:bg-[#2F4037] text-[#FFF9F6] text-xs font-bold shadow-2xs transition cursor-pointer">
+                    <i data-lucide="sparkles" class="w-3.5 h-3.5 text-[#E7A366]"></i>
+                    <span>Weekly AI Review</span>
+                  </button>
                 </div>
                 <h2 class="text-2xl sm:text-3xl font-extrabold text-[#352116] tracking-tight" id="dashHeroGreeting">Welcome back!</h2>
                 <p class="text-xs sm:text-sm text-[#6F7C6B] mt-1 max-w-xl" id="dashHeroQuote">
@@ -299,8 +305,8 @@
                 </p>
               </div>
 
-              <!-- 4 Quick Pulse Metric Pills (Interactive shortcuts) -->
-              <div class="grid grid-cols-2 sm:grid-cols-4 gap-3 lg:gap-3.5">
+              <!-- 5 Quick Pulse Metric Pills (Interactive shortcuts) -->
+              <div class="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-5 gap-3">
                 <!-- Finance pulse -->
                 <div onclick="switchLifeTab('finance')" class="bg-[#FFF9F6]/90 hover:bg-white p-3 rounded-2xl border border-[#BABDB2] shadow-2xs hover:shadow-sm cursor-pointer transition flex flex-col justify-between">
                   <div class="flex items-center justify-between text-[11px] font-bold text-[#6F7C6B]">
@@ -340,9 +346,22 @@
                   <div class="text-sm font-extrabold text-[#352116] mt-2 truncate" id="dashPulseMood">Great</div>
                   <div class="text-[10px] text-[#6F7C6B] mt-0.5">Today's journal</div>
                 </div>
+
+                <!-- Speaking pulse -->
+                <div onclick="switchLifeTab('english')" class="col-span-2 sm:col-span-1 bg-[#FFF9F6]/90 hover:bg-white p-3 rounded-2xl border border-[#BABDB2] shadow-2xs hover:shadow-sm cursor-pointer transition flex flex-col justify-between">
+                  <div class="flex items-center justify-between text-[11px] font-bold text-[#6F7C6B]">
+                    <span>Speaking</span>
+                    <i data-lucide="mic" class="w-3.5 h-3.5 text-[#3E5247]"></i>
+                  </div>
+                  <div class="text-sm font-extrabold text-[#352116] mt-2 truncate" id="dashPulseSpeaking">0/1 today</div>
+                  <div class="text-[10px] text-[#6F7C6B] font-semibold mt-0.5 truncate" id="dashPulseSpeakingSub">Tap to practice</div>
+                </div>
               </div>
             </div>
           </div>
+
+          <!-- 1.5 Weekly AI Review Card (Populated on demand) -->
+          <div id="dashWeeklyReviewCard" class="hidden bg-[#FFF9F6] rounded-2xl border border-[#BABDB2] p-4 sm:p-5 shadow-2xs space-y-3"></div>
 
 
 
@@ -656,15 +675,15 @@
           </button>
         </div>
 
-        <!-- Weekday Headers (T2 -> CN) -->
+        <!-- Weekday Headers (Mon -> Sun) -->
         <div class="grid grid-cols-7 gap-1 text-center text-[10px] font-extrabold text-[#6F7C6B] uppercase tracking-wider">
-          <div class="py-1">T2</div>
-          <div class="py-1">T3</div>
-          <div class="py-1">T4</div>
-          <div class="py-1">T5</div>
-          <div class="py-1">T6</div>
-          <div class="py-1 text-[#D05D0A]">T7</div>
-          <div class="py-1 text-[#D05D0A]">CN</div>
+          <div class="py-1">Mon</div>
+          <div class="py-1">Tue</div>
+          <div class="py-1">Wed</div>
+          <div class="py-1">Thu</div>
+          <div class="py-1">Fri</div>
+          <div class="py-1 text-[#D05D0A]">Sat</div>
+          <div class="py-1 text-[#D05D0A]">Sun</div>
         </div>
 
         <!-- Dynamic Calendar Grid -->
@@ -1764,11 +1783,11 @@
         <div class="grid grid-cols-2 gap-3">
           <div>
             <label class="block font-bold text-[#6F7C6B] mb-1">Word or Phrase</label>
-            <input type="text" id="engVocabWordInput" required placeholder="vd: commute" class="w-full px-3 py-2 rounded-xl bg-[#FFF0E9] border border-[#BABDB2] text-[#352116] outline-none">
+            <input type="text" id="engVocabWordInput" required placeholder="e.g. commute" class="w-full px-3 py-2 rounded-xl bg-[#FFF0E9] border border-[#BABDB2] text-[#352116] outline-none">
           </div>
           <div>
             <label class="block font-bold text-[#6F7C6B] mb-1">IPA Phonetic</label>
-            <input type="text" id="engVocabPhoneticInput" placeholder="vd: /kəˈmjuːt/" class="w-full px-3 py-2 rounded-xl bg-[#FFF0E9] border border-[#BABDB2] text-[#352116] outline-none">
+            <input type="text" id="engVocabPhoneticInput" placeholder="e.g. /kəˈmjuːt/" class="w-full px-3 py-2 rounded-xl bg-[#FFF0E9] border border-[#BABDB2] text-[#352116] outline-none">
           </div>
         </div>
         <div>
@@ -1844,9 +1863,9 @@
   <div id="toastContainer" class="fixed top-4 right-4 z-50 flex flex-col gap-2 pointer-events-none max-w-sm"></div>
 
   <!-- Application Logic -->
-  <script src="/static/js/app.js?v=2.28.3"></script>
-  <script src="/static/js/life_hub.js?v=2.28.3"></script>
-  <script src="/static/js/english_tracker.js?v=2.28.3"></script>
-  <script src="/static/js/liquid_glass_nav.js?v=2.28.3"></script>
+  <script src="/static/js/app.js?v=2.29.0"></script>
+  <script src="/static/js/life_hub.js?v=2.29.0"></script>
+  <script src="/static/js/english_tracker.js?v=2.29.0"></script>
+  <script src="/static/js/liquid_glass_nav.js?v=2.29.0"></script>
 </body>
 </html>

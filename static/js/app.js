@@ -918,7 +918,8 @@ async function loadOverview() {
         pieLabel.textContent = 'All Time';
       } else {
         const [yr, mo] = state.selectedMonth.split('-');
-        pieLabel.textContent = `T${mo}/${yr}`;
+        const mNames = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec'];
+        pieLabel.textContent = `${mNames[Math.max(0, (parseInt(mo, 10) || 1) - 1)]} ${yr}`;
       }
     }
 
@@ -1195,9 +1196,11 @@ async function renderMonthlyChart() {
 
     noDataEl.classList.add('hidden');
 
+    const mNames = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec'];
     const labels = months.map(m => {
       const parts = m.month.split('-');
-      return `T${parts[1]}/${parts[0].slice(2)}`;
+      const mIdx = Math.max(0, (parseInt(parts[1], 10) || 1) - 1);
+      return `${mNames[mIdx]} '${parts[0].slice(2)}`;
     });
     const expenses = months.map(m => m.expense);
     const incomes = months.map(m => m.income);
@@ -1404,7 +1407,7 @@ function renderFinanceCalendar(monthStr) {
     if (state.selectedDate) {
       const info = state.dailyStats[state.selectedDate] || { expense: 0, income: 0, count: 0 };
       sumEl.innerHTML = `
-        <span class="font-bold text-[#352116]">${formatDate(state.selectedDate)} (${info.count} GD)</span>
+        <span class="font-bold text-[#352116]">${formatDate(state.selectedDate)} (${info.count} txns)</span>
         <span class="flex items-center gap-2 font-bold tabular-nums">
           <span class="text-[#D05D0A]">-${formatMoney(info.expense)}₫</span>
           <span class="text-[#6F7C6B]">+${formatMoney(info.income)}₫</span>
@@ -1544,9 +1547,14 @@ async function loadTransactions() {
             </span>
           </td>
           <td class="py-2.5 px-1 text-center whitespace-nowrap align-top">
-            <button onclick="deleteTransaction(${t.id})" title="Delete transaction" class="opacity-70 md:opacity-0 md:group-hover:opacity-100 p-1 rounded-lg text-[#6F7C6B] hover:text-[#D05D0A] hover:bg-[#FCEEED] transition cursor-pointer">
-              <i data-lucide="trash-2" class="w-3.5 h-3.5"></i>
-            </button>
+            <div class="inline-flex items-center gap-0.5">
+              <button type="button" onclick="toggleRefundTransaction(${t.id}, ${t.category === 'Refund / Excluded'})" title="${t.category === 'Refund / Excluded' ? 'Restore to totals' : 'Mark as Refund / Exclude from totals'}" class="p-1 rounded-lg transition cursor-pointer ${t.category === 'Refund / Excluded' ? 'text-[#D05D0A] bg-[#FCEEED]' : 'opacity-70 md:opacity-0 md:group-hover:opacity-100 text-[#6F7C6B] hover:text-[#D05D0A] hover:bg-[#FCEEED]'}">
+                <i data-lucide="rotate-ccw" class="w-3.5 h-3.5"></i>
+              </button>
+              <button onclick="deleteTransaction(${t.id})" title="Delete transaction" class="opacity-70 md:opacity-0 md:group-hover:opacity-100 p-1 rounded-lg text-[#6F7C6B] hover:text-[#D05D0A] hover:bg-[#FCEEED] transition cursor-pointer">
+                <i data-lucide="trash-2" class="w-3.5 h-3.5"></i>
+              </button>
+            </div>
           </td>
         `;
         tbody.appendChild(tr);
@@ -1571,7 +1579,23 @@ function updatePaginationControls() {
   if (nextBtn) nextBtn.disabled = state.currentPage >= totalPages;
 
   if (pageContainer) {
-    pageContainer.innerHTML = `Trang ${state.currentPage} / ${totalPages}`;
+    pageContainer.innerHTML = `Page ${state.currentPage} / ${totalPages}`;
+  }
+}
+
+async function toggleRefundTransaction(transId, isCurrentlyRefund) {
+  const newCategory = isCurrentlyRefund ? 'Other' : 'Refund / Excluded';
+  try {
+    const res = await fetch(`/api/transactions/${transId}/category`, {
+      method: 'PATCH',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ category: newCategory })
+    });
+    if (!res.ok) throw new Error('Failed to update transaction');
+    showToast(isCurrentlyRefund ? 'Restored transaction to totals' : 'Marked as Refund / Excluded from totals', 'success');
+    await loadFinanceData();
+  } catch (err) {
+    showToast(err.message, 'error');
   }
 }
 

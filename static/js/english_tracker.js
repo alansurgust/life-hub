@@ -1208,19 +1208,30 @@ function renderEnglishAssessment(r) {
           </div>
 
           ${unclear.length ? `
-            <div class="space-y-1.5">
-              <div class="text-[11px] font-extrabold uppercase tracking-wider text-[#D05D0A]">Unclear Words</div>
+            <div class="space-y-2">
+              <div class="flex flex-wrap items-center justify-between gap-2">
+                <div class="text-[11px] font-extrabold uppercase tracking-wider text-[#D05D0A]">Unclear Words</div>
+                <div class="flex items-center gap-1.5">
+                  <button type="button" onclick="saveAllUnclearWordsToFlashcards()" class="px-2.5 py-1 rounded-lg bg-[#3E5247] hover:bg-[#2F4037] text-[#FFF9F6] text-[11px] font-bold cursor-pointer">+ Save All to Flashcards</button>
+                  <button type="button" onclick="switchEnglishSubTab('flashcards')" class="px-2.5 py-1 rounded-lg bg-[#FFF9F6] border border-[#BABDB2] hover:bg-[#F2E4DC] text-[#352116] text-[11px] font-bold cursor-pointer">🃏 Practice Flashcards</button>
+                </div>
+              </div>
               <div class="grid grid-cols-1 md:grid-cols-3 gap-2">
-                ${unclear.map(u => `
+                ${unclear.map((u, idx) => `
                   <div class="bg-[#FFF9F6] rounded-xl p-2.5 border border-[#E7A366]/70 flex items-start justify-between gap-2 text-xs">
                     <div>
                       <strong class="text-[#352116]">${_engEsc(u.word)}</strong>
                       ${u.ipa ? `<span class="text-[11px] font-mono text-[#6F7C6B] ml-1">${_engEsc(u.ipa)}</span>` : ''}
                       <p class="text-[11px] text-[#6F7C6B] mt-0.5 leading-snug">${_engEsc(u.tip)}</p>
                     </div>
-                    <button type="button" onclick="speakEnglishText('${_engEsc(u.word).replace(/'/g, "\\'")}')" class="p-1 rounded-lg bg-[#FFF0E9] border border-[#BABDB2] text-[#3E5247] shrink-0 cursor-pointer" title="Listen">
-                      <i data-lucide="volume-2" class="w-3 h-3"></i>
-                    </button>
+                    <div class="flex items-center gap-1 shrink-0">
+                      <button type="button" onclick="speakEnglishText('${_engEsc(u.word).replace(/'/g, "\\'")}')" class="p-1 rounded-lg bg-[#FFF0E9] border border-[#BABDB2] text-[#3E5247] cursor-pointer" title="Listen">
+                        <i data-lucide="volume-2" class="w-3 h-3"></i>
+                      </button>
+                      <button type="button" onclick="saveUnclearWordByIndex(${idx})" class="p-1 rounded-lg bg-[#EEF1ED] border border-[#CFD5CE] text-[#3E5247] hover:bg-[#3E5247] hover:text-[#FFF9F6] cursor-pointer" title="Save to Flashcards">
+                        <i data-lucide="plus" class="w-3 h-3"></i>
+                      </button>
+                    </div>
                   </div>
                 `).join('')}
               </div>
@@ -1314,4 +1325,65 @@ async function saveAssessmentAsSession() {
   } catch (err) {
     _engToast(err.message, 'error');
   }
+}
+
+
+async function saveUnclearWordByIndex(idx) {
+  const unclear = Array.isArray(engState.lastAssessment?.unclear_words) ? engState.lastAssessment.unclear_words : [];
+  const u = unclear[idx];
+  if (!u || !u.word) return;
+  const exists = (engState.vocabulary || []).some(v => (v.word || '').trim().toLowerCase() === u.word.trim().toLowerCase());
+  if (exists) {
+    _engToast(`"${u.word}" is already in your Flashcards!`);
+    return;
+  }
+  try {
+    const res = await _engApi('/api/english/vocab', {
+      method: 'POST',
+      body: JSON.stringify({
+        word: u.word.trim(),
+        phonetic: (u.ipa || '').trim(),
+        meaning: (u.tip || 'Pronunciation practice').trim(),
+        example: '',
+        context: 'Unclear pronunciation',
+        status: 'new',
+      }),
+    });
+    engState.vocabulary = res.data?.vocabulary || engState.vocabulary;
+    renderEnglishVocabulary();
+    renderEnglishFlashcard();
+    _engToast(`Saved "${u.word}" to Flashcards!`);
+  } catch (err) {
+    _engToast(err.message, 'error');
+  }
+}
+
+async function saveAllUnclearWordsToFlashcards() {
+  const unclear = Array.isArray(engState.lastAssessment?.unclear_words) ? engState.lastAssessment.unclear_words : [];
+  if (!unclear.length) return;
+  const existingSet = new Set((engState.vocabulary || []).map(v => (v.word || '').trim().toLowerCase()));
+  let saved = 0;
+  for (const u of unclear) {
+    const w = (u.word || '').trim();
+    if (!w || existingSet.has(w.toLowerCase())) continue;
+    try {
+      const res = await _engApi('/api/english/vocab', {
+        method: 'POST',
+        body: JSON.stringify({
+          word: w,
+          phonetic: (u.ipa || '').trim(),
+          meaning: (u.tip || 'Pronunciation practice').trim(),
+          example: '',
+          context: 'Unclear pronunciation',
+          status: 'new',
+        }),
+      });
+      engState.vocabulary = res.data?.vocabulary || engState.vocabulary;
+      existingSet.add(w.toLowerCase());
+      saved++;
+    } catch (_) {}
+  }
+  renderEnglishVocabulary();
+  renderEnglishFlashcard();
+  _engToast(saved > 0 ? `Saved ${saved} word(s) to Flashcards!` : 'All unclear words are already in Flashcards!');
 }

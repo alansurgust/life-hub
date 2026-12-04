@@ -60,6 +60,7 @@ DEFAULT_CATEGORIES = [
     {"name": "Other Income", "type": "income", "color": "#3E5247", "icon": "arrow-down-left"},
     # Transfer category (excluded from Income & Expense totals)
     {"name": "Internal Transfer", "type": "transfer", "color": "#9BA59D", "icon": "arrow-left-right"},
+    {"name": "Refund / Excluded", "type": "transfer", "color": "#9BA59D", "icon": "rotate-ccw"},
 ]
 
 

@@ -786,7 +786,7 @@ def get_transactions(
 @app.post("/api/transactions")
 def create_transaction(item: TransactionCreate):
     date_iso, month_iso, week_iso = parse_vietnamese_date(item.date)
-    tx_type = "transfer" if item.category in ("Internal Transfer", "Chuyển khoản nội bộ") else item.type
+    tx_type = "transfer" if item.category in ("Internal Transfer", "Refund / Excluded", "Chuyển khoản nội bộ") else item.type
 
     conn = get_db_connection()
     c = conn.cursor()
@@ -863,7 +863,7 @@ def update_transaction_category(trans_id: int, payload: CategoryUpdate):
         raise HTTPException(status_code=404, detail="Transaction not found")
 
     new_type = current["type"]
-    if new_category in ("Internal Transfer", "Chuyển khoản nội bộ"):
+    if new_category in ("Internal Transfer", "Refund / Excluded", "Chuyển khoản nội bộ"):
         new_type = "transfer"
     elif current["type"] == "transfer":
         c.execute("SELECT type FROM categories WHERE name = ?", (new_category,))
@@ -2027,6 +2027,21 @@ def get_dashboard_summary():
     """)
     recent_notes = [dict(r) for r in c.fetchall()]
 
+    # 6. English Speaking Snapshot (Streak + Today's Goal + Latest Average)
+    c.execute("SELECT date, pronunciation, vocabulary, grammar, fluency FROM english_sessions ORDER BY date DESC, created_at DESC")
+    eng_rows = c.fetchall()
+    eng_dates = {str(r["date"]) for r in eng_rows if r["date"]}
+    eng_today_count = sum(1 for r in eng_rows if str(r["date"]) == today_str)
+    eng_streak = 0
+    chk_d = today if today_str in eng_dates else (today - datetime.timedelta(days=1))
+    while chk_d.isoformat() in eng_dates:
+        eng_streak += 1
+        chk_d = chk_d - datetime.timedelta(days=1)
+    eng_latest_avg = 0.0
+    if eng_rows:
+        r0 = eng_rows[0]
+        eng_latest_avg = round((float(r0["pronunciation"] or 0) + float(r0["vocabulary"] or 0) + float(r0["grammar"] or 0) + float(r0["fluency"] or 0)) / 4.0, 1)
+
     conn.close()
 
     return {
@@ -2056,8 +2071,116 @@ def get_dashboard_summary():
             "items": habits
         },
         "journal": today_journal,
-        "notes": recent_notes
+        "notes": recent_notes,
+        "speaking": {
+            "sessions_today": eng_today_count,
+            "daily_goal": 1,
+            "streak": eng_streak,
+            "total_sessions": len(eng_rows),
+            "latest_avg": eng_latest_avg,
+        },
     }
+
+
+@app.post("/api/dashboard/weekly-review")
+def generate_weekly_ai_review():
+    """Generates a 1-tap 7-day summary across Finance, Habits/Tasks, and English Speaking."""
+    conn = get_db_connection()
+    c = conn.cursor()
+    today = get_vn_today()
+    today_str = today.isoformat()
+    start_7d = (today - datetime.timedelta(days=6)).isoformat()
+    prev_7d_start = (today - datetime.timedelta(days=13)).isoformat()
+    prev_7d_end = (today - datetime.timedelta(days=7)).isoformat()
+
+    c.execute("SELECT COALESCE(SUM(amount), 0) FROM transactions WHERE date >= ? AND date <= ? AND type = 'expense'", (start_7d, today_str))
+    expense_7d = float(c.fetchone()[0] or 0)
+    c.execute("SELECT COALESCE(SUM(amount), 0) FROM transactions WHERE date >= ? AND date <= ? AND type = 'income'", (start_7d, today_str))
+    income_7d = float(c.fetchone()[0] or 0)
+    c.execute("""
+        SELECT category, COALESCE(SUM(amount), 0) AS total
+        FROM transactions
+        WHERE date >= ? AND date <= ? AND type = 'expense'
+        GROUP BY category ORDER BY total DESC LIMIT 3
+    """, (start_7d, today_str))
+    top_cats = [{"category": r["category"], "total": float(r["total"] or 0)} for r in c.fetchall()]
+
+    c.execute("SELECT COUNT(*) FROM habits")
+    total_habits = int(c.fetchone()[0] or 0)
+    c.execute("SELECT COUNT(*) FROM habit_logs WHERE date >= ? AND date <= ? AND status = 1", (start_7d, today_str))
+    habit_checkins_7d = int(c.fetchone()[0] or 0)
+    habit_rate_7d = round((habit_checkins_7d / (total_habits * 7)) * 100) if total_habits > 0 else 0
+
+    c.execute("SELECT COUNT(*) FROM todos WHERE status = 'completed' AND date(COALESCE(completed_at, due_date)) >= ? AND date(COALESCE(completed_at, due_date)) <= ?", (start_7d, today_str))
+    tasks_done_7d = int(c.fetchone()[0] or 0)
+    c.execute("SELECT COUNT(*) FROM todos WHERE status != 'completed'")
+    tasks_pending = int(c.fetchone()[0] or 0)
+
+    c.execute("SELECT pronunciation, vocabulary, grammar, fluency FROM english_sessions WHERE date >= ? AND date <= ?", (start_7d, today_str))
+    sp_rows = c.fetchall()
+    speaking_sessions_7d = len(sp_rows)
+    speaking_avg_7d = round(sum((float(r["pronunciation"] or 0) + float(r["vocabulary"] or 0) + float(r["grammar"] or 0) + float(r["fluency"] or 0)) / 4.0 for r in sp_rows) / speaking_sessions_7d, 1) if speaking_sessions_7d else 0.0
+
+    c.execute("SELECT pronunciation, vocabulary, grammar, fluency FROM english_sessions WHERE date >= ? AND date <= ?", (prev_7d_start, prev_7d_end))
+    sp_prev = c.fetchall()
+    speaking_avg_prev_7d = round(sum((float(r["pronunciation"] or 0) + float(r["vocabulary"] or 0) + float(r["grammar"] or 0) + float(r["fluency"] or 0)) / 4.0 for r in sp_prev) / len(sp_prev), 1) if sp_prev else 0.0
+    conn.close()
+
+    top_cat_str = ", ".join(f"{x['category']} ({int(x['total']):,} VND)" for x in top_cats) if top_cats else "None"
+    metrics = {
+        "range": f"{start_7d} to {today_str}",
+        "income_7d": income_7d,
+        "expense_7d": expense_7d,
+        "top_expense_categories": top_cats,
+        "habit_checkins_7d": habit_checkins_7d,
+        "habit_rate_7d": habit_rate_7d,
+        "tasks_done_7d": tasks_done_7d,
+        "tasks_pending": tasks_pending,
+        "speaking_sessions_7d": speaking_sessions_7d,
+        "speaking_avg_7d": speaking_avg_7d,
+        "speaking_avg_prev_7d": speaking_avg_prev_7d,
+    }
+
+    fallback = {
+        "headline": f"7-day snapshot ({start_7d} → {today_str}): {tasks_done_7d} tasks done, {habit_rate_7d}% habit consistency, {speaking_sessions_7d} speaking sessions.",
+        "finance": f"Income {int(income_7d):,} đ vs Expense {int(expense_7d):,} đ. Top spending: {top_cat_str}.",
+        "habits": f"Logged {habit_checkins_7d} habit check-ins ({habit_rate_7d}% rate) and finished {tasks_done_7d} tasks ({tasks_pending} still pending).",
+        "speaking": f"Completed {speaking_sessions_7d} speaking session(s) this week" + (f" with avg {speaking_avg_7d}/10." if speaking_sessions_7d else ". Record a 1-minute session today to build your streak!"),
+        "next_week_tip": "Keep your daily habit check-ins above 75% and aim for one short English speaking session each day.",
+        "source": "summary",
+    }
+
+    openrouter_key = os.environ.get("OPENROUTER_API_KEY", "").strip()
+    if not openrouter_key:
+        return {"review": fallback, "metrics": metrics}
+
+    try:
+        from app.ai.speaking_assessor import _call_openrouter_json
+        sys_p = (
+            "You are a concise, encouraging personal productivity coach. "
+            "Given the user's 7-day stats across Finance, Habits/Tasks, and English Speaking, "
+            "return ONLY valid JSON with keys: headline, finance, habits, speaking, next_week_tip. "
+            "Write each value in 1 crisp, friendly English sentence with exact numbers."
+        )
+        usr_p = (
+            f"Period: {start_7d} to {today_str}\n"
+            f"Finance: income={int(income_7d):,} VND, expense={int(expense_7d):,} VND, top_categories={top_cat_str}\n"
+            f"Habits & Tasks: habit_checkins={habit_checkins_7d} ({habit_rate_7d}%), tasks_done={tasks_done_7d}, tasks_pending={tasks_pending}\n"
+            f"Speaking: sessions_7d={speaking_sessions_7d}, avg_7d={speaking_avg_7d}/10, prev_avg_7d={speaking_avg_prev_7d}/10"
+        )
+        ai_res = _call_openrouter_json(sys_p, usr_p, api_key=openrouter_key)
+        review = {
+            "headline": str(ai_res.get("headline") or fallback["headline"]).strip(),
+            "finance": str(ai_res.get("finance") or fallback["finance"]).strip(),
+            "habits": str(ai_res.get("habits") or fallback["habits"]).strip(),
+            "speaking": str(ai_res.get("speaking") or fallback["speaking"]).strip(),
+            "next_week_tip": str(ai_res.get("next_week_tip") or fallback["next_week_tip"]).strip(),
+            "source": "ai",
+        }
+        return {"review": review, "metrics": metrics}
+    except Exception as e:
+        logger.warning(f"Weekly AI review fallback used: {e}")
+        return {"review": fallback, "metrics": metrics}
 
 # =========================================================================
 # SECTION 2: TO-DO & PRODUCTIVITY TRACKING (Vikunja & Super Productivity)

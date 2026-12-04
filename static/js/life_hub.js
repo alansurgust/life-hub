@@ -845,6 +845,17 @@ function renderDashboard(data) {
     pulseMood.textContent = moodMap[data.journal.mood] || 'Not logged';
   }
 
+  const pulseSpeaking = document.getElementById('dashPulseSpeaking');
+  const pulseSpeakingSub = document.getElementById('dashPulseSpeakingSub');
+  if (pulseSpeaking && data.speaking) {
+    const sp = data.speaking;
+    pulseSpeaking.textContent = sp.streak > 0 ? `🔥 ${sp.streak}d streak` : `${sp.sessions_today || 0}/${sp.daily_goal || 1} today`;
+    if (pulseSpeakingSub) {
+      const goalTxt = (sp.sessions_today || 0) >= (sp.daily_goal || 1) ? 'Goal met today' : '0/1 today';
+      pulseSpeakingSub.textContent = sp.latest_avg ? `${goalTxt} • Avg ${sp.latest_avg}` : `${goalTxt} • Tap to speak`;
+    }
+  }
+
   // 3. To-Do List Container
   const todoContainer = document.getElementById('dashTodoListContainer');
   if (todoContainer && data.todos) {
@@ -3750,4 +3761,65 @@ try {
   }
 } catch (e) {
   // Graceful fallback
+}
+
+async function generateWeeklyAiReview() {
+  const card = document.getElementById('dashWeeklyReviewCard');
+  const btn = document.getElementById('dashWeeklyReviewBtn');
+  if (!card) return;
+
+  if (btn) {
+    btn.disabled = true;
+    btn.innerHTML = '<i data-lucide="loader-2" class="w-3.5 h-3.5 animate-spin text-[#E7A366]"></i><span>Reviewing...</span>';
+    if (window.lucide) lucide.createIcons({ root: btn });
+  }
+
+  try {
+    const res = await fetch('/api/dashboard/weekly-review', { method: 'POST' });
+    if (!res.ok) throw new Error('Failed to generate weekly review');
+    const data = await res.json();
+    const r = data.review || {};
+
+    card.innerHTML = `
+      <div class="flex items-start justify-between gap-3">
+        <div class="flex items-center gap-2">
+          <span class="px-2.5 py-0.5 rounded-full bg-[#3E5247] text-[#FFF9F6] text-[11px] font-bold">✨ Weekly AI Review</span>
+          <span class="text-[11px] text-[#6F7C6B] font-medium">${escapeHtml(data.metrics?.range || 'Last 7 days')}</span>
+        </div>
+        <button type="button" onclick="document.getElementById('dashWeeklyReviewCard').classList.add('hidden')" class="p-1 rounded-lg text-[#6F7C6B] hover:text-[#352116] hover:bg-[#F2E4DC] cursor-pointer" title="Close">
+          <i data-lucide="x" class="w-4 h-4"></i>
+        </button>
+      </div>
+      <p class="text-xs sm:text-sm font-bold text-[#352116] leading-snug">${escapeHtml(r.headline || '')}</p>
+      <div class="grid grid-cols-1 md:grid-cols-3 gap-2.5 text-xs">
+        <div class="bg-[#FFF0E9] rounded-xl p-3 border border-[#BABDB2]/70">
+          <div class="font-bold text-[#D05D0A] mb-0.5">Finance</div>
+          <p class="text-[#352116] leading-relaxed">${escapeHtml(r.finance || '')}</p>
+        </div>
+        <div class="bg-[#EEF1ED]/70 rounded-xl p-3 border border-[#CFD5CE]">
+          <div class="font-bold text-[#3E5247] mb-0.5">Habits & Tasks</div>
+          <p class="text-[#352116] leading-relaxed">${escapeHtml(r.habits || '')}</p>
+        </div>
+        <div class="bg-[#FFF0E9]/60 rounded-xl p-3 border border-[#BABDB2]/70">
+          <div class="font-bold text-[#352116] mb-0.5">English Speaking</div>
+          <p class="text-[#352116] leading-relaxed">${escapeHtml(r.speaking || '')}</p>
+        </div>
+      </div>
+      ${r.next_week_tip ? `
+        <div class="text-xs bg-[#EEF1ED] border border-[#CFD5CE] rounded-xl px-3 py-2 text-[#3E5247]">
+          <strong>Next Week Tip:</strong> ${escapeHtml(r.next_week_tip)}
+        </div>
+      ` : ''}
+    `;
+    card.classList.remove('hidden');
+    if (window.lucide) lucide.createIcons({ root: card });
+  } catch (err) {
+    showToast(err.message || 'Could not generate weekly review', 'error');
+  } finally {
+    if (btn) {
+      btn.disabled = false;
+      btn.innerHTML = '<i data-lucide="sparkles" class="w-3.5 h-3.5 text-[#E7A366]"></i><span>Weekly AI Review</span>';
+      if (window.lucide) lucide.createIcons({ root: btn });
+    }
+  }
 }
