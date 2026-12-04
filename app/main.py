@@ -567,7 +567,7 @@ def get_stats_monthly():
 
 @app.get("/api/stats/weekly")
 def get_stats_weekly(month: Optional[str] = Query(None)):
-    """Returns weekly expense and income breakdown for a selected month (pre-allocated 4 or 5 weeks)."""
+    """Returns weekly expense and income breakdown using Sunday-Saturday calendar weeks clipped to the month."""
     import calendar
     conn = get_db_connection()
     try:
@@ -581,22 +581,28 @@ def get_stats_weekly(month: Optional[str] = Query(None)):
 
         try:
             year_num, mon_num = map(int, month.split("-")[:2])
-            num_days = calendar.monthrange(year_num, mon_num)[1]
+            calendar.monthrange(year_num, mon_num)
         except Exception:
             today = get_vn_today()
             year_num, mon_num = today.year, today.month
-            num_days = calendar.monthrange(year_num, mon_num)[1]
             month = f"{year_num:04d}-{mon_num:02d}"
 
-        num_weeks = (num_days + 6) // 7  # 4 weeks for 28-day Feb, 5 weeks for 29-31 day months
+        cal_weeks = calendar.Calendar(firstweekday=calendar.SUNDAY).monthdayscalendar(year_num, mon_num)
         buckets = []
-        for idx in range(1, num_weeks + 1):
-            start_day = (idx - 1) * 7 + 1
-            end_day = min(idx * 7, num_days)
+        day_to_week = {}
+        for week_row in cal_weeks:
+            valid_days = [d for d in week_row if d > 0]
+            if not valid_days:
+                continue
+            start_day, end_day = valid_days[0], valid_days[-1]
+            w_range = f"{start_day:02d}/{mon_num:02d}" if start_day == end_day else f"{start_day:02d}–{end_day:02d}/{mon_num:02d}"
+            b_idx = len(buckets)
+            for d in valid_days:
+                day_to_week[d] = b_idx
             buckets.append({
-                "week_label": f"Tuần {idx}",
-                "week_range": f"{start_day:02d}–{end_day:02d}/{mon_num:02d}",
-                "week_code": f"{month}-W{idx}",
+                "week_label": f"Tuần {b_idx + 1}",
+                "week_range": w_range,
+                "week_code": f"{month}-W{b_idx + 1}",
                 "expense": 0.0,
                 "income": 0.0,
                 "count": 0
@@ -612,7 +618,9 @@ def get_stats_weekly(month: Optional[str] = Query(None)):
                 day_num = int(str(r["date"]).split("-")[2])
             except Exception:
                 continue
-            w_idx = min(max((day_num - 1) // 7, 0), num_weeks - 1)
+            w_idx = day_to_week.get(day_num)
+            if w_idx is None:
+                continue
             amt = float(r["amount"] or 0)
             if r["type"] == "expense":
                 buckets[w_idx]["expense"] += amt
