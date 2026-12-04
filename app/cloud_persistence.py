@@ -30,6 +30,16 @@ GITHUB_GIST_ID = os.environ.get("GITHUB_GIST_ID", "a8045f8ff3498cbf7fe7356493f6f
 
 _push_timer = None
 _timer_lock = threading.Lock()
+_last_gist_save_ok: Optional[bool] = None
+_last_gist_error: str = ""
+
+def get_gist_status() -> dict:
+    return {
+        "configured": bool(get_token() and GITHUB_GIST_ID),
+        "gist_id": GITHUB_GIST_ID,
+        "last_save_ok": _last_gist_save_ok,
+        "last_error": _last_gist_error,
+    }
 
 def get_token() -> str:
     token = os.environ.get("GITHUB_TOKEN", "").strip()
@@ -114,8 +124,11 @@ def load_data_from_gist() -> Optional[dict]:
     return None
 
 def save_data_to_gist_sync(data_dict: dict) -> bool:
+    global _last_gist_save_ok, _last_gist_error
     token = get_token()
     if not token or not GITHUB_GIST_ID:
+        _last_gist_save_ok = False
+        _last_gist_error = "missing_token" if not token else "missing_gist_id"
         return False
 
     import httpx
@@ -132,11 +145,17 @@ def save_data_to_gist_sync(data_dict: dict) -> bool:
         }
         res = httpx.patch(url, headers=headers, json=payload, timeout=20.0)
         if res.status_code == 200:
+            _last_gist_save_ok = True
+            _last_gist_error = ""
             logger.info("[Gist-Storage] Successfully backed up state to GitHub Gist!")
             return True
         else:
+            _last_gist_save_ok = False
+            _last_gist_error = f"HTTP {res.status_code}"
             logger.warning(f"[Gist-Storage] Gist patch failed HTTP {res.status_code}: {res.text}")
     except Exception as e:
+        _last_gist_save_ok = False
+        _last_gist_error = str(e)[:120]
         logger.error(f"[Gist-Storage] Error saving to Gist: {e}")
     return False
 

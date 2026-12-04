@@ -124,7 +124,8 @@ async def pin_auth_middleware(request: Request, call_next):
 
 @app.get("/api/health")
 def health_check():
-    return {"status": "ok", "timestamp": get_vn_now().isoformat()}
+    from app.cloud_persistence import get_gist_status
+    return {"status": "ok", "timestamp": get_vn_now().isoformat(), "gist": get_gist_status()}
 
 @app.get("/api/auth/status")
 def auth_status(request: Request):
@@ -203,7 +204,7 @@ class RealtimeSyncManager:
         if message.get("event") == "data_changed" and source not in ("import_sync", "cloud_pull", "cloud_sync", "gist_restore"):
             try:
                 from app.cloud_persistence import schedule_gist_backup
-                schedule_gist_backup(export_sync_data, delay_sec=2.0)
+                schedule_gist_backup(export_sync_data, delay_sec=0.5)
             except Exception as ex:
                 logger.debug(f"[WS-Sync] Gist backup error: {ex}")
 

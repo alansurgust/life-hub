@@ -662,7 +662,7 @@ function switchLifeTab(tabName) {
           state.financeChartsPending = false;
           requestAnimationFrame(() => {
             if (typeof renderCategoryPieChart === 'function') renderCategoryPieChart();
-            if (typeof renderActiveChart === 'function') renderActiveChart();
+            if (typeof renderActiveTrendChart === 'function') renderActiveTrendChart();
           });
           if (window.lucide) lucide.createIcons();
           return;
