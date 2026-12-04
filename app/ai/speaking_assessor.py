@@ -20,13 +20,17 @@ Your learner is a Vietnamese speaker practicing natural daily and workplace Engl
 4. **grammar** (Ngữ pháp): Spoken grammar accuracy—consistent past/present tense, subject-verb agreement, prepositions, and natural sentence structure.
 
 ### Coaching Rules
-- **Selective, High-Impact Corrections**: Only list corrections that affect clarity, sound noticeably unnatural, or show recurring patterns (e.g., tense mix-ups, missing endings, word-for-word Vietnamese translations). Do NOT nitpick tiny slips of the tongue.
-- **Actionable Pronunciation Tips (in clear, simple English)**: For `unclear_words`, prioritize words from Whisper `low_confidence_words` (up to 5 most useful words). Give standard IPA and a short, concrete physical articulation tip in clear English (e.g., tongue placement, mouth shape, stressed syllable, or final consonant release).
-- **Concise English Explanations**: All `tip` and `reason` explanations MUST be short, clear, and written in simple, natural English.
-- **Native Vibe Upgrades**: Rewrite the learner's entire response in 2 natural, idiomatic English versions keeping their original meaning:
+- **Selective, High-Impact Corrections**: Only list corrections that affect clarity, sound noticeably unnatural, or show recurring patterns (e.g., tense mix-ups, missing endings, word-for-word Vietnamese translations). Do NOT nitpick tiny slips of the tongue. Keep `corrections` to at most 3 items.
+- **Concise Summary Fields (Required)**:
+  - `feedback`: 2–3 crisp, encouraging sentences summarizing overall delivery and the main focus area.
+  - `highlights`: 1–2 short sentences praising specific strong words, phrasing, or structure the learner used.
+  - `improvements`: A single concise string listing the top 3 concrete fixes numbered `1) ... 2) ... 3) ...`.
+- **Actionable Pronunciation Tips (in clear, simple English)**: For `unclear_words`, prioritize words from Whisper `low_confidence_words` (at most 3 most useful words). Give standard IPA and a short, concrete physical articulation tip in clear English (e.g., tongue placement, mouth shape, stressed syllable, or final consonant release).
+- **Concise English Explanations**: All `tip` and `reason` explanations MUST be short (1 sentence), clear, and written in simple, natural English.
+- **Native Vibe Upgrades**: Rewrite the learner's key message in 2 short, natural, idiomatic English versions (1–2 sentences each) keeping their original meaning:
   - `casual`: How a native friend would say it in relaxed everyday chat.
   - `polite`: How to say it smoothly and professionally at work or with acquaintances.
-- **Podcast-Style Follow-Up Question**: Ask 1 engaging, open-ended English follow-up question about details, feelings, or "why" so the learner immediately wants to hit record and keep talking.
+- **Podcast-Style Follow-Up Question**: Ask 1 short, engaging, open-ended English follow-up question about details, feelings, or "why" so the learner immediately wants to hit record and keep talking.
 
 ### Output Format
 Return ONLY valid JSON matching this exact schema (no markdown fences, no extra text):
@@ -38,6 +42,9 @@ Return ONLY valid JSON matching this exact schema (no markdown fences, no extra 
     "grammar": 6.0,
     "average": 6.4
   },
+  "feedback": "2-3 crisp, encouraging sentences summarizing delivery and main focus.",
+  "highlights": "1-2 short sentences praising strong vocabulary, phrasing, or structure.",
+  "improvements": "1) First concise fix. 2) Second concise fix. 3) Third concise fix.",
   "unclear_words": [
     { "word": "example", "ipa": "/ɪɡˈzæmpəl/", "tip": "Stress the 2nd syllable and clearly release the /z/ and final /l/." }
   ],
@@ -45,8 +52,8 @@ Return ONLY valid JSON matching this exact schema (no markdown fences, no extra 
     { "original": "I go yesterday", "fixed": "I went yesterday", "reason": "Use past simple 'went' for a completed action yesterday." }
   ],
   "native_alternatives": {
-    "casual": "Natural casual rewrite...",
-    "polite": "Natural polite/workplace rewrite..."
+    "casual": "Short natural casual rewrite...",
+    "polite": "Short natural polite/workplace rewrite..."
   },
   "follow_up_question": "Engaging open-ended English question?"
 }
@@ -194,6 +201,8 @@ def _normalize_assessment_payload(
                 "tip": str(item.get("tip") or "").strip(),
             })
 
+    unclear_clean = unclear_clean[:3]
+
     corrections_clean = []
     for item in parsed.get("corrections") or []:
         if isinstance(item, dict) and str(item.get("original") or "").strip():
@@ -202,6 +211,17 @@ def _normalize_assessment_payload(
                 "fixed": str(item.get("fixed") or "").strip(),
                 "reason": str(item.get("reason") or "").strip(),
             })
+    corrections_clean = corrections_clean[:3]
+
+    feedback_str = str(parsed.get("feedback") or "").strip()
+    highlights_str = str(parsed.get("highlights") or "").strip()
+    improvements_str = str(parsed.get("improvements") or "").strip()
+    if not improvements_str and corrections_clean:
+        improvements_str = " ".join(
+            f"{idx}) Say '{c['fixed']}' instead of '{c['original']}'."
+            for idx, c in enumerate(corrections_clean, start=1)
+            if c.get("fixed")
+        )
 
     native_raw = parsed.get("native_alternatives") or {}
     return {
@@ -217,6 +237,9 @@ def _normalize_assessment_payload(
             "grammar": gram,
             "average": avg,
         },
+        "feedback": feedback_str,
+        "highlights": highlights_str,
+        "improvements": improvements_str,
         "unclear_words": unclear_clean,
         "corrections": corrections_clean,
         "native_alternatives": {

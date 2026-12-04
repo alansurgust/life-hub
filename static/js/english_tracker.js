@@ -1139,112 +1139,132 @@ function renderEnglishAssessment(r) {
   const corrections = Array.isArray(r.corrections) ? r.corrections : [];
   const nat = r.native_alternatives || {};
 
+  const feedbackText = (r.feedback || '').trim() || (r.transcript || '');
+  const highlightsText = (r.highlights || '').trim() || (nat.casual || '');
+  const improvementsText = (r.improvements || '').trim() || corrections.slice(0, 3).map((c, idx) => `${idx + 1}) Say '${c.fixed}' instead of '${c.original}'.`).join(' ');
+
   box.innerHTML = `
-    <div class="bg-[#FFF9F6] rounded-3xl border border-[#BABDB2] p-5 sm:p-6 shadow-xs space-y-5">
-      <div class="flex flex-wrap items-center justify-between gap-3 border-b border-[#BABDB2]/60 pb-4">
-        <div class="flex items-center gap-3 flex-wrap">
-          <span class="px-3.5 py-1.5 rounded-2xl bg-[#3E5247] text-[#FFF9F6] text-sm font-extrabold tabular-nums">Avg: ${Number(sc.average || 0).toFixed(1)} / 10</span>
-          ${r.mode === 'read_aloud' && r.accuracy_pct !== undefined ? `<span class="px-3 py-1 rounded-xl bg-[#EEF1ED] border border-[#CFD5CE] text-xs font-extrabold text-[#3E5247] tabular-nums">🎯 Match: ${r.accuracy_pct}%</span>` : ''}
-          <span class="px-3 py-1 rounded-xl bg-[#FFF0E9] border border-[#BABDB2] text-xs font-bold text-[#352116] tabular-nums">${m.wpm || 0} WPM</span>
-          <span class="px-3 py-1 rounded-xl bg-[#FFF0E9] border border-[#BABDB2] text-xs font-bold text-[#D05D0A] tabular-nums">${m.hesitations || 0} hesitations (&gt;0.6s)</span>
-          ${r.drive?.saved ? `<a href="${_engEsc(r.drive.url || '#')}" target="_blank" rel="noopener" class="px-3 py-1 rounded-xl bg-[#EEF1ED] border border-[#CFD5CE] text-xs font-bold text-[#3E5247] hover:underline">☁️ Saved to Drive</a>` : ''}
+    <div class="bg-[#FFF9F6] rounded-3xl border border-[#BABDB2] p-4 sm:p-5 shadow-xs space-y-3.5">
+      <div class="flex flex-wrap items-center justify-between gap-2.5 border-b border-[#BABDB2]/60 pb-3">
+        <div class="flex items-center gap-2 flex-wrap">
+          <span class="px-3 py-1 rounded-xl bg-[#3E5247] text-[#FFF9F6] text-xs font-extrabold tabular-nums">Avg: ${Number(sc.average || 0).toFixed(1)} / 10</span>
+          ${r.mode === 'read_aloud' && r.accuracy_pct !== undefined ? `<span class="px-2.5 py-1 rounded-xl bg-[#EEF1ED] border border-[#CFD5CE] text-[11px] font-extrabold text-[#3E5247] tabular-nums">🎯 Match: ${r.accuracy_pct}%</span>` : ''}
+          <span class="px-2.5 py-1 rounded-xl bg-[#FFF0E9] border border-[#BABDB2] text-[11px] font-bold text-[#352116] tabular-nums">${m.wpm || 0} WPM</span>
+          <span class="px-2.5 py-1 rounded-xl bg-[#FFF0E9] border border-[#BABDB2] text-[11px] font-bold text-[#D05D0A] tabular-nums">${m.hesitations || 0} hesitations</span>
+          ${r.drive?.saved ? `<a href="${_engEsc(r.drive.url || '#')}" target="_blank" rel="noopener" class="px-2.5 py-1 rounded-xl bg-[#EEF1ED] border border-[#CFD5CE] text-[11px] font-bold text-[#3E5247] hover:underline">☁️ Drive</a>` : ''}
         </div>
-        <button type="button" onclick="saveAssessmentAsSession()" class="px-4 py-2 rounded-xl bg-[#3E5247] hover:bg-[#2F4037] text-[#FFF9F6] text-xs font-bold shadow-2xs cursor-pointer">💾 Save to Sessions</button>
+        <button type="button" onclick="saveAssessmentAsSession()" class="px-3.5 py-1.5 rounded-xl bg-[#3E5247] hover:bg-[#2F4037] text-[#FFF9F6] text-xs font-bold shadow-2xs cursor-pointer">💾 Save to Sessions</button>
       </div>
 
-      <div class="grid grid-cols-2 sm:grid-cols-4 gap-3">
-        <div class="bg-[#FFF0E9] rounded-2xl p-3 border border-[#BABDB2]/60 text-center">
-          <div class="text-[11px] font-bold text-[#6F7C6B]">Pronunciation</div>
-          <div class="text-xl font-extrabold text-[#D05D0A] tabular-nums mt-0.5">${Number(sc.pronunciation || 0).toFixed(1)}</div>
+      <div class="grid grid-cols-2 sm:grid-cols-4 gap-2.5">
+        <div class="flex items-center justify-between bg-[#FFF0E9] rounded-xl px-3 py-2 border border-[#BABDB2]/60">
+          <span class="text-xs font-medium text-[#6F7C6B]">Pronunciation</span>
+          <span class="text-sm font-extrabold text-[#352116] tabular-nums">${Number(sc.pronunciation || 0).toFixed(1)}</span>
         </div>
-        <div class="bg-[#FFF0E9] rounded-2xl p-3 border border-[#BABDB2]/60 text-center">
-          <div class="text-[11px] font-bold text-[#6F7C6B]">Fluency</div>
-          <div class="text-xl font-extrabold text-[#3E5247] tabular-nums mt-0.5">${Number(sc.fluency || 0).toFixed(1)}</div>
+        <div class="flex items-center justify-between bg-[#FFF0E9] rounded-xl px-3 py-2 border border-[#BABDB2]/60">
+          <span class="text-xs font-medium text-[#6F7C6B]">Vocabulary</span>
+          <span class="text-sm font-extrabold text-[#352116] tabular-nums">${Number(sc.vocabulary || 0).toFixed(1)}</span>
         </div>
-        <div class="bg-[#FFF0E9] rounded-2xl p-3 border border-[#BABDB2]/60 text-center">
-          <div class="text-[11px] font-bold text-[#6F7C6B]">Vocabulary</div>
-          <div class="text-xl font-extrabold text-[#352116] tabular-nums mt-0.5">${Number(sc.vocabulary || 0).toFixed(1)}</div>
+        <div class="flex items-center justify-between bg-[#FFF0E9] rounded-xl px-3 py-2 border border-[#BABDB2]/60">
+          <span class="text-xs font-medium text-[#6F7C6B]">Grammar</span>
+          <span class="text-sm font-extrabold text-[#352116] tabular-nums">${Number(sc.grammar || 0).toFixed(1)}</span>
         </div>
-        <div class="bg-[#FFF0E9] rounded-2xl p-3 border border-[#BABDB2]/60 text-center">
-          <div class="text-[11px] font-bold text-[#6F7C6B]">Grammar</div>
-          <div class="text-xl font-extrabold text-[#C98349] tabular-nums mt-0.5">${Number(sc.grammar || 0).toFixed(1)}</div>
+        <div class="flex items-center justify-between bg-[#FFF0E9] rounded-xl px-3 py-2 border border-[#BABDB2]/60">
+          <span class="text-xs font-medium text-[#6F7C6B]">Fluency</span>
+          <span class="text-sm font-extrabold text-[#352116] tabular-nums">${Number(sc.fluency || 0).toFixed(1)}</span>
         </div>
       </div>
 
-      <div class="bg-[#FFF0E9]/70 rounded-2xl p-4 border border-[#BABDB2]/70 space-y-1.5">
-        <div class="flex items-center justify-between">
-          <span class="text-[11px] font-extrabold uppercase tracking-wider text-[#6F7C6B]">Your Transcript</span>
-          <button type="button" onclick="speakEnglishText('${_engEsc(r.transcript).replace(/'/g, "\\'")}')" class="text-[11px] font-bold text-[#3E5247] hover:underline cursor-pointer">🔊 Play TTS</button>
-        </div>
-        <p class="text-xs sm:text-sm text-[#352116] leading-relaxed">${_engEsc(r.transcript)}</p>
-      </div>
-
-      ${unclear.length ? `
-        <div class="space-y-2.5">
-          <h4 class="text-xs font-extrabold uppercase tracking-wider text-[#D05D0A]">Unclear Words</h4>
-          <div class="grid grid-cols-1 md:grid-cols-2 gap-2.5">
-            ${unclear.map(u => `
-              <div class="bg-[#FFF0E9] rounded-2xl p-3 border border-[#E7A366]/70 flex items-start justify-between gap-2">
-                <div>
-                  <div class="flex items-center gap-2 flex-wrap">
-                    <strong class="text-xs sm:text-sm text-[#352116]">${_engEsc(u.word)}</strong>
-                    ${u.ipa ? `<span class="text-[11px] font-mono text-[#6F7C6B]">${_engEsc(u.ipa)}</span>` : ''}
-                  </div>
-                  <p class="text-xs text-[#6F7C6B] mt-1 leading-snug">${_engEsc(u.tip)}</p>
-                </div>
-                <button type="button" onclick="speakEnglishText('${_engEsc(u.word).replace(/'/g, "\\'")}')" class="p-1.5 rounded-lg bg-[#FFF9F6] border border-[#BABDB2] text-[#3E5247] shrink-0 cursor-pointer" title="Listen">
-                  <i data-lucide="volume-2" class="w-3.5 h-3.5"></i>
-                </button>
-              </div>
-            `).join('')}
-          </div>
-        </div>
-      ` : ''}
-
-      ${corrections.length ? `
-        <div class="space-y-2.5">
-          <h4 class="text-xs font-extrabold uppercase tracking-wider text-[#352116]">Sentence Corrections</h4>
-          <div class="space-y-2">
-            ${corrections.map(c => `
-              <div class="bg-[#FFF0E9]/60 rounded-2xl p-3 border border-[#BABDB2]/70 text-xs space-y-1">
-                <div class="flex flex-wrap items-center gap-2">
-                  <span class="line-through text-[#D05D0A]">${_engEsc(c.original)}</span>
-                  <span class="text-[#6F7C6B]">→</span>
-                  <strong class="text-[#3E5247]">${_engEsc(c.fixed)}</strong>
-                </div>
-                <p class="text-[#6F7C6B] leading-snug">${_engEsc(c.reason)}</p>
-              </div>
-            `).join('')}
-          </div>
-        </div>
-      ` : ''}
+      ${feedbackText ? `<p class="text-xs sm:text-sm text-[#352116] leading-relaxed">${_engEsc(feedbackText)}</p>` : ''}
 
       <div class="grid grid-cols-1 md:grid-cols-2 gap-3">
-        <div class="bg-[#EEF1ED]/70 rounded-2xl p-4 border border-[#CFD5CE] space-y-1.5">
-          <div class="flex items-center justify-between">
-            <span class="text-[11px] font-extrabold uppercase tracking-wider text-[#3E5247]">Native Vibe • Casual</span>
-            <button type="button" onclick="speakEnglishText('${_engEsc(nat.casual || '').replace(/'/g, "\\'")}')" class="text-[11px] font-bold text-[#3E5247] cursor-pointer">🔊 Listen</button>
-          </div>
-          <p class="text-xs text-[#352116] leading-relaxed">${_engEsc(nat.casual || '')}</p>
+        <div class="bg-[#EEF1ED]/70 rounded-2xl px-3.5 py-2.5 border border-[#CFD5CE] text-xs text-[#352116] leading-relaxed">
+          <span class="font-bold text-[#3E5247]">Highlights:</span> ${_engEsc(highlightsText || 'Clear communication overall.')}
         </div>
-        <div class="bg-[#FFF0E9] rounded-2xl p-4 border border-[#BABDB2] space-y-1.5">
-          <div class="flex items-center justify-between">
-            <span class="text-[11px] font-extrabold uppercase tracking-wider text-[#352116]">Native Vibe • Polite</span>
-            <button type="button" onclick="speakEnglishText('${_engEsc(nat.polite || '').replace(/'/g, "\\'")}')" class="text-[11px] font-bold text-[#3E5247] cursor-pointer">🔊 Listen</button>
-          </div>
-          <p class="text-xs text-[#352116] leading-relaxed">${_engEsc(nat.polite || '')}</p>
+        <div class="bg-[#FFF0E9] rounded-2xl px-3.5 py-2.5 border border-[#E7A366]/80 text-xs text-[#352116] leading-relaxed">
+          <span class="font-bold text-[#D05D0A]">Improvements:</span> ${_engEsc(improvementsText || 'Keep practicing natural phrasing and steady pace.')}
         </div>
       </div>
 
       ${r.follow_up_question ? `
-        <div class="bg-[#3E5247] text-[#FFF9F6] rounded-2xl p-4 flex flex-col sm:flex-row sm:items-center justify-between gap-3">
-          <div class="space-y-1">
-            <span class="text-[10px] font-bold uppercase tracking-wider text-white/75">Follow-up Question</span>
-            <p class="text-xs sm:text-sm font-bold leading-snug">${_engEsc(r.follow_up_question)}</p>
+        <div class="bg-[#3E5247] text-[#FFF9F6] rounded-2xl px-4 py-2.5 flex flex-col sm:flex-row sm:items-center justify-between gap-2.5">
+          <div class="text-xs leading-snug">
+            <span class="font-bold uppercase tracking-wider text-white/75 mr-1.5">Follow-up:</span>
+            <span class="font-semibold">${_engEsc(r.follow_up_question)}</span>
           </div>
-          <button type="button" onclick="replyToFollowUpQuestion()" class="px-4 py-2 rounded-xl bg-[#D05D0A] hover:bg-[#B34E06] text-[#FFF9F6] text-xs font-extrabold shrink-0 cursor-pointer">🎙️ Reply Now</button>
+          <button type="button" onclick="replyToFollowUpQuestion()" class="px-3.5 py-1.5 rounded-xl bg-[#D05D0A] hover:bg-[#B34E06] text-[#FFF9F6] text-xs font-extrabold shrink-0 cursor-pointer">🎙️ Reply Now</button>
         </div>
       ` : ''}
+
+      <details class="bg-[#FFF0E9]/50 rounded-2xl border border-[#BABDB2]/70 px-3.5 py-2">
+        <summary class="text-xs font-bold text-[#6F7C6B] hover:text-[#352116] cursor-pointer select-none">Transcript, Unclear Words &amp; Native Vibe</summary>
+        <div class="mt-3 space-y-3 pt-2.5 border-t border-[#BABDB2]/50">
+          <div class="space-y-1">
+            <div class="flex items-center justify-between">
+              <span class="text-[11px] font-extrabold uppercase tracking-wider text-[#6F7C6B]">Transcript</span>
+              <button type="button" onclick="speakEnglishText('${_engEsc(r.transcript).replace(/'/g, "\\'")}')" class="text-[11px] font-bold text-[#3E5247] hover:underline cursor-pointer">🔊 Play TTS</button>
+            </div>
+            <p class="text-xs text-[#352116] leading-relaxed">${_engEsc(r.transcript)}</p>
+          </div>
+
+          ${unclear.length ? `
+            <div class="space-y-1.5">
+              <div class="text-[11px] font-extrabold uppercase tracking-wider text-[#D05D0A]">Unclear Words</div>
+              <div class="grid grid-cols-1 md:grid-cols-3 gap-2">
+                ${unclear.map(u => `
+                  <div class="bg-[#FFF9F6] rounded-xl p-2.5 border border-[#E7A366]/70 flex items-start justify-between gap-2 text-xs">
+                    <div>
+                      <strong class="text-[#352116]">${_engEsc(u.word)}</strong>
+                      ${u.ipa ? `<span class="text-[11px] font-mono text-[#6F7C6B] ml-1">${_engEsc(u.ipa)}</span>` : ''}
+                      <p class="text-[11px] text-[#6F7C6B] mt-0.5 leading-snug">${_engEsc(u.tip)}</p>
+                    </div>
+                    <button type="button" onclick="speakEnglishText('${_engEsc(u.word).replace(/'/g, "\\'")}')" class="p-1 rounded-lg bg-[#FFF0E9] border border-[#BABDB2] text-[#3E5247] shrink-0 cursor-pointer" title="Listen">
+                      <i data-lucide="volume-2" class="w-3 h-3"></i>
+                    </button>
+                  </div>
+                `).join('')}
+              </div>
+            </div>
+          ` : ''}
+
+          ${corrections.length ? `
+            <div class="space-y-1.5">
+              <div class="text-[11px] font-extrabold uppercase tracking-wider text-[#352116]">Sentence Corrections</div>
+              <div class="space-y-1.5">
+                ${corrections.map(c => `
+                  <div class="bg-[#FFF9F6] rounded-xl p-2.5 border border-[#BABDB2]/70 text-xs">
+                    <div class="flex flex-wrap items-center gap-1.5">
+                      <span class="line-through text-[#D05D0A]">${_engEsc(c.original)}</span>
+                      <span class="text-[#6F7C6B]">→</span>
+                      <strong class="text-[#3E5247]">${_engEsc(c.fixed)}</strong>
+                    </div>
+                    <p class="text-[11px] text-[#6F7C6B] mt-0.5">${_engEsc(c.reason)}</p>
+                  </div>
+                `).join('')}
+              </div>
+            </div>
+          ` : ''}
+
+          ${(nat.casual || nat.polite) ? `
+            <div class="grid grid-cols-1 md:grid-cols-2 gap-2.5">
+              <div class="bg-[#EEF1ED]/70 rounded-xl p-2.5 border border-[#CFD5CE] text-xs space-y-1">
+                <div class="flex items-center justify-between">
+                  <span class="text-[11px] font-extrabold uppercase tracking-wider text-[#3E5247]">Native Vibe • Casual</span>
+                  <button type="button" onclick="speakEnglishText('${_engEsc(nat.casual || '').replace(/'/g, "\\'")}')" class="text-[11px] font-bold text-[#3E5247] cursor-pointer">🔊 Listen</button>
+                </div>
+                <p class="text-[#352116] leading-relaxed">${_engEsc(nat.casual || '')}</p>
+              </div>
+              <div class="bg-[#FFF9F6] rounded-xl p-2.5 border border-[#BABDB2] text-xs space-y-1">
+                <div class="flex items-center justify-between">
+                  <span class="text-[11px] font-extrabold uppercase tracking-wider text-[#352116]">Native Vibe • Polite</span>
+                  <button type="button" onclick="speakEnglishText('${_engEsc(nat.polite || '').replace(/'/g, "\\'")}')" class="text-[11px] font-bold text-[#3E5247] cursor-pointer">🔊 Listen</button>
+                </div>
+                <p class="text-[#352116] leading-relaxed">${_engEsc(nat.polite || '')}</p>
+              </div>
+            </div>
+          ` : ''}
+        </div>
+      </details>
     </div>
   `;
 
@@ -1269,7 +1289,7 @@ async function saveAssessmentAsSession() {
   const sc = r.scores || {};
   const durSec = Number(r._durationSec || 0);
   const durStr = durSec > 0 ? `${Math.floor(durSec / 60)}m ${durSec % 60}s` : '';
-  const correctionsText = (r.corrections || []).map(c => `${c.original} -> ${c.fixed} (${c.reason})`).join('; ');
+  const correctionsText = (r.corrections || []).slice(0, 3).map((c, idx) => `${idx + 1}) Say '${c.fixed}' instead of '${c.original}'.`).join(' ');
   const payload = {
     date: new Date().toISOString().slice(0, 10),
     topic: r._topic || 'Daily Speaking Practice',
@@ -1280,9 +1300,9 @@ async function saveAssessmentAsSession() {
       grammar: Number(sc.grammar || 6),
       fluency: Number(sc.fluency || 6),
     },
-    feedback: r.transcript || '',
-    highlights: r.native_alternatives?.casual || '',
-    improvements: correctionsText,
+    feedback: r.feedback || r.transcript || '',
+    highlights: r.highlights || r.native_alternatives?.casual || '',
+    improvements: r.improvements || correctionsText,
   };
 
   try {
