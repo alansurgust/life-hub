@@ -3174,20 +3174,26 @@ async def assess_speaking_endpoint(
     import tempfile
     from app.ai.speaking_assessor import assess_speaking_file
 
-    api_key = os.environ.get("GEMINI_API_KEY", "").strip()
-    if not api_key:
+    openrouter_key = os.environ.get("OPENROUTER_API_KEY", "").strip()
+    gemini_key = os.environ.get("GEMINI_API_KEY", "").strip()
+    if not openrouter_key or not gemini_key:
         conn = get_db_connection()
         try:
-            row = conn.execute("SELECT value FROM settings WHERE key = 'gemini_api_key'").fetchone()
-            if row and row["value"]:
-                api_key = str(row["value"]).strip()
+            if not openrouter_key:
+                row = conn.execute("SELECT value FROM settings WHERE key = 'openrouter_api_key'").fetchone()
+                if row and row["value"]:
+                    openrouter_key = str(row["value"]).strip()
+            if not gemini_key:
+                row = conn.execute("SELECT value FROM settings WHERE key = 'gemini_api_key'").fetchone()
+                if row and row["value"]:
+                    gemini_key = str(row["value"]).strip()
         finally:
             conn.close()
 
-    if not api_key:
+    if not openrouter_key and not gemini_key:
         raise HTTPException(
             status_code=400,
-            detail="Chưa cấu hình GEMINI_API_KEY trong biến môi trường hoặc Cài đặt."
+            detail="Chưa cấu hình OPENROUTER_API_KEY hoặc GEMINI_API_KEY trong biến môi trường Render hoặc Cài đặt."
         )
 
     audio_bytes = await file.read()
@@ -3208,9 +3214,10 @@ async def assess_speaking_endpoint(
         result = await asyncio.to_thread(
             assess_speaking_file,
             tmp_path,
-            api_key,
+            gemini_key,
             (topic or "").strip(),
             (question or "").strip(),
+            openrouter_key,
         )
         return result
     except ValueError as ve:
