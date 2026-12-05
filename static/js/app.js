@@ -1371,12 +1371,7 @@ function renderFinanceCalendar(monthStr) {
   const startOffset = (firstDay.getDay() + 6) % 7;
   const daysInMonth = new Date(year, month, 0).getDate();
   const todayStr = new Date().toISOString().slice(0, 10);
-
-  const dailyExpenses = Object.values(state.dailyStats)
-    .map(v => Number(v && v.expense ? v.expense : 0))
-    .filter(v => v > 0);
-  const minExp = dailyExpenses.length ? Math.min(...dailyExpenses) : 0;
-  const maxExp = dailyExpenses.length ? Math.max(...dailyExpenses) : 0;
+  const HEATMAP_MAX_EXPENSE = 500000;
 
   let html = '';
   for (let i = 0; i < startOffset; i++) {
@@ -1396,7 +1391,7 @@ function renderFinanceCalendar(monthStr) {
     let isDark = false;
 
     if (dayExp > 0) {
-      const ratio = maxExp > minExp ? (dayExp - minExp) / (maxExp - minExp) : 1;
+      const ratio = Math.min(1, Math.max(0, dayExp / HEATMAP_MAX_EXPENSE));
       const r = Math.round(255 + (62 - 255) * ratio);
       const g = Math.round(255 + (82 - 255) * ratio);
       const b = Math.round(255 + (71 - 255) * ratio);
