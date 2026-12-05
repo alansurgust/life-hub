@@ -1372,6 +1372,12 @@ function renderFinanceCalendar(monthStr) {
   const daysInMonth = new Date(year, month, 0).getDate();
   const todayStr = new Date().toISOString().slice(0, 10);
 
+  const dailyExpenses = Object.values(state.dailyStats)
+    .map(v => Number(v && v.expense ? v.expense : 0))
+    .filter(v => v > 0);
+  const minExp = dailyExpenses.length ? Math.min(...dailyExpenses) : 0;
+  const maxExp = dailyExpenses.length ? Math.max(...dailyExpenses) : 0;
+
   let html = '';
   for (let i = 0; i < startOffset; i++) {
     html += '<div class="h-12 rounded-xl bg-transparent"></div>';
@@ -1383,30 +1389,46 @@ function renderFinanceCalendar(monthStr) {
     const info = state.dailyStats[dateKey];
     const isSelected = state.selectedDate === dateKey;
     const isToday = todayStr === dateKey;
+    const dayExp = Number(info && info.expense ? info.expense : 0);
 
     let cellClass = 'bg-[#FFF0E9]/60 border-[#BABDB2]/50 text-[#352116] hover:bg-[#F2E4DC]';
-    if (isSelected) {
-      cellClass = 'bg-[#3E5247] border-[#3E5247] text-[#FFF9F6] shadow-xs';
+    let inlineStyle = '';
+    let isDark = false;
+
+    if (dayExp > 0) {
+      const ratio = maxExp > minExp ? (dayExp - minExp) / (maxExp - minExp) : 1;
+      const r = Math.round(255 + (62 - 255) * ratio);
+      const g = Math.round(255 + (82 - 255) * ratio);
+      const b = Math.round(255 + (71 - 255) * ratio);
+      isDark = ratio >= 0.52;
+      inlineStyle = `style="background-color: rgb(${r}, ${g}, ${b});"`;
+      cellClass = isDark
+        ? 'border-[#3E5247] text-[#FFF9F6] hover:opacity-95'
+        : 'border-[#BABDB2] text-[#352116] hover:border-[#3E5247]';
     } else if (isToday) {
       cellClass = 'bg-[#EEF1ED] border-[#3E5247] text-[#352116] font-extrabold';
     } else if (info && info.count > 0) {
       cellClass = 'bg-[#FFF9F6] border-[#BABDB2] text-[#352116] hover:border-[#3E5247]';
     }
 
-    const expText = info && info.expense > 0
-      ? `<span class="text-[9px] font-bold ${isSelected ? 'text-[#FCD7B6]' : 'text-[#D05D0A]'} leading-none">-${formatCompactMoney(info.expense)}</span>`
+    if (isSelected) {
+      cellClass += ' ring-2 ring-[#D05D0A] ring-offset-1 shadow-xs';
+    }
+
+    const expText = dayExp > 0
+      ? `<span class="text-[9px] font-bold ${isDark ? 'text-[#FCD7B6]' : 'text-[#D05D0A]'} leading-none">-${formatCompactMoney(dayExp)}</span>`
       : '';
     const incDot = info && info.income > 0
-      ? `<span class="w-1.5 h-1.5 rounded-full ${isSelected ? 'bg-[#A7D7B8]' : 'bg-[#6F7C6B]'}"></span>`
+      ? `<span class="w-1.5 h-1.5 rounded-full ${isDark ? 'bg-[#A7D7B8]' : 'bg-[#6F7C6B]'}"></span>`
       : '';
 
     html += `
-      <button type="button" onclick="selectFinanceDate('${dateKey}')" class="h-12 rounded-xl border p-1 flex flex-col items-center justify-between transition cursor-pointer ${cellClass}">
+      <button type="button" onclick="selectFinanceDate('${dateKey}')" ${inlineStyle} class="h-12 rounded-xl border p-1 flex flex-col items-center justify-between transition cursor-pointer ${cellClass}">
         <div class="w-full flex items-center justify-between px-0.5">
           <span class="text-[11px] font-bold leading-none">${d}</span>
           ${incDot}
         </div>
-        <div class="w-full text-center truncate">${expText || (info && info.count > 0 ? `<span class="text-[9px] opacity-70">${info.count} gd</span>` : '')}</div>
+        <div class="w-full text-center truncate">${expText || (info && info.count > 0 ? `<span class="text-[9px] opacity-70">${info.count} tx</span>` : '')}</div>
       </button>
     `;
   }
