@@ -22,66 +22,74 @@ else:
         pass
 
 FINANCE_CATEGORY_VN_TO_EN = {
-    "Ăn uống": "Food & Dining",
+    "Ăn uống": "Food",
+    "Food & Dining": "Food",
     "Mua sắm": "Shopping",
     "Di chuyển": "Transport",
     "Hóa đơn & Tiện ích": "Bills & Utilities",
-    "Nhà ở & Sinh hoạt": "Housing",
-    "Sức khỏe & Y tế": "Health & Medical",
-    "Giáo dục & Học tập": "Education",
+    "Nhà ở & Sinh hoạt": "Other",
+    "Housing": "Other",
+    "Sức khỏe & Y tế": "Health",
+    "Health & Medical": "Health",
+    "Giáo dục & Học tập": "Other",
+    "Education": "Other",
     "Giải trí & Du lịch": "Entertainment",
-    "Gia đình & Cá nhân": "Family & Personal",
+    "Gia đình & Cá nhân": "Other",
+    "Family & Personal": "Other",
     "Đầu tư & Tiết kiệm": "Invest & Savings",
-    "Chưa phân loại": "Uncategorized",
+    "Chưa phân loại": "Other",
+    "Uncategorized": "Other",
     "Khác": "Other",
     "Lương & Thu nhập": "Salary & Income",
-    "Thưởng & Hoa hồng": "Bonus & Commission",
-    "Thu nhập khác": "Other Income",
-    "Chuyển khoản nội bộ": "Internal Transfer",
+    "Thưởng & Hoa hồng": "Salary & Income",
+    "Bonus & Commission": "Salary & Income",
+    "Thu nhập khác": "Other",
+    "Other Income": "Other",
+    "Chuyển khoản nội bộ": "Other",
+    "Internal Transfer": "Other",
 }
 
 DEFAULT_CATEGORIES = [
-    # Expense categories (Vintage Palette Design System)
-    {"name": "Food & Dining", "type": "expense", "color": "#D05D0A", "icon": "utensils"},
-    {"name": "Shopping", "type": "expense", "color": "#D05D0A", "icon": "shopping-bag"},
-    {"name": "Transport", "type": "expense", "color": "#6F7C6B", "icon": "car"},
-    {"name": "Bills & Utilities", "type": "expense", "color": "#E7A366", "icon": "zap"},
-    {"name": "Housing", "type": "expense", "color": "#D05D0A", "icon": "home"},
-    {"name": "Health & Medical", "type": "expense", "color": "#B34E06", "icon": "heart-pulse"},
-    {"name": "Education", "type": "expense", "color": "#3E5247", "icon": "book-open"},
+    # Expense categories (9)
     {"name": "Entertainment", "type": "expense", "color": "#6F7C6B", "icon": "film"},
-    {"name": "Family & Personal", "type": "expense", "color": "#3E5247", "icon": "users"},
+    {"name": "Shopping", "type": "expense", "color": "#D05D0A", "icon": "shopping-bag"},
+    {"name": "Food", "type": "expense", "color": "#D05D0A", "icon": "utensils"},
+    {"name": "Beverage", "type": "expense", "color": "#E7A366", "icon": "coffee"},
+    {"name": "Transport", "type": "expense", "color": "#6F7C6B", "icon": "car"},
     {"name": "Invest & Savings", "type": "expense", "color": "#3E5247", "icon": "trending-up"},
-    {"name": "Uncategorized", "type": "expense", "color": "#E7A366", "icon": "help-circle"},
-    {"name": "Other", "type": "expense", "color": "#9BA59D", "icon": "circle-ellipsis"},
-    # Income categories
+    {"name": "Bills & Utilities", "type": "expense", "color": "#E7A366", "icon": "zap"},
+    {"name": "Health", "type": "expense", "color": "#B34E06", "icon": "heart-pulse"},
+    {"name": "Robotics", "type": "expense", "color": "#3E5247", "icon": "cpu"},
+    # Income categories (3)
     {"name": "Salary & Income", "type": "income", "color": "#6F7C6B", "icon": "wallet"},
-    {"name": "Bonus & Commission", "type": "income", "color": "#E7A366", "icon": "gift"},
-    {"name": "Other Income", "type": "income", "color": "#3E5247", "icon": "arrow-down-left"},
-    # Transfer / Refund categories
-    {"name": "Internal Transfer", "type": "transfer", "color": "#9BA59D", "icon": "arrow-left-right"},
+    {"name": "Other", "type": "income", "color": "#9BA59D", "icon": "circle-ellipsis"},
     {"name": "Refund / Excluded", "type": "income", "color": "#9BA59D", "icon": "rotate-ccw"},
 ]
 
 
 def migrate_categories_to_english(conn):
-    """Upgrade legacy Vietnamese finance categories in transactions, user_rules, and categories to English."""
+    """Remap legacy/removed finance categories and enforce the exact 12 active categories."""
     cursor = conn.cursor()
-    for vn_name, en_name in FINANCE_CATEGORY_VN_TO_EN.items():
-        cursor.execute("UPDATE transactions SET category = ? WHERE category = ?", (en_name, vn_name))
-        cursor.execute("UPDATE user_rules SET category = ? WHERE category = ?", (en_name, vn_name))
-        cursor.execute("SELECT 1 FROM categories WHERE name = ?", (en_name,))
-        if cursor.fetchone():
-            cursor.execute("DELETE FROM categories WHERE name = ?", (vn_name,))
-        else:
-            cursor.execute("UPDATE categories SET name = ? WHERE name = ?", (en_name, vn_name))
+    for old_name, new_name in FINANCE_CATEGORY_VN_TO_EN.items():
+        cursor.execute("UPDATE transactions SET category = ? WHERE category = ?", (new_name, old_name))
+        cursor.execute("UPDATE user_rules SET category = ? WHERE category = ?", (new_name, old_name))
+
+    allowed_names = [cat["name"] for cat in DEFAULT_CATEGORIES]
+    placeholders = ",".join("?" for _ in allowed_names)
+    cursor.execute(f"DELETE FROM categories WHERE name NOT IN ({placeholders})", allowed_names)
 
     for cat in DEFAULT_CATEGORIES:
         cursor.execute(
-            "INSERT OR IGNORE INTO categories (name, type, color, icon) VALUES (?, ?, ?, ?)",
+            """
+            INSERT INTO categories (name, type, color, icon)
+            VALUES (?, ?, ?, ?)
+            ON CONFLICT(name) DO UPDATE SET
+                type = excluded.type,
+                color = excluded.color,
+                icon = excluded.icon
+            """,
             (cat["name"], cat["type"], cat["color"], cat["icon"]),
         )
-    cursor.execute("UPDATE categories SET type = 'income' WHERE name = 'Refund / Excluded'")
     cursor.execute("UPDATE transactions SET type = 'income' WHERE category = 'Refund / Excluded' AND type = 'transfer'")
 
 
@@ -103,7 +111,7 @@ def ensure_opening_balance(conn):
             date, month, week, type, amount, category, description, raw_description,
             ref_no, balance, ai_confidence, is_manual_category, created_at, updated_at
         ) VALUES (
-            '2026-12-04', '2026-12', '2026-W49', 'income', 210.0, 'Other Income',
+            '2026-12-04', '2026-12', '2026-W49', 'income', 210.0, 'Other',
             'Opening Balance Adjustment', 'Opening Balance Adjustment (+210 VND)',
             'OPENING_BALANCE_20261204', 210.0, 1.0, 1, '2026-12-04 00:00:00', '2026-12-04 00:00:00'
         )

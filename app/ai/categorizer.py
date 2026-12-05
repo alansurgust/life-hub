@@ -9,17 +9,17 @@ logger = logging.getLogger(__name__)
 # Heuristic patterns for Vietnamese transactions
 # (Pattern regex, Category, Confidence)
 VIETNAMESE_PATTERNS: List[Tuple[str, str, float]] = [
-    # 1. Food & Dining
-    (r'(antrandainghia|an tran dai nghia)', 'Food & Dining', 0.99),
-    (r'(shopeefood|baemin|grabfood|befood|foody|loship)', 'Food & Dining', 0.98),
-    (r'(highlands|coffee|cafe|the coffee house|starbucks|phuc long|phúc long|trung nguyen|katinat|cheesecake)', 'Food & Dining', 0.95),
-    (r'(kfc|lotteria|jollibee|mcdonald|texas chicken|pizza|domino|hut|burger)', 'Food & Dining', 0.95),
-    (r'(tra sua|trà sữa|ding tea|gong cha|tocotoco|koi the|mixue|tiger sugar)', 'Food & Dining', 0.95),
-    (r'(com tam|cơm tấm|pho |phở |bun |bún |banh mi|bánh mì|an trua|ăn trưa|an sang|ăn sáng|an toi|ăn tối)', 'Food & Dining', 0.92),
-    (r'(nha hang|nhà hàng|quan an|quán ăn|lau |lẩu|nuong|nướng|bbq|haidilao|gogi|kichi)', 'Food & Dining', 0.93),
-    (r'(bia |beer|pub|bar|nhau |nhậu)', 'Food & Dining', 0.90),
+    # 1. Food & Beverage
+    (r'(highlands|coffee|cafe|the coffee house|starbucks|phuc long|phúc long|trung nguyen|katinat|cheesecake)', 'Beverage', 0.95),
+    (r'(tra sua|trà sữa|ding tea|gong cha|tocotoco|koi the|mixue|tiger sugar)', 'Beverage', 0.95),
+    (r'(bia |beer|pub|bar|nhau |nhậu)', 'Beverage', 0.90),
+    (r'(antrandainghia|an tran dai nghia)', 'Food', 0.99),
+    (r'(shopeefood|baemin|grabfood|befood|foody|loship)', 'Food', 0.98),
+    (r'(kfc|lotteria|jollibee|mcdonald|texas chicken|pizza|domino|hut|burger)', 'Food', 0.95),
+    (r'(com tam|cơm tấm|pho |phở |bun |bún |banh mi|bánh mì|an trua|ăn trưa|an sang|ăn sáng|an toi|ăn tối)', 'Food', 0.92),
+    (r'(nha hang|nhà hàng|quan an|quán ăn|lau |lẩu|nuong|nướng|bbq|haidilao|gogi|kichi)', 'Food', 0.93),
 
-    # 2. Shopping & Groceries
+    # 2. Shopping
     (r'(wincommerce|winmart|maxvalu|coopmart|co.op|bach hoa xanh|bách hoá xanh|big c|tops market|mega market|lotte mart|aeon)', 'Shopping', 0.98),
     (r'(circle k|circlek|7-eleven|family mart|ministop|gs25|bs mart)', 'Shopping', 0.98),
     (r'(shopee|lazada|tiki|tiktok shop|sendo)', 'Shopping', 0.96),
@@ -43,44 +43,31 @@ VIETNAMESE_PATTERNS: List[Tuple[str, str, float]] = [
     (r'(internet|vnpt|viettel telecom|fpt telecom|cap quang|truyen hinh|truyền hình)', 'Bills & Utilities', 0.95),
     (r'(nap dt|nạp đt|topup|vina|mobi|viettel pay|nap tien dien thoai)', 'Bills & Utilities', 0.93),
 
-    # 5. Housing
-    (r'(tien nha|tiền nhà|thue nha|thuê nhà|tien phong|tiền phòng)', 'Housing', 0.95),
-    (r'(chung cu|chung cư|phi quan ly|phí quản lý|ban quan ly|bql)', 'Housing', 0.93),
-    (r'(dien may xanh|nguyen kim|dien may|noi that|nội thất|sua nha|sửa nhà)', 'Housing', 0.90),
+    # 5. Health
+    (r'(benh vien|bệnh viện|phong kham|phòng khám|nha khoa|rang ham mat)', 'Health', 0.95),
+    (r'(pharmacity|long chau|long châu|an khang|nha thuoc|nhà thuốc|thuoc |thuốc )', 'Health', 0.95),
+    (r'(xet nghiem|xét nghiệm|kham benh|khám bệnh|tiem chung|tiêm chủng)', 'Health', 0.92),
+    (r'(bao hiem|bảo hiểm|manulife|prudential|dai-ichi|chubb|aia)', 'Health', 0.90),
 
-    # 6. Health & Medical
-    (r'(benh vien|bệnh viện|phong kham|phòng khám|nha khoa|rang ham mat)', 'Health & Medical', 0.95),
-    (r'(pharmacity|long chau|long châu|an khang|nha thuoc|nhà thuốc|thuoc |thuốc )', 'Health & Medical', 0.95),
-    (r'(xet nghiem|xét nghiệm|kham benh|khám bệnh|tiem chung|tiêm chủng)', 'Health & Medical', 0.92),
-    (r'(bao hiem|bảo hiểm|manulife|prudential|dai-ichi|chubb|aia)', 'Health & Medical', 0.90),
-
-    # 7. Education
-    (r'(hoc phi|học phí|khoa hoc|khóa học|truong hoc|trường học|dai hoc|đại học)', 'Education', 0.95),
-    (r'(sach|sách|fahasa|nha sach|nhà sách)', 'Education', 0.92),
-    (r'(toeic|ielts|tieng anh|tiếng anh|udemy|coursera|gia su|gia sư)', 'Education', 0.93),
-
-    # 8. Entertainment & Travel
+    # 6. Entertainment
     (r'(netflix|spotify|youtube premium|apple\.com/bill|itunes|google play|steam|playstation|nintendo)', 'Entertainment', 0.96),
     (r'(cgv|lotte cinema|bhd|galaxy cinema|rap chieu phim|rạp chiếu phim|xem phim)', 'Entertainment', 0.95),
     (r'(khach san|khách sạn|hotel|resort|homestay|booking\.com|agoda|traveloka|klook)', 'Entertainment', 0.93),
     (r'(du lich|du lịch|tour|ve tham quan|vé tham quan)', 'Entertainment', 0.92),
 
-    # 9. Family & Personal
-    (r'(bim|bỉm|sua bot|sữa bột|me va be|mẹ và bé|concung|con cưng)', 'Family & Personal', 0.93),
-    (r'(bieu bo me|biếu bố mẹ|gui me|gửi mẹ|gui ba|gửi ba|tien tieu vat)', 'Family & Personal', 0.92),
-    (r'(mung cuoi|mừng cưới|dam cuoi|đám cưới|hieu hi|hiếu hỉ|sinh nhat|sinh nhật)', 'Family & Personal', 0.90),
+    # 7. Robotics & Electronics
+    (r'(arduino|esp32|stm32|pcb|linh kien|linh kiện|banlinhkien|hshop|nshop|thegioiic|sensor|servo|motor|robot|mechatronics|jlcpcb|lcsc|digikey|mouser)', 'Robotics', 0.95),
 
-    # 10. Investment & Savings
+    # 8. Invest & Savings
     (r'(vao tk tich luy|tich luy nh u y|tk tich luy|tích luỹ|tich luy)', 'Invest & Savings', 0.99),
     (r'(tiet kiem|tiết kiệm|gui tiet kiem|gửi tiết kiệm|so tiet kiem)', 'Invest & Savings', 0.96),
     (r'(chung khoan|chứng khoán|vps|ssi|vndirect|tcbs|hsc|mirae asset)', 'Invest & Savings', 0.95),
     (r'(mua vang|vàng|pnj|doji|sjc|bao tin minh chau)', 'Invest & Savings', 0.92),
     (r'(binance|remitano|crypto|bybit|okx)', 'Invest & Savings', 0.92),
 
-    # 11. Income
-    (r'(luong|lương|salary|payroll|tra luong|trả lương)', 'Salary & Income', 0.98),
-    (r'(thuong|thưởng|bonus|hoa hong|hoa hồng|commission)', 'Bonus & Commission', 0.95),
-    (r'(hoan tien|hoàn tiền|cashback|lai tien gui|lãi tiền gửi|lai tiet kiem)', 'Other Income', 0.92),
+    # 9. Income
+    (r'(luong|lương|salary|payroll|tra luong|trả lương|thuong|thưởng|bonus|hoa hong|hoa hồng|commission)', 'Salary & Income', 0.98),
+    (r'(hoan tien|hoàn tiền|cashback|lai tien gui|lãi tiền gửi|lai tiet kiem)', 'Other', 0.92),
 ]
 
 def load_user_rules() -> Dict[str, str]:
@@ -111,14 +98,14 @@ def categorize_single_transaction(
     # If it's an income transaction, match income categories first
     if trans_type == "income":
         for pat, cat, conf in VIETNAMESE_PATTERNS:
-            if cat in ['Salary & Income', 'Bonus & Commission', 'Other Income']:
+            if cat in ['Salary & Income', 'Other', 'Refund / Excluded']:
                 if re.search(pat, desc, re.IGNORECASE):
                     return cat, conf
-        return "Other Income", 0.7
+        return "Other", 0.7
 
     # Layer 2: Built-in Vietnamese Heuristic Patterns
     for pat, cat, conf in VIETNAMESE_PATTERNS:
-        if cat not in ['Salary & Income', 'Bonus & Commission', 'Other Income']:
+        if cat not in ['Salary & Income', 'Other', 'Refund / Excluded']:
             if re.search(pat, desc, re.IGNORECASE):
                 return cat, conf
 

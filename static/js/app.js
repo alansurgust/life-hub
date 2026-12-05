@@ -42,22 +42,31 @@ let charts = {
 // ----------------- UTILITY FUNCTIONS -----------------
 
 const CATEGORY_DISPLAY_MAP = {
-  'Ăn uống': 'Food & Dining',
+  'Ăn uống': 'Food',
+  'Food & Dining': 'Food',
   'Mua sắm': 'Shopping',
   'Di chuyển': 'Transport',
   'Hóa đơn & Tiện ích': 'Bills & Utilities',
-  'Nhà ở & Sinh hoạt': 'Housing',
-  'Sức khỏe & Y tế': 'Health & Medical',
-  'Giáo dục & Học tập': 'Education',
+  'Nhà ở & Sinh hoạt': 'Other',
+  'Housing': 'Other',
+  'Sức khỏe & Y tế': 'Health',
+  'Health & Medical': 'Health',
+  'Giáo dục & Học tập': 'Other',
+  'Education': 'Other',
   'Giải trí & Du lịch': 'Entertainment',
-  'Gia đình & Cá nhân': 'Family & Personal',
+  'Gia đình & Cá nhân': 'Other',
+  'Family & Personal': 'Other',
   'Đầu tư & Tiết kiệm': 'Invest & Savings',
   'Lương & Thu nhập': 'Salary & Income',
-  'Thưởng & Hoa hồng': 'Bonus & Commission',
-  'Thu nhập khác': 'Other Income',
-  'Chuyển khoản nội bộ': 'Internal Transfer',
+  'Thưởng & Hoa hồng': 'Salary & Income',
+  'Bonus & Commission': 'Salary & Income',
+  'Thu nhập khác': 'Other',
+  'Other Income': 'Other',
+  'Chuyển khoản nội bộ': 'Other',
+  'Internal Transfer': 'Other',
   'Khác': 'Other',
-  'Chưa phân loại': 'Uncategorized',
+  'Chưa phân loại': 'Other',
+  'Uncategorized': 'Other',
 };
 
 function displayCategoryName(name) {
@@ -1586,7 +1595,7 @@ function updatePaginationControls() {
 }
 
 async function toggleRefundTransaction(transId, isCurrentlyRefund) {
-  const newCategory = isCurrentlyRefund ? 'Other Income' : 'Refund / Excluded';
+  const newCategory = isCurrentlyRefund ? 'Other' : 'Refund / Excluded';
   try {
     const res = await fetch(`/api/transactions/${transId}/category`, {
       method: 'PATCH',
