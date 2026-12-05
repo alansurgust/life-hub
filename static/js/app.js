@@ -1411,7 +1411,7 @@ function renderFinanceCalendar(monthStr) {
     }
 
     const expText = dayExp > 0
-      ? `<span class="text-[9px] font-bold ${isDark ? 'text-[#FCD7B6]' : 'text-[#D05D0A]'} leading-none">-${formatCompactMoney(dayExp)}</span>`
+      ? `<span class="text-[9px] font-bold ${isDark ? 'text-[#FFF0E9]' : 'text-[#111111]'} leading-none">-${formatCompactMoney(dayExp)}</span>`
       : '';
     const incDot = info && info.income > 0
       ? `<span class="w-1.5 h-1.5 rounded-full ${isDark ? 'bg-[#A7D7B8]' : 'bg-[#6F7C6B]'}"></span>`
