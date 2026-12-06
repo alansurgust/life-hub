@@ -331,6 +331,32 @@ def _load_ai_context() -> Dict[str, Any]:
 
     c.execute("SELECT title, content, category FROM notes ORDER BY is_pinned DESC, updated_at DESC LIMIT 15")
     notes = [dict(r) for r in c.fetchall()]
+
+    c.execute(
+        """
+        SELECT date, type, amount, category, description
+        FROM transactions
+        WHERE date = ?
+        ORDER BY id DESC LIMIT 30
+        """,
+        (today_str,),
+    )
+    today_transactions = [dict(r) for r in c.fetchall()]
+    today_raw_exp = sum(float(t["amount"] or 0) for t in today_transactions if t["type"] == "expense")
+    today_ref = sum(float(t["amount"] or 0) for t in today_transactions if t["type"] == "income" and t["category"] == "Refund / Excluded")
+    today_expense = max(0.0, today_raw_exp - today_ref)
+    today_income = sum(float(t["amount"] or 0) for t in today_transactions if t["type"] == "income" and t["category"] != "Refund / Excluded")
+
+    c.execute(
+        """
+        SELECT date, type, amount, category, description
+        FROM transactions
+        WHERE month = ?
+        ORDER BY date DESC, id DESC LIMIT 15
+        """,
+        (month_str,),
+    )
+    recent_transactions = [dict(r) for r in c.fetchall()]
     conn.close()
 
     return {
@@ -339,8 +365,15 @@ def _load_ai_context() -> Dict[str, Any]:
         "todos": todos,
         "habits": habits,
         "notes": notes,
+        "today_expense": today_expense,
+        "today_income": today_income,
+        "today_transactions": today_transactions,
+        "recent_transactions": recent_transactions,
         "finance_summary": _build_finance_summary(),
     }
+
+
+_CHAT_HISTORY: Dict[str, List[Tuple[str, str]]] = {}
 
 
 def _execute_bot_actions(actions: List[Dict[str, Any]]) -> Tuple[bool, List[str]]:
@@ -457,7 +490,7 @@ def _execute_bot_actions(actions: List[Dict[str, Any]]) -> Tuple[bool, List[str]
     return mutated, notes_out
 
 
-async def _handle_ai_message(text: str) -> Tuple[str, bool]:
+async def _handle_ai_message(chat_id: str, text: str) -> Tuple[str, bool]:
     openrouter_key = os.environ.get("OPENROUTER_API_KEY", "").strip()
     if not openrouter_key:
         return (
@@ -498,7 +531,9 @@ async def _handle_ai_message(text: str) -> Tuple[str, bool]:
     sys_prompt = (
         "You are the user's private Life Hub OS personal assistant on Telegram. "
         "Respond concisely and warmly in the same language the user uses (usually Vietnamese). "
-        "You have access to the user's tasks, habits, finance summary, personal/health/family memory notes, and (when queried) Google Calendar & Gmail.\n"
+        "CRITICAL FORMATTING RULE: Output clean plain text ONLY. NEVER use Markdown bold/italic asterisks (`**` or `*`); use simple `•` or `-` bullets instead.\n"
+        "You have access to the user's tasks, habits, today's & recent transactions, monthly finance summary, personal/health/family memory notes, and (when queried) Google Calendar & Gmail.\n"
+        "Distinguish clearly between Today's Spending (Today's Transactions) vs This Month's Total (Finance summary).\n"
         f"Today is {ctx['today']} (UTC+7).\n"
         f"Valid Finance categories ONLY: {valid_cats}.\n"
         "Return ONLY valid JSON: {\"reply\": \"...\", \"actions\": [...]}.\n"
@@ -511,6 +546,8 @@ async def _handle_ai_message(text: str) -> Tuple[str, bool]:
         "- {\"type\": \"create_calendar_event\", \"title\": \"...\", \"start\": \"YYYY-MM-DDTHH:MM:SS+07:00\", \"end\": \"YYYY-MM-DDTHH:MM:SS+07:00\", \"location\": \"...\", \"description\": \"...\"}\n"
         "Use actions ONLY when the user asks to add/schedule/complete/log/remember something. Otherwise return actions: []."
     )
+    history = _CHAT_HISTORY.get(str(chat_id), [])[-4:]
+    history_str = "\n".join(f"User: {u}\nAssistant: {a}" for u, a in history) if history else "None"
     user_prompt = (
         f"Context:\n"
         f"- Pending Todos: {ctx['todos']}\n"
@@ -518,13 +555,17 @@ async def _handle_ai_message(text: str) -> Tuple[str, bool]:
         f"- Personal/Health/Family Notes: {ctx['notes']}\n"
         f"- Google Calendar (next 7d): {cal_events_ctx}\n"
         f"- Gmail Recent: {gmail_ctx}\n"
-        f"- {ctx['finance_summary']}\n\n"
+        f"- Today ({ctx['today']}): Income={int(ctx['today_income']):,} VND, Expense={int(ctx['today_expense']):,} VND\n"
+        f"- Today's Transactions ({len(ctx['today_transactions'])}): {ctx['today_transactions']}\n"
+        f"- Recent Month Transactions (latest 15): {ctx['recent_transactions']}\n"
+        f"- {ctx['finance_summary']}\n"
+        f"- Recent Conversation:\n{history_str}\n\n"
         f"User message: {text}"
     )
 
     try:
         res = await asyncio.to_thread(_call_openrouter_json, sys_prompt, user_prompt, openrouter_key)
-        reply = str(res.get("reply") or "Done!").strip()
+        reply = str(res.get("reply") or "Done!").strip().replace("**", "")
         actions = res.get("actions") or []
         mutated, action_notes = _execute_bot_actions(actions)
 
@@ -547,6 +588,10 @@ async def _handle_ai_message(text: str) -> Tuple[str, bool]:
 
         if action_notes:
             reply = f"{reply}\n\n" + "\n".join(action_notes)
+        hist = _CHAT_HISTORY.setdefault(str(chat_id), [])
+        hist.append((text, reply[:300]))
+        if len(hist) > 6:
+            del hist[:-6]
         return reply, mutated
     except Exception as e:
         logger.warning(f"[Telegram AI] Error: {e}")
@@ -611,6 +656,6 @@ async def handle_telegram_update(update: Dict[str, Any]) -> bool:
         await send_telegram_message(chat_id, _build_finance_summary())
         return False
 
-    reply, mutated = await _handle_ai_message(text)
+    reply, mutated = await _handle_ai_message(str(chat_id), text)
     await send_telegram_message(chat_id, reply)
     return mutated
