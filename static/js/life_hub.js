@@ -560,7 +560,7 @@ function switchLifeTab(tabName) {
   lifeState.currentTab = tabName;
 
   // 5 standard unified tabs everywhere: Desktop & Mobile
-  const tabs = ['dashboard', 'finance', 'todos', 'english', 'journal'];
+  const tabs = ['dashboard', 'finance', 'subscriptions', 'todos', 'english', 'journal'];
 
   // Immediately spring slide navigation indicator pill on both desktop & mobile
   updateSlidingPills(tabName);
@@ -595,6 +595,7 @@ function switchLifeTab(tabName) {
   const titles = {
     dashboard: { title: 'Overview', sub: '' },
     finance: { title: 'Finance', sub: '' },
+    subscriptions: { title: 'Subscriptions', sub: '' },
     todos: { title: 'Planner', sub: '' },
     english: { title: 'English', sub: '' },
     journal: { title: 'Journal', sub: '' }
@@ -606,7 +607,7 @@ function switchLifeTab(tabName) {
   if (pSub) pSub.textContent = '';
 
   // Toggle Header action button groups
-  const ctrlGroups = ['Dashboard', 'Finance', 'Todos', 'English', 'Journal'];
+  const ctrlGroups = ['Dashboard', 'Finance', 'Subscriptions', 'Todos', 'English', 'Journal'];
   ctrlGroups.forEach(g => {
     const ctrl = document.getElementById(`header${g}Controls`);
     if (ctrl) {
@@ -621,6 +622,8 @@ function switchLifeTab(tabName) {
   // Pre-fetch active tab data with immediate skeleton fallback
   if (tabName === 'dashboard') {
     loadDashboard();
+  } else if (tabName === 'subscriptions') {
+    loadSubscriptions();
   } else if (tabName === 'todos') {
     switchPlannerSubTab(lifeState.plannerSubTab || 'todos');
   } else if (tabName === 'english') {
@@ -3817,5 +3820,271 @@ async function generateWeeklyAiReview() {
       btn.innerHTML = '<i data-lucide="sparkles" class="w-3.5 h-3.5 text-[#E7A366]"></i><span>Weekly AI Review</span>';
       if (window.lucide) lucide.createIcons({ root: btn });
     }
+  }
+}
+
+
+// ================= SECTION: SUBSCRIPTIONS TRACKER =================
+const subState = {
+  items: [],
+  summary: { active_count: 0, monthly_cost: 0, yearly_cost: 0, expiring_soon: 0 },
+  filter: 'all',
+};
+
+function _formatSubDate(iso) {
+  if (!iso) return '—';
+  const parts = String(iso).slice(0, 10).split('-');
+  return parts.length === 3 ? `${parts[2]}/${parts[1]}/${parts[0]}` : iso;
+}
+
+function _addCycleToDate(startIso, cycle) {
+  if (!startIso) return '';
+  const d = new Date(startIso + 'T00:00:00');
+  if (isNaN(d.getTime())) return '';
+  if (cycle === 'yearly') d.setFullYear(d.getFullYear() + 1);
+  else if (cycle === 'quarterly') d.setMonth(d.getMonth() + 3);
+  else if (cycle === 'weekly') d.setDate(d.getDate() + 7);
+  else d.setMonth(d.getMonth() + 1);
+  return d.toISOString().slice(0, 10);
+}
+
+async function loadSubscriptions() {
+  try {
+    const res = await fetch('/api/subscriptions');
+    if (!res.ok) return;
+    const data = await res.json();
+    subState.items = data.items || [];
+    subState.summary = data.summary || { active_count: 0, monthly_cost: 0, yearly_cost: 0, expiring_soon: 0 };
+    renderSubscriptions();
+  } catch (err) {
+    console.error('Failed to load subscriptions', err);
+  }
+}
+
+function setSubFilter(f) {
+  subState.filter = f;
+  ['all', 'active', 'expiring', 'paused'].forEach(key => {
+    const btn = document.getElementById(`subFilter_${key}`);
+    if (btn) {
+      btn.className = key === f
+        ? 'px-3 py-1.5 rounded-xl text-xs font-bold bg-[#3E5247] text-[#FFF9F6] cursor-pointer'
+        : 'px-3 py-1.5 rounded-xl text-xs font-semibold bg-[#FFF9F6] text-[#6F7C6B] border border-[#BABDB2] cursor-pointer';
+    }
+  });
+  renderSubscriptions();
+}
+
+function renderSubscriptions() {
+  const grid = document.getElementById('subscriptionsGrid');
+  if (!grid) return;
+
+  const kpiCount = document.getElementById('subKpiCount');
+  const kpiMonthly = document.getElementById('subKpiMonthly');
+  const kpiExp = document.getElementById('subKpiExpiring');
+  if (kpiCount) kpiCount.textContent = String(subState.summary.active_count || 0);
+  if (kpiMonthly) kpiMonthly.textContent = formatVND(subState.summary.monthly_cost || 0);
+  if (kpiExp) kpiExp.textContent = String(subState.summary.expiring_soon || 0);
+
+  const today = new Date();
+  today.setHours(0, 0, 0, 0);
+
+  const enriched = subState.items.map(s => {
+    const startMs = new Date((s.start_date || '') + 'T00:00:00').getTime();
+    const endMs = new Date((s.end_date || '') + 'T00:00:00').getTime();
+    const nowMs = today.getTime();
+    const totalDays = Math.max(1, Math.round((endMs - startMs) / 86400000));
+    const daysLeft = Math.round((endMs - nowMs) / 86400000);
+    const elapsedDays = Math.min(totalDays, Math.max(0, Math.round((nowMs - startMs) / 86400000)));
+    const pct = Math.min(100, Math.max(0, Math.round((elapsedDays / totalDays) * 100)));
+    return { ...s, totalDays, daysLeft, pct };
+  });
+
+  const filtered = enriched.filter(s => {
+    if (subState.filter === 'active') return s.status === 'active';
+    if (subState.filter === 'paused') return s.status === 'paused';
+    if (subState.filter === 'expiring') return s.status === 'active' && s.daysLeft <= 7;
+    return true;
+  });
+
+  if (!filtered.length) {
+    grid.innerHTML = `
+      <div class="col-span-full bg-[#FFF9F6] rounded-2xl border border-dashed border-[#BABDB2] p-8 text-center space-y-2">
+        <p class="text-sm font-bold text-[#352116]">No subscriptions yet</p>
+        <p class="text-xs text-[#6F7C6B]">Click "+ Add Subscription" to track your recurring plans, amounts, and renewal dates.</p>
+      </div>
+    `;
+    return;
+  }
+
+  const cycleLabel = { monthly: 'Monthly', yearly: 'Yearly', quarterly: 'Quarterly', weekly: 'Weekly' };
+
+  grid.innerHTML = filtered.map(s => {
+    const isPaused = s.status === 'paused';
+    let barColor = 'bg-[#3E5247]';
+    let badgeClass = 'bg-[#EEF1ED] text-[#3E5247] border-[#CFD5CE]';
+    let daysText = `${s.daysLeft} days left`;
+
+    if (isPaused) {
+      barColor = 'bg-[#9BA59D]';
+      badgeClass = 'bg-[#F2E4DC] text-[#6F7C6B] border-[#BABDB2]';
+      daysText = 'Paused';
+    } else if (s.daysLeft < 0) {
+      barColor = 'bg-[#D05D0A]';
+      badgeClass = 'bg-[#FCEEED] text-[#D05D0A] border-[#F7D9C4]';
+      daysText = `Expired ${Math.abs(s.daysLeft)}d ago`;
+    } else if (s.daysLeft === 0) {
+      barColor = 'bg-[#D05D0A]';
+      badgeClass = 'bg-[#FCEEED] text-[#D05D0A] border-[#F7D9C4]';
+      daysText = 'Due today';
+    } else if (s.daysLeft <= 5) {
+      barColor = 'bg-[#D05D0A]';
+      badgeClass = 'bg-[#FCF0E3] text-[#D05D0A] border-[#E7A366]';
+    } else if (s.daysLeft <= 10) {
+      barColor = 'bg-[#E7A366]';
+      badgeClass = 'bg-[#FCF0E3] text-[#9E4405] border-[#E7A366]';
+    }
+
+    return `
+      <div class="bg-[#FFF9F6] rounded-2xl border border-[#BABDB2] p-4 sm:p-5 shadow-2xs space-y-3">
+        <div class="flex items-start justify-between gap-2">
+          <div class="min-w-0">
+            <div class="flex items-center gap-2 flex-wrap">
+              <h4 class="text-sm font-extrabold text-[#352116] truncate">${escapeHtml(s.name)}</h4>
+              <span class="px-2 py-0.5 rounded-full bg-[#FFF0E9] border border-[#BABDB2] text-[10px] font-bold text-[#6F7C6B]">${cycleLabel[s.billing_cycle] || s.billing_cycle}</span>
+            </div>
+            ${s.notes ? `<p class="text-[11px] text-[#6F7C6B] mt-0.5 truncate">${escapeHtml(s.notes)}</p>` : ''}
+          </div>
+          <div class="text-right shrink-0">
+            <div class="text-base font-black text-[#352116] tabular-nums">${formatVND(s.amount)}</div>
+            <span class="inline-block mt-0.5 px-2 py-0.5 rounded-full border text-[10px] font-bold ${badgeClass}">${daysText}</span>
+          </div>
+        </div>
+
+        <div class="space-y-1.5">
+          <div class="w-full h-2.5 rounded-full bg-[#F2E4DC] overflow-hidden">
+            <div class="h-full rounded-full transition-all duration-500 ${barColor}" style="width: ${s.pct}%"></div>
+          </div>
+          <div class="flex items-center justify-between text-[11px] font-semibold text-[#6F7C6B] tabular-nums">
+            <span>Start: ${_formatSubDate(s.start_date)}</span>
+            <span>${s.pct}% elapsed</span>
+            <span>End: ${_formatSubDate(s.end_date)}</span>
+          </div>
+        </div>
+
+        <div class="flex items-center justify-end gap-1.5 pt-1 border-t border-[#BABDB2]/50">
+          <button type="button" onclick="renewSubscription(${s.id})" class="px-2.5 py-1 rounded-lg bg-[#EEF1ED] hover:bg-[#3E5247] hover:text-[#FFF9F6] text-[#3E5247] text-[11px] font-bold transition cursor-pointer" title="Renew for next cycle">↻ Renew</button>
+          <button type="button" onclick="openSubscriptionModal(${s.id})" class="px-2.5 py-1 rounded-lg bg-[#FFF0E9] hover:bg-[#F2E4DC] text-[#352116] text-[11px] font-bold transition cursor-pointer">Edit</button>
+          <button type="button" onclick="deleteSubscription(${s.id})" class="px-2.5 py-1 rounded-lg text-[#6F7C6B] hover:text-[#D05D0A] hover:bg-[#FCEEED] text-[11px] font-bold transition cursor-pointer">Delete</button>
+        </div>
+      </div>
+    `;
+  }).join('');
+}
+
+function autoCalcSubEndDate() {
+  const start = document.getElementById('subStartInput')?.value;
+  const cycle = document.getElementById('subCycleInput')?.value || 'monthly';
+  const endEl = document.getElementById('subEndInput');
+  if (start && endEl) {
+    endEl.value = _addCycleToDate(start, cycle);
+  }
+}
+
+function openSubscriptionModal(id = null) {
+  const modal = document.getElementById('subscriptionModal');
+  const title = document.getElementById('subModalTitle');
+  if (!modal) return;
+
+  const existing = id ? subState.items.find(x => x.id === id) : null;
+  if (title) title.textContent = existing ? 'Edit Subscription' : 'Add Subscription';
+  document.getElementById('subIdInput').value = existing ? existing.id : '';
+  document.getElementById('subNameInput').value = existing ? existing.name : '';
+  document.getElementById('subAmountInput').value = existing ? existing.amount : '';
+  document.getElementById('subCycleInput').value = existing ? existing.billing_cycle : 'monthly';
+  document.getElementById('subStatusInput').value = existing ? existing.status : 'active';
+  document.getElementById('subNotesInput').value = existing ? (existing.notes || '') : '';
+
+  const todayIso = new Date().toISOString().slice(0, 10);
+  document.getElementById('subStartInput').value = existing ? existing.start_date : todayIso;
+  if (existing) {
+    document.getElementById('subEndInput').value = existing.end_date;
+  } else {
+    autoCalcSubEndDate();
+  }
+
+  modal.classList.remove('hidden');
+  if (window.lucide) lucide.createIcons({ root: modal });
+}
+
+function closeSubscriptionModal() {
+  const modal = document.getElementById('subscriptionModal');
+  if (modal) modal.classList.add('hidden');
+}
+
+async function saveSubscription(event) {
+  event.preventDefault();
+  const id = document.getElementById('subIdInput').value.trim();
+  const payload = {
+    name: document.getElementById('subNameInput').value.trim(),
+    amount: Number(document.getElementById('subAmountInput').value || 0),
+    billing_cycle: document.getElementById('subCycleInput').value,
+    start_date: document.getElementById('subStartInput').value,
+    end_date: document.getElementById('subEndInput').value,
+    status: document.getElementById('subStatusInput').value,
+    notes: document.getElementById('subNotesInput').value.trim(),
+    category: 'Bills & Utilities',
+  };
+  try {
+    const res = await fetch(id ? `/api/subscriptions/${id}` : '/api/subscriptions', {
+      method: id ? 'PUT' : 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify(payload),
+    });
+    if (!res.ok) throw new Error('Failed to save subscription');
+    closeSubscriptionModal();
+    showToast(id ? 'Subscription updated!' : 'Subscription added!', 'success');
+    await loadSubscriptions();
+  } catch (err) {
+    showToast(err.message, 'error');
+  }
+}
+
+async function renewSubscription(id) {
+  const s = subState.items.find(x => x.id === id);
+  if (!s) return;
+  const newStart = s.end_date || new Date().toISOString().slice(0, 10);
+  const newEnd = _addCycleToDate(newStart, s.billing_cycle || 'monthly');
+  try {
+    const res = await fetch(`/api/subscriptions/${id}`, {
+      method: 'PUT',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        name: s.name,
+        amount: s.amount,
+        billing_cycle: s.billing_cycle,
+        start_date: newStart,
+        end_date: newEnd,
+        category: s.category || 'Bills & Utilities',
+        status: 'active',
+        notes: s.notes || '',
+      }),
+    });
+    if (!res.ok) throw new Error('Failed to renew subscription');
+    showToast(`Renewed "${s.name}" until ${_formatSubDate(newEnd)}`, 'success');
+    await loadSubscriptions();
+  } catch (err) {
+    showToast(err.message, 'error');
+  }
+}
+
+async function deleteSubscription(id) {
+  if (!confirm('Delete this subscription?')) return;
+  try {
+    const res = await fetch(`/api/subscriptions/${id}`, { method: 'DELETE' });
+    if (!res.ok) throw new Error('Failed to delete subscription');
+    showToast('Subscription deleted', 'success');
+    await loadSubscriptions();
+  } catch (err) {
+    showToast(err.message, 'error');
   }
 }

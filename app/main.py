@@ -3550,6 +3550,137 @@ async def upload_english_drive_endpoint(
 # =========================================================================
 
 @app.get("/api/sync/export-data")
+class SubscriptionPayload(BaseModel):
+    name: str
+    amount: float
+    billing_cycle: str = "monthly"
+    start_date: str
+    end_date: str
+    category: str = "Bills & Utilities"
+    status: str = "active"
+    notes: str = ""
+
+
+@app.get("/api/subscriptions")
+def get_subscriptions():
+    conn = get_db_connection()
+    c = conn.cursor()
+    c.execute("SELECT * FROM subscriptions ORDER BY end_date ASC, id DESC")
+    items = [dict(r) for r in c.fetchall()]
+    conn.close()
+
+    today = get_vn_today()
+    active_items = [x for x in items if (x.get("status") or "active") == "active"]
+    monthly_cost = 0.0
+    expiring_soon = 0
+    for x in active_items:
+        amt = float(x.get("amount") or 0)
+        cyc = (x.get("billing_cycle") or "monthly").lower()
+        if cyc == "yearly":
+            monthly_cost += amt / 12.0
+        elif cyc == "quarterly":
+            monthly_cost += amt / 3.0
+        elif cyc == "weekly":
+            monthly_cost += amt * 4.33
+        else:
+            monthly_cost += amt
+        try:
+            ed = datetime.date.fromisoformat(str(x.get("end_date") or "")[:10])
+            if (ed - today).days <= 7:
+                expiring_soon += 1
+        except Exception:
+            pass
+
+    return {
+        "items": items,
+        "summary": {
+            "active_count": len(active_items),
+            "monthly_cost": round(monthly_cost),
+            "yearly_cost": round(monthly_cost * 12),
+            "expiring_soon": expiring_soon,
+        },
+    }
+
+
+@app.post("/api/subscriptions")
+def create_subscription(payload: SubscriptionPayload):
+    conn = get_db_connection()
+    c = conn.cursor()
+    uid = f"{payload.name.strip()}||{payload.start_date.strip()}"
+    c.execute("DELETE FROM deleted_records WHERE table_name = 'subscriptions' AND record_uid = ?", (uid,))
+    c.execute(
+        """
+        INSERT INTO subscriptions (name, amount, billing_cycle, start_date, end_date, category, status, notes, updated_at)
+        VALUES (?, ?, ?, ?, ?, ?, ?, ?, CURRENT_TIMESTAMP)
+        """,
+        (
+            payload.name.strip(),
+            float(payload.amount),
+            payload.billing_cycle.strip() or "monthly",
+            payload.start_date.strip(),
+            payload.end_date.strip(),
+            payload.category.strip() or "Bills & Utilities",
+            payload.status.strip() or "active",
+            payload.notes.strip(),
+        ),
+    )
+    new_id = c.lastrowid
+    conn.commit()
+    row = dict(c.execute("SELECT * FROM subscriptions WHERE id = ?", (new_id,)).fetchone())
+    conn.close()
+    sync_manager.broadcast({"event": "data_changed", "tab": "subscriptions", "action": "create", "id": new_id, "timestamp": datetime.datetime.now().isoformat()})
+    return {"status": "success", "item": row}
+
+
+@app.put("/api/subscriptions/{sub_id}")
+def update_subscription(sub_id: int, payload: SubscriptionPayload):
+    conn = get_db_connection()
+    c = conn.cursor()
+    c.execute("SELECT id FROM subscriptions WHERE id = ?", (sub_id,))
+    if not c.fetchone():
+        conn.close()
+        raise HTTPException(status_code=404, detail="Subscription not found")
+    c.execute(
+        """
+        UPDATE subscriptions SET
+            name = ?, amount = ?, billing_cycle = ?, start_date = ?, end_date = ?,
+            category = ?, status = ?, notes = ?, updated_at = CURRENT_TIMESTAMP
+        WHERE id = ?
+        """,
+        (
+            payload.name.strip(),
+            float(payload.amount),
+            payload.billing_cycle.strip() or "monthly",
+            payload.start_date.strip(),
+            payload.end_date.strip(),
+            payload.category.strip() or "Bills & Utilities",
+            payload.status.strip() or "active",
+            payload.notes.strip(),
+            sub_id,
+        ),
+    )
+    conn.commit()
+    row = dict(c.execute("SELECT * FROM subscriptions WHERE id = ?", (sub_id,)).fetchone())
+    conn.close()
+    sync_manager.broadcast({"event": "data_changed", "tab": "subscriptions", "action": "update", "id": sub_id, "timestamp": datetime.datetime.now().isoformat()})
+    return {"status": "success", "item": row}
+
+
+@app.delete("/api/subscriptions/{sub_id}")
+def delete_subscription(sub_id: int):
+    conn = get_db_connection()
+    c = conn.cursor()
+    row = c.execute("SELECT name, start_date FROM subscriptions WHERE id = ?", (sub_id,)).fetchone()
+    if row:
+        uid = f"{row['name']}||{row['start_date']}"
+        c.execute("INSERT OR REPLACE INTO deleted_records (table_name, record_uid) VALUES ('subscriptions', ?)", (uid,))
+        c.execute("DELETE FROM subscriptions WHERE id = ?", (sub_id,))
+    conn.commit()
+    conn.close()
+    sync_manager.broadcast({"event": "data_changed", "tab": "subscriptions", "action": "delete", "id": sub_id, "timestamp": datetime.datetime.now().isoformat()})
+    return {"status": "success"}
+
+
 def export_sync_data():
     conn = get_db_connection()
     try:
@@ -3582,6 +3713,9 @@ def export_sync_data():
         c.execute("SELECT * FROM english_vocab")
         english_vocab = [dict(r) for r in c.fetchall()]
 
+        c.execute("SELECT * FROM subscriptions")
+        subscriptions = [dict(r) for r in c.fetchall()]
+
         # Clean up and exclude any stale tombstones for habits that are actively logged
         active_habit_log_uids = {f"{r['habit_name']}||{r['date']}" for r in habit_logs if r.get('habit_name') and r.get('date')}
         all_del = [dict(r) for r in c.execute("SELECT table_name, record_uid, deleted_at FROM deleted_records").fetchall()]
@@ -3597,7 +3731,8 @@ def export_sync_data():
             "journal_entries": journal_entries,
             "notes": notes,
             "english_sessions": english_sessions,
-            "english_vocab": english_vocab
+            "english_vocab": english_vocab,
+            "subscriptions": subscriptions
         }
     finally:
         conn.close()
@@ -3973,6 +4108,50 @@ def import_sync_data(payload: dict):
                         ev.get("example", ""), ev.get("context", ""), ev.get("session_id"),
                         ev.get("date_added"), ev.get("status", "new"), rem_up, ev_id
                     ))
+                    changes_count += 1
+
+        # 9. Subscriptions merge
+        for sub in payload.get("subscriptions", []):
+            s_name = str(sub.get("name") or "").strip()
+            s_start = str(sub.get("start_date") or "").strip()
+            if not s_name or not s_start:
+                continue
+            sub_uid = f"{s_name}||{s_start}"
+            if ("subscriptions", sub_uid) in del_records:
+                continue
+            c.execute("SELECT id, updated_at FROM subscriptions WHERE name = ? AND start_date = ?", (s_name, s_start))
+            row = c.fetchone()
+            rem_up = str(sub.get("updated_at") or sub.get("created_at") or "")
+            if not row:
+                c.execute(
+                    """
+                    INSERT INTO subscriptions (name, amount, billing_cycle, start_date, end_date, category, status, notes, created_at, updated_at)
+                    VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+                    """,
+                    (
+                        s_name, float(sub.get("amount") or 0), sub.get("billing_cycle", "monthly"),
+                        s_start, sub.get("end_date") or s_start, sub.get("category", "Bills & Utilities"),
+                        sub.get("status", "active"), sub.get("notes", ""),
+                        sub.get("created_at") or datetime.datetime.now().isoformat(),
+                        rem_up or datetime.datetime.now().isoformat(),
+                    ),
+                )
+                changes_count += 1
+            else:
+                loc_up = str(row["updated_at"] or "")
+                if rem_up and loc_up and rem_up > loc_up:
+                    c.execute(
+                        """
+                        UPDATE subscriptions SET
+                            amount = ?, billing_cycle = ?, end_date = ?, category = ?, status = ?, notes = ?, updated_at = ?
+                        WHERE id = ?
+                        """,
+                        (
+                            float(sub.get("amount") or 0), sub.get("billing_cycle", "monthly"),
+                            sub.get("end_date") or s_start, sub.get("category", "Bills & Utilities"),
+                            sub.get("status", "active"), sub.get("notes", ""), rem_up, row["id"],
+                        ),
+                    )
                     changes_count += 1
 
         migrate_categories_to_english(conn)

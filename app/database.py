@@ -443,6 +443,23 @@ def init_db():
     """)
     cursor.execute("CREATE INDEX IF NOT EXISTS idx_eng_vocab_status ON english_vocab(status)")
 
+    # ----------------- SECTION 5C: SUBSCRIPTIONS TRACKER -----------------
+    cursor.execute("""
+    CREATE TABLE IF NOT EXISTS subscriptions (
+        id INTEGER PRIMARY KEY AUTOINCREMENT,
+        name TEXT NOT NULL,
+        amount REAL NOT NULL,
+        billing_cycle TEXT NOT NULL DEFAULT 'monthly',
+        start_date TEXT NOT NULL,
+        end_date TEXT NOT NULL,
+        category TEXT DEFAULT 'Bills & Utilities',
+        status TEXT DEFAULT 'active',
+        notes TEXT DEFAULT '',
+        created_at DATETIME DEFAULT CURRENT_TIMESTAMP,
+        updated_at DATETIME DEFAULT CURRENT_TIMESTAMP
+    )
+    """)
+
     # ----------------- SECTION 6: SYNC DELETION TRACKING (Tombstones) -----------------
     cursor.execute("""
     CREATE TABLE IF NOT EXISTS deleted_records (

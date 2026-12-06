@@ -93,6 +93,13 @@
             </div>
           </button>
 
+          <button onclick="switchLifeTab('subscriptions')" id="navTabSubscriptions" class="relative z-10 w-full flex items-center justify-between px-3.5 py-2.5 rounded-xl transition cursor-pointer text-[#6F7C6B] hover:text-[#352116] hover:bg-[#E2E5DE] tap-spring">
+            <div class="flex items-center gap-3">
+              <i data-lucide="repeat" class="w-4 h-4"></i>
+              <span>Subscriptions</span>
+            </div>
+          </button>
+
           <button onclick="switchLifeTab('todos')" id="navTabTodos" class="relative z-10 w-full flex items-center justify-between px-3.5 py-2.5 rounded-xl transition cursor-pointer text-[#6F7C6B] hover:text-[#352116] hover:bg-[#E2E5DE] tap-spring">
             <div class="flex items-center gap-3">
               <i data-lucide="check-square" class="w-4 h-4"></i>
@@ -1272,6 +1279,36 @@
       </div>
     </section>
 
+    <!-- ================= SECTION 3B: SUBSCRIPTIONS ================= -->
+    <section id="section-subscriptions" class="hidden space-y-6">
+      <div class="grid grid-cols-1 sm:grid-cols-3 gap-4">
+        <div class="bg-[#FFF9F6] rounded-2xl border border-[#BABDB2] p-4 shadow-2xs">
+          <div class="text-[11px] font-bold text-[#6F7C6B] uppercase tracking-wider">Active Plans</div>
+          <div id="subKpiCount" class="text-2xl font-black text-[#352116] mt-1 tabular-nums">0</div>
+        </div>
+        <div class="bg-[#FFF9F6] rounded-2xl border border-[#BABDB2] p-4 shadow-2xs">
+          <div class="text-[11px] font-bold text-[#6F7C6B] uppercase tracking-wider">Monthly Equivalent</div>
+          <div id="subKpiMonthly" class="text-2xl font-black text-[#3E5247] mt-1 tabular-nums">0 ₫</div>
+        </div>
+        <div class="bg-[#FFF9F6] rounded-2xl border border-[#BABDB2] p-4 shadow-2xs">
+          <div class="text-[11px] font-bold text-[#6F7C6B] uppercase tracking-wider">Expiring Soon (&le; 7d)</div>
+          <div id="subKpiExpiring" class="text-2xl font-black text-[#D05D0A] mt-1 tabular-nums">0</div>
+        </div>
+      </div>
+
+      <div class="flex flex-wrap items-center justify-between gap-3">
+        <div class="flex flex-wrap items-center gap-1.5">
+          <button type="button" id="subFilter_all" onclick="setSubFilter('all')" class="px-3 py-1.5 rounded-xl text-xs font-bold bg-[#3E5247] text-[#FFF9F6] cursor-pointer">All</button>
+          <button type="button" id="subFilter_active" onclick="setSubFilter('active')" class="px-3 py-1.5 rounded-xl text-xs font-semibold bg-[#FFF9F6] text-[#6F7C6B] border border-[#BABDB2] cursor-pointer">Active</button>
+          <button type="button" id="subFilter_expiring" onclick="setSubFilter('expiring')" class="px-3 py-1.5 rounded-xl text-xs font-semibold bg-[#FFF9F6] text-[#6F7C6B] border border-[#BABDB2] cursor-pointer">Expiring Soon</button>
+          <button type="button" id="subFilter_paused" onclick="setSubFilter('paused')" class="px-3 py-1.5 rounded-xl text-xs font-semibold bg-[#FFF9F6] text-[#6F7C6B] border border-[#BABDB2] cursor-pointer">Paused</button>
+        </div>
+        <button type="button" onclick="openSubscriptionModal()" class="px-4 py-2 rounded-xl bg-[#3E5247] hover:bg-[#2F4037] text-[#FFF9F6] text-xs font-bold shadow-2xs cursor-pointer">+ Add Subscription</button>
+      </div>
+
+      <div id="subscriptionsGrid" class="grid grid-cols-1 md:grid-cols-2 gap-4"></div>
+    </section>
+
     <!-- ================= SECTION 4: JOURNAL ================= -->
     <section id="section-journal" class="space-y-6 hidden">
       <!-- VIEW: JOURNAL -->
@@ -1784,8 +1821,69 @@
     </div>
   </div>
 
-  <!-- ================= MOBILE BOTTOM NAVIGATION (Apple iOS 26 Liquid Glass 5-Tab Track) ================= -->
-  <nav id="mobileBottomNav" role="tablist" aria-label="Main navigation" data-liquid-glass="" style="--lg-count: 5; --lg-index: 0;" class="app-bottom-nav lg-track lg-track--tabbar md:hidden fixed z-40 select-none">
+  <!-- ================= SUBSCRIPTION MODAL ================= -->
+  <div id="subscriptionModal" class="hidden fixed inset-0 z-50 bg-black/40 backdrop-blur-xs flex items-center justify-center p-4">
+    <div class="bg-[#FFF9F6] border border-[#BABDB2] rounded-3xl w-full max-w-md p-5 sm:p-6 shadow-xl space-y-4">
+      <div class="flex items-center justify-between border-b border-[#BABDB2]/60 pb-3">
+        <h3 id="subModalTitle" class="text-base font-extrabold text-[#352116]">Add Subscription</h3>
+        <button type="button" onclick="closeSubscriptionModal()" class="p-1.5 rounded-lg text-[#6F7C6B] hover:text-[#352116] hover:bg-[#F2E4DC] cursor-pointer">
+          <i data-lucide="x" class="w-4 h-4"></i>
+        </button>
+      </div>
+      <form onsubmit="saveSubscription(event)" class="space-y-3 text-xs">
+        <input type="hidden" id="subIdInput" />
+        <div>
+          <label class="block font-bold text-[#6F7C6B] mb-1">Service / Plan Name</label>
+          <input type="text" id="subNameInput" required placeholder="e.g. AZDIGI Pro VPS, ChatGPT Plus, Spotify..." class="w-full px-3 py-2 rounded-xl bg-[#FFF0E9] border border-[#BABDB2] text-[#352116] outline-none">
+        </div>
+        <div class="grid grid-cols-2 gap-3">
+          <div>
+            <label class="block font-bold text-[#6F7C6B] mb-1">Amount (VND)</label>
+            <input type="number" id="subAmountInput" required min="0" step="1000" placeholder="99000" class="w-full px-3 py-2 rounded-xl bg-[#FFF0E9] border border-[#BABDB2] text-[#352116] outline-none">
+          </div>
+          <div>
+            <label class="block font-bold text-[#6F7C6B] mb-1">Billing Cycle</label>
+            <select id="subCycleInput" onchange="autoCalcSubEndDate()" class="w-full px-3 py-2 rounded-xl bg-[#FFF0E9] border border-[#BABDB2] text-[#352116] outline-none">
+              <option value="monthly">Monthly</option>
+              <option value="yearly">Yearly</option>
+              <option value="quarterly">Quarterly (3m)</option>
+              <option value="weekly">Weekly</option>
+            </select>
+          </div>
+        </div>
+        <div class="grid grid-cols-2 gap-3">
+          <div>
+            <label class="block font-bold text-[#6F7C6B] mb-1">Start Date</label>
+            <input type="date" id="subStartInput" required onchange="autoCalcSubEndDate()" class="w-full px-3 py-2 rounded-xl bg-[#FFF0E9] border border-[#BABDB2] text-[#352116] outline-none">
+          </div>
+          <div>
+            <label class="block font-bold text-[#6F7C6B] mb-1">Renewal / End Date</label>
+            <input type="date" id="subEndInput" required class="w-full px-3 py-2 rounded-xl bg-[#FFF0E9] border border-[#BABDB2] text-[#352116] outline-none">
+          </div>
+        </div>
+        <div class="grid grid-cols-2 gap-3">
+          <div>
+            <label class="block font-bold text-[#6F7C6B] mb-1">Status</label>
+            <select id="subStatusInput" class="w-full px-3 py-2 rounded-xl bg-[#FFF0E9] border border-[#BABDB2] text-[#352116] outline-none">
+              <option value="active">Active</option>
+              <option value="paused">Paused</option>
+            </select>
+          </div>
+          <div>
+            <label class="block font-bold text-[#6F7C6B] mb-1">Notes</label>
+            <input type="text" id="subNotesInput" placeholder="Optional note..." class="w-full px-3 py-2 rounded-xl bg-[#FFF0E9] border border-[#BABDB2] text-[#352116] outline-none">
+          </div>
+        </div>
+        <div class="flex justify-end gap-2 pt-2">
+          <button type="button" onclick="closeSubscriptionModal()" class="px-4 py-2 rounded-xl bg-[#F2E4DC] text-[#352116] font-bold cursor-pointer">Cancel</button>
+          <button type="submit" class="px-4 py-2 rounded-xl bg-[#3E5247] hover:bg-[#2F4037] text-[#FFF9F6] font-bold cursor-pointer">Save Plan</button>
+        </div>
+      </form>
+    </div>
+  </div>
+
+  <!-- ================= MOBILE BOTTOM NAVIGATION (Apple iOS 26 Liquid Glass 6-Tab Track) ================= -->
+  <nav id="mobileBottomNav" role="tablist" aria-label="Main navigation" data-liquid-glass="" style="--lg-count: 6; --lg-index: 0;" class="app-bottom-nav lg-track lg-track--tabbar md:hidden fixed z-40 select-none">
     <span id="bottomNavGlass" class="lg-glass lg-track__glass" aria-hidden="true"></span>
     <span id="bottomNavPill" class="lg-track__select" aria-hidden="true"></span>
     <button type="button" role="tab" data-lg-item="0" data-tab="dashboard" id="mobileNav_dashboard" aria-selected="true" aria-label="Overview" class="lg-track__item">
@@ -1796,15 +1894,19 @@
       <span class="lg-nav__icon"><i data-lucide="wallet" class="w-5 h-5"></i></span>
       <span class="lg-nav__label">Finance</span>
     </button>
-    <button type="button" role="tab" data-lg-item="2" data-tab="todos" id="mobileNav_todos" aria-selected="false" aria-label="Planner" class="lg-track__item">
+    <button type="button" role="tab" data-lg-item="2" data-tab="subscriptions" id="mobileNav_subscriptions" aria-selected="false" aria-label="Subs" class="lg-track__item">
+      <span class="lg-nav__icon"><i data-lucide="repeat" class="w-5 h-5"></i></span>
+      <span class="lg-nav__label">Subs</span>
+    </button>
+    <button type="button" role="tab" data-lg-item="3" data-tab="todos" id="mobileNav_todos" aria-selected="false" aria-label="Planner" class="lg-track__item">
       <span class="lg-nav__icon"><i data-lucide="check-square" class="w-5 h-5"></i></span>
       <span class="lg-nav__label">Planner</span>
     </button>
-    <button type="button" role="tab" data-lg-item="3" data-tab="english" id="mobileNav_english" aria-selected="false" aria-label="English" class="lg-track__item">
+    <button type="button" role="tab" data-lg-item="4" data-tab="english" id="mobileNav_english" aria-selected="false" aria-label="English" class="lg-track__item">
       <span class="lg-nav__icon"><i data-lucide="mic" class="w-5 h-5"></i></span>
       <span class="lg-nav__label">English</span>
     </button>
-    <button type="button" role="tab" data-lg-item="4" data-tab="journal" id="mobileNav_journal" aria-selected="false" aria-label="Journal" class="lg-track__item">
+    <button type="button" role="tab" data-lg-item="5" data-tab="journal" id="mobileNav_journal" aria-selected="false" aria-label="Journal" class="lg-track__item">
       <span class="lg-nav__icon"><i data-lucide="book-open" class="w-5 h-5"></i></span>
       <span class="lg-nav__label">Journal</span>
     </button>
@@ -1837,9 +1939,9 @@
   <div id="toastContainer" class="fixed top-4 right-4 z-50 flex flex-col gap-2 pointer-events-none max-w-sm"></div>
 
   <!-- Application Logic -->
-  <script src="/static/js/app.js?v=2.29.8"></script>
-  <script src="/static/js/life_hub.js?v=2.29.8"></script>
-  <script src="/static/js/english_tracker.js?v=2.29.8"></script>
-  <script src="/static/js/liquid_glass_nav.js?v=2.29.8"></script>
+  <script src="/static/js/app.js?v=2.33.0"></script>
+  <script src="/static/js/life_hub.js?v=2.33.0"></script>
+  <script src="/static/js/english_tracker.js?v=2.33.0"></script>
+  <script src="/static/js/liquid_glass_nav.js?v=2.33.0"></script>
 </body>
 </html>
