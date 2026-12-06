@@ -19,7 +19,7 @@ from fastapi.middleware.cors import CORSMiddleware
 from fastapi.staticfiles import StaticFiles
 from fastapi.responses import FileResponse, StreamingResponse, JSONResponse
 
-from app.database import get_db_connection, init_db, migrate_categories_to_english, ensure_opening_balance, ensure_initial_subscriptions
+from app.database import get_db_connection, init_db, migrate_categories_to_english, ensure_opening_balance, ensure_initial_subscriptions, is_turso_enabled, get_db_status
 from app.models import (
     TransactionCreate, TransactionUpdate, SettingsUpdate, RawTextUpload, UserRuleCreate, CategoryUpdate,
     TodoCreate, TodoUpdate, TodoStatusUpdate, HabitCreate, HabitUpdate, JournalEntryCreate, NoteCreate, NoteUpdate,
@@ -125,7 +125,12 @@ async def pin_auth_middleware(request: Request, call_next):
 @app.api_route("/api/health", methods=["GET", "HEAD"])
 def health_check():
     from app.cloud_persistence import get_gist_status
-    return {"status": "ok", "timestamp": get_vn_now().isoformat(), "gist": get_gist_status()}
+    return {
+        "status": "ok",
+        "timestamp": get_vn_now().isoformat(),
+        "database": get_db_status(),
+        "gist": get_gist_status(),
+    }
 
 @app.get("/api/auth/status")
 def auth_status(request: Request):
@@ -204,7 +209,8 @@ class RealtimeSyncManager:
         if message.get("event") == "data_changed" and source not in ("import_sync", "cloud_pull", "cloud_sync", "gist_restore"):
             try:
                 from app.cloud_persistence import schedule_gist_backup
-                schedule_gist_backup(export_sync_data, delay_sec=0.5)
+                gist_delay = 5.0 if is_turso_enabled() else 0.5
+                schedule_gist_backup(export_sync_data, delay_sec=gist_delay)
             except Exception as ex:
                 logger.debug(f"[WS-Sync] Gist backup error: {ex}")
 
@@ -278,15 +284,30 @@ async def startup_cloud_listener():
     except Exception:
         pass
 
-    # Always restore latest state from central GitHub Gist on boot (both Render Cloud and PC Local)!
-    try:
-        from app.cloud_persistence import load_data_from_gist
-        gist_data = await asyncio.to_thread(load_data_from_gist)
-        if gist_data:
-            res = import_sync_data(gist_data)
-            logger.info(f"⚡ [Boot Sync] Restored latest state from GitHub Gist! (changes: {res.get('changes_count', 0)})")
-    except Exception as e:
-        logger.warning(f"Failed to load from Gist on startup: {e}")
+    # If Turso is active and already populated, it is the source of truth (skip Gist overwrite on boot)
+    should_restore_gist = True
+    if is_turso_enabled():
+        try:
+            conn = get_db_connection()
+            row = conn.execute(
+                "SELECT (SELECT COUNT(*) FROM transactions) + (SELECT COUNT(*) FROM subscriptions) + (SELECT COUNT(*) FROM notes) AS cnt"
+            ).fetchone()
+            conn.close()
+            if row and (row[0] or 0) > 0:
+                should_restore_gist = False
+                logger.info("⚡ [Boot Sync] Turso Cloud SQLite active with existing data; skipping Gist boot restore.")
+        except Exception as e:
+            logger.warning(f"Turso startup check warning: {e}")
+
+    if should_restore_gist:
+        try:
+            from app.cloud_persistence import load_data_from_gist
+            gist_data = await asyncio.to_thread(load_data_from_gist)
+            if gist_data:
+                res = import_sync_data(gist_data)
+                logger.info(f"⚡ [Boot Sync] Restored latest state from GitHub Gist! (changes: {res.get('changes_count', 0)})")
+        except Exception as e:
+            logger.warning(f"Failed to load from Gist on startup: {e}")
 
     # If running locally on PC (not on Render Cloud), maintain a background connection to Cloud WebSocket
     if not is_cloud_instance():

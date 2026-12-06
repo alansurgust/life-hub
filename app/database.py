@@ -2,6 +2,41 @@ import os
 import sqlite3
 from typing import List, Dict, Any, Optional
 
+
+def _load_env_fallback():
+    env_file = os.path.join(os.path.dirname(os.path.dirname(__file__)), ".env")
+    if os.path.exists(env_file):
+        try:
+            with open(env_file, "r", encoding="utf-8") as f:
+                for line in f:
+                    line = line.strip()
+                    if line and not line.startswith("#") and "=" in line:
+                        k, v = line.split("=", 1)
+                        k = k.strip()
+                        v = v.strip().strip('"').strip("'")
+                        if k and k not in os.environ:
+                            os.environ[k] = v
+        except Exception:
+            pass
+
+
+_load_env_fallback()
+
+
+def is_turso_enabled() -> bool:
+    return bool(
+        os.environ.get("TURSO_DATABASE_URL", "").strip()
+        and os.environ.get("TURSO_AUTH_TOKEN", "").strip()
+    )
+
+
+def get_db_status() -> Dict[str, str]:
+    if is_turso_enabled():
+        raw_url = os.environ.get("TURSO_DATABASE_URL", "").strip()
+        host = raw_url.replace("libsql://", "").replace("https://", "").split("/")[0]
+        return {"backend": "turso", "turso_host": host}
+    return {"backend": "sqlite", "turso_host": ""}
+
 DB_PATH = os.environ.get("DB_PATH")
 if not DB_PATH:
     DATA_DIR = r"D:\app\finance"
@@ -70,16 +105,26 @@ DEFAULT_CATEGORIES = [
 def migrate_categories_to_english(conn):
     """Remap legacy/removed finance categories and enforce the exact 12 active categories."""
     cursor = conn.cursor()
-    for old_name, new_name in FINANCE_CATEGORY_VN_TO_EN.items():
-        cursor.execute("UPDATE transactions SET category = ? WHERE category = ?", (new_name, old_name))
-        cursor.execute("UPDATE user_rules SET category = ? WHERE category = ?", (new_name, old_name))
+    legacy_names = list(FINANCE_CATEGORY_VN_TO_EN.keys())
+    legacy_placeholders = ",".join("?" for _ in legacy_names)
+
+    cursor.execute(f"SELECT DISTINCT category FROM transactions WHERE category IN ({legacy_placeholders})", legacy_names)
+    tx_legacy = {r[0] for r in cursor.fetchall()}
+    cursor.execute(f"SELECT DISTINCT category FROM user_rules WHERE category IN ({legacy_placeholders})", legacy_names)
+    rule_legacy = {r[0] for r in cursor.fetchall()}
+
+    batch_stmts = []
+    for old_name in tx_legacy:
+        batch_stmts.append(("UPDATE transactions SET category = ? WHERE category = ?", (FINANCE_CATEGORY_VN_TO_EN[old_name], old_name)))
+    for old_name in rule_legacy:
+        batch_stmts.append(("UPDATE user_rules SET category = ? WHERE category = ?", (FINANCE_CATEGORY_VN_TO_EN[old_name], old_name)))
 
     allowed_names = [cat["name"] for cat in DEFAULT_CATEGORIES]
     placeholders = ",".join("?" for _ in allowed_names)
-    cursor.execute(f"DELETE FROM categories WHERE name NOT IN ({placeholders})", allowed_names)
+    batch_stmts.append((f"DELETE FROM categories WHERE name NOT IN ({placeholders})", tuple(allowed_names)))
 
     for cat in DEFAULT_CATEGORIES:
-        cursor.execute(
+        batch_stmts.append((
             """
             INSERT INTO categories (name, type, color, icon)
             VALUES (?, ?, ?, ?)
@@ -89,8 +134,14 @@ def migrate_categories_to_english(conn):
                 icon = excluded.icon
             """,
             (cat["name"], cat["type"], cat["color"], cat["icon"]),
-        )
-    cursor.execute("UPDATE transactions SET type = 'income' WHERE category = 'Refund / Excluded' AND type = 'transfer'")
+        ))
+    batch_stmts.append(("UPDATE transactions SET type = 'income' WHERE category = 'Refund / Excluded' AND type = 'transfer'", ()))
+
+    if hasattr(conn, "execute_batch"):
+        conn.execute_batch(batch_stmts)
+    else:
+        for sql, params in batch_stmts:
+            cursor.execute(sql, params)
 
 
 def ensure_opening_balance(conn):
@@ -151,6 +202,12 @@ def ensure_initial_subscriptions(conn):
         )
 
 def get_db_connection():
+    if is_turso_enabled():
+        from app.turso_client import TursoConnection
+        return TursoConnection(
+            os.environ.get("TURSO_DATABASE_URL", "").strip(),
+            os.environ.get("TURSO_AUTH_TOKEN", "").strip(),
+        )
     conn = sqlite3.connect(DB_PATH, timeout=30.0)
     conn.row_factory = sqlite3.Row
     conn.execute("PRAGMA journal_mode = WAL")
@@ -252,88 +309,205 @@ def init_db():
     conn = get_db_connection()
     cursor = conn.cursor()
 
-    # Statements table
-    cursor.execute("""
-    CREATE TABLE IF NOT EXISTS statements (
-        id INTEGER PRIMARY KEY AUTOINCREMENT,
-        filename TEXT NOT NULL,
-        bank_name TEXT DEFAULT 'Ngân hàng',
-        statement_month TEXT NOT NULL, -- YYYY-MM
-        uploaded_at DATETIME DEFAULT CURRENT_TIMESTAMP,
-        total_in REAL DEFAULT 0,
-        total_out REAL DEFAULT 0,
-        transaction_count INTEGER DEFAULT 0
-    )
-    """)
+    schema_stmts = [
+        ("""
+        CREATE TABLE IF NOT EXISTS statements (
+            id INTEGER PRIMARY KEY AUTOINCREMENT,
+            filename TEXT NOT NULL,
+            bank_name TEXT DEFAULT 'Ngân hàng',
+            statement_month TEXT NOT NULL,
+            uploaded_at DATETIME DEFAULT CURRENT_TIMESTAMP,
+            total_in REAL DEFAULT 0,
+            total_out REAL DEFAULT 0,
+            transaction_count INTEGER DEFAULT 0
+        )
+        """, ()),
+        ("""
+        CREATE TABLE IF NOT EXISTS transactions (
+            id INTEGER PRIMARY KEY AUTOINCREMENT,
+            statement_id INTEGER REFERENCES statements(id) ON DELETE CASCADE,
+            date TEXT NOT NULL,
+            month TEXT NOT NULL,
+            week TEXT NOT NULL,
+            type TEXT NOT NULL CHECK (type IN ('expense', 'income', 'transfer')),
+            amount REAL NOT NULL,
+            category TEXT NOT NULL,
+            description TEXT NOT NULL,
+            raw_description TEXT,
+            ref_no TEXT,
+            balance REAL,
+            ai_confidence REAL DEFAULT 0.8,
+            is_manual_category INTEGER DEFAULT 0,
+            created_at DATETIME DEFAULT CURRENT_TIMESTAMP,
+            updated_at DATETIME DEFAULT CURRENT_TIMESTAMP
+        )
+        """, ()),
+        ("""
+        CREATE TABLE IF NOT EXISTS categories (
+            id INTEGER PRIMARY KEY AUTOINCREMENT,
+            name TEXT UNIQUE NOT NULL,
+            type TEXT NOT NULL CHECK (type IN ('expense', 'income', 'transfer')),
+            color TEXT DEFAULT '#3E5247',
+            icon TEXT DEFAULT 'tag'
+        )
+        """, ()),
+        ("""
+        CREATE TABLE IF NOT EXISTS user_rules (
+            id INTEGER PRIMARY KEY AUTOINCREMENT,
+            pattern TEXT UNIQUE NOT NULL,
+            category TEXT NOT NULL,
+            created_at DATETIME DEFAULT CURRENT_TIMESTAMP
+        )
+        """, ()),
+        ("""
+        CREATE TABLE IF NOT EXISTS settings (
+            key TEXT PRIMARY KEY,
+            value TEXT
+        )
+        """, ()),
+        ("CREATE INDEX IF NOT EXISTS idx_trans_month ON transactions(month)", ()),
+        ("CREATE INDEX IF NOT EXISTS idx_trans_date ON transactions(date)", ()),
+        ("CREATE INDEX IF NOT EXISTS idx_trans_category ON transactions(category)", ()),
+        ("CREATE INDEX IF NOT EXISTS idx_trans_type ON transactions(type)", ()),
+        ("CREATE INDEX IF NOT EXISTS idx_trans_manual_conf ON transactions(is_manual_category, ai_confidence)", ()),
+        ("CREATE INDEX IF NOT EXISTS idx_trans_month_type ON transactions(month, type)", ()),
+        ("""
+        CREATE TABLE IF NOT EXISTS todos (
+            id INTEGER PRIMARY KEY AUTOINCREMENT,
+            title TEXT NOT NULL,
+            description TEXT DEFAULT '',
+            due_date TEXT NOT NULL,
+            priority TEXT DEFAULT 'normal' CHECK (priority IN ('urgent', 'high', 'normal', 'low')),
+            status TEXT DEFAULT 'pending' CHECK (status IN ('pending', 'in_progress', 'completed')),
+            category TEXT DEFAULT 'Công việc',
+            pomodoro_est INTEGER DEFAULT 1,
+            pomodoro_done INTEGER DEFAULT 0,
+            completed_at DATETIME,
+            created_at DATETIME DEFAULT CURRENT_TIMESTAMP,
+            updated_at DATETIME DEFAULT CURRENT_TIMESTAMP
+        )
+        """, ()),
+        ("CREATE INDEX IF NOT EXISTS idx_todos_status_due ON todos(status, due_date)", ()),
+        ("CREATE INDEX IF NOT EXISTS idx_todos_priority ON todos(priority)", ()),
+        ("""
+        CREATE TABLE IF NOT EXISTS habits (
+            id INTEGER PRIMARY KEY AUTOINCREMENT,
+            name TEXT NOT NULL,
+            icon TEXT DEFAULT 'sparkles',
+            color TEXT DEFAULT '#6F7C6B',
+            target_days INTEGER DEFAULT 7,
+            streak INTEGER DEFAULT 0,
+            best_streak INTEGER DEFAULT 0,
+            created_at DATETIME DEFAULT CURRENT_TIMESTAMP,
+            updated_at DATETIME DEFAULT CURRENT_TIMESTAMP
+        )
+        """, ()),
+        ("""
+        CREATE TABLE IF NOT EXISTS habit_logs (
+            id INTEGER PRIMARY KEY AUTOINCREMENT,
+            habit_id INTEGER REFERENCES habits(id) ON DELETE CASCADE,
+            date TEXT NOT NULL,
+            status INTEGER DEFAULT 1,
+            created_at DATETIME DEFAULT CURRENT_TIMESTAMP,
+            UNIQUE(habit_id, date)
+        )
+        """, ()),
+        ("CREATE INDEX IF NOT EXISTS idx_habit_logs_date ON habit_logs(date)", ()),
+        ("""
+        CREATE TABLE IF NOT EXISTS journal_entries (
+            id INTEGER PRIMARY KEY AUTOINCREMENT,
+            date TEXT UNIQUE NOT NULL,
+            title TEXT DEFAULT '',
+            content TEXT DEFAULT '',
+            mood TEXT DEFAULT 'good' CHECK (mood IN ('great', 'good', 'neutral', 'tired', 'stressed')),
+            gratitude TEXT DEFAULT '',
+            improvement TEXT DEFAULT '',
+            created_at DATETIME DEFAULT CURRENT_TIMESTAMP,
+            updated_at DATETIME DEFAULT CURRENT_TIMESTAMP
+        )
+        """, ()),
+        ("CREATE INDEX IF NOT EXISTS idx_journal_date ON journal_entries(date)", ()),
+        ("""
+        CREATE TABLE IF NOT EXISTS notes (
+            id INTEGER PRIMARY KEY AUTOINCREMENT,
+            title TEXT NOT NULL,
+            content TEXT DEFAULT '',
+            category TEXT DEFAULT 'Ý tưởng',
+            is_pinned INTEGER DEFAULT 0,
+            color TEXT DEFAULT '#FFF9F6',
+            created_at DATETIME DEFAULT CURRENT_TIMESTAMP,
+            updated_at DATETIME DEFAULT CURRENT_TIMESTAMP
+        )
+        """, ()),
+        ("CREATE INDEX IF NOT EXISTS idx_notes_pinned ON notes(is_pinned, updated_at)", ()),
+        ("""
+        CREATE TABLE IF NOT EXISTS english_sessions (
+            id TEXT PRIMARY KEY,
+            date TEXT NOT NULL,
+            topic TEXT NOT NULL,
+            duration TEXT DEFAULT '',
+            pronunciation REAL DEFAULT 0,
+            vocabulary REAL DEFAULT 0,
+            grammar REAL DEFAULT 0,
+            fluency REAL DEFAULT 0,
+            feedback TEXT DEFAULT '',
+            highlights TEXT DEFAULT '',
+            improvements TEXT DEFAULT '',
+            created_at DATETIME DEFAULT CURRENT_TIMESTAMP,
+            updated_at DATETIME DEFAULT CURRENT_TIMESTAMP
+        )
+        """, ()),
+        ("CREATE INDEX IF NOT EXISTS idx_eng_sessions_date ON english_sessions(date)", ()),
+        ("""
+        CREATE TABLE IF NOT EXISTS english_vocab (
+            id TEXT PRIMARY KEY,
+            word TEXT NOT NULL,
+            phonetic TEXT DEFAULT '',
+            meaning TEXT DEFAULT '',
+            example TEXT DEFAULT '',
+            context TEXT DEFAULT '',
+            session_id TEXT,
+            date_added TEXT NOT NULL,
+            status TEXT DEFAULT 'new' CHECK (status IN ('new', 'practicing', 'mastered')),
+            created_at DATETIME DEFAULT CURRENT_TIMESTAMP,
+            updated_at DATETIME DEFAULT CURRENT_TIMESTAMP
+        )
+        """, ()),
+        ("CREATE INDEX IF NOT EXISTS idx_eng_vocab_status ON english_vocab(status)", ()),
+        ("""
+        CREATE TABLE IF NOT EXISTS subscriptions (
+            id INTEGER PRIMARY KEY AUTOINCREMENT,
+            name TEXT NOT NULL,
+            amount REAL NOT NULL,
+            billing_cycle TEXT NOT NULL DEFAULT 'monthly',
+            start_date TEXT NOT NULL,
+            end_date TEXT NOT NULL,
+            category TEXT DEFAULT 'Bills & Utilities',
+            status TEXT DEFAULT 'active',
+            notes TEXT DEFAULT '',
+            created_at DATETIME DEFAULT CURRENT_TIMESTAMP,
+            updated_at DATETIME DEFAULT CURRENT_TIMESTAMP
+        )
+        """, ()),
+        ("""
+        CREATE TABLE IF NOT EXISTS deleted_records (
+            table_name TEXT NOT NULL,
+            record_uid TEXT NOT NULL,
+            deleted_at DATETIME DEFAULT CURRENT_TIMESTAMP,
+            PRIMARY KEY (table_name, record_uid)
+        )
+        """, ()),
+        ("CREATE INDEX IF NOT EXISTS idx_del_rec ON deleted_records(table_name, record_uid)", ()),
+    ]
 
-    # Transactions table
-    cursor.execute("""
-    CREATE TABLE IF NOT EXISTS transactions (
-        id INTEGER PRIMARY KEY AUTOINCREMENT,
-        statement_id INTEGER REFERENCES statements(id) ON DELETE CASCADE,
-        date TEXT NOT NULL, -- YYYY-MM-DD
-        month TEXT NOT NULL, -- YYYY-MM
-        week TEXT NOT NULL, -- YYYY-Www
-        type TEXT NOT NULL CHECK (type IN ('expense', 'income', 'transfer')),
-        amount REAL NOT NULL,
-        category TEXT NOT NULL,
-        description TEXT NOT NULL,
-        raw_description TEXT,
-        ref_no TEXT,
-        balance REAL,
-        ai_confidence REAL DEFAULT 0.8,
-        is_manual_category INTEGER DEFAULT 0,
-        created_at DATETIME DEFAULT CURRENT_TIMESTAMP,
-        updated_at DATETIME DEFAULT CURRENT_TIMESTAMP
-    )
-    """)
-
-    # Categories table
-    cursor.execute("""
-    CREATE TABLE IF NOT EXISTS categories (
-        id INTEGER PRIMARY KEY AUTOINCREMENT,
-        name TEXT UNIQUE NOT NULL,
-        type TEXT NOT NULL CHECK (type IN ('expense', 'income', 'transfer')),
-        color TEXT DEFAULT '#3E5247',
-        icon TEXT DEFAULT 'tag'
-    )
-    """)
-
-    # User Learned Rules (e.g. pattern -> category)
-    cursor.execute("""
-    CREATE TABLE IF NOT EXISTS user_rules (
-        id INTEGER PRIMARY KEY AUTOINCREMENT,
-        pattern TEXT UNIQUE NOT NULL,
-        category TEXT NOT NULL,
-        created_at DATETIME DEFAULT CURRENT_TIMESTAMP
-    )
-    """)
-
-    # System Settings
-    cursor.execute("""
-    CREATE TABLE IF NOT EXISTS settings (
-        key TEXT PRIMARY KEY,
-        value TEXT
-    )
-    """)
+    if hasattr(conn, "execute_batch"):
+        conn.execute_batch(schema_stmts)
+    else:
+        for sql, params in schema_stmts:
+            cursor.execute(sql, params)
 
     # Migrate existing tables to allow 'transfer' type BEFORE inserting default categories
     _migrate_transfer_type(conn)
-
-    # Insert default categories if table is empty or missing
-    cursor.execute("SELECT COUNT(*) FROM categories")
-    if cursor.fetchone()[0] == 0:
-        for cat in DEFAULT_CATEGORIES:
-            cursor.execute(
-                "INSERT INTO categories (name, type, color, icon) VALUES (?, ?, ?, ?)",
-                (cat["name"], cat["type"], cat["color"], cat["icon"])
-            )
-    else:
-        for cat in DEFAULT_CATEGORIES:
-            cursor.execute(
-                "INSERT OR IGNORE INTO categories (name, type, color, icon) VALUES (?, ?, ?, ?)",
-                (cat["name"], cat["type"], cat["color"], cat["icon"])
-            )
 
     # Insert default settings if missing
     default_settings = {
@@ -350,159 +524,15 @@ def init_db():
         "sepay_start_date": "2026-12-04",
         "app_pin": ""
     }
-    for k, v in default_settings.items():
-        cursor.execute("INSERT OR IGNORE INTO settings (key, value) VALUES (?, ?)", (k, v))
-
-    # Create indexes for fast filtering and statistics
-    cursor.execute("CREATE INDEX IF NOT EXISTS idx_trans_month ON transactions(month)")
-    cursor.execute("CREATE INDEX IF NOT EXISTS idx_trans_date ON transactions(date)")
-    cursor.execute("CREATE INDEX IF NOT EXISTS idx_trans_category ON transactions(category)")
-    cursor.execute("CREATE INDEX IF NOT EXISTS idx_trans_type ON transactions(type)")
-    cursor.execute("CREATE INDEX IF NOT EXISTS idx_trans_manual_conf ON transactions(is_manual_category, ai_confidence)")
-    cursor.execute("CREATE INDEX IF NOT EXISTS idx_trans_month_type ON transactions(month, type)")
-
-    # ----------------- SECTION 2: TO-DO & TASKS (Super Productivity & Vikunja) -----------------
-    cursor.execute("""
-    CREATE TABLE IF NOT EXISTS todos (
-        id INTEGER PRIMARY KEY AUTOINCREMENT,
-        title TEXT NOT NULL,
-        description TEXT DEFAULT '',
-        due_date TEXT NOT NULL, -- YYYY-MM-DD
-        priority TEXT DEFAULT 'normal' CHECK (priority IN ('urgent', 'high', 'normal', 'low')),
-        status TEXT DEFAULT 'pending' CHECK (status IN ('pending', 'in_progress', 'completed')),
-        category TEXT DEFAULT 'Công việc',
-        pomodoro_est INTEGER DEFAULT 1,
-        pomodoro_done INTEGER DEFAULT 0,
-        completed_at DATETIME,
-        created_at DATETIME DEFAULT CURRENT_TIMESTAMP,
-        updated_at DATETIME DEFAULT CURRENT_TIMESTAMP
-    )
-    """)
-    cursor.execute("CREATE INDEX IF NOT EXISTS idx_todos_status_due ON todos(status, due_date)")
-    cursor.execute("CREATE INDEX IF NOT EXISTS idx_todos_priority ON todos(priority)")
-
-    # ----------------- SECTION 3: HABITS & STREAKS (Habitica) -----------------
-    cursor.execute("""
-    CREATE TABLE IF NOT EXISTS habits (
-        id INTEGER PRIMARY KEY AUTOINCREMENT,
-        name TEXT NOT NULL,
-        icon TEXT DEFAULT 'sparkles',
-        color TEXT DEFAULT '#6F7C6B',
-        target_days INTEGER DEFAULT 7,
-        streak INTEGER DEFAULT 0,
-        best_streak INTEGER DEFAULT 0,
-        created_at DATETIME DEFAULT CURRENT_TIMESTAMP,
-        updated_at DATETIME DEFAULT CURRENT_TIMESTAMP
-    )
-    """)
-
-    cursor.execute("""
-    CREATE TABLE IF NOT EXISTS habit_logs (
-        id INTEGER PRIMARY KEY AUTOINCREMENT,
-        habit_id INTEGER REFERENCES habits(id) ON DELETE CASCADE,
-        date TEXT NOT NULL, -- YYYY-MM-DD
-        status INTEGER DEFAULT 1,
-        created_at DATETIME DEFAULT CURRENT_TIMESTAMP,
-        UNIQUE(habit_id, date)
-    )
-    """)
-    cursor.execute("CREATE INDEX IF NOT EXISTS idx_habit_logs_date ON habit_logs(date)")
-
-    # ----------------- SECTION 4: JOURNAL & MOOD (AppFlowy) -----------------
-    cursor.execute("""
-    CREATE TABLE IF NOT EXISTS journal_entries (
-        id INTEGER PRIMARY KEY AUTOINCREMENT,
-        date TEXT UNIQUE NOT NULL, -- YYYY-MM-DD
-        title TEXT DEFAULT '',
-        content TEXT DEFAULT '',
-        mood TEXT DEFAULT 'good' CHECK (mood IN ('great', 'good', 'neutral', 'tired', 'stressed')),
-        gratitude TEXT DEFAULT '',
-        improvement TEXT DEFAULT '',
-        created_at DATETIME DEFAULT CURRENT_TIMESTAMP,
-        updated_at DATETIME DEFAULT CURRENT_TIMESTAMP
-    )
-    """)
-    cursor.execute("CREATE INDEX IF NOT EXISTS idx_journal_date ON journal_entries(date)")
-
-    # ----------------- SECTION 5: NOTES & SECOND BRAIN (AppFlowy & Vikunja) -----------------
-    cursor.execute("""
-    CREATE TABLE IF NOT EXISTS notes (
-        id INTEGER PRIMARY KEY AUTOINCREMENT,
-        title TEXT NOT NULL,
-        content TEXT DEFAULT '',
-        category TEXT DEFAULT 'Ý tưởng',
-        is_pinned INTEGER DEFAULT 0,
-        color TEXT DEFAULT '#FFF9F6',
-        created_at DATETIME DEFAULT CURRENT_TIMESTAMP,
-        updated_at DATETIME DEFAULT CURRENT_TIMESTAMP
-    )
-    """)
-    cursor.execute("CREATE INDEX IF NOT EXISTS idx_notes_pinned ON notes(is_pinned, updated_at)")
-
-    # ----------------- SECTION 5B: ENGLISH SPEAKING & VOCABULARY TRACKER (SpeakUp) -----------------
-    cursor.execute("""
-    CREATE TABLE IF NOT EXISTS english_sessions (
-        id TEXT PRIMARY KEY,
-        date TEXT NOT NULL,
-        topic TEXT NOT NULL,
-        duration TEXT DEFAULT '',
-        pronunciation REAL DEFAULT 0,
-        vocabulary REAL DEFAULT 0,
-        grammar REAL DEFAULT 0,
-        fluency REAL DEFAULT 0,
-        feedback TEXT DEFAULT '',
-        highlights TEXT DEFAULT '',
-        improvements TEXT DEFAULT '',
-        created_at DATETIME DEFAULT CURRENT_TIMESTAMP,
-        updated_at DATETIME DEFAULT CURRENT_TIMESTAMP
-    )
-    """)
-    cursor.execute("CREATE INDEX IF NOT EXISTS idx_eng_sessions_date ON english_sessions(date)")
-
-    cursor.execute("""
-    CREATE TABLE IF NOT EXISTS english_vocab (
-        id TEXT PRIMARY KEY,
-        word TEXT NOT NULL,
-        phonetic TEXT DEFAULT '',
-        meaning TEXT DEFAULT '',
-        example TEXT DEFAULT '',
-        context TEXT DEFAULT '',
-        session_id TEXT,
-        date_added TEXT NOT NULL,
-        status TEXT DEFAULT 'new' CHECK (status IN ('new', 'practicing', 'mastered')),
-        created_at DATETIME DEFAULT CURRENT_TIMESTAMP,
-        updated_at DATETIME DEFAULT CURRENT_TIMESTAMP
-    )
-    """)
-    cursor.execute("CREATE INDEX IF NOT EXISTS idx_eng_vocab_status ON english_vocab(status)")
-
-    # ----------------- SECTION 5C: SUBSCRIPTIONS TRACKER -----------------
-    cursor.execute("""
-    CREATE TABLE IF NOT EXISTS subscriptions (
-        id INTEGER PRIMARY KEY AUTOINCREMENT,
-        name TEXT NOT NULL,
-        amount REAL NOT NULL,
-        billing_cycle TEXT NOT NULL DEFAULT 'monthly',
-        start_date TEXT NOT NULL,
-        end_date TEXT NOT NULL,
-        category TEXT DEFAULT 'Bills & Utilities',
-        status TEXT DEFAULT 'active',
-        notes TEXT DEFAULT '',
-        created_at DATETIME DEFAULT CURRENT_TIMESTAMP,
-        updated_at DATETIME DEFAULT CURRENT_TIMESTAMP
-    )
-    """)
-
-    # ----------------- SECTION 6: SYNC DELETION TRACKING (Tombstones) -----------------
-    cursor.execute("""
-    CREATE TABLE IF NOT EXISTS deleted_records (
-        table_name TEXT NOT NULL,
-        record_uid TEXT NOT NULL,
-        deleted_at DATETIME DEFAULT CURRENT_TIMESTAMP,
-        PRIMARY KEY (table_name, record_uid)
-    )
-    """)
-    cursor.execute("CREATE INDEX IF NOT EXISTS idx_del_rec ON deleted_records(table_name, record_uid)")
+    setting_stmts = [
+        ("INSERT OR IGNORE INTO settings (key, value) VALUES (?, ?)", (k, v))
+        for k, v in default_settings.items()
+    ]
+    if hasattr(conn, "execute_batch"):
+        conn.execute_batch(setting_stmts)
+    else:
+        for sql, params in setting_stmts:
+            cursor.execute(sql, params)
 
     # Safe schema migration for updated_at in all tables
     for tbl in ["todos", "habits", "transactions"]:
@@ -512,11 +542,18 @@ def init_db():
             pass
 
     try:
-        cursor.execute("UPDATE todos SET updated_at = COALESCE(completed_at, created_at, CURRENT_TIMESTAMP) WHERE updated_at IS NULL")
-        cursor.execute("UPDATE habits SET updated_at = COALESCE(created_at, CURRENT_TIMESTAMP) WHERE updated_at IS NULL")
-        cursor.execute("UPDATE transactions SET updated_at = COALESCE(created_at, CURRENT_TIMESTAMP) WHERE updated_at IS NULL")
-        cursor.execute("UPDATE notes SET updated_at = COALESCE(created_at, CURRENT_TIMESTAMP) WHERE updated_at IS NULL")
-        cursor.execute("UPDATE journal_entries SET updated_at = COALESCE(created_at, CURRENT_TIMESTAMP) WHERE updated_at IS NULL")
+        update_stmts = [
+            ("UPDATE todos SET updated_at = COALESCE(completed_at, created_at, CURRENT_TIMESTAMP) WHERE updated_at IS NULL", ()),
+            ("UPDATE habits SET updated_at = COALESCE(created_at, CURRENT_TIMESTAMP) WHERE updated_at IS NULL", ()),
+            ("UPDATE transactions SET updated_at = COALESCE(created_at, CURRENT_TIMESTAMP) WHERE updated_at IS NULL", ()),
+            ("UPDATE notes SET updated_at = COALESCE(created_at, CURRENT_TIMESTAMP) WHERE updated_at IS NULL", ()),
+            ("UPDATE journal_entries SET updated_at = COALESCE(created_at, CURRENT_TIMESTAMP) WHERE updated_at IS NULL", ()),
+        ]
+        if hasattr(conn, "execute_batch"):
+            conn.execute_batch(update_stmts)
+        else:
+            for sql, params in update_stmts:
+                cursor.execute(sql, params)
     except Exception:
         pass
 
@@ -531,6 +568,8 @@ def init_db():
     conn.close()
 
 def _seed_initial_life_hub_data(cursor):
+    if os.environ.get("SKIP_INITIAL_SEED") == "1":
+        return
     import json
     import datetime
 
