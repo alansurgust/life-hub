@@ -360,7 +360,10 @@ function renderEnglishLatestSession(ordered = _engSortedSessions()) {
           <p class="text-sm font-extrabold text-[#352116]">${_engEsc(s.topic)}</p>
           <p class="text-[11px] text-[#6F7C6B] mt-0.5">${_engEsc(s.date)}${s.duration ? ' • ' + _engEsc(s.duration) : ''}</p>
         </div>
-        <span class="px-2.5 py-1 rounded-xl bg-[#3E5247] text-[#FFF9F6] text-xs font-extrabold tabular-nums shrink-0">${avg} / 10</span>
+        <div class="flex items-center gap-1.5 shrink-0">
+          ${s.audio_url ? `<a href="${_engEsc(s.audio_url)}" target="_blank" rel="noopener" class="px-2.5 py-1 rounded-xl bg-[#EEF1ED] text-[#3E5247] border border-[#CFD5CE] text-[11px] font-bold hover:bg-[#E2E8E0]">🎧 Listen</a>` : ''}
+          <span class="px-2.5 py-1 rounded-xl bg-[#3E5247] text-[#FFF9F6] text-xs font-extrabold tabular-nums">${avg} / 10</span>
+        </div>
       </div>
       ${s.feedback ? `<p class="text-xs text-[#352116] leading-relaxed bg-[#FFF0E9] rounded-xl p-3 border border-[#BABDB2]/60">${_engEsc(s.feedback)}</p>` : ''}
       ${s.improvements ? `
@@ -435,6 +438,7 @@ function renderEnglishSessions() {
             <p class="text-xs text-[#6F7C6B] mt-0.5">${_engEsc(s.date)}${s.duration ? ' • ' + _engEsc(s.duration) : ''}</p>
           </div>
           <div class="flex items-center gap-1.5">
+            ${s.audio_url ? `<a href="${_engEsc(s.audio_url)}" target="_blank" rel="noopener" class="px-2.5 py-1 rounded-xl bg-[#EEF1ED] hover:bg-[#E2E8E0] border border-[#CFD5CE] text-xs font-bold text-[#3E5247]">🎧 Listen (Drive)</a>` : ''}
             <button type="button" onclick="openEnglishSessionModal('${s.id}')" class="px-2.5 py-1 rounded-xl bg-[#FFF0E9] hover:bg-[#F2E4DC] border border-[#BABDB2] text-xs font-semibold text-[#352116] cursor-pointer">Edit</button>
             <button type="button" onclick="deleteEnglishSession('${s.id}')" class="px-2.5 py-1 rounded-xl bg-[#FFF0E9] hover:bg-[#FCEEED] border border-[#BABDB2] text-xs font-semibold text-[#D05D0A] cursor-pointer">Delete</button>
           </div>
@@ -705,6 +709,7 @@ async function submitEnglishSession(e) {
     feedback: document.getElementById('engSessionFeedbackInput').value.trim(),
     highlights: document.getElementById('engSessionHighlightsInput').value.trim(),
     improvements: document.getElementById('engSessionImprovementsInput').value.trim(),
+    audio_url: id ? ((engState.sessions.find(x => x.id === id) || {}).audio_url || '') : '',
   };
 
   try {
@@ -1314,6 +1319,7 @@ async function saveAssessmentAsSession() {
     feedback: r.feedback || r.transcript || '',
     highlights: r.highlights || r.native_alternatives?.casual || '',
     improvements: r.improvements || correctionsText,
+    audio_url: (r.drive && r.drive.url) ? r.drive.url : '',
   };
 
   try {

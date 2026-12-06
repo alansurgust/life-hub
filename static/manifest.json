@@ -1,11 +1,13 @@
 {
+  "id": "/",
   "name": "Life Hub - Finance & Life System",
   "short_name": "Life Hub",
   "description": "Quản lý tài chính, thói quen, công việc và nhật ký cá nhân All-in-One",
   "start_url": "/",
+  "scope": "/",
   "display": "standalone",
-  "background_color": "#000000",
-  "theme_color": "#000000",
+  "background_color": "#FFF0E9",
+  "theme_color": "#FFF0E9",
   "orientation": "portrait-primary",
   "icons": [
     {

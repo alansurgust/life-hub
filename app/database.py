@@ -453,6 +453,7 @@ def init_db():
             feedback TEXT DEFAULT '',
             highlights TEXT DEFAULT '',
             improvements TEXT DEFAULT '',
+            audio_url TEXT DEFAULT '',
             created_at DATETIME DEFAULT CURRENT_TIMESTAMP,
             updated_at DATETIME DEFAULT CURRENT_TIMESTAMP
         )
@@ -486,6 +487,13 @@ def init_db():
             status TEXT DEFAULT 'active',
             notes TEXT DEFAULT '',
             created_at DATETIME DEFAULT CURRENT_TIMESTAMP,
+            updated_at DATETIME DEFAULT CURRENT_TIMESTAMP
+        )
+        """, ()),
+        ("""
+        CREATE TABLE IF NOT EXISTS category_budgets (
+            category TEXT PRIMARY KEY,
+            monthly_limit REAL NOT NULL,
             updated_at DATETIME DEFAULT CURRENT_TIMESTAMP
         )
         """, ()),
@@ -534,12 +542,19 @@ def init_db():
         for sql, params in setting_stmts:
             cursor.execute(sql, params)
 
-    # Safe schema migration for updated_at in all tables
+    # Safe schema migration for updated_at and audio_url
     for tbl in ["todos", "habits", "transactions"]:
         try:
             cursor.execute(f"ALTER TABLE {tbl} ADD COLUMN updated_at DATETIME")
         except Exception:
             pass
+
+    try:
+        cols = [r[1] for r in cursor.execute("PRAGMA table_info(english_sessions)").fetchall()]
+        if "audio_url" not in cols:
+            cursor.execute("ALTER TABLE english_sessions ADD COLUMN audio_url TEXT DEFAULT ''")
+    except Exception:
+        pass
 
     try:
         update_stmts = [

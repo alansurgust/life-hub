@@ -3,6 +3,7 @@ import datetime
 import json
 import logging
 import os
+import re
 from typing import Any, Dict, List, Optional, Tuple
 
 import httpx
@@ -600,6 +601,55 @@ async def _handle_ai_message(chat_id: str, text: str) -> Tuple[str, bool]:
         return "Xin lỗi, trợ lý AI đang bận. Bạn có thể thử lại hoặc dùng /today, /tasks, /habits, /finance.", False
 
 
+async def _transcribe_telegram_voice(file_id: str) -> Tuple[str, str]:
+    """Download Telegram voice/audio note and transcribe via Groq Whisper."""
+    token = _get_bot_token()
+    if not token:
+        return "", "Thiếu TELEGRAM_BOT_TOKEN."
+
+    groq_key = os.environ.get("GROQ_API_KEY", "").strip()
+    if not groq_key:
+        conn = get_db_connection()
+        try:
+            row = conn.execute("SELECT value FROM settings WHERE key = 'groq_api_key'").fetchone()
+            if row and row["value"]:
+                groq_key = str(row["value"]).strip()
+        finally:
+            conn.close()
+    if not groq_key:
+        return "", "Chưa cấu hình GROQ_API_KEY để nhận dạng tin nhắn thoại."
+
+    try:
+        async with httpx.AsyncClient(timeout=30.0) as client:
+            meta_res = await client.get(f"https://api.telegram.org/bot{token}/getFile", params={"file_id": file_id})
+            if meta_res.status_code != 200:
+                return "", f"Không tải được metadata file thoại (HTTP {meta_res.status_code})."
+            file_path = (meta_res.json().get("result") or {}).get("file_path") or ""
+            if not file_path:
+                return "", "Không tìm thấy đường dẫn file thoại trên Telegram."
+
+            audio_res = await client.get(f"https://api.telegram.org/file/bot{token}/{file_path}")
+            if audio_res.status_code != 200 or not audio_res.content:
+                return "", f"Không tải được nội dung file thoại (HTTP {audio_res.status_code})."
+
+            ext = os.path.splitext(file_path)[1] or ".ogg"
+            whisper_res = await client.post(
+                "https://api.groq.com/openai/v1/audio/transcriptions",
+                headers={"Authorization": f"Bearer {groq_key}"},
+                files={"file": (f"voice{ext}", audio_res.content, "audio/ogg")},
+                data={"model": "whisper-large-v3-turbo", "response_format": "json"},
+            )
+            if whisper_res.status_code != 200:
+                return "", f"Groq Whisper lỗi HTTP {whisper_res.status_code}."
+            transcript = str(whisper_res.json().get("text") or "").strip()
+            if not transcript:
+                return "", "Không nghe rõ nội dung trong tin nhắn thoại."
+            return transcript, ""
+    except Exception as e:
+        logger.warning(f"[Telegram Voice] Transcribe error: {e}")
+        return "", f"Lỗi xử lý tin nhắn thoại: {e}"
+
+
 async def handle_telegram_update(update: Dict[str, Any]) -> bool:
     """Process an incoming Telegram webhook update. Returns True if DB data mutated."""
     msg = update.get("message") or update.get("edited_message")
@@ -608,8 +658,7 @@ async def handle_telegram_update(update: Dict[str, Any]) -> bool:
 
     chat = msg.get("chat") or {}
     chat_id = chat.get("id")
-    text = str(msg.get("text") or "").strip()
-    if chat_id is None or not text:
+    if chat_id is None:
         return False
 
     allowed = _get_allowed_chat_ids()
@@ -618,6 +667,20 @@ async def handle_telegram_update(update: Dict[str, Any]) -> bool:
         await send_telegram_message(chat_id, f"Unauthorized chat_id: {chat_id}")
         return False
 
+    text = str(msg.get("text") or "").strip()
+    voice_prefix = ""
+    if not text:
+        voice_obj = msg.get("voice") or msg.get("audio")
+        if isinstance(voice_obj, dict) and voice_obj.get("file_id"):
+            transcript, err = await _transcribe_telegram_voice(str(voice_obj["file_id"]))
+            if err:
+                await send_telegram_message(chat_id, err)
+                return False
+            text = transcript
+            voice_prefix = f'🎙️ Nghe được: "{transcript}"\n\n'
+        else:
+            return False
+
     cmd = text.split()[0].lower()
     if cmd in ("/start", "/help"):
         help_text = (
@@ -625,22 +688,33 @@ async def handle_telegram_update(update: Dict[str, Any]) -> bool:
             f"Your chat_id: {chat_id}\n\n"
             f"Commands:\n"
             f"/today - Daily summary (Finance, Tasks, Habits, Speaking)\n"
+            f"/morning - Morning briefing (Calendar, Tasks, Expiring Subs)\n"
+            f"/evening - Evening wrap-up (Spending, Habits, Speaking)\n"
+            f"/birthdays - Family birthdays from memory\n"
             f"/calendar - Google Calendar (next 7 days)\n"
             f"/gmail - Recent Gmail inbox\n"
             f"/tasks - Pending tasks\n"
             f"/habits - Today's habits\n"
             f"/finance - Month income, expense & top spending\n\n"
-            f"Or just chat naturally in Vietnamese/English:\n"
+            f"Hoặc nhắn chữ / gửi Voice Note trực tiếp:\n"
+            f"- \"Hôm nay uống cafe 45k, thêm việc tối ôn bài\"\n"
             f"- \"Ngày mai tôi có lịch gì không?\"\n"
-            f"- \"Đặt lịch mai 9h-10h đi khám răng\"\n"
-            f"- \"Ghi chi 45k uống Highlands\"\n"
-            f"- \"Hôm nay có email gì mới không?\""
+            f"- \"Đặt lịch mai 9h-10h đi khám răng\""
         )
         await send_telegram_message(chat_id, help_text)
         return False
 
     if cmd in ("/today", "/summary"):
         await send_telegram_message(chat_id, _build_today_summary())
+        return False
+    if cmd == "/morning":
+        await send_telegram_message(chat_id, await build_morning_briefing())
+        return False
+    if cmd == "/evening":
+        await send_telegram_message(chat_id, build_evening_summary())
+        return False
+    if cmd in ("/birthdays", "/birthday"):
+        await send_telegram_message(chat_id, build_birthdays_list())
         return False
     if cmd in ("/calendar", "/cal"):
         await send_telegram_message(chat_id, await _build_calendar_summary())
@@ -659,7 +733,7 @@ async def handle_telegram_update(update: Dict[str, Any]) -> bool:
         return False
 
     reply, mutated = await _handle_ai_message(str(chat_id), text)
-    await send_telegram_message(chat_id, reply)
+    await send_telegram_message(chat_id, f"{voice_prefix}{reply}")
     return mutated
 
 
@@ -810,6 +884,289 @@ async def check_and_send_subscription_reminders() -> int:
         trimmed = notified_list[-200:]
         c.execute(
             "INSERT INTO settings (key, value) VALUES ('tg_notified_sub_renewals', ?) "
+            "ON CONFLICT(key) DO UPDATE SET value = excluded.value",
+            (json.dumps(trimmed),),
+        )
+        conn.commit()
+    conn.close()
+    return sent_count
+
+
+async def build_morning_briefing() -> str:
+    """Build 07:30 morning briefing: today's Calendar, priority Tasks, and upcoming Subscriptions."""
+    today_vn = _get_vn_today()
+    today_iso = today_vn.isoformat()
+    lines = [f"☀️ Chào buổi sáng! Lịch trình hôm nay ({today_vn.strftime('%d/%m/%Y')}):"]
+
+    gw_url, _ = _get_gworkspace_config()
+    if gw_url:
+        now_vn = datetime.datetime.now(VN_TZ)
+        start_iso = now_vn.replace(hour=0, minute=0, second=0, microsecond=0).isoformat()
+        end_iso = now_vn.replace(hour=23, minute=59, second=59, microsecond=0).isoformat()
+        res = await _call_gworkspace({"action": "calendar_list", "start": start_iso, "end": end_iso})
+        events = res.get("events") or [] if res.get("ok") else []
+        if events:
+            lines.append("\n📅 Google Calendar hôm nay:")
+            for ev in events[:10]:
+                loc = f" @ {ev['location']}" if ev.get("location") else ""
+                lines.append(f"• {ev.get('start')} -> {ev.get('end')}: {ev.get('title')}{loc}")
+        else:
+            lines.append("\n📅 Google Calendar hôm nay: Trống lịch.")
+
+    conn = get_db_connection()
+    try:
+        c = conn.cursor()
+        tasks = c.execute(
+            """
+            SELECT title, due_date, priority FROM todos
+            WHERE status != 'completed' AND (due_date <= ? OR priority IN ('urgent', 'high'))
+            ORDER BY CASE priority WHEN 'urgent' THEN 1 WHEN 'high' THEN 2 WHEN 'normal' THEN 3 ELSE 4 END, due_date ASC
+            LIMIT 8
+            """,
+            (today_iso,),
+        ).fetchall()
+        if tasks:
+            lines.append(f"\n✅ Việc ưu tiên ({len(tasks)}):")
+            for t in tasks:
+                lines.append(f"• [{t['priority']}] {t['title']} ({t['due_date']})")
+        else:
+            lines.append("\n✅ Không có việc quá hạn hay gấp hôm nay.")
+
+        subs = c.execute("SELECT name, amount, end_date FROM subscriptions WHERE status = 'active' ORDER BY end_date ASC").fetchall()
+        soon_subs = []
+        for s in subs:
+            try:
+                ed = datetime.date.fromisoformat(str(s["end_date"] or "")[:10])
+                dl = (ed - today_vn).days
+                if 0 <= dl <= 7:
+                    soon_subs.append((s["name"], int(float(s["amount"] or 0)), dl, ed.strftime("%d/%m")))
+            except Exception:
+                pass
+        if soon_subs:
+            lines.append("\n🔔 Gói sắp gia hạn (7 ngày tới):")
+            for name, amt, dl, d_str in soon_subs:
+                lines.append(f"• {name}: {amt:,}đ (còn {dl} ngày - {d_str})")
+    finally:
+        conn.close()
+
+    return "\n".join(lines)
+
+
+def build_evening_summary() -> str:
+    """Build 21:30 evening summary: today's spending, remaining habits, and speaking check."""
+    today_vn = _get_vn_today()
+    today_iso = today_vn.isoformat()
+    conn = get_db_connection()
+    try:
+        c = conn.cursor()
+        inc_row = c.execute(
+            "SELECT COALESCE(SUM(amount), 0) FROM transactions WHERE date = ? AND type = 'income' AND category != 'Refund / Excluded'",
+            (today_iso,),
+        ).fetchone()
+        exp_row = c.execute(
+            "SELECT COALESCE(SUM(amount), 0) FROM transactions WHERE date = ? AND type = 'expense'",
+            (today_iso,),
+        ).fetchone()
+        cnt_row = c.execute("SELECT COUNT(*) FROM transactions WHERE date = ?", (today_iso,)).fetchone()
+        inc_today = float(inc_row[0] or 0)
+        exp_today = float(exp_row[0] or 0)
+        tx_cnt = int(cnt_row[0] or 0)
+
+        habits = c.execute("SELECT id, name FROM habits").fetchall()
+        done_ids = {
+            r["habit_id"]
+            for r in c.execute("SELECT habit_id FROM habit_logs WHERE date = ? AND status = 1", (today_iso,)).fetchall()
+        }
+        remaining_habits = [h["name"] for h in habits if h["id"] not in done_ids]
+
+        eng_cnt = c.execute("SELECT COUNT(*) FROM english_sessions WHERE date = ?", (today_iso,)).fetchone()[0]
+    finally:
+        conn.close()
+
+    lines = [
+        f"🌙 Tổng kết cuối ngày ({today_vn.strftime('%d/%m/%Y')}):",
+        f"• Chi tiêu hôm nay: {int(exp_today):,} VND (Thu: {int(inc_today):,} VND • {tx_cnt} giao dịch)",
+        f"• Thói quen: Đã tick {len(habits) - len(remaining_habits)}/{len(habits)}",
+    ]
+    if remaining_habits:
+        lines.append("  Chưa tick: " + ", ".join(remaining_habits[:6]))
+    lines.append(
+        f"• Luyện nói tiếng Anh: {'Đã hoàn thành hôm nay 🎉' if eng_cnt > 0 else 'Chưa luyện hôm nay — làm nhanh 1 bài 2 phút nhé!'}"
+    )
+    return "\n".join(lines)
+
+
+async def check_and_send_daily_briefings() -> int:
+    """Send 07:30 morning briefing and 21:30 evening summary once per day."""
+    token = _get_bot_token()
+    allowed = _get_allowed_chat_ids()
+    if not token or not allowed:
+        return 0
+
+    now_vn = datetime.datetime.now(VN_TZ)
+    today_iso = now_vn.date().isoformat()
+    mins = now_vn.hour * 60 + now_vn.minute
+
+    target_key = None
+    if 7 * 60 + 30 <= mins < 8 * 60 + 30:
+        target_key = "tg_last_morning_brief"
+    elif 21 * 60 + 30 <= mins < 22 * 60 + 30:
+        target_key = "tg_last_evening_brief"
+    else:
+        return 0
+
+    conn = get_db_connection()
+    try:
+        row = conn.execute("SELECT value FROM settings WHERE key = ?", (target_key,)).fetchone()
+        if row and str(row["value"] or "").strip() == today_iso:
+            return 0
+    finally:
+        conn.close()
+
+    text = await build_morning_briefing() if target_key == "tg_last_morning_brief" else build_evening_summary()
+    delivered = False
+    for cid in allowed:
+        if await send_telegram_message(cid, text):
+            delivered = True
+
+    if delivered:
+        conn = get_db_connection()
+        try:
+            conn.execute(
+                "INSERT INTO settings (key, value) VALUES (?, ?) ON CONFLICT(key) DO UPDATE SET value = excluded.value",
+                (target_key, today_iso),
+            )
+            conn.commit()
+        finally:
+            conn.close()
+        return 1
+    return 0
+
+
+def _extract_birthdays_from_notes() -> List[Dict[str, Any]]:
+    """Parse DD/MM or DD/MM/YYYY birthdays stored in Notes / Memory."""
+    conn = get_db_connection()
+    try:
+        rows = conn.execute("SELECT title, content FROM notes").fetchall()
+    finally:
+        conn.close()
+
+    results: List[Dict[str, Any]] = []
+    seen = set()
+    date_re = re.compile(r"\b(\d{1,2})/(\d{1,2})(?:/(\d{4}))?\b")
+    for row in rows:
+        content = str(row["content"] or "")
+        for raw_line in content.splitlines():
+            line = raw_line.strip().lstrip("-•*").strip()
+            if not line:
+                continue
+            m = date_re.search(line)
+            if not m:
+                continue
+            day = int(m.group(1))
+            month = int(m.group(2))
+            year = int(m.group(3)) if m.group(3) else None
+            if not (1 <= month <= 12 and 1 <= day <= 31):
+                continue
+
+            # Clean label around the matched date
+            label = date_re.sub("", line).replace("()", "").strip(" :-–—•|,()")
+            label = re.sub(r"\s{2,}", " ", label).strip()
+            if not label:
+                label = str(row["title"] or "Người thân").strip()
+
+            key = (label.lower(), day, month)
+            if key in seen:
+                continue
+            seen.add(key)
+            results.append({"name": label, "day": day, "month": month, "year": year})
+    return results
+
+
+def _next_birthday_date(month: int, day: int, today_vn: datetime.date) -> datetime.date:
+    for yr in (today_vn.year, today_vn.year + 1):
+        try:
+            d = datetime.date(yr, month, day)
+        except ValueError:
+            # Handle Feb 29 on non-leap years
+            d = datetime.date(yr, 2, 28)
+        if d >= today_vn:
+            return d
+    return today_vn
+
+
+def build_birthdays_list() -> str:
+    today_vn = _get_vn_today()
+    items = _extract_birthdays_from_notes()
+    if not items:
+        return "Chưa tìm thấy ngày sinh nào trong Notes/Memory."
+
+    enriched = []
+    for it in items:
+        nb = _next_birthday_date(it["month"], it["day"], today_vn)
+        days_left = (nb - today_vn).days
+        enriched.append((days_left, nb, it))
+    enriched.sort(key=lambda x: x[0])
+
+    lines = ["🎂 Danh sách sinh nhật sắp tới:"]
+    for dl, nb, it in enriched[:15]:
+        age_txt = f" (tròn {nb.year - it['year']} tuổi)" if it.get("year") else ""
+        when_txt = "HÔM NAY 🎉" if dl == 0 else f"còn {dl} ngày"
+        lines.append(f"• {it['name']}: {it['day']:02d}/{it['month']:02d}{age_txt} — {when_txt}")
+    return "\n".join(lines)
+
+
+async def check_and_send_birthday_reminders() -> int:
+    """Send Telegram reminders 3 days before and on the exact day of family birthdays."""
+    token = _get_bot_token()
+    allowed = _get_allowed_chat_ids()
+    if not token or not allowed:
+        return 0
+
+    items = _extract_birthdays_from_notes()
+    if not items:
+        return 0
+
+    today_vn = _get_vn_today()
+    conn = get_db_connection()
+    c = conn.cursor()
+    row = c.execute("SELECT value FROM settings WHERE key = 'tg_notified_birthdays'").fetchone()
+    try:
+        notified_list: List[str] = json.loads(row["value"]) if (row and row["value"]) else []
+    except Exception:
+        notified_list = []
+    notified_set = set(notified_list)
+
+    sent_count = 0
+    for it in items:
+        nb = _next_birthday_date(it["month"], it["day"], today_vn)
+        days_left = (nb - today_vn).days
+        if days_left not in (3, 0):
+            continue
+
+        bkey = f"{it['name']}||{nb.isoformat()}||d{days_left}"
+        if bkey in notified_set:
+            continue
+
+        age_txt = f" (tròn {nb.year - it['year']} tuổi)" if it.get("year") else ""
+        if days_left == 0:
+            msg_text = f"🎂 Hôm nay ({nb.strftime('%d/%m/%Y')}) là sinh nhật của {it['name']}{age_txt}! Đừng quên gửi lời chúc nhé 🎉"
+        else:
+            msg_text = f"🎁 Nhắc trước 3 ngày: Sắp tới sinh nhật {it['name']}{age_txt} vào ngày {nb.strftime('%d/%m/%Y')}!"
+
+        delivered = False
+        for cid in allowed:
+            if await send_telegram_message(cid, msg_text):
+                delivered = True
+        if delivered:
+            notified_set.add(bkey)
+            notified_list.append(bkey)
+            sent_count += 1
+
+    if sent_count > 0:
+        trimmed = notified_list[-200:]
+        c.execute(
+            "INSERT INTO settings (key, value) VALUES ('tg_notified_birthdays', ?) "
             "ON CONFLICT(key) DO UPDATE SET value = excluded.value",
             (json.dumps(trimmed),),
         )

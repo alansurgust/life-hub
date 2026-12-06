@@ -288,7 +288,8 @@ async function refreshDashboard() {
     renderCategoryPieChart(),
     renderActiveTrendChart(),
     loadDailyStats(),
-    loadTransactions()
+    loadTransactions(),
+    typeof loadMonthlyBudgets === 'function' ? loadMonthlyBudgets() : Promise.resolve()
   ]);
 }
 

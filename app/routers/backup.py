@@ -1,0 +1,190 @@
+import asyncio
+import base64
+import datetime
+import hashlib
+import hmac
+import json
+import logging
+import os
+import secrets
+from typing import Any, Callable, Dict
+
+import httpx
+from fastapi import APIRouter, HTTPException
+
+from app.database import get_db_connection
+
+logger = logging.getLogger("life_hub.backup")
+router = APIRouter()
+
+VN_TZ = datetime.timezone(datetime.timedelta(hours=7))
+MAGIC_HEADER = b"LHENC1"
+
+
+def _get_vn_now() -> datetime.datetime:
+    return datetime.datetime.now(VN_TZ)
+
+
+def _get_encryption_secret() -> str:
+    return (
+        os.environ.get("BACKUP_ENCRYPTION_KEY", "").strip()
+        or os.environ.get("TURSO_AUTH_TOKEN", "").strip()
+        or os.environ.get("GITHUB_TOKEN", "").strip()
+        or "lifehub-default-backup-secret"
+    )
+
+
+def _derive_keys(secret: str, salt: bytes) -> tuple[bytes, bytes]:
+    dk = hashlib.pbkdf2_hmac("sha256", secret.encode("utf-8"), salt, 100_000, dklen=64)
+    return dk[:32], dk[32:]
+
+
+def _keystream_xor(data: bytes, enc_key: bytes, nonce: bytes) -> bytes:
+    out = bytearray(len(data))
+    counter = 0
+    offset = 0
+    while offset < len(data):
+        block = hashlib.sha256(enc_key + nonce + counter.to_bytes(8, "big")).digest()
+        chunk_len = min(len(block), len(data) - offset)
+        for i in range(chunk_len):
+            out[offset + i] = data[offset + i] ^ block[i]
+        offset += chunk_len
+        counter += 1
+    return bytes(out)
+
+
+def encrypt_payload(plaintext: bytes, secret: str) -> bytes:
+    salt = secrets.token_bytes(16)
+    nonce = secrets.token_bytes(16)
+    enc_key, mac_key = _derive_keys(secret, salt)
+    ciphertext = _keystream_xor(plaintext, enc_key, nonce)
+    mac = hmac.new(mac_key, salt + nonce + ciphertext, "sha256").digest()
+    return MAGIC_HEADER + salt + nonce + mac + ciphertext
+
+
+def decrypt_payload(blob: bytes, secret: str) -> bytes:
+    min_len = len(MAGIC_HEADER) + 16 + 16 + 32
+    if len(blob) < min_len or not blob.startswith(MAGIC_HEADER):
+        raise ValueError("Invalid encrypted backup format")
+    pos = len(MAGIC_HEADER)
+    salt = blob[pos:pos + 16]
+    nonce = blob[pos + 16:pos + 32]
+    mac = blob[pos + 32:pos + 64]
+    ciphertext = blob[pos + 64:]
+    enc_key, mac_key = _derive_keys(secret, salt)
+    expected_mac = hmac.new(mac_key, salt + nonce + ciphertext, "sha256").digest()
+    if not hmac.compare_digest(mac, expected_mac):
+        raise ValueError("Backup authentication failed (wrong key or corrupted file)")
+    return _keystream_xor(ciphertext, enc_key, nonce)
+
+
+def _resolve_gdrive_webhook() -> str:
+    url = os.environ.get("GDRIVE_WEBHOOK_URL", "").strip()
+    if url:
+        return url
+    conn = get_db_connection()
+    try:
+        row = conn.execute("SELECT value FROM settings WHERE key = 'gdrive_webhook_url'").fetchone()
+        return str(row["value"]).strip() if (row and row["value"]) else ""
+    finally:
+        conn.close()
+
+
+async def run_encrypted_gdrive_backup(export_fn: Callable[[], Dict[str, Any]]) -> Dict[str, Any]:
+    webhook = _resolve_gdrive_webhook()
+    if not webhook:
+        return {"ok": False, "error": "GDRIVE_WEBHOOK_URL not configured"}
+
+    data_dict = await asyncio.to_thread(export_fn)
+    raw_json = json.dumps(data_dict, ensure_ascii=False).encode("utf-8")
+    encrypted = encrypt_payload(raw_json, _get_encryption_secret())
+    b64_data = base64.b64encode(encrypted).decode("ascii")
+
+    today_iso = _get_vn_now().date().isoformat()
+    filename = f"lifehub_backup_{today_iso}.enc"
+    payload = {
+        "folder": "LifeHub Encrypted Backups",
+        "filename": filename,
+        "mimeType": "application/octet-stream",
+        "data": b64_data,
+    }
+
+    async with httpx.AsyncClient(timeout=30.0, follow_redirects=True) as client:
+        res = await client.post(webhook, json=payload)
+        if res.status_code != 200:
+            return {"ok": False, "error": f"Apps Script HTTP {res.status_code}"}
+        body = res.json()
+
+    if not body.get("ok"):
+        return {"ok": False, "error": body.get("error") or "Google Drive upload failed"}
+
+    file_url = str(body.get("url") or "")
+    conn = get_db_connection()
+    try:
+        c = conn.cursor()
+        c.execute(
+            "INSERT INTO settings (key, value) VALUES ('last_gdrive_backup_date', ?) "
+            "ON CONFLICT(key) DO UPDATE SET value = excluded.value",
+            (today_iso,),
+        )
+        c.execute(
+            "INSERT INTO settings (key, value) VALUES ('last_gdrive_backup_url', ?) "
+            "ON CONFLICT(key) DO UPDATE SET value = excluded.value",
+            (file_url,),
+        )
+        conn.commit()
+    finally:
+        conn.close()
+
+    return {"ok": True, "date": today_iso, "filename": filename, "url": file_url, "bytes": len(encrypted)}
+
+
+async def check_and_run_nightly_backup(export_fn: Callable[[], Dict[str, Any]]) -> bool:
+    now_vn = _get_vn_now()
+    if not (now_vn.hour == 2 and now_vn.minute <= 55):
+        return False
+    if not _resolve_gdrive_webhook():
+        return False
+
+    today_iso = now_vn.date().isoformat()
+    conn = get_db_connection()
+    try:
+        row = conn.execute("SELECT value FROM settings WHERE key = 'last_gdrive_backup_date'").fetchone()
+        if row and str(row["value"] or "").strip() == today_iso:
+            return False
+    finally:
+        conn.close()
+
+    res = await run_encrypted_gdrive_backup(export_fn)
+    if res.get("ok"):
+        logger.info(f"[NightlyBackup] Encrypted backup uploaded to Google Drive: {res.get('filename')}")
+        return True
+    logger.warning(f"[NightlyBackup] Failed: {res.get('error')}")
+    return False
+
+
+@router.get("/api/backup/status")
+def get_backup_status():
+    conn = get_db_connection()
+    try:
+        rows = conn.execute(
+            "SELECT key, value FROM settings WHERE key IN ('last_gdrive_backup_date', 'last_gdrive_backup_url')"
+        ).fetchall()
+        vals = {r["key"]: (r["value"] or "") for r in rows}
+        return {
+            "gdrive_configured": bool(_resolve_gdrive_webhook()),
+            "last_backup_date": vals.get("last_gdrive_backup_date", ""),
+            "last_backup_url": vals.get("last_gdrive_backup_url", ""),
+        }
+    finally:
+        conn.close()
+
+
+@router.post("/api/backup/gdrive-now")
+async def trigger_gdrive_backup_now():
+    from app.main import export_sync_data
+
+    res = await run_encrypted_gdrive_backup(export_sync_data)
+    if not res.get("ok"):
+        raise HTTPException(status_code=400, detail=res.get("error", "Backup failed"))
+    return res

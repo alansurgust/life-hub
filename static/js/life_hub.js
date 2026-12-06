@@ -4088,3 +4088,81 @@ async function deleteSubscription(id) {
     showToast(err.message, 'error');
   }
 }
+
+
+// ================= MONTHLY BUDGETS =================
+async function loadMonthlyBudgets() {
+  const grid = document.getElementById('monthlyBudgetsGrid');
+  if (!grid) return;
+  const monthVal = (typeof state !== 'undefined' && state.selectedMonth && state.selectedMonth !== 'all')
+    ? state.selectedMonth
+    : '';
+  const q = monthVal ? `?month=${encodeURIComponent(monthVal)}` : '';
+  try {
+    const res = await fetch(`/api/budgets${q}`);
+    if (!res.ok) return;
+    const data = await res.json();
+    const badge = document.getElementById('budgetsMonthBadge');
+    if (badge && data.month) badge.textContent = data.month;
+    renderMonthlyBudgets(data.items || []);
+  } catch (e) {
+    console.warn('[Budgets] Load error:', e);
+  }
+}
+
+function renderMonthlyBudgets(items) {
+  const grid = document.getElementById('monthlyBudgetsGrid');
+  if (!grid) return;
+  if (!items.length) {
+    grid.innerHTML = '<div class="text-xs text-[#6F7C6B]">No expense categories available.</div>';
+    return;
+  }
+  const fmt = (n) => `${Math.round(Number(n || 0)).toLocaleString('vi-VN')} ₫`;
+  grid.innerHTML = items.map((b) => {
+    const hasLimit = b.monthly_limit > 0;
+    const pct = Math.min(100, Math.max(0, Number(b.pct || 0)));
+    const barColor = b.status === 'exceeded' ? '#D05D0A' : (b.status === 'warning' ? '#E7A366' : '#3E5247');
+    const badgeHtml = !hasLimit
+      ? '<span class="text-[10px] font-semibold text-[#9BA59D]">No limit</span>'
+      : (b.status === 'exceeded'
+        ? `<span class="text-[10px] font-extrabold text-[#D05D0A]">${b.pct}% (Over)</span>`
+        : (b.status === 'warning'
+          ? `<span class="text-[10px] font-extrabold text-[#B34E06]">${b.pct}%</span>`
+          : `<span class="text-[10px] font-bold text-[#3E5247]">${b.pct}%</span>`));
+    const safeCat = String(b.category || '').replace(/'/g, "\\'");
+    return `
+      <div onclick="editCategoryBudget('${safeCat}', ${b.monthly_limit})" class="bg-[#FFF0E9]/70 hover:bg-[#F2E4DC]/70 rounded-xl border border-[#BABDB2]/80 p-3 cursor-pointer transition space-y-1.5">
+        <div class="flex items-center justify-between gap-2">
+          <span class="text-xs font-bold text-[#352116] truncate">${b.category}</span>
+          ${badgeHtml}
+        </div>
+        <div class="flex items-center justify-between text-[11px] tabular-nums text-[#6F7C6B]">
+          <span>Spent: <strong class="text-[#352116]">${fmt(b.spent)}</strong></span>
+          <span>${hasLimit ? '/ ' + fmt(b.monthly_limit) : 'Click to set'}</span>
+        </div>
+        <div class="w-full h-1.5 rounded-full bg-[#E6DDD6] overflow-hidden">
+          <div class="h-full rounded-full transition-all duration-500" style="width: ${hasLimit ? pct : 0}%; background-color: ${barColor}"></div>
+        </div>
+      </div>
+    `;
+  }).join('');
+}
+
+async function editCategoryBudget(category, currentLimit) {
+  const val = prompt(`Monthly budget limit (VND) for "${category}" (0 to remove limit):`, currentLimit > 0 ? String(currentLimit) : '');
+  if (val === null) return;
+  const num = Number(String(val).replace(/[^\d.]/g, '')) || 0;
+  try {
+    const res = await fetch(`/api/budgets/${encodeURIComponent(category)}`, {
+      method: 'PUT',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ monthly_limit: num })
+    });
+    if (res.ok) {
+      await loadMonthlyBudgets();
+      if (typeof showToast === 'function') showToast(`Updated budget for ${category}`, 'success');
+    }
+  } catch (e) {
+    console.warn('[Budgets] Update error:', e);
+  }
+}

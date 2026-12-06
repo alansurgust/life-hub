@@ -47,7 +47,17 @@ def get_vn_now():
 def get_vn_today():
     return get_vn_now().date()
 
-app = FastAPI(title="Finance - Quản Lý & Thống Kê Chi Tiêu AI", version="2.0.0")
+app = FastAPI(title="Finance - Quản Lý & Thống Kê Chi Tiêu AI", version="3.0.0")
+
+from app.routers.budgets import router as budgets_router
+from app.routers.backup import router as backup_router
+from app.routers.subscriptions import router as subscriptions_router
+from app.routers.telegram import router as telegram_router
+
+app.include_router(budgets_router)
+app.include_router(backup_router)
+app.include_router(subscriptions_router)
+app.include_router(telegram_router)
 
 # Enable CORS for flexibility
 app.add_middleware(
@@ -383,6 +393,30 @@ async def startup_cloud_listener():
                             await check_and_send_subscription_reminders()
                         except Exception as sub_err:
                             logger.debug(f"[SubReminder] Loop error: {sub_err}")
+
+                        try:
+                            from app.ai.telegram_bot import check_and_send_daily_briefings
+                            await check_and_send_daily_briefings()
+                        except Exception as brief_err:
+                            logger.debug(f"[DailyBriefing] Loop error: {brief_err}")
+
+                        try:
+                            from app.ai.telegram_bot import check_and_send_birthday_reminders
+                            await check_and_send_birthday_reminders()
+                        except Exception as bday_err:
+                            logger.debug(f"[BirthdayReminder] Loop error: {bday_err}")
+
+                        try:
+                            from app.routers.budgets import check_and_send_budget_alerts
+                            await check_and_send_budget_alerts()
+                        except Exception as bud_err:
+                            logger.debug(f"[BudgetAlert] Loop error: {bud_err}")
+
+                        try:
+                            from app.routers.backup import check_and_run_nightly_backup
+                            await check_and_run_nightly_backup(export_sync_data)
+                        except Exception as bkp_err:
+                            logger.debug(f"[NightlyBackup] Loop error: {bkp_err}")
 
                         if os.environ.get("GWORKSPACE_WEBHOOK_URL", "").strip():
                             try:
@@ -1604,6 +1638,7 @@ async def ingest_sepay_transactions(items: list[dict], source: str = "sepay") ->
         })
 
     inserted = 0
+    renewed_subs = []
     if candidates:
         categorized = await batch_categorize_transactions(candidates)
         for tx in categorized:
@@ -1622,10 +1657,36 @@ async def ingest_sepay_transactions(items: list[dict], source: str = "sepay") ->
                 tx.get("created_at") or get_vn_now().strftime("%Y-%m-%d %H:%M:%S")
             ))
             inserted += 1
+        try:
+            from app.routers.subscriptions import auto_match_and_renew_subscriptions
+            renewed_subs = auto_match_and_renew_subscriptions(conn, categorized)
+        except Exception as sub_ex:
+            logger.debug(f"[SePay -> SubAutoRenew] Error: {sub_ex}")
 
     if inserted > 0 or updated_times > 0:
         conn.commit()
     conn.close()
+
+    if renewed_subs:
+        try:
+            from app.ai.telegram_bot import _get_allowed_chat_ids, send_telegram_message
+            for rsub in renewed_subs:
+                msg_txt = (
+                    f"🔄 Tự động gia hạn gói đăng ký từ SePay:\n"
+                    f"• Gói: {rsub['name']}\n"
+                    f"• Chu kỳ mới: {rsub['start_date']} -> {rsub['end_date']}"
+                )
+                for cid in _get_allowed_chat_ids():
+                    await send_telegram_message(cid, msg_txt)
+        except Exception as tg_sub_ex:
+            logger.debug(f"[SePay -> SubNotify] Error: {tg_sub_ex}")
+
+    if inserted > 0:
+        try:
+            from app.routers.budgets import check_and_send_budget_alerts
+            await check_and_send_budget_alerts()
+        except Exception as bud_ex:
+            logger.debug(f"[SePay -> BudgetAlert] Error: {bud_ex}")
 
     gist_synced = False
     if inserted > 0 or updated_times > 0:
@@ -1645,7 +1706,7 @@ async def ingest_sepay_transactions(items: list[dict], source: str = "sepay") ->
             "timestamp": datetime.datetime.now().isoformat()
         })
 
-    return {"inserted": inserted, "skipped": skipped, "updated_times": updated_times, "gist_synced": gist_synced}
+    return {"inserted": inserted, "skipped": skipped, "updated_times": updated_times, "renewed_subscriptions": len(renewed_subs), "gist_synced": gist_synced}
 
 @app.post("/api/webhook/sepay")
 async def sepay_webhook(request: Request):
@@ -1669,35 +1730,6 @@ async def sepay_webhook(request: Request):
     items = payload if isinstance(payload, list) else [payload]
     res = await ingest_sepay_transactions(items, source="sepay_webhook")
     return {"success": True, **res}
-
-@app.post("/api/webhook/telegram")
-async def telegram_webhook(request: Request):
-    from app.ai.telegram_bot import get_webhook_secret, handle_telegram_update
-
-    secret = get_webhook_secret()
-    if secret:
-        provided = (request.headers.get("X-Telegram-Bot-Api-Secret-Token") or "").strip()
-        if not provided or not hmac.compare_digest(provided, secret):
-            raise HTTPException(status_code=401, detail="Invalid Telegram webhook secret")
-
-    try:
-        update = await request.json()
-    except Exception:
-        return {"ok": True}
-
-    mutated = await handle_telegram_update(update)
-    if mutated:
-        sync_manager.broadcast({
-            "event": "data_changed",
-            "source": "telegram_bot",
-            "timestamp": datetime.datetime.now().isoformat(),
-        })
-    return {"ok": True}
-
-@app.post("/api/telegram/set-webhook")
-async def telegram_set_webhook():
-    from app.ai.telegram_bot import register_telegram_webhook
-    return await register_telegram_webhook()
 
 _last_auto_sepay_refresh_ts = 0.0
 
@@ -3051,6 +3083,7 @@ class EnglishSessionCreate(BaseModel):
     feedback: Optional[str] = ""
     highlights: Optional[str] = ""
     improvements: Optional[str] = ""
+    audio_url: Optional[str] = ""
     newVocab: Optional[list] = None
 
 class EnglishSessionUpdate(BaseModel):
@@ -3061,6 +3094,7 @@ class EnglishSessionUpdate(BaseModel):
     feedback: Optional[str] = None
     highlights: Optional[str] = None
     improvements: Optional[str] = None
+    audio_url: Optional[str] = None
 
 class EnglishVocabCreate(BaseModel):
     word: str
@@ -3108,6 +3142,7 @@ def _format_eng_session(row) -> dict:
         "feedback": row["feedback"] or "",
         "highlights": row["highlights"] or "",
         "improvements": row["improvements"] or "",
+        "audio_url": row["audio_url"] if "audio_url" in row else "",
         "createdAt": row["created_at"] or "",
     }
 
@@ -3159,13 +3194,13 @@ def create_english_session(payload: EnglishSessionCreate):
         c.execute("""
             INSERT INTO english_sessions (
                 id, date, topic, duration, pronunciation, vocabulary, grammar, fluency,
-                feedback, highlights, improvements, created_at, updated_at
-            ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+                feedback, highlights, improvements, audio_url, created_at, updated_at
+            ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
         """, (
             session_id, date_str, (payload.topic or "Daily Speaking Practice").strip(),
             (payload.duration or "").strip(), pron, voc, gram, flu,
             (payload.feedback or "").strip(), (payload.highlights or "").strip(),
-            (payload.improvements or "").strip(), now_iso, now_iso
+            (payload.improvements or "").strip(), (payload.audio_url or "").strip(), now_iso, now_iso
         ))
 
         if isinstance(payload.newVocab, list):
@@ -3220,15 +3255,16 @@ def update_english_session(session_id: str, payload: EnglishSessionUpdate):
         feedback = payload.feedback.strip() if payload.feedback is not None else existing["feedback"]
         highlights = payload.highlights.strip() if payload.highlights is not None else existing["highlights"]
         improvements = payload.improvements.strip() if payload.improvements is not None else existing["improvements"]
+        audio_url = payload.audio_url.strip() if payload.audio_url is not None else (existing["audio_url"] if "audio_url" in existing else "")
         now_iso = get_vn_now().isoformat()
 
         c.execute("""
             UPDATE english_sessions SET
                 date = ?, topic = ?, duration = ?, pronunciation = ?, vocabulary = ?,
                 grammar = ?, fluency = ?, feedback = ?, highlights = ?, improvements = ?,
-                updated_at = ?
+                audio_url = ?, updated_at = ?
             WHERE id = ?
-        """, (date_str, topic, duration, pron, voc, gram, flu, feedback, highlights, improvements, now_iso, session_id))
+        """, (date_str, topic, duration, pron, voc, gram, flu, feedback, highlights, improvements, audio_url, now_iso, session_id))
         conn.commit()
         c.execute("SELECT * FROM english_sessions WHERE id = ?", (session_id,))
         updated = _format_eng_session(c.fetchone())
@@ -3578,137 +3614,6 @@ async def upload_english_drive_endpoint(
 # =========================================================================
 
 @app.get("/api/sync/export-data")
-class SubscriptionPayload(BaseModel):
-    name: str
-    amount: float
-    billing_cycle: str = "monthly"
-    start_date: str
-    end_date: str
-    category: str = "Bills & Utilities"
-    status: str = "active"
-    notes: str = ""
-
-
-@app.get("/api/subscriptions")
-def get_subscriptions():
-    conn = get_db_connection()
-    c = conn.cursor()
-    c.execute("SELECT * FROM subscriptions ORDER BY end_date ASC, id DESC")
-    items = [dict(r) for r in c.fetchall()]
-    conn.close()
-
-    today = get_vn_today()
-    active_items = [x for x in items if (x.get("status") or "active") == "active"]
-    monthly_cost = 0.0
-    expiring_soon = 0
-    for x in active_items:
-        amt = float(x.get("amount") or 0)
-        cyc = (x.get("billing_cycle") or "monthly").lower()
-        if cyc == "yearly":
-            monthly_cost += amt / 12.0
-        elif cyc == "quarterly":
-            monthly_cost += amt / 3.0
-        elif cyc == "weekly":
-            monthly_cost += amt * 4.33
-        else:
-            monthly_cost += amt
-        try:
-            ed = datetime.date.fromisoformat(str(x.get("end_date") or "")[:10])
-            if (ed - today).days <= 7:
-                expiring_soon += 1
-        except Exception:
-            pass
-
-    return {
-        "items": items,
-        "summary": {
-            "active_count": len(active_items),
-            "monthly_cost": round(monthly_cost),
-            "yearly_cost": round(monthly_cost * 12),
-            "expiring_soon": expiring_soon,
-        },
-    }
-
-
-@app.post("/api/subscriptions")
-def create_subscription(payload: SubscriptionPayload):
-    conn = get_db_connection()
-    c = conn.cursor()
-    uid = f"{payload.name.strip()}||{payload.start_date.strip()}"
-    c.execute("DELETE FROM deleted_records WHERE table_name = 'subscriptions' AND record_uid = ?", (uid,))
-    c.execute(
-        """
-        INSERT INTO subscriptions (name, amount, billing_cycle, start_date, end_date, category, status, notes, updated_at)
-        VALUES (?, ?, ?, ?, ?, ?, ?, ?, CURRENT_TIMESTAMP)
-        """,
-        (
-            payload.name.strip(),
-            float(payload.amount),
-            payload.billing_cycle.strip() or "monthly",
-            payload.start_date.strip(),
-            payload.end_date.strip(),
-            payload.category.strip() or "Bills & Utilities",
-            payload.status.strip() or "active",
-            payload.notes.strip(),
-        ),
-    )
-    new_id = c.lastrowid
-    conn.commit()
-    row = dict(c.execute("SELECT * FROM subscriptions WHERE id = ?", (new_id,)).fetchone())
-    conn.close()
-    sync_manager.broadcast({"event": "data_changed", "tab": "subscriptions", "action": "create", "id": new_id, "timestamp": datetime.datetime.now().isoformat()})
-    return {"status": "success", "item": row}
-
-
-@app.put("/api/subscriptions/{sub_id}")
-def update_subscription(sub_id: int, payload: SubscriptionPayload):
-    conn = get_db_connection()
-    c = conn.cursor()
-    c.execute("SELECT id FROM subscriptions WHERE id = ?", (sub_id,))
-    if not c.fetchone():
-        conn.close()
-        raise HTTPException(status_code=404, detail="Subscription not found")
-    c.execute(
-        """
-        UPDATE subscriptions SET
-            name = ?, amount = ?, billing_cycle = ?, start_date = ?, end_date = ?,
-            category = ?, status = ?, notes = ?, updated_at = CURRENT_TIMESTAMP
-        WHERE id = ?
-        """,
-        (
-            payload.name.strip(),
-            float(payload.amount),
-            payload.billing_cycle.strip() or "monthly",
-            payload.start_date.strip(),
-            payload.end_date.strip(),
-            payload.category.strip() or "Bills & Utilities",
-            payload.status.strip() or "active",
-            payload.notes.strip(),
-            sub_id,
-        ),
-    )
-    conn.commit()
-    row = dict(c.execute("SELECT * FROM subscriptions WHERE id = ?", (sub_id,)).fetchone())
-    conn.close()
-    sync_manager.broadcast({"event": "data_changed", "tab": "subscriptions", "action": "update", "id": sub_id, "timestamp": datetime.datetime.now().isoformat()})
-    return {"status": "success", "item": row}
-
-
-@app.delete("/api/subscriptions/{sub_id}")
-def delete_subscription(sub_id: int):
-    conn = get_db_connection()
-    c = conn.cursor()
-    row = c.execute("SELECT name, start_date FROM subscriptions WHERE id = ?", (sub_id,)).fetchone()
-    if row:
-        uid = f"{row['name']}||{row['start_date']}"
-        c.execute("INSERT OR REPLACE INTO deleted_records (table_name, record_uid) VALUES ('subscriptions', ?)", (uid,))
-        c.execute("DELETE FROM subscriptions WHERE id = ?", (sub_id,))
-    conn.commit()
-    conn.close()
-    sync_manager.broadcast({"event": "data_changed", "tab": "subscriptions", "action": "delete", "id": sub_id, "timestamp": datetime.datetime.now().isoformat()})
-    return {"status": "success"}
-
-
 def export_sync_data():
     conn = get_db_connection()
     try:
@@ -3744,6 +3649,9 @@ def export_sync_data():
         c.execute("SELECT * FROM subscriptions")
         subscriptions = [dict(r) for r in c.fetchall()]
 
+        c.execute("SELECT * FROM category_budgets")
+        category_budgets = [dict(r) for r in c.fetchall()]
+
         # Clean up and exclude any stale tombstones for habits that are actively logged
         active_habit_log_uids = {f"{r['habit_name']}||{r['date']}" for r in habit_logs if r.get('habit_name') and r.get('date')}
         all_del = [dict(r) for r in c.execute("SELECT table_name, record_uid, deleted_at FROM deleted_records").fetchall()]
@@ -3760,7 +3668,8 @@ def export_sync_data():
             "notes": notes,
             "english_sessions": english_sessions,
             "english_vocab": english_vocab,
-            "subscriptions": subscriptions
+            "subscriptions": subscriptions,
+            "category_budgets": category_budgets
         }
     finally:
         conn.close()
@@ -4075,12 +3984,13 @@ def import_sync_data(payload: dict):
                 c.execute("""
                     INSERT INTO english_sessions (
                         id, date, topic, duration, pronunciation, vocabulary, grammar, fluency,
-                        feedback, highlights, improvements, created_at, updated_at
-                    ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+                        feedback, highlights, improvements, audio_url, created_at, updated_at
+                    ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
                 """, (
                     es_id, es.get("date"), es.get("topic"), es.get("duration", ""),
                     es.get("pronunciation", 0), es.get("vocabulary", 0), es.get("grammar", 0), es.get("fluency", 0),
                     es.get("feedback", ""), es.get("highlights", ""), es.get("improvements", ""),
+                    es.get("audio_url", ""),
                     es.get("created_at") or datetime.datetime.now().isoformat(),
                     rem_up or datetime.datetime.now().isoformat()
                 ))
@@ -4091,12 +4001,13 @@ def import_sync_data(payload: dict):
                     c.execute("""
                         UPDATE english_sessions SET
                             date = ?, topic = ?, duration = ?, pronunciation = ?, vocabulary = ?,
-                            grammar = ?, fluency = ?, feedback = ?, highlights = ?, improvements = ?, updated_at = ?
+                            grammar = ?, fluency = ?, feedback = ?, highlights = ?, improvements = ?, audio_url = ?, updated_at = ?
                         WHERE id = ?
                     """, (
                         es.get("date"), es.get("topic"), es.get("duration", ""),
                         es.get("pronunciation", 0), es.get("vocabulary", 0), es.get("grammar", 0), es.get("fluency", 0),
                         es.get("feedback", ""), es.get("highlights", ""), es.get("improvements", ""),
+                        es.get("audio_url", ""),
                         rem_up, es_id
                     ))
                     changes_count += 1
@@ -4181,6 +4092,16 @@ def import_sync_data(payload: dict):
                         ),
                     )
                     changes_count += 1
+
+        for cb in payload.get("category_budgets", []):
+            cat_name = str(cb.get("category") or "").strip()
+            limit_val = float(cb.get("monthly_limit") or 0)
+            if cat_name and limit_val > 0:
+                c.execute(
+                    "INSERT INTO category_budgets (category, monthly_limit, updated_at) VALUES (?, ?, ?) "
+                    "ON CONFLICT(category) DO NOTHING",
+                    (cat_name, limit_val, cb.get("updated_at") or datetime.datetime.now().isoformat()),
+                )
 
         migrate_categories_to_english(conn)
         ensure_opening_balance(conn)
@@ -4377,6 +4298,18 @@ def get_sync_status():
 
 if os.path.exists(STATIC_DIR):
     app.mount("/static", StaticFiles(directory=STATIC_DIR), name="static")
+
+@app.get("/sw.js")
+def serve_service_worker():
+    sw_file = os.path.join(STATIC_DIR, "sw.js")
+    if os.path.exists(sw_file):
+        return FileResponse(
+            sw_file,
+            media_type="application/javascript",
+            headers={"Service-Worker-Allowed": "/", "Cache-Control": "no-cache"},
+        )
+    raise HTTPException(status_code=404, detail="Service Worker not found")
+
 
 @app.api_route("/", methods=["GET", "HEAD"])
 def serve_index():
