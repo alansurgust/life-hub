@@ -4183,7 +4183,8 @@ const calState = {
   events: [],
   counts: {},
   googleConnected: false,
-  googleError: ''
+  googleError: '',
+  lastSync: ''
 };
 
 function _calEsc(s) {
@@ -4206,6 +4207,7 @@ async function loadCalendarMonth(monthOverride) {
     calState.counts = data.counts || {};
     calState.googleConnected = Boolean(data.google_connected);
     calState.googleError = data.google_error || '';
+    calState.lastSync = data.last_sync || '';
     if (!calState.selectedDate.startsWith(calState.month)) {
       calState.selectedDate = calState.today.startsWith(calState.month) ? calState.today : `${calState.month}-01`;
     }
@@ -4265,10 +4267,10 @@ function renderUnifiedCalendar() {
   const gBadge = document.getElementById('calGoogleStatusBadge');
   if (gBadge) {
     if (calState.googleConnected) {
-      gBadge.textContent = 'Google Calendar: Connected';
+      gBadge.textContent = calState.lastSync ? `Synced • ${calState.lastSync}` : 'Google Calendar: Connected';
       gBadge.className = 'text-[11px] px-2.5 py-1 rounded-full bg-[#EEF1ED] text-[#3E5247] font-bold border border-[#CFD5CE]';
     } else {
-      gBadge.textContent = calState.googleError ? `Google: ${calState.googleError}` : 'Google: Not connected';
+      gBadge.textContent = calState.lastSync ? `Saved in Turso (${calState.lastSync})` : 'Turso Local Calendar';
       gBadge.className = 'text-[11px] px-2.5 py-1 rounded-full bg-[#FCF0E3] text-[#D05D0A] font-semibold border border-[#E7A366]';
     }
   }
@@ -4341,11 +4343,17 @@ function renderUnifiedCalendar() {
     } else {
       selList.innerHTML = dayItems.map(ev => {
         const st = _calBadgeStyle(ev.source);
+        const delBtn = ev.source === 'gcal'
+          ? `<button type="button" onclick="deleteCalendarEvent('${_calEsc(ev.id)}')" class="text-[10px] text-[#9BA59D] hover:text-[#D05D0A] px-1 cursor-pointer" title="Remove">✕</button>`
+          : '';
         return `
           <div class="p-2.5 rounded-xl border bg-[#FFF0E9]/60 border-[#BABDB2]/80 space-y-1">
             <div class="flex items-center justify-between gap-2">
               <span class="px-2 py-0.5 rounded-md border text-[10px] font-bold ${st.chip}">${st.tag}</span>
-              <span class="text-[11px] font-semibold text-[#6F7C6B]">${_calEsc(ev.time)}</span>
+              <div class="flex items-center gap-1">
+                <span class="text-[11px] font-semibold text-[#6F7C6B]">${_calEsc(ev.time)}</span>
+                ${delBtn}
+              </div>
             </div>
             <div class="text-xs font-extrabold text-[#352116]">${_calEsc(ev.title)}</div>
             ${ev.subtitle ? `<div class="text-[11px] text-[#6F7C6B]">${_calEsc(ev.subtitle)}</div>` : ''}
@@ -4426,5 +4434,36 @@ async function submitCalendarEvent(e) {
     if (typeof showToast === 'function') showToast(err.message, 'error');
   } finally {
     if (btn) btn.disabled = false;
+  }
+}
+
+async function syncCalendarNow() {
+  const btn = document.getElementById('calSyncBtn');
+  if (btn) btn.disabled = true;
+  try {
+    const res = await fetch('/api/calendar/sync', { method: 'POST' });
+    const data = await res.json();
+    await loadCalendarMonth();
+    if (typeof showToast === 'function') {
+      if (data.ok) {
+        showToast(`Synced ${data.synced_count || 0} Google events to Turso!`, 'success');
+      } else {
+        showToast(data.error || 'Google Calendar sync skipped', 'info');
+      }
+    }
+  } catch (err) {
+    if (typeof showToast === 'function') showToast(err.message, 'error');
+  } finally {
+    if (btn) btn.disabled = false;
+  }
+}
+
+async function deleteCalendarEvent(eventId) {
+  if (!confirm('Remove this calendar event?')) return;
+  try {
+    const res = await fetch(`/api/calendar/events/${encodeURIComponent(eventId)}`, { method: 'DELETE' });
+    if (res.ok) await loadCalendarMonth();
+  } catch (err) {
+    console.warn('[Calendar] Delete error:', err);
   }
 }

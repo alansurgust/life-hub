@@ -585,6 +585,40 @@ async def _handle_ai_message(chat_id: str, text: str) -> Tuple[str, bool]:
                 })
                 if cal_res.get("ok"):
                     ev = cal_res.get("event") or {}
+                    ev_id = str(ev.get("id") or "").strip()
+                    st_str = str(ev.get("start") or act.get("start") or "")
+                    en_str = str(ev.get("end") or act.get("end") or "")
+                    if ev_id and len(st_str) >= 10:
+                        try:
+                            c_cal = get_db_connection()
+                            c_cal.execute(
+                                """
+                                INSERT INTO calendar_events (
+                                    id, google_event_id, date, start_time, end_time, all_day,
+                                    title, location, description, synced_to_google, updated_at
+                                ) VALUES (?, ?, ?, ?, ?, 0, ?, ?, ?, 1, CURRENT_TIMESTAMP)
+                                ON CONFLICT(id) DO UPDATE SET
+                                    date = excluded.date, start_time = excluded.start_time,
+                                    end_time = excluded.end_time, title = excluded.title,
+                                    location = excluded.location, description = excluded.description,
+                                    synced_to_google = 1, updated_at = CURRENT_TIMESTAMP
+                                """,
+                                (
+                                    f"gcal:{ev_id}",
+                                    ev_id,
+                                    st_str[:10],
+                                    st_str[11:16] if len(st_str) >= 16 else "09:00",
+                                    en_str[11:16] if len(en_str) >= 16 else "10:00",
+                                    str(ev.get("title") or act.get("title") or "Event"),
+                                    str(act.get("location") or ""),
+                                    str(act.get("description") or ""),
+                                ),
+                            )
+                            c_cal.commit()
+                            c_cal.close()
+                            mutated = True
+                        except Exception as cal_db_err:
+                            logger.debug(f"[Telegram -> Turso Calendar] Save error: {cal_db_err}")
                     action_notes.append(f"+ Google Calendar: {ev.get('title', act.get('title'))} ({ev.get('start', act.get('start'))})")
                 else:
                     action_notes.append(f"! Calendar error: {cal_res.get('error', 'Failed')}")

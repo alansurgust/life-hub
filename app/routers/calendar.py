@@ -1,5 +1,7 @@
 import calendar
 import datetime
+import logging
+import uuid
 from typing import Any, Dict, List, Optional
 
 from fastapi import APIRouter, HTTPException, Query
@@ -7,12 +9,23 @@ from pydantic import BaseModel
 
 from app.database import get_db_connection
 
+logger = logging.getLogger("life_hub.calendar")
 router = APIRouter()
 VN_TZ = datetime.timezone(datetime.timedelta(hours=7))
 
 
+def _get_vn_now() -> datetime.datetime:
+    return datetime.datetime.now(VN_TZ)
+
+
 def _get_vn_today() -> datetime.date:
-    return datetime.datetime.now(VN_TZ).date()
+    return _get_vn_now().date()
+
+
+def _shift_month(year: int, month: int, delta: int) -> str:
+    total = year * 12 + (month - 1) + delta
+    ny, nm = divmod(total, 12)
+    return f"{ny:04d}-{nm + 1:02d}"
 
 
 class CalendarEventCreate(BaseModel):
@@ -22,6 +35,175 @@ class CalendarEventCreate(BaseModel):
     end_time: str = "10:00"
     location: str = ""
     description: str = ""
+
+
+async def sync_google_calendar_to_turso(months: Optional[List[str]] = None) -> Dict[str, Any]:
+    """2-way sync: push any local unsynced events to Google Calendar and pull Google events into Turso."""
+    from app.ai.telegram_bot import _call_gworkspace, _get_gworkspace_config
+
+    gw_url, _ = _get_gworkspace_config()
+    if not gw_url:
+        return {"ok": False, "error": "GWORKSPACE_WEBHOOK_URL not configured", "synced_count": 0, "pushed_count": 0}
+
+    today_vn = _get_vn_today()
+    if not months:
+        months = [
+            _shift_month(today_vn.year, today_vn.month, -1),
+            today_vn.strftime("%Y-%m"),
+            _shift_month(today_vn.year, today_vn.month, 1),
+        ]
+
+    # 1. Push any local events not yet synced to Google Calendar
+    pushed_count = 0
+    conn = get_db_connection()
+    try:
+        pending_rows = conn.execute(
+            "SELECT * FROM calendar_events WHERE synced_to_google = 0"
+        ).fetchall()
+    finally:
+        conn.close()
+
+    for row in pending_rows:
+        st_t = str(row["start_time"] or "09:00")[:5] or "09:00"
+        en_t = str(row["end_time"] or "10:00")[:5] or "10:00"
+        d_str = str(row["date"] or "")[:10]
+        if len(d_str) != 10:
+            continue
+        res = await _call_gworkspace({
+            "action": "calendar_create",
+            "title": row["title"],
+            "start": f"{d_str}T{st_t}:00+07:00",
+            "end": f"{d_str}T{en_t}:00+07:00",
+            "location": row["location"] or "",
+            "description": row["description"] or "",
+        })
+        if res.get("ok"):
+            ev = res.get("event") or {}
+            gid = str(ev.get("id") or "")
+            conn = get_db_connection()
+            try:
+                conn.execute(
+                    "UPDATE calendar_events SET google_event_id = ?, synced_to_google = 1, updated_at = CURRENT_TIMESTAMP WHERE id = ?",
+                    (gid, row["id"]),
+                )
+                conn.commit()
+            finally:
+                conn.close()
+            pushed_count += 1
+
+    # 2. Pull Google Calendar events for each target month and reconcile Turso
+    synced_count = 0
+    errors: List[str] = []
+    for m_iso in months:
+        try:
+            y_s, m_s = m_iso.split("-")
+            yr, mo = int(y_s), int(m_s)
+            last_day = calendar.monthrange(yr, mo)[1]
+        except Exception:
+            continue
+
+        start_iso = f"{m_iso}-01T00:00:00+07:00"
+        end_iso = f"{m_iso}-{last_day:02d}T23:59:59+07:00"
+        res = await _call_gworkspace({"action": "calendar_list", "start": start_iso, "end": end_iso})
+        if not res.get("ok"):
+            errors.append(str(res.get("error") or f"Failed {m_iso}"))
+            continue
+
+        remote_events = res.get("events") or []
+        remote_ids = set()
+        batch_stmts = []
+        for ev in remote_events:
+            gid = str(ev.get("id") or "").strip()
+            st = str(ev.get("start") or "").strip()
+            en = str(ev.get("end") or "").strip()
+            date_part = st[:10]
+            if not gid or len(date_part) != 10:
+                continue
+            row_id = f"gcal:{gid}"
+            remote_ids.add(row_id)
+            all_day = 1 if ev.get("all_day") else 0
+            st_time = "00:00" if all_day else st[11:16]
+            en_time = "23:59" if all_day else en[11:16]
+            batch_stmts.append((
+                """
+                INSERT INTO calendar_events (
+                    id, google_event_id, date, start_time, end_time, all_day,
+                    title, location, description, synced_to_google, updated_at
+                ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, 1, CURRENT_TIMESTAMP)
+                ON CONFLICT(id) DO UPDATE SET
+                    google_event_id = excluded.google_event_id,
+                    date = excluded.date,
+                    start_time = excluded.start_time,
+                    end_time = excluded.end_time,
+                    all_day = excluded.all_day,
+                    title = excluded.title,
+                    location = excluded.location,
+                    description = excluded.description,
+                    synced_to_google = 1,
+                    updated_at = CURRENT_TIMESTAMP
+                """,
+                (
+                    row_id,
+                    gid,
+                    date_part,
+                    st_time,
+                    en_time,
+                    all_day,
+                    str(ev.get("title") or "Event"),
+                    str(ev.get("location") or "").strip(),
+                    str(ev.get("description") or "").strip(),
+                ),
+            ))
+            synced_count += 1
+
+        conn = get_db_connection()
+        try:
+            # Remove stale synced events in this month that were deleted from Google Calendar
+            existing_synced = conn.execute(
+                "SELECT id FROM calendar_events WHERE date LIKE ? AND synced_to_google = 1",
+                (f"{m_iso}-%",),
+            ).fetchall()
+            for r in existing_synced:
+                if r["id"] not in remote_ids:
+                    batch_stmts.append(("DELETE FROM calendar_events WHERE id = ?", (r["id"],)))
+            # Clean up any local-created placeholder that now exists with its gcal:<gid>
+            local_dups = conn.execute(
+                "SELECT id, google_event_id FROM calendar_events WHERE date LIKE ? AND id NOT LIKE 'gcal:%' AND google_event_id != ''",
+                (f"{m_iso}-%",),
+            ).fetchall()
+            for r in local_dups:
+                if f"gcal:{r['google_event_id']}" in remote_ids:
+                    batch_stmts.append(("DELETE FROM calendar_events WHERE id = ?", (r["id"],)))
+
+            if batch_stmts:
+                if hasattr(conn, "execute_batch"):
+                    conn.execute_batch(batch_stmts)
+                else:
+                    c = conn.cursor()
+                    for sql, params in batch_stmts:
+                        c.execute(sql, params)
+                    conn.commit()
+        finally:
+            conn.close()
+
+    now_str = _get_vn_now().strftime("%H:%M %d/%m/%Y")
+    conn = get_db_connection()
+    try:
+        conn.execute(
+            "INSERT INTO settings (key, value) VALUES ('last_gcal_sync', ?) ON CONFLICT(key) DO UPDATE SET value = excluded.value",
+            (now_str,),
+        )
+        conn.commit()
+    finally:
+        conn.close()
+
+    return {
+        "ok": len(errors) == 0,
+        "synced_count": synced_count,
+        "pushed_count": pushed_count,
+        "last_sync": now_str,
+        "error": "; ".join(errors),
+    }
 
 
 @router.get("/api/calendar/month")
@@ -36,49 +218,50 @@ async def get_calendar_month(month: Optional[str] = Query(None)):
     except Exception:
         raise HTTPException(status_code=400, detail="Invalid month format. Expected YYYY-MM.")
 
-    events: List[Dict[str, Any]] = []
-    google_connected = False
-    google_error = ""
+    from app.ai.telegram_bot import _get_gworkspace_config
+    gw_url, _ = _get_gworkspace_config()
+    google_connected = bool(gw_url)
 
-    # 1. Google Calendar via Apps Script bridge
+    conn = get_db_connection()
     try:
-        from app.ai.telegram_bot import _call_gworkspace, _get_gworkspace_config
+        row_sync = conn.execute("SELECT value FROM settings WHERE key = 'last_gcal_sync'").fetchone()
+        last_sync = str(row_sync["value"] or "").strip() if row_sync else ""
+    finally:
+        conn.close()
 
-        gw_url, _ = _get_gworkspace_config()
-        if gw_url:
-            start_iso = f"{month_iso}-01T00:00:00+07:00"
-            end_iso = f"{month_iso}-{last_day:02d}T23:59:59+07:00"
-            res = await _call_gworkspace({"action": "calendar_list", "start": start_iso, "end": end_iso})
-            if res.get("ok"):
-                google_connected = True
-                for ev in res.get("events") or []:
-                    st = str(ev.get("start") or "")
-                    en = str(ev.get("end") or "")
-                    date_part = st[:10]
-                    if not date_part:
-                        continue
-                    time_txt = "All day" if ev.get("all_day") else (
-                        f"{st[11:16]} - {en[11:16]}" if len(st) >= 16 and len(en) >= 16 else st[11:16]
-                    )
-                    events.append({
-                        "id": f"gcal-{ev.get('id') or len(events)}",
-                        "date": date_part,
-                        "time": time_txt or "All day",
-                        "title": str(ev.get("title") or "Event"),
-                        "source": "gcal",
-                        "subtitle": str(ev.get("description") or "").strip(),
-                        "location": str(ev.get("location") or "").strip(),
-                        "status": "scheduled",
-                    })
-            else:
-                google_error = str(res.get("error") or "Google Calendar error")
-    except Exception as e:
-        google_error = str(e)
+    # If Google Calendar is connected and has never synced yet, run an initial pull once
+    if google_connected and not last_sync:
+        sync_res = await sync_google_calendar_to_turso([month_iso])
+        if sync_res.get("last_sync"):
+            last_sync = sync_res["last_sync"]
 
-    # 2. Tasks & Subscriptions from Turso
+    events: List[Dict[str, Any]] = []
     conn = get_db_connection()
     try:
         c = conn.cursor()
+        # 1. Persistent Google / local Calendar events stored in Turso
+        c.execute(
+            "SELECT * FROM calendar_events WHERE date LIKE ? ORDER BY date ASC, start_time ASC",
+            (f"{month_iso}-%",),
+        )
+        for r in c.fetchall():
+            all_day = bool(r["all_day"])
+            st_t = str(r["start_time"] or "").strip()
+            en_t = str(r["end_time"] or "").strip()
+            time_txt = "All day" if all_day else (f"{st_t} - {en_t}" if st_t and en_t else (st_t or "All day"))
+            events.append({
+                "id": r["id"],
+                "date": str(r["date"] or "")[:10],
+                "time": time_txt,
+                "title": r["title"],
+                "source": "gcal",
+                "subtitle": str(r["description"] or "").strip(),
+                "location": str(r["location"] or "").strip(),
+                "status": "synced" if r["synced_to_google"] else "pending_sync",
+                "synced_to_google": bool(r["synced_to_google"]),
+            })
+
+        # 2. Planner Tasks
         c.execute(
             "SELECT id, title, due_date, priority, status, category FROM todos WHERE due_date LIKE ? ORDER BY due_date ASC",
             (f"{month_iso}-%",),
@@ -96,8 +279,9 @@ async def get_calendar_month(month: Optional[str] = Query(None)):
                 "status": r["status"] or "pending",
             })
 
+        # 3. Active Subscriptions
         c.execute(
-            "SELECT id, name, amount, billing_cycle, end_date, notes FROM subscriptions WHERE status = 'active' AND end_date LIKE ? ORDER BY end_date ASC",
+            "SELECT id, name, amount, billing_cycle, end_date FROM subscriptions WHERE status = 'active' AND end_date LIKE ? ORDER BY end_date ASC",
             (f"{month_iso}-%",),
         )
         for r in c.fetchall():
@@ -116,7 +300,7 @@ async def get_calendar_month(month: Optional[str] = Query(None)):
     finally:
         conn.close()
 
-    # 3. Family Birthdays from Notes/Memory
+    # 4. Family Birthdays from Notes/Memory
     try:
         from app.ai.telegram_bot import _extract_birthdays_from_notes
 
@@ -154,10 +338,24 @@ async def get_calendar_month(month: Optional[str] = Query(None)):
         "month": month_iso,
         "today": today_vn.isoformat(),
         "google_connected": google_connected,
-        "google_error": google_error,
+        "last_sync": last_sync,
         "events": events,
         "counts": counts,
     }
+
+
+@router.post("/api/calendar/sync")
+async def trigger_calendar_sync(month: Optional[str] = Query(None)):
+    months = [month.strip()] if (month and month.strip()) else None
+    res = await sync_google_calendar_to_turso(months)
+    from app.main import sync_manager
+    sync_manager.broadcast({
+        "event": "data_changed",
+        "tab": "calendar",
+        "action": "sync",
+        "timestamp": datetime.datetime.now().isoformat(),
+    })
+    return res
 
 
 @router.post("/api/calendar/events")
@@ -167,23 +365,78 @@ async def create_calendar_event(payload: CalendarEventCreate):
     if not title or len(date_str) != 10:
         raise HTTPException(status_code=400, detail="Title and valid date (YYYY-MM-DD) are required")
 
-    from app.ai.telegram_bot import _call_gworkspace, _get_gworkspace_config
-
-    gw_url, _ = _get_gworkspace_config()
-    if not gw_url:
-        raise HTTPException(status_code=400, detail="Google Calendar bridge (GWORKSPACE_WEBHOOK_URL) is not configured")
-
     st = (payload.start_time or "09:00").strip()[:5]
     en = (payload.end_time or "10:00").strip()[:5]
-    res = await _call_gworkspace({
-        "action": "calendar_create",
-        "title": title,
-        "start": f"{date_str}T{st}:00+07:00",
-        "end": f"{date_str}T{en}:00+07:00",
-        "location": (payload.location or "").strip(),
-        "description": (payload.description or "").strip(),
-    })
-    if not res.get("ok"):
-        raise HTTPException(status_code=502, detail=res.get("error") or "Failed to create Google Calendar event")
+    loc = (payload.location or "").strip()
+    desc = (payload.description or "").strip()
 
-    return {"status": "success", "event": res.get("event")}
+    local_id = f"local:{uuid.uuid4()}"
+    conn = get_db_connection()
+    try:
+        conn.execute(
+            """
+            INSERT INTO calendar_events (
+                id, google_event_id, date, start_time, end_time, all_day,
+                title, location, description, synced_to_google, updated_at
+            ) VALUES (?, '', ?, ?, ?, 0, ?, ?, ?, 0, CURRENT_TIMESTAMP)
+            """,
+            (local_id, date_str, st, en, title, loc, desc),
+        )
+        conn.commit()
+    finally:
+        conn.close()
+
+    synced = False
+    google_id = ""
+    from app.ai.telegram_bot import _call_gworkspace, _get_gworkspace_config
+    gw_url, _ = _get_gworkspace_config()
+    if gw_url:
+        res = await _call_gworkspace({
+            "action": "calendar_create",
+            "title": title,
+            "start": f"{date_str}T{st}:00+07:00",
+            "end": f"{date_str}T{en}:00+07:00",
+            "location": loc,
+            "description": desc,
+        })
+        if res.get("ok"):
+            ev = res.get("event") or {}
+            google_id = str(ev.get("id") or "")
+            synced = True
+            conn = get_db_connection()
+            try:
+                conn.execute(
+                    "UPDATE calendar_events SET google_event_id = ?, synced_to_google = 1, updated_at = CURRENT_TIMESTAMP WHERE id = ?",
+                    (google_id, local_id),
+                )
+                conn.commit()
+            finally:
+                conn.close()
+
+    from app.main import sync_manager
+    sync_manager.broadcast({
+        "event": "data_changed",
+        "tab": "calendar",
+        "action": "create",
+        "timestamp": datetime.datetime.now().isoformat(),
+    })
+
+    return {"status": "success", "id": local_id, "google_event_id": google_id, "synced_to_google": synced}
+
+
+@router.delete("/api/calendar/events/{event_id:path}")
+def delete_calendar_event(event_id: str):
+    conn = get_db_connection()
+    try:
+        conn.execute("DELETE FROM calendar_events WHERE id = ?", (event_id,))
+        conn.commit()
+    finally:
+        conn.close()
+    from app.main import sync_manager
+    sync_manager.broadcast({
+        "event": "data_changed",
+        "tab": "calendar",
+        "action": "delete",
+        "timestamp": datetime.datetime.now().isoformat(),
+    })
+    return {"status": "success"}

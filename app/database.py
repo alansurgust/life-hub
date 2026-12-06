@@ -527,6 +527,23 @@ def init_db():
         )
         """, ()),
         ("""
+        CREATE TABLE IF NOT EXISTS calendar_events (
+            id TEXT PRIMARY KEY,
+            google_event_id TEXT DEFAULT '',
+            date TEXT NOT NULL,
+            start_time TEXT DEFAULT '',
+            end_time TEXT DEFAULT '',
+            all_day INTEGER DEFAULT 0,
+            title TEXT NOT NULL,
+            location TEXT DEFAULT '',
+            description TEXT DEFAULT '',
+            synced_to_google INTEGER DEFAULT 0,
+            created_at DATETIME DEFAULT CURRENT_TIMESTAMP,
+            updated_at DATETIME DEFAULT CURRENT_TIMESTAMP
+        )
+        """, ()),
+        ("CREATE INDEX IF NOT EXISTS idx_cal_events_date ON calendar_events(date)", ()),
+        ("""
         CREATE TABLE IF NOT EXISTS deleted_records (
             table_name TEXT NOT NULL,
             record_uid TEXT NOT NULL,

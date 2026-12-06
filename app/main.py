@@ -321,6 +321,17 @@ async def startup_cloud_listener():
         except Exception as e:
             logger.warning(f"Failed to load from Gist on startup: {e}")
 
+    if os.environ.get("GWORKSPACE_WEBHOOK_URL", "").strip():
+        async def _boot_calendar_sync():
+            await asyncio.sleep(3)
+            try:
+                from app.routers.calendar import sync_google_calendar_to_turso
+                await sync_google_calendar_to_turso()
+            except Exception as cal_boot_err:
+                logger.debug(f"[Boot Calendar Sync] Skipped: {cal_boot_err}")
+
+        asyncio.create_task(_boot_calendar_sync())
+
     # If running locally on PC (not on Render Cloud), maintain a background connection to Cloud WebSocket
     if not is_cloud_instance():
         # Also pull any active state from Render Cloud and push merged state back so both are 100% in sync
@@ -421,6 +432,11 @@ async def startup_cloud_listener():
                             logger.debug(f"[NightlyBackup] Loop error: {bkp_err}")
 
                         if os.environ.get("GWORKSPACE_WEBHOOK_URL", "").strip():
+                            try:
+                                from app.routers.calendar import sync_google_calendar_to_turso
+                                await sync_google_calendar_to_turso()
+                            except Exception as cal_sync_err:
+                                logger.debug(f"[CalendarSync] Loop error: {cal_sync_err}")
                             try:
                                 from app.ai.telegram_bot import check_and_send_calendar_reminders
                                 await check_and_send_calendar_reminders()
@@ -3654,6 +3670,9 @@ def export_sync_data():
         c.execute("SELECT * FROM category_budgets")
         category_budgets = [dict(r) for r in c.fetchall()]
 
+        c.execute("SELECT * FROM calendar_events")
+        calendar_events = [dict(r) for r in c.fetchall()]
+
         # Clean up and exclude any stale tombstones for habits that are actively logged
         active_habit_log_uids = {f"{r['habit_name']}||{r['date']}" for r in habit_logs if r.get('habit_name') and r.get('date')}
         all_del = [dict(r) for r in c.execute("SELECT table_name, record_uid, deleted_at FROM deleted_records").fetchall()]
@@ -3671,7 +3690,8 @@ def export_sync_data():
             "english_sessions": english_sessions,
             "english_vocab": english_vocab,
             "subscriptions": subscriptions,
-            "category_budgets": category_budgets
+            "category_budgets": category_budgets,
+            "calendar_events": calendar_events
         }
     finally:
         conn.close()
