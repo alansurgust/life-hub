@@ -117,6 +117,38 @@ def ensure_opening_balance(conn):
         )
     """)
 
+
+INITIAL_SUBSCRIPTIONS = [
+    ("Spotify Premium Student", 33000.0, "monthly", "2026-12-03", "2027-01-03", "Entertainment", "active", "Student plan"),
+    ("iCloud+ 200 GB", 89000.0, "monthly", "2026-11-26", "2026-12-26", "Bills & Utilities", "active", "Apple iCloud+"),
+    ("Google AI Pro (Acc 1 - 3rd)", 135556.0, "monthly", "2026-12-03", "2027-01-03", "Bills & Utilities", "active", "Renews on the 3rd monthly"),
+    ("Google AI Pro (Acc 2 - 24th)", 135556.0, "monthly", "2026-11-24", "2026-12-24", "Bills & Utilities", "active", "Renews on the 24th monthly"),
+    ("ElevenLabs Starter", 175000.0, "monthly", "2026-11-09", "2026-12-09", "Bills & Utilities", "active", "$6.60/month incl. tax"),
+    ("Domain surgust.io.vn (iNET)", 71600.0, "yearly", "2026-12-04", "2027-12-04", "Bills & Utilities", "active", "Order #2338829"),
+]
+
+
+def ensure_initial_subscriptions(conn):
+    """Idempotently ensure the user's confirmed subscriptions exist (respecting edits and deletions)."""
+    cursor = conn.cursor()
+    for name, amount, cycle, start_d, end_d, cat, status, notes in INITIAL_SUBSCRIPTIONS:
+        cursor.execute("SELECT 1 FROM subscriptions WHERE name = ?", (name,))
+        if cursor.fetchone():
+            continue
+        cursor.execute(
+            "SELECT 1 FROM deleted_records WHERE table_name = 'subscriptions' AND record_uid LIKE ?",
+            (f"{name}||%",),
+        )
+        if cursor.fetchone():
+            continue
+        cursor.execute(
+            """
+            INSERT INTO subscriptions (name, amount, billing_cycle, start_date, end_date, category, status, notes, updated_at)
+            VALUES (?, ?, ?, ?, ?, ?, ?, ?, CURRENT_TIMESTAMP)
+            """,
+            (name, amount, cycle, start_d, end_d, cat, status, notes),
+        )
+
 def get_db_connection():
     conn = sqlite3.connect(DB_PATH, timeout=30.0)
     conn.row_factory = sqlite3.Row
@@ -492,6 +524,7 @@ def init_db():
 
     migrate_categories_to_english(conn)
     ensure_opening_balance(conn)
+    ensure_initial_subscriptions(conn)
 
     conn.commit()
     conn.close()

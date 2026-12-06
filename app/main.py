@@ -19,7 +19,7 @@ from fastapi.middleware.cors import CORSMiddleware
 from fastapi.staticfiles import StaticFiles
 from fastapi.responses import FileResponse, StreamingResponse, JSONResponse
 
-from app.database import get_db_connection, init_db, migrate_categories_to_english, ensure_opening_balance
+from app.database import get_db_connection, init_db, migrate_categories_to_english, ensure_opening_balance, ensure_initial_subscriptions
 from app.models import (
     TransactionCreate, TransactionUpdate, SettingsUpdate, RawTextUpload, UserRuleCreate, CategoryUpdate,
     TodoCreate, TodoUpdate, TodoStatusUpdate, HabitCreate, HabitUpdate, JournalEntryCreate, NoteCreate, NoteUpdate,
@@ -4156,6 +4156,7 @@ def import_sync_data(payload: dict):
 
         migrate_categories_to_english(conn)
         ensure_opening_balance(conn)
+        ensure_initial_subscriptions(conn)
         conn.commit()
         if changes_count > 0:
             if is_cloud_instance():
