@@ -53,11 +53,13 @@ from app.routers.budgets import router as budgets_router
 from app.routers.backup import router as backup_router
 from app.routers.subscriptions import router as subscriptions_router
 from app.routers.telegram import router as telegram_router
+from app.routers.calendar import router as calendar_router
 
 app.include_router(budgets_router)
 app.include_router(backup_router)
 app.include_router(subscriptions_router)
 app.include_router(telegram_router)
+app.include_router(calendar_router)
 
 # Enable CORS for flexibility
 app.add_middleware(

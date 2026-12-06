@@ -100,6 +100,13 @@
             </div>
           </button>
 
+          <button onclick="switchLifeTab('calendar')" id="navTabCalendar" class="relative z-10 w-full flex items-center justify-between px-3.5 py-2.5 rounded-xl transition cursor-pointer text-[#6F7C6B] hover:text-[#352116] hover:bg-[#E2E5DE] tap-spring">
+            <div class="flex items-center gap-3">
+              <i data-lucide="calendar-days" class="w-4 h-4"></i>
+              <span>Calendar</span>
+            </div>
+          </button>
+
           <button onclick="switchLifeTab('todos')" id="navTabTodos" class="relative z-10 w-full flex items-center justify-between px-3.5 py-2.5 rounded-xl transition cursor-pointer text-[#6F7C6B] hover:text-[#352116] hover:bg-[#E2E5DE] tap-spring">
             <div class="flex items-center gap-3">
               <i data-lucide="check-square" class="w-4 h-4"></i>
@@ -264,6 +271,18 @@
               <button onclick="saveCurrentJournal()" class="animate-shine hidden md:inline-flex items-center gap-1.5 text-xs font-bold px-3 py-1.5 sm:px-3.5 sm:py-2 rounded-xl bg-[#6F7C6B] text-[#FFF9F6] hover:bg-[#3E5247] shadow-sm transition cursor-pointer tap-spring">
                 <i data-lucide="save" class="w-4 h-4"></i>
                 <span>Save Entry</span>
+              </button>
+            </div>
+
+            <!-- 5. Calendar Tab Controls -->
+            <div id="headerCalendarControls" class="hidden flex items-center gap-2">
+              <button onclick="loadCalendarMonth()" class="inline-flex items-center gap-1.5 text-xs font-semibold px-3 py-2 rounded-xl bg-[#FFF9F6] text-[#352116] border border-[#BABDB2] hover:bg-[#F2E4DC] shadow-2xs transition cursor-pointer">
+                <i data-lucide="refresh-cw" class="w-3.5 h-3.5 text-[#6F7C6B]"></i>
+                <span>Sync Google</span>
+              </button>
+              <button onclick="openCalendarEventModal()" class="inline-flex items-center gap-1.5 text-xs font-bold px-3.5 py-2 rounded-xl bg-[#3E5247] text-[#FFF9F6] hover:bg-[#2F4037] shadow-sm transition cursor-pointer tap-spring">
+                <i data-lucide="plus" class="w-4 h-4"></i>
+                <span>Add Event</span>
               </button>
             </div>
 
@@ -1333,6 +1352,66 @@
       <div id="subscriptionsGrid" class="grid grid-cols-1 md:grid-cols-2 gap-4"></div>
     </section>
 
+    <!-- ================= SECTION 3C: UNIFIED LIFE CALENDAR ================= -->
+    <section id="section-calendar" class="hidden space-y-5">
+      <div class="grid grid-cols-1 lg:grid-cols-12 gap-5 items-start">
+        <!-- Left 8 cols: Month Grid -->
+        <div class="lg:col-span-8 bg-[#FFF9F6] rounded-2xl border border-[#BABDB2] p-5 shadow-2xs space-y-4">
+          <div class="flex flex-wrap items-center justify-between gap-3 border-b border-[#BABDB2]/70 pb-3">
+            <div class="flex items-center gap-2">
+              <button type="button" onclick="changeCalendarMonth(-1)" class="p-1.5 rounded-xl bg-[#FFF0E9] hover:bg-[#F2E4DC] border border-[#BABDB2] text-[#352116] cursor-pointer" title="Previous month">
+                <i data-lucide="chevron-left" class="w-4 h-4"></i>
+              </button>
+              <h3 id="calMonthTitle" class="text-base font-extrabold text-[#352116] min-w-[140px] text-center">December 2026</h3>
+              <button type="button" onclick="changeCalendarMonth(1)" class="p-1.5 rounded-xl bg-[#FFF0E9] hover:bg-[#F2E4DC] border border-[#BABDB2] text-[#352116] cursor-pointer" title="Next month">
+                <i data-lucide="chevron-right" class="w-4 h-4"></i>
+              </button>
+              <button type="button" onclick="goCalendarToday()" class="px-3 py-1.5 rounded-xl bg-[#EEF1ED] hover:bg-[#E2E8E0] border border-[#CFD5CE] text-xs font-bold text-[#3E5247] cursor-pointer">Today</button>
+            </div>
+
+            <div class="flex flex-wrap items-center gap-1.5">
+              <span id="calGoogleStatusBadge" class="text-[11px] px-2.5 py-1 rounded-full bg-[#F2E4DC] text-[#6F7C6B] font-semibold border border-[#BABDB2]">Google: Checking...</span>
+            </div>
+          </div>
+
+          <div class="flex flex-wrap items-center justify-between gap-2">
+            <div class="flex flex-wrap items-center gap-1.5">
+              <button type="button" id="calFilter_all" onclick="setCalendarFilter('all')" class="px-3 py-1 rounded-xl text-xs font-bold bg-[#3E5247] text-[#FFF9F6] cursor-pointer">All</button>
+              <button type="button" id="calFilter_gcal" onclick="setCalendarFilter('gcal')" class="px-3 py-1 rounded-xl text-xs font-semibold bg-[#FFF0E9] text-[#3E5247] border border-[#BABDB2] cursor-pointer">Google Calendar</button>
+              <button type="button" id="calFilter_task" onclick="setCalendarFilter('task')" class="px-3 py-1 rounded-xl text-xs font-semibold bg-[#FFF0E9] text-[#6F7C6B] border border-[#BABDB2] cursor-pointer">Tasks</button>
+              <button type="button" id="calFilter_subscription" onclick="setCalendarFilter('subscription')" class="px-3 py-1 rounded-xl text-xs font-semibold bg-[#FFF0E9] text-[#D05D0A] border border-[#BABDB2] cursor-pointer">Subscriptions</button>
+              <button type="button" id="calFilter_birthday" onclick="setCalendarFilter('birthday')" class="px-3 py-1 rounded-xl text-xs font-semibold bg-[#FFF0E9] text-[#B34E06] border border-[#BABDB2] cursor-pointer">Birthdays</button>
+            </div>
+            <span id="calCountsSummary" class="text-[11px] text-[#6F7C6B] font-semibold"></span>
+          </div>
+
+          <div class="grid grid-cols-7 gap-1.5 text-center text-[11px] font-bold text-[#6F7C6B] uppercase tracking-wider pt-1">
+            <div>Mon</div><div>Tue</div><div>Wed</div><div>Thu</div><div>Fri</div><div>Sat</div><div>Sun</div>
+          </div>
+          <div id="unifiedCalendarGrid" class="grid grid-cols-7 gap-1.5"></div>
+        </div>
+
+        <!-- Right 4 cols: Selected Day & Upcoming -->
+        <div class="lg:col-span-4 lg:sticky lg:top-[4.75rem] space-y-4">
+          <div class="bg-[#FFF9F6] rounded-2xl border border-[#BABDB2] p-5 shadow-2xs space-y-3">
+            <div class="flex items-center justify-between border-b border-[#BABDB2]/70 pb-2.5">
+              <div>
+                <div class="text-[11px] font-bold text-[#6F7C6B] uppercase tracking-wider">Selected Day</div>
+                <h4 id="calSelectedDateLabel" class="text-base font-extrabold text-[#352116]">Today</h4>
+              </div>
+              <button type="button" onclick="openCalendarEventModal(calState.selectedDate)" class="px-3 py-1.5 rounded-xl bg-[#3E5247] hover:bg-[#2F4037] text-[#FFF9F6] text-xs font-bold cursor-pointer">+ Add</button>
+            </div>
+            <div id="calSelectedDayList" class="space-y-2 max-h-[340px] overflow-y-auto pr-1"></div>
+          </div>
+
+          <div class="bg-[#FFF9F6] rounded-2xl border border-[#BABDB2] p-5 shadow-2xs space-y-3">
+            <div class="text-[11px] font-bold text-[#6F7C6B] uppercase tracking-wider border-b border-[#BABDB2]/70 pb-2">Upcoming This Month</div>
+            <div id="calUpcomingList" class="space-y-2 max-h-[280px] overflow-y-auto pr-1"></div>
+          </div>
+        </div>
+      </div>
+    </section>
+
     <!-- ================= SECTION 4: JOURNAL ================= -->
     <section id="section-journal" class="space-y-6 hidden">
       <!-- VIEW: JOURNAL -->
@@ -1959,14 +2038,56 @@
     </div>
   </div>
 
+  <!-- Calendar Event Modal -->
+  <div id="calendarEventModal" class="hidden fixed inset-0 z-50 bg-black/40 backdrop-blur-xs flex items-center justify-center p-4">
+    <div class="bg-[#FFF9F6] w-full max-w-md rounded-2xl border border-[#BABDB2] shadow-xl p-5 space-y-4">
+      <div class="flex items-center justify-between border-b border-[#BABDB2]/70 pb-3">
+        <h3 class="text-base font-extrabold text-[#352116]">Add Google Calendar Event</h3>
+        <button type="button" onclick="closeCalendarEventModal()" class="p-1 rounded-lg hover:bg-[#F2E4DC] text-[#6F7C6B] cursor-pointer">✕</button>
+      </div>
+      <form onsubmit="submitCalendarEvent(event)" class="space-y-3">
+        <div>
+          <label class="block text-xs font-bold text-[#352116] mb-1">Event Title</label>
+          <input type="text" id="calEvTitle" required placeholder="e.g. Dentist appointment, Team sync..." class="w-full bg-[#FFF0E9] border border-[#BABDB2] rounded-xl px-3 py-2 text-xs text-[#352116] outline-none focus:border-[#3E5247]">
+        </div>
+        <div class="grid grid-cols-3 gap-2">
+          <div>
+            <label class="block text-xs font-bold text-[#352116] mb-1">Date</label>
+            <input type="date" id="calEvDate" required class="w-full bg-[#FFF0E9] border border-[#BABDB2] rounded-xl px-2.5 py-2 text-xs text-[#352116] outline-none focus:border-[#3E5247]">
+          </div>
+          <div>
+            <label class="block text-xs font-bold text-[#352116] mb-1">Start</label>
+            <input type="time" id="calEvStart" value="09:00" required class="w-full bg-[#FFF0E9] border border-[#BABDB2] rounded-xl px-2.5 py-2 text-xs text-[#352116] outline-none focus:border-[#3E5247]">
+          </div>
+          <div>
+            <label class="block text-xs font-bold text-[#352116] mb-1">End</label>
+            <input type="time" id="calEvEnd" value="10:00" required class="w-full bg-[#FFF0E9] border border-[#BABDB2] rounded-xl px-2.5 py-2 text-xs text-[#352116] outline-none focus:border-[#3E5247]">
+          </div>
+        </div>
+        <div>
+          <label class="block text-xs font-bold text-[#352116] mb-1">Location (optional)</label>
+          <input type="text" id="calEvLocation" placeholder="e.g. Hanoi / Google Meet" class="w-full bg-[#FFF0E9] border border-[#BABDB2] rounded-xl px-3 py-2 text-xs text-[#352116] outline-none focus:border-[#3E5247]">
+        </div>
+        <div>
+          <label class="block text-xs font-bold text-[#352116] mb-1">Description (optional)</label>
+          <textarea id="calEvDesc" rows="2" placeholder="Notes..." class="w-full bg-[#FFF0E9] border border-[#BABDB2] rounded-xl px-3 py-2 text-xs text-[#352116] outline-none focus:border-[#3E5247]"></textarea>
+        </div>
+        <div class="flex items-center justify-end gap-2 pt-2">
+          <button type="button" onclick="closeCalendarEventModal()" class="px-4 py-2 rounded-xl bg-[#FFF0E9] border border-[#BABDB2] text-xs font-semibold text-[#352116] cursor-pointer">Cancel</button>
+          <button type="submit" id="calEvSubmitBtn" class="px-4 py-2 rounded-xl bg-[#3E5247] hover:bg-[#2F4037] text-[#FFF9F6] text-xs font-bold cursor-pointer">Save to Google Calendar</button>
+        </div>
+      </form>
+    </div>
+  </div>
+
   <!-- Toast Container -->
   <div id="toastContainer" class="fixed top-4 right-4 z-50 flex flex-col gap-2 pointer-events-none max-w-sm"></div>
 
   <!-- Application Logic -->
-  <script src="/static/js/app.js?v=3.0.0"></script>
-  <script src="/static/js/life_hub.js?v=3.0.0"></script>
-  <script src="/static/js/english_tracker.js?v=3.0.0"></script>
-  <script src="/static/js/liquid_glass_nav.js?v=3.0.0"></script>
+  <script src="/static/js/app.js?v=3.1.0"></script>
+  <script src="/static/js/life_hub.js?v=3.1.0"></script>
+  <script src="/static/js/english_tracker.js?v=3.1.0"></script>
+  <script src="/static/js/liquid_glass_nav.js?v=3.1.0"></script>
   <script>
     if ('serviceWorker' in navigator) {
       window.addEventListener('load', () => {
