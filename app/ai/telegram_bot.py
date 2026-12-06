@@ -604,7 +604,7 @@ async def _handle_ai_message(chat_id: str, text: str) -> Tuple[str, bool]:
                                     synced_to_google = 1, updated_at = CURRENT_TIMESTAMP
                                 """,
                                 (
-                                    f"gcal:{ev_id}",
+                                    f"gcal:{ev_id}||{st_str[:16]}",
                                     ev_id,
                                     st_str[:10],
                                     st_str[11:16] if len(st_str) >= 16 else "09:00",

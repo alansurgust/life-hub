@@ -1,3 +1,4 @@
+import asyncio
 import calendar
 import datetime
 import logging
@@ -91,7 +92,7 @@ async def sync_google_calendar_to_turso(months: Optional[List[str]] = None) -> D
                 conn.close()
             pushed_count += 1
 
-    # 2. Pull Google Calendar events for each target month and reconcile Turso
+    # 2. Pull Google Calendar events in 5-day parallel windows per month (bypasses Apps Script 25-event cap)
     synced_count = 0
     errors: List[str] = []
     for m_iso in months:
@@ -102,14 +103,34 @@ async def sync_google_calendar_to_turso(months: Optional[List[str]] = None) -> D
         except Exception:
             continue
 
-        start_iso = f"{m_iso}-01T00:00:00+07:00"
-        end_iso = f"{m_iso}-{last_day:02d}T23:59:59+07:00"
-        res = await _call_gworkspace({"action": "calendar_list", "start": start_iso, "end": end_iso})
-        if not res.get("ok"):
-            errors.append(str(res.get("error") or f"Failed {m_iso}"))
+        windows = []
+        for start_d in range(1, last_day + 1, 5):
+            end_d = min(start_d + 4, last_day)
+            windows.append((
+                f"{m_iso}-{start_d:02d}T00:00:00+07:00",
+                f"{m_iso}-{end_d:02d}T23:59:59+07:00",
+            ))
+
+        results = await asyncio.gather(
+            *(_call_gworkspace({"action": "calendar_list", "start": s_iso, "end": e_iso}) for s_iso, e_iso in windows),
+            return_exceptions=True,
+        )
+
+        remote_events = []
+        month_ok = True
+        for res in results:
+            if isinstance(res, Exception):
+                errors.append(str(res))
+                month_ok = False
+            elif not isinstance(res, dict) or not res.get("ok"):
+                errors.append(str((res or {}).get("error") if isinstance(res, dict) else f"Failed {m_iso}"))
+                month_ok = False
+            else:
+                remote_events.extend(res.get("events") or [])
+
+        if not month_ok and not remote_events:
             continue
 
-        remote_events = res.get("events") or []
         remote_ids = set()
         batch_stmts = []
         for ev in remote_events:
@@ -119,7 +140,9 @@ async def sync_google_calendar_to_turso(months: Optional[List[str]] = None) -> D
             date_part = st[:10]
             if not gid or len(date_part) != 10:
                 continue
-            row_id = f"gcal:{gid}"
+            row_id = f"gcal:{gid}||{st}"
+            if row_id in remote_ids:
+                continue
             remote_ids.add(row_id)
             all_day = 1 if ev.get("all_day") else 0
             st_time = "00:00" if all_day else st[11:16]
@@ -158,21 +181,22 @@ async def sync_google_calendar_to_turso(months: Optional[List[str]] = None) -> D
 
         conn = get_db_connection()
         try:
-            # Remove stale synced events in this month that were deleted from Google Calendar
-            existing_synced = conn.execute(
-                "SELECT id FROM calendar_events WHERE date LIKE ? AND synced_to_google = 1",
-                (f"{m_iso}-%",),
-            ).fetchall()
-            for r in existing_synced:
-                if r["id"] not in remote_ids:
-                    batch_stmts.append(("DELETE FROM calendar_events WHERE id = ?", (r["id"],)))
-            # Clean up any local-created placeholder that now exists with its gcal:<gid>
+            if month_ok:
+                existing_synced = conn.execute(
+                    "SELECT id FROM calendar_events WHERE date LIKE ? AND synced_to_google = 1",
+                    (f"{m_iso}-%",),
+                ).fetchall()
+                for r in existing_synced:
+                    if r["id"] not in remote_ids:
+                        batch_stmts.append(("DELETE FROM calendar_events WHERE id = ?", (r["id"],)))
+
             local_dups = conn.execute(
-                "SELECT id, google_event_id FROM calendar_events WHERE date LIKE ? AND id NOT LIKE 'gcal:%' AND google_event_id != ''",
+                "SELECT id, google_event_id, date, start_time FROM calendar_events WHERE date LIKE ? AND id NOT LIKE 'gcal:%' AND google_event_id != ''",
                 (f"{m_iso}-%",),
             ).fetchall()
             for r in local_dups:
-                if f"gcal:{r['google_event_id']}" in remote_ids:
+                cand_id = f"gcal:{r['google_event_id']}||{r['date']} {r['start_time']}"
+                if cand_id in remote_ids:
                     batch_stmts.append(("DELETE FROM calendar_events WHERE id = ?", (r["id"],)))
 
             if batch_stmts:
@@ -226,11 +250,15 @@ async def get_calendar_month(month: Optional[str] = Query(None)):
     try:
         row_sync = conn.execute("SELECT value FROM settings WHERE key = 'last_gcal_sync'").fetchone()
         last_sync = str(row_sync["value"] or "").strip() if row_sync else ""
+        month_synced_cnt = conn.execute(
+            "SELECT COUNT(*) FROM calendar_events WHERE date LIKE ? AND synced_to_google = 1",
+            (f"{month_iso}-%",),
+        ).fetchone()[0]
     finally:
         conn.close()
 
-    # If Google Calendar is connected and has never synced yet, run an initial pull once
-    if google_connected and not last_sync:
+    # If Google Calendar is connected and this month has never been synced yet, pull it once
+    if google_connected and (not last_sync or month_synced_cnt == 0):
         sync_res = await sync_google_calendar_to_turso([month_iso])
         if sync_res.get("last_sync"):
             last_sync = sync_res["last_sync"]
