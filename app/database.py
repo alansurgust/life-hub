@@ -179,6 +179,35 @@ INITIAL_SUBSCRIPTIONS = [
     ("Viettel 3MXH100 (90 days)", 300000.0, "quarterly", "2026-10-11", "2027-01-09", "Bills & Utilities", "active", "90GB (1GB/day) + Free TikTok/YT/Meta • HUY -> 191"),
 ]
 
+DEFAULT_BUDGETS = {
+    "Entertainment": 500000.0,
+    "Shopping": 500000.0,
+    "Food": 3000000.0,
+    "Beverage": 1000000.0,
+    "Transport": 500000.0,
+    "Invest & Savings": 500000.0,
+    "Bills & Utilities": 700000.0,
+    "Health": 5000000.0,
+    "Robotics": 500000.0,
+}
+
+
+def ensure_default_budgets(conn):
+    """Idempotently seed default monthly budgets without overwriting user-edited limits."""
+    stmts = [
+        (
+            "INSERT OR IGNORE INTO category_budgets (category, monthly_limit, updated_at) VALUES (?, ?, CURRENT_TIMESTAMP)",
+            (cat, limit),
+        )
+        for cat, limit in DEFAULT_BUDGETS.items()
+    ]
+    if hasattr(conn, "execute_batch"):
+        conn.execute_batch(stmts)
+    else:
+        cursor = conn.cursor()
+        for sql, params in stmts:
+            cursor.execute(sql, params)
+
 
 def ensure_initial_subscriptions(conn):
     """Idempotently ensure the user's confirmed subscriptions exist (respecting edits and deletions)."""
@@ -578,6 +607,7 @@ def init_db():
     migrate_categories_to_english(conn)
     ensure_opening_balance(conn)
     ensure_initial_subscriptions(conn)
+    ensure_default_budgets(conn)
 
     conn.commit()
     conn.close()
