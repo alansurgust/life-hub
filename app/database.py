@@ -125,6 +125,7 @@ INITIAL_SUBSCRIPTIONS = [
     ("Google AI Pro (Acc 2 - 24th)", 135556.0, "monthly", "2026-11-24", "2026-12-24", "Bills & Utilities", "active", "Renews on the 24th monthly"),
     ("ElevenLabs Starter", 175000.0, "monthly", "2026-11-09", "2026-12-09", "Bills & Utilities", "active", "$6.60/month incl. tax"),
     ("Domain surgust.io.vn (iNET)", 71600.0, "yearly", "2026-12-04", "2027-12-04", "Bills & Utilities", "active", "Order #2338829"),
+    ("Viettel 3MXH100 (90 days)", 300000.0, "quarterly", "2026-10-11", "2027-01-09", "Bills & Utilities", "active", "90GB (1GB/day) + Free TikTok/YT/Meta • HUY -> 191"),
 ]
 
 

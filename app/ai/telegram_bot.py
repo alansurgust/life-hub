@@ -742,3 +742,76 @@ async def check_and_send_calendar_reminders() -> int:
         conn.commit()
     conn.close()
     return sent_count
+
+
+
+async def check_and_send_subscription_reminders() -> int:
+    """Send 1 Telegram alert per day for active subscriptions expiring in 3, 2, or 1 days."""
+    token = _get_bot_token()
+    allowed = _get_allowed_chat_ids()
+    if not token or not allowed:
+        return 0
+
+    today_vn = _get_vn_today()
+    conn = get_db_connection()
+    c = conn.cursor()
+    c.execute("SELECT id, name, amount, billing_cycle, end_date, notes FROM subscriptions WHERE status = 'active'")
+    subs = c.fetchall()
+    if not subs:
+        conn.close()
+        return 0
+
+    c.execute("SELECT value FROM settings WHERE key = 'tg_notified_sub_renewals'")
+    row = c.fetchone()
+    try:
+        notified_list: List[str] = json.loads(row["value"]) if (row and row["value"]) else []
+    except Exception:
+        notified_list = []
+    notified_set = set(notified_list)
+
+    sent_count = 0
+    for s in subs:
+        end_raw = str(s["end_date"] or "")[:10]
+        try:
+            end_dt = datetime.date.fromisoformat(end_raw)
+        except Exception:
+            continue
+
+        days_left = (end_dt - today_vn).days
+        if days_left not in (3, 2, 1):
+            continue
+
+        sub_key = f"{s['name']}||{end_raw}||d{days_left}"
+        if sub_key in notified_set:
+            continue
+
+        end_disp = end_dt.strftime("%d/%m/%Y")
+        lines = [
+            f"🔔 Nhắc gia hạn gói đăng ký (còn {days_left} ngày):",
+            f"• Gói: {s['name']}",
+            f"• Số tiền: {int(float(s['amount'] or 0)):,} VND ({s['billing_cycle']})",
+            f"• Ngày gia hạn: {end_disp}",
+        ]
+        if str(s["notes"] or "").strip():
+            lines.append(f"• Ghi chú: {str(s['notes']).strip()}")
+        msg_text = "\n".join(lines)
+
+        delivered = False
+        for cid in allowed:
+            if await send_telegram_message(cid, msg_text):
+                delivered = True
+        if delivered:
+            notified_set.add(sub_key)
+            notified_list.append(sub_key)
+            sent_count += 1
+
+    if sent_count > 0:
+        trimmed = notified_list[-200:]
+        c.execute(
+            "INSERT INTO settings (key, value) VALUES ('tg_notified_sub_renewals', ?) "
+            "ON CONFLICT(key) DO UPDATE SET value = excluded.value",
+            (json.dumps(trimmed),),
+        )
+        conn.commit()
+    conn.close()
+    return sent_count
