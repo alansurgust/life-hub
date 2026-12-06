@@ -108,7 +108,7 @@ async def pin_auth_middleware(request: Request, call_next):
     if not path.startswith("/api/"):
         return await call_next(request)
 
-    exempt_paths = {"/api/health", "/api/webhook/sepay", "/api/auth/status", "/api/auth/login", "/api/auth/logout"}
+    exempt_paths = {"/api/health", "/api/webhook/sepay", "/api/webhook/telegram", "/api/auth/status", "/api/auth/login", "/api/auth/logout"}
     if path in exempt_paths:
         return await call_next(request)
 
@@ -341,6 +341,17 @@ async def startup_cloud_listener():
                 await asyncio.sleep(600)
 
         asyncio.create_task(_cloud_keep_alive_worker())
+
+        if os.environ.get("TELEGRAM_BOT_TOKEN", "").strip():
+            async def _register_tg_webhook_on_boot():
+                await asyncio.sleep(5)
+                try:
+                    from app.ai.telegram_bot import register_telegram_webhook
+                    await register_telegram_webhook()
+                except Exception as tg_err:
+                    logger.warning(f"[Telegram] Boot webhook registration skipped: {tg_err}")
+
+            asyncio.create_task(_register_tg_webhook_on_boot())
 
 @app.websocket("/ws/sync")
 async def websocket_sync_endpoint(websocket: WebSocket):
@@ -1617,6 +1628,35 @@ async def sepay_webhook(request: Request):
     items = payload if isinstance(payload, list) else [payload]
     res = await ingest_sepay_transactions(items, source="sepay_webhook")
     return {"success": True, **res}
+
+@app.post("/api/webhook/telegram")
+async def telegram_webhook(request: Request):
+    from app.ai.telegram_bot import get_webhook_secret, handle_telegram_update
+
+    secret = get_webhook_secret()
+    if secret:
+        provided = (request.headers.get("X-Telegram-Bot-Api-Secret-Token") or "").strip()
+        if not provided or not hmac.compare_digest(provided, secret):
+            raise HTTPException(status_code=401, detail="Invalid Telegram webhook secret")
+
+    try:
+        update = await request.json()
+    except Exception:
+        return {"ok": True}
+
+    mutated = await handle_telegram_update(update)
+    if mutated:
+        sync_manager.broadcast({
+            "event": "data_changed",
+            "source": "telegram_bot",
+            "timestamp": datetime.datetime.now().isoformat(),
+        })
+    return {"ok": True}
+
+@app.post("/api/telegram/set-webhook")
+async def telegram_set_webhook():
+    from app.ai.telegram_bot import register_telegram_webhook
+    return await register_telegram_webhook()
 
 _last_auto_sepay_refresh_ts = 0.0
 
