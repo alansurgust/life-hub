@@ -4181,6 +4181,7 @@ const calState = {
   today: `${_vnNowCal.getFullYear()}-${String(_vnNowCal.getMonth() + 1).padStart(2, '0')}-${String(_vnNowCal.getDate()).padStart(2, '0')}`,
   filter: 'all',
   events: [],
+  holidays: [],
   counts: {},
   googleConnected: false,
   googleError: '',
@@ -4204,6 +4205,7 @@ async function loadCalendarMonth(monthOverride) {
     calState.month = data.month || calState.month;
     calState.today = data.today || calState.today;
     calState.events = data.events || [];
+    calState.holidays = data.holidays || [];
     calState.counts = data.counts || {};
     calState.googleConnected = Boolean(data.google_connected);
     calState.googleError = data.google_error || '';
@@ -4291,6 +4293,12 @@ function renderUnifiedCalendar() {
     byDate[ev.date].push(ev);
   });
 
+  const holidaysByDate = {};
+  (calState.holidays || []).forEach(h => {
+    if (!holidaysByDate[h.date]) holidaysByDate[h.date] = [];
+    holidaysByDate[h.date].push(h);
+  });
+
   const grid = document.getElementById('unifiedCalendarGrid');
   if (grid) {
     const firstDay = new Date(year, month - 1, 1);
@@ -4307,10 +4315,18 @@ function renderUnifiedCalendar() {
       const isToday = dateIso === calState.today;
       const isSel = dateIso === calState.selectedDate;
       const dayEvents = byDate[dateIso] || [];
+      const dayHolidays = holidaysByDate[dateIso] || [];
+      const isHoliday = dayHolidays.length > 0;
 
-      const borderCls = isSel
-        ? 'border-[#3E5247] ring-2 ring-[#3E5247]/20 bg-white'
-        : (isToday ? 'border-[#D05D0A] bg-[#FCF0E3]/40' : 'border-[#BABDB2]/70 bg-[#FFF0E9]/50 hover:bg-white');
+      const borderCls = isHoliday
+        ? (isSel
+          ? 'border-[#3E5247] ring-2 ring-[#3E5247]/40 bg-[#BDD2C5]'
+          : (isToday ? 'border-[#D05D0A] ring-1 ring-[#D05D0A] bg-[#C9DACF]' : 'border-[#3E5247] bg-[#C9DACF] hover:bg-[#BBD0C2]'))
+        : (isSel
+          ? 'border-[#3E5247] ring-2 ring-[#3E5247]/20 bg-white'
+          : (isToday ? 'border-[#D05D0A] bg-[#FCF0E3]/40' : 'border-[#BABDB2]/70 bg-[#FFF0E9]/50 hover:bg-white'));
+
+      const holidayTitle = isHoliday ? ` title="${_calEsc(dayHolidays.map(h => h.name).join(' • '))}"` : '';
 
       const chips = dayEvents.slice(0, 3).map(ev => {
         const st = _calBadgeStyle(ev.source);
@@ -4319,10 +4335,10 @@ function renderUnifiedCalendar() {
       const more = dayEvents.length > 3 ? `<div class="text-[10px] font-bold text-[#6F7C6B] px-1">+${dayEvents.length - 3} more</div>` : '';
 
       cells.push(`
-        <div onclick="selectCalendarDay('${dateIso}')" class="min-h-[92px] rounded-xl border p-1.5 cursor-pointer transition flex flex-col gap-1 ${borderCls}">
+        <div onclick="selectCalendarDay('${dateIso}')"${holidayTitle} class="min-h-[92px] rounded-xl border p-1.5 cursor-pointer transition flex flex-col gap-1 ${borderCls}">
           <div class="flex items-center justify-between">
-            <span class="text-xs font-extrabold ${isToday ? 'px-1.5 py-0.5 rounded-md bg-[#D05D0A] text-white' : 'text-[#352116]'}">${d}</span>
-            ${dayEvents.length ? `<span class="text-[10px] text-[#6F7C6B] font-bold">${dayEvents.length}</span>` : ''}
+            <span class="text-xs font-extrabold ${isToday ? 'px-1.5 py-0.5 rounded-md bg-[#D05D0A] text-white' : (isHoliday ? 'text-[#203329]' : 'text-[#352116]')}">${d}</span>
+            ${dayEvents.length ? `<span class="text-[10px] ${isHoliday ? 'text-[#2F4037]' : 'text-[#6F7C6B]'} font-bold">${dayEvents.length}</span>` : ''}
           </div>
           <div class="space-y-0.5 overflow-hidden">${chips}${more}</div>
         </div>
@@ -4338,10 +4354,19 @@ function renderUnifiedCalendar() {
   const selList = document.getElementById('calSelectedDayList');
   if (selList) {
     const dayItems = byDate[calState.selectedDate] || [];
-    if (!dayItems.length) {
+    const selHolidays = holidaysByDate[calState.selectedDate] || [];
+    const holidayCards = selHolidays.map(h => `
+      <div class="p-3 rounded-xl bg-[#C84B09] text-[#FFF9F6] border border-[#963604] shadow-xs space-y-1">
+        <div class="text-[10px] font-extrabold uppercase tracking-wider text-[#FFE2D1]">Ngày lễ / Ngày đặc biệt</div>
+        <div class="text-sm font-extrabold">${_calEsc(h.name)}</div>
+        ${h.subtitle ? `<div class="text-[11px] text-[#FFE8DA]">${_calEsc(h.subtitle)}</div>` : ''}
+      </div>
+    `).join('');
+
+    if (!selHolidays.length && !dayItems.length) {
       selList.innerHTML = '<p class="text-xs text-[#6F7C6B] py-4 text-center">No events on this day.</p>';
     } else {
-      selList.innerHTML = dayItems.map(ev => {
+      const eventCards = dayItems.map(ev => {
         const st = _calBadgeStyle(ev.source);
         const delBtn = ev.source === 'gcal'
           ? `<button type="button" onclick="deleteCalendarEvent('${_calEsc(ev.id)}')" class="text-[10px] text-[#9BA59D] hover:text-[#D05D0A] px-1 cursor-pointer" title="Remove">✕</button>`
@@ -4361,6 +4386,7 @@ function renderUnifiedCalendar() {
           </div>
         `;
       }).join('');
+      selList.innerHTML = holidayCards + eventCards;
     }
   }
 

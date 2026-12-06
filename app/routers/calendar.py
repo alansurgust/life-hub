@@ -38,6 +38,96 @@ class CalendarEventCreate(BaseModel):
     description: str = ""
 
 
+FIXED_SOLAR_HOLIDAYS = {
+    (1, 1): ("Tết Dương lịch", "New Year's Day • Dương lịch"),
+    (2, 14): ("Lễ Tình nhân (Valentine)", "Valentine's Day • Dương lịch"),
+    (2, 27): ("Ngày Thầy thuốc Việt Nam", "Ngày kỷ niệm • Dương lịch"),
+    (3, 8): ("Ngày Quốc tế Phụ nữ (8/3)", "International Women's Day • Dương lịch"),
+    (3, 26): ("Ngày thành lập Đoàn TNCS HCM", "Ngày kỷ niệm • Dương lịch"),
+    (4, 30): ("Ngày Giải phóng miền Nam (30/4)", "Ngày lễ quốc gia • Dương lịch"),
+    (5, 1): ("Ngày Quốc tế Lao động (1/5)", "International Workers' Day • Dương lịch"),
+    (6, 1): ("Ngày Quốc tế Thiếu nhi (1/6)", "Children's Day • Dương lịch"),
+    (6, 28): ("Ngày Gia đình Việt Nam", "Ngày kỷ niệm • Dương lịch"),
+    (7, 27): ("Ngày Thương binh - Liệt sĩ", "Ngày tưởng niệm • Dương lịch"),
+    (8, 19): ("Ngày Cách mạng tháng Tám", "Ngày kỷ niệm • Dương lịch"),
+    (9, 2): ("Ngày Quốc khánh Việt Nam (2/9)", "National Day • Dương lịch"),
+    (10, 10): ("Ngày Giải phóng Thủ đô (10/10)", "Ngày kỷ niệm • Dương lịch"),
+    (10, 20): ("Ngày Phụ nữ Việt Nam (20/10)", "Vietnamese Women's Day • Dương lịch"),
+    (10, 31): ("Halloween", "Lễ hội hóa trang • Dương lịch"),
+    (11, 20): ("Ngày Nhà giáo Việt Nam (20/11)", "Vietnamese Teachers' Day • Dương lịch"),
+    (12, 22): ("Ngày thành lập Quân đội NDVN", "Ngày kỷ niệm • Dương lịch"),
+    (12, 24): ("Đêm Giáng sinh (Noel)", "Christmas Eve • Dương lịch"),
+    (12, 25): ("Lễ Giáng sinh", "Christmas Day • Dương lịch"),
+}
+
+LUNAR_HOLIDAYS_BY_DATE = {
+    # 2025
+    "2025-01-22": ("Ông Công Ông Táo", "23 tháng Chạp • Âm lịch"),
+    "2025-01-28": ("Giao thừa Tết Ất Tỵ", "29 Tết • Âm lịch"),
+    "2025-01-29": ("Mùng 1 Tết Nguyên Đán", "Tết Âm lịch Ất Tỵ"),
+    "2025-01-30": ("Mùng 2 Tết Nguyên Đán", "Tết Âm lịch Ất Tỵ"),
+    "2025-01-31": ("Mùng 3 Tết Nguyên Đán", "Tết Âm lịch Ất Tỵ"),
+    "2025-02-12": ("Rằm tháng Giêng", "15/1 Âm lịch"),
+    "2025-04-07": ("Giỗ Tổ Hùng Vương", "10/3 Âm lịch"),
+    "2025-09-06": ("Lễ Vu Lan", "15/7 Âm lịch"),
+    "2025-10-06": ("Tết Trung Thu", "15/8 Âm lịch"),
+    # 2026
+    "2026-02-10": ("Ông Công Ông Táo", "23 tháng Chạp • Âm lịch"),
+    "2026-02-16": ("Giao thừa Tết Bính Ngọ", "29 Tết • Âm lịch"),
+    "2026-02-17": ("Mùng 1 Tết Nguyên Đán", "Tết Âm lịch Bính Ngọ"),
+    "2026-02-18": ("Mùng 2 Tết Nguyên Đán", "Tết Âm lịch Bính Ngọ"),
+    "2026-02-19": ("Mùng 3 Tết Nguyên Đán", "Tết Âm lịch Bính Ngọ"),
+    "2026-03-03": ("Rằm tháng Giêng", "15/1 Âm lịch"),
+    "2026-04-26": ("Giỗ Tổ Hùng Vương", "10/3 Âm lịch"),
+    "2026-08-27": ("Lễ Vu Lan", "15/7 Âm lịch"),
+    "2026-09-25": ("Tết Trung Thu", "15/8 Âm lịch"),
+    # 2027
+    "2027-01-30": ("Ông Công Ông Táo", "23 tháng Chạp • Âm lịch"),
+    "2027-02-05": ("Giao thừa Tết Đinh Mùi", "30 Tết • Âm lịch"),
+    "2027-02-06": ("Mùng 1 Tết Nguyên Đán", "Tết Âm lịch Đinh Mùi"),
+    "2027-02-07": ("Mùng 2 Tết Nguyên Đán", "Tết Âm lịch Đinh Mùi"),
+    "2027-02-08": ("Mùng 3 Tết Nguyên Đán", "Tết Âm lịch Đinh Mùi"),
+    "2027-02-20": ("Rằm tháng Giêng", "15/1 Âm lịch"),
+    "2027-04-16": ("Giỗ Tổ Hùng Vương", "10/3 Âm lịch"),
+    "2027-08-16": ("Lễ Vu Lan", "15/7 Âm lịch"),
+    "2027-09-15": ("Tết Trung Thu", "15/8 Âm lịch"),
+    # 2028
+    "2028-01-19": ("Ông Công Ông Táo", "23 tháng Chạp • Âm lịch"),
+    "2028-01-25": ("Giao thừa Tết Mậu Thân", "30 Tết • Âm lịch"),
+    "2028-01-26": ("Mùng 1 Tết Nguyên Đán", "Tết Âm lịch Mậu Thân"),
+    "2028-01-27": ("Mùng 2 Tết Nguyên Đán", "Tết Âm lịch Mậu Thân"),
+    "2028-01-28": ("Mùng 3 Tết Nguyên Đán", "Tết Âm lịch Mậu Thân"),
+    "2028-02-09": ("Rằm tháng Giêng", "15/1 Âm lịch"),
+    "2028-04-04": ("Giỗ Tổ Hùng Vương", "10/3 Âm lịch"),
+    "2028-09-03": ("Lễ Vu Lan", "15/7 Âm lịch"),
+    "2028-10-03": ("Tết Trung Thu", "15/8 Âm lịch"),
+    # 2029
+    "2029-02-06": ("Ông Công Ông Táo", "23 tháng Chạp • Âm lịch"),
+    "2029-02-12": ("Giao thừa Tết Kỷ Dậu", "29 Tết • Âm lịch"),
+    "2029-02-13": ("Mùng 1 Tết Nguyên Đán", "Tết Âm lịch Kỷ Dậu"),
+    "2029-02-14": ("Mùng 2 Tết Nguyên Đán", "Tết Âm lịch Kỷ Dậu"),
+    "2029-02-15": ("Mùng 3 Tết Nguyên Đán", "Tết Âm lịch Kỷ Dậu"),
+    "2029-02-27": ("Rằm tháng Giêng", "15/1 Âm lịch"),
+    "2029-04-23": ("Giỗ Tổ Hùng Vương", "10/3 Âm lịch"),
+    "2029-08-24": ("Lễ Vu Lan", "15/7 Âm lịch"),
+    "2029-09-22": ("Tết Trung Thu", "15/8 Âm lịch"),
+}
+
+
+def _get_holidays_for_month(year: int, month_num: int) -> List[Dict[str, str]]:
+    last_day = calendar.monthrange(year, month_num)[1]
+    out: List[Dict[str, str]] = []
+    for day in range(1, last_day + 1):
+        date_iso = f"{year:04d}-{month_num:02d}-{day:02d}"
+        if (month_num, day) in FIXED_SOLAR_HOLIDAYS:
+            name, sub = FIXED_SOLAR_HOLIDAYS[(month_num, day)]
+            out.append({"date": date_iso, "name": name, "kind": "solar", "subtitle": sub})
+        if date_iso in LUNAR_HOLIDAYS_BY_DATE:
+            name, sub = LUNAR_HOLIDAYS_BY_DATE[date_iso]
+            out.append({"date": date_iso, "name": name, "kind": "lunar", "subtitle": sub})
+    return out
+
+
 async def sync_google_calendar_to_turso(months: Optional[List[str]] = None) -> Dict[str, Any]:
     """2-way sync: push any local unsynced events to Google Calendar and pull Google events into Turso."""
     from app.ai.telegram_bot import _call_gworkspace, _get_gworkspace_config
@@ -368,6 +458,7 @@ async def get_calendar_month(month: Optional[str] = Query(None)):
         "google_connected": google_connected,
         "last_sync": last_sync,
         "events": events,
+        "holidays": _get_holidays_for_month(year, month_num),
         "counts": counts,
     }
 
