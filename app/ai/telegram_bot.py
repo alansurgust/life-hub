@@ -1,5 +1,6 @@
 import asyncio
 import datetime
+import json
 import logging
 import os
 from typing import Any, Dict, List, Optional, Tuple
@@ -659,3 +660,85 @@ async def handle_telegram_update(update: Dict[str, Any]) -> bool:
     reply, mutated = await _handle_ai_message(str(chat_id), text)
     await send_telegram_message(chat_id, reply)
     return mutated
+
+
+async def check_and_send_calendar_reminders() -> int:
+    """Check Google Calendar events starting within 1-35 mins and send 1-time Telegram reminders."""
+    token = _get_bot_token()
+    allowed = _get_allowed_chat_ids()
+    gw_url, _ = _get_gworkspace_config()
+    if not token or not allowed or not gw_url:
+        return 0
+
+    now_vn = datetime.datetime.now(VN_TZ)
+    start_iso = now_vn.isoformat()
+    end_iso = (now_vn + datetime.timedelta(minutes=40)).isoformat()
+    res = await _call_gworkspace({"action": "calendar_list", "start": start_iso, "end": end_iso})
+    if not res.get("ok"):
+        return 0
+
+    events = res.get("events") or []
+    if not events:
+        return 0
+
+    conn = get_db_connection()
+    c = conn.cursor()
+    c.execute("SELECT value FROM settings WHERE key = 'tg_notified_cal_events'")
+    row = c.fetchone()
+    try:
+        notified_list: List[str] = json.loads(row["value"]) if (row and row["value"]) else []
+    except Exception:
+        notified_list = []
+    notified_set = set(notified_list)
+
+    sent_count = 0
+    for ev in events:
+        if not isinstance(ev, dict) or ev.get("all_day"):
+            continue
+        start_str = str(ev.get("start") or "").strip()
+        if not start_str:
+            continue
+        try:
+            start_dt = datetime.datetime.strptime(start_str, "%Y-%m-%d %H:%M").replace(tzinfo=VN_TZ)
+        except Exception:
+            continue
+
+        mins_left = round((start_dt - now_vn).total_seconds() / 60.0)
+        if not (1 <= mins_left <= 35):
+            continue
+
+        ev_key = f"{ev.get('id') or ev.get('title')}||{start_str}"
+        if ev_key in notified_set:
+            continue
+
+        title = str(ev.get("title") or "Sự kiện").strip()
+        end_str = str(ev.get("end") or "").strip()
+        loc = str(ev.get("location") or "").strip()
+        lines = [
+            f"⏰ Nhắc lịch sau {mins_left} phút nữa:",
+            f"• {title}",
+            f"• Thời gian: {start_str}" + (f" -> {end_str}" if end_str else ""),
+        ]
+        if loc:
+            lines.append(f"• Địa điểm: {loc}")
+        msg_text = "\n".join(lines)
+
+        delivered = False
+        for cid in allowed:
+            if await send_telegram_message(cid, msg_text):
+                delivered = True
+        if delivered:
+            notified_set.add(ev_key)
+            notified_list.append(ev_key)
+            sent_count += 1
+
+    if sent_count > 0:
+        trimmed = notified_list[-100:]
+        c.execute(
+            "INSERT INTO settings (key, value) VALUES ('tg_notified_cal_events', ?) "
+            "ON CONFLICT(key) DO UPDATE SET value = excluded.value",
+            (json.dumps(trimmed),),
+        )
+        conn.commit()
+    conn.close()
+    return sent_count

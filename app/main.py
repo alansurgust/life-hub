@@ -353,6 +353,19 @@ async def startup_cloud_listener():
 
             asyncio.create_task(_register_tg_webhook_on_boot())
 
+            if os.environ.get("TELEGRAM_ALLOWED_CHAT_ID", "").strip() and os.environ.get("GWORKSPACE_WEBHOOK_URL", "").strip():
+                async def _calendar_reminder_worker():
+                    await asyncio.sleep(30)
+                    while True:
+                        try:
+                            from app.ai.telegram_bot import check_and_send_calendar_reminders
+                            await check_and_send_calendar_reminders()
+                        except Exception as rem_err:
+                            logger.debug(f"[CalendarReminder] Loop error: {rem_err}")
+                        await asyncio.sleep(300)
+
+                asyncio.create_task(_calendar_reminder_worker())
+
 @app.websocket("/ws/sync")
 async def websocket_sync_endpoint(websocket: WebSocket):
     pin, _ = _get_configured_pin()
