@@ -702,7 +702,15 @@ def _load_ai_context() -> Dict[str, Any]:
             """,
             (today_str,),
         )
-        upcoming_exams = [dict(r) for r in c.fetchall()]
+        upcoming_exams = []
+        for r in c.fetchall():
+            ex = dict(r)
+            try:
+                ex_date = datetime.date.fromisoformat(str(ex.get("date") or "")[:10])
+                ex["days_until"] = (ex_date - today).days
+            except Exception:
+                pass
+            upcoming_exams.append(ex)
     except Exception:
         upcoming_exams = []
 
@@ -968,7 +976,7 @@ async def _handle_ai_message(chat_id: str, text: str) -> Tuple[str, bool, List[D
         "CRITICAL FORMATTING RULE: Output clean plain text ONLY. NEVER use Markdown bold/italic asterisks (`**` or `*`); use simple `•` or `-` bullets and clean line breaks for mobile readability.\n"
         "You have access to the user's pending & completed todos, habits, English speaking sessions, personal/health/family notes, today's & recent transactions, monthly finance summary, Turso Calendar (today, next 14d, upcoming exams), HUST in-progress courses, and (when queried) live Google Calendar & Gmail.\n"
         "Distinguish clearly between Today's Spending (Today's Transactions) vs This Month's Total (Finance summary).\n"
-        f"Today is {ctx['today']} (UTC+7).\n"
+        f"Today is {ctx['today']} (YYYY-MM-DD, tức ngày {ctx['today'][8:10]} tháng {ctx['today'][5:7]} năm {ctx['today'][:4]}, UTC+7).\n"
         f"Valid Finance categories ONLY: {valid_cats}.\n"
         "Return ONLY valid JSON: {\"reply\": \"...\", \"actions\": [...]}.\n"
         "Supported action objects:\n"
@@ -983,7 +991,7 @@ async def _handle_ai_message(chat_id: str, text: str) -> Tuple[str, bool, List[D
         "1. NO EMPTY PROMISES / NO STALLING: You only get ONE turn per user message. NEVER say 'Em sẽ kiểm tra lại ngay ạ', 'Để em xem lại', or apologize without answering. Answer completely right now using the provided context. Only state data is missing if it truly does not exist in the context.\n"
         "2. EXAM SCHEDULE QUERIES (lịch thi / môn thi / khi nào thi / phòng thi): Always use 'Upcoming Exams (Turso Calendar)' AND 'HUST In-Progress Courses' (check `notes` for exam dates/rooms). NEVER confuse weekly class schedule (`schedule_info`) with exam dates. Present exams chronologically in a clean scannable list:\n"
         "   • DD/MM/YYYY (HH:MM-HH:MM): Tên môn (Mã HP) - Phòng ...\n"
-        "   Also state how many days remain until the earliest exam, and briefly note if any in-progress courses (e.g., GDTC PE2501, PE1015) have no centralized exam date yet.\n"
+        "   Also state how many days remain until the earliest exam using the EXACT pre-computed `days_until` integer from 'Upcoming Exams' (NEVER calculate date differences yourself), and briefly note if any in-progress courses (e.g., GDTC PE2501, PE1015) have no centralized exam date yet.\n"
         "3. DAILY OVERVIEW / EVALUATION QUERIES (tổng quan trong ngày / đánh giá ngày / hôm nay thế nào / review ngày): DO NOT dump a raw list of individual transactions! Only list individual transactions if the user explicitly asks for 'chi tiết chi tiêu' or 'các khoản chi hôm nay'. Instead, give a sharp, structured daily evaluation:\n"
         "   • Đánh giá tổng quan (X/10): 1-2 câu nhận xét chân thực về nhịp độ hôm nay (công việc, kỷ luật thói quen, học tập, tài chính).\n"
         "   • Điểm làm tốt: Việc đã hoàn thành hôm nay, thói quen đã check-in, luyện nói tiếng Anh (nếu có).\n"
