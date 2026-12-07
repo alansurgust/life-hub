@@ -219,6 +219,26 @@ class TursoConnection:
                 _raise_for_turso_error(item.get("error", {}))
         return results
 
+    def execute_batch_results(self, statements: Sequence[Tuple[str, Iterable[Any]]]) -> List[List[TursoRow]]:
+        """Execute multiple SELECT statements in 1 pipeline HTTP call and return decoded TursoRow lists."""
+        raw_results = self.execute_batch(statements)
+        out: List[List[TursoRow]] = []
+        for item in raw_results:
+            if item.get("type") != "ok":
+                continue
+            resp = item.get("response") or {}
+            if resp.get("type") != "execute":
+                continue
+            res_obj = resp.get("result") or {}
+            cols_meta = res_obj.get("cols") or []
+            col_names = [c.get("name") or f"col_{i}" for i, c in enumerate(cols_meta)]
+            raw_rows = res_obj.get("rows") or []
+            out.append([
+                TursoRow(col_names, [_decode_cell(cell) for cell in raw_row])
+                for raw_row in raw_rows
+            ])
+        return out
+
     def commit(self) -> None:
         # Stateless Hrana pipeline requests auto-commit
         pass

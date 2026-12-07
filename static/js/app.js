@@ -884,6 +884,23 @@ async function loadOverview() {
       if (typeof animateNumberValue === 'function') animateNumberValue(expEl, data.total_expense, 650, v => formatCurrency(v));
       else expEl.textContent = formatCurrency(data.total_expense);
     }
+    const forecastEl = document.getElementById('cardExpenseForecast');
+    if (forecastEl) {
+      const parts = [];
+      if (data.expense_mom_pct !== null && data.expense_mom_pct !== undefined) {
+        const sign = data.expense_mom_pct > 0 ? '+' : '';
+        parts.push(`vs last mo: ${sign}${data.expense_mom_pct}%`);
+      }
+      if (data.forecast_expense !== null && data.forecast_expense !== undefined) {
+        parts.push(`Est. month-end: ${formatCurrency(data.forecast_expense)}`);
+      }
+      if (parts.length) {
+        forecastEl.textContent = parts.join(' • ');
+        forecastEl.classList.remove('hidden');
+      } else {
+        forecastEl.classList.add('hidden');
+      }
+    }
     const incEl = document.getElementById('cardTotalIncome');
     if (incEl) {
       if (typeof animateNumberValue === 'function') animateNumberValue(incEl, data.total_income, 650, v => formatCurrency(v));

@@ -1,6 +1,40 @@
 import os
 import sqlite3
+import threading
+import time
 from typing import List, Dict, Any, Optional
+
+
+_TTL_CACHE: Dict[str, tuple[float, Any]] = {}
+_TTL_LOCK = threading.Lock()
+
+
+def cache_get(key: str) -> Any:
+    now = time.monotonic()
+    with _TTL_LOCK:
+        entry = _TTL_CACHE.get(key)
+        if not entry:
+            return None
+        exp, val = entry
+        if now > exp:
+            _TTL_CACHE.pop(key, None)
+            return None
+        return val
+
+
+def cache_set(key: str, val: Any, ttl_sec: float = 10.0) -> None:
+    exp = time.monotonic() + ttl_sec
+    with _TTL_LOCK:
+        _TTL_CACHE[key] = (exp, val)
+
+
+def cache_invalidate(prefix: str = "") -> None:
+    with _TTL_LOCK:
+        if not prefix:
+            _TTL_CACHE.clear()
+        else:
+            for k in [k for k in _TTL_CACHE if k.startswith(prefix)]:
+                _TTL_CACHE.pop(k, None)
 
 
 def _load_env_fallback():

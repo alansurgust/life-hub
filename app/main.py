@@ -19,7 +19,11 @@ from fastapi.middleware.cors import CORSMiddleware
 from fastapi.staticfiles import StaticFiles
 from fastapi.responses import FileResponse, StreamingResponse, JSONResponse
 
-from app.database import get_db_connection, init_db, migrate_categories_to_english, ensure_opening_balance, ensure_initial_subscriptions, is_turso_enabled, get_db_status
+from app.database import (
+    get_db_connection, init_db, migrate_categories_to_english, ensure_opening_balance,
+    ensure_initial_subscriptions, is_turso_enabled, get_db_status,
+    cache_get, cache_set, cache_invalidate
+)
 from app.models import (
     TransactionCreate, TransactionUpdate, SettingsUpdate, RawTextUpload, UserRuleCreate, CategoryUpdate,
     TodoCreate, TodoUpdate, TodoStatusUpdate, HabitCreate, HabitUpdate, JournalEntryCreate, NoteCreate, NoteUpdate,
@@ -54,12 +58,14 @@ from app.routers.backup import router as backup_router
 from app.routers.subscriptions import router as subscriptions_router
 from app.routers.telegram import router as telegram_router
 from app.routers.calendar import router as calendar_router
+from app.routers.journal import router as journal_router
 
 app.include_router(budgets_router)
 app.include_router(backup_router)
 app.include_router(subscriptions_router)
 app.include_router(telegram_router)
 app.include_router(calendar_router)
+app.include_router(journal_router)
 
 # Enable CORS for flexibility
 app.add_middleware(
@@ -85,11 +91,41 @@ async def no_stale_cache_middleware(request, call_next):
 
 # ================= PIN LOCK SECURITY & HEALTHCHECK =================
 PIN_COOKIE_NAME = "lh_auth"
+_PIN_FAIL_LOG: dict[str, list[float]] = {}
+
+
+def _hash_pin(pin: str) -> str:
+    import secrets
+    salt = secrets.token_hex(16)
+    dk = hashlib.pbkdf2_hmac("sha256", pin.encode("utf-8"), bytes.fromhex(salt), 100_000).hex()
+    return f"pbkdf2_sha256${salt}${dk}"
+
+
+def _verify_pin(input_pin: str, stored_pin: str) -> bool:
+    inp = (input_pin or "").strip()
+    st = (stored_pin or "").strip()
+    if not st:
+        return True
+    if st.startswith("pbkdf2_sha256$"):
+        parts = st.split("$", 2)
+        if len(parts) != 3:
+            return False
+        _, salt_hex, expected_hex = parts
+        try:
+            dk = hashlib.pbkdf2_hmac("sha256", inp.encode("utf-8"), bytes.fromhex(salt_hex), 100_000).hex()
+            return hmac.compare_digest(dk, expected_hex)
+        except Exception:
+            return False
+    return hmac.compare_digest(inp, st)
+
 
 def _get_configured_pin() -> tuple[str, str]:
     env_pin = os.environ.get("APP_PIN", "").strip()
     if env_pin:
         return env_pin, "env"
+    cached = cache_get("auth:app_pin")
+    if cached is not None:
+        return cached
     try:
         conn = get_db_connection()
         c = conn.cursor()
@@ -97,14 +133,17 @@ def _get_configured_pin() -> tuple[str, str]:
         row = c.fetchone()
         conn.close()
         db_pin = (row["value"] if row and row["value"] else "").strip()
-        if db_pin:
-            return db_pin, "db"
+        res = (db_pin, "db") if db_pin else ("", "none")
+        cache_set("auth:app_pin", res, ttl_sec=60.0)
+        return res
     except Exception:
         pass
     return "", "none"
 
+
 def _make_pin_token(pin: str) -> str:
     return hmac.new(pin.encode("utf-8"), b"lifehub-pin-v1", hashlib.sha256).hexdigest()
+
 
 def _is_cookie_valid(cookie_val: Optional[str], pin: str) -> bool:
     if not pin:
@@ -113,6 +152,7 @@ def _is_cookie_valid(cookie_val: Optional[str], pin: str) -> bool:
         return False
     expected = _make_pin_token(pin)
     return hmac.compare_digest(cookie_val, expected)
+
 
 @app.middleware("http")
 async def pin_auth_middleware(request: Request, call_next):
@@ -124,7 +164,7 @@ async def pin_auth_middleware(request: Request, call_next):
     if path in exempt_paths:
         return await call_next(request)
 
-    pin, _ = _get_configured_pin()
+    pin, _ = await asyncio.to_thread(_get_configured_pin)
     if not pin:
         return await call_next(request)
 
@@ -155,12 +195,22 @@ def auth_status(request: Request):
     }
 
 @app.post("/api/auth/login")
-def auth_login(payload: PinLoginRequest):
+def auth_login(payload: PinLoginRequest, request: Request):
+    client_ip = (request.client.host if request.client else "unknown") or "unknown"
+    now_ts = time.monotonic()
+    fails = [t for t in _PIN_FAIL_LOG.get(client_ip, []) if now_ts - t < 300.0]
+    _PIN_FAIL_LOG[client_ip] = fails
+    if len(fails) >= 5:
+        raise HTTPException(status_code=429, detail="Quá nhiều lần nhập sai PIN. Vui lòng thử lại sau 5 phút.")
+
     pin, _ = _get_configured_pin()
     if not pin:
         return {"status": "ok", "pin_enabled": False}
-    if not hmac.compare_digest(payload.pin.strip(), pin):
+    if not _verify_pin(payload.pin, pin):
+        fails.append(now_ts)
+        _PIN_FAIL_LOG[client_ip] = fails
         raise HTTPException(status_code=401, detail="Incorrect PIN")
+    _PIN_FAIL_LOG.pop(client_ip, None)
     resp = JSONResponse({"status": "ok", "authenticated": True})
     resp.set_cookie(
         key=PIN_COOKIE_NAME,
@@ -218,16 +268,18 @@ class RealtimeSyncManager:
 
     def broadcast(self, message: dict):
         source = message.get("source", "")
-        if message.get("event") == "data_changed" and source not in ("import_sync", "cloud_pull", "cloud_sync", "gist_restore"):
-            try:
-                from app.cloud_persistence import schedule_gist_backup
-                gist_delay = 5.0 if is_turso_enabled() else 0.5
-                schedule_gist_backup(export_sync_data, delay_sec=gist_delay)
-            except Exception as ex:
-                logger.debug(f"[WS-Sync] Gist backup error: {ex}")
+        if message.get("event") == "data_changed":
+            cache_invalidate("stats:")
+            cache_invalidate("auth:")
+            if source not in ("import_sync", "cloud_pull", "cloud_sync", "gist_restore") and not is_turso_enabled():
+                try:
+                    from app.cloud_persistence import schedule_gist_backup
+                    schedule_gist_backup(export_sync_data, delay_sec=0.5)
+                except Exception as ex:
+                    logger.debug(f"[WS-Sync] Gist backup error: {ex}")
 
             # If running locally on laptop, immediately push fresh state to Render Cloud in background
-            if not is_cloud_instance():
+            if source not in ("import_sync", "cloud_pull", "cloud_sync", "gist_restore") and not is_cloud_instance():
                 try:
                     schedule_cloud_push(delay_sec=1.0)
                 except Exception as ex:
@@ -400,6 +452,7 @@ async def startup_cloud_listener():
             if os.environ.get("TELEGRAM_ALLOWED_CHAT_ID", "").strip():
                 async def _reminder_worker():
                     await asyncio.sleep(30)
+                    tick = 0
                     while True:
                         try:
                             from app.ai.telegram_bot import check_and_send_subscription_reminders
@@ -427,14 +480,21 @@ async def startup_cloud_listener():
 
                         try:
                             from app.routers.backup import check_and_run_nightly_backup
-                            await check_and_run_nightly_backup(export_sync_data)
+                            ran_nightly = await check_and_run_nightly_backup(export_sync_data)
+                            if ran_nightly and is_turso_enabled():
+                                from app.cloud_persistence import save_data_to_gist_sync
+                                await asyncio.to_thread(save_data_to_gist_sync, await asyncio.to_thread(export_sync_data))
                         except Exception as bkp_err:
                             logger.debug(f"[NightlyBackup] Loop error: {bkp_err}")
 
                         if os.environ.get("GWORKSPACE_WEBHOOK_URL", "").strip():
                             try:
-                                from app.routers.calendar import sync_google_calendar_to_turso
-                                await sync_google_calendar_to_turso()
+                                if tick % 12 == 0:
+                                    from app.routers.calendar import sync_google_calendar_to_turso
+                                    await sync_google_calendar_to_turso()
+                                else:
+                                    from app.routers.calendar import sync_google_calendar_upcoming
+                                    await sync_google_calendar_upcoming(3)
                             except Exception as cal_sync_err:
                                 logger.debug(f"[CalendarSync] Loop error: {cal_sync_err}")
                             try:
@@ -442,6 +502,7 @@ async def startup_cloud_listener():
                                 await check_and_send_calendar_reminders()
                             except Exception as rem_err:
                                 logger.debug(f"[CalendarReminder] Loop error: {rem_err}")
+                        tick += 1
                         await asyncio.sleep(300)
 
                 asyncio.create_task(_reminder_worker())
@@ -587,7 +648,12 @@ STATIC_DIR = os.path.join(os.path.dirname(os.path.dirname(__file__)), "static")
 
 @app.get("/api/stats/overview")
 def get_stats_overview(month: Optional[str] = Query(None)):
-    """Returns overview KPI metrics for the selected month or all time."""
+    """Returns overview KPI metrics, MoM % comparison, and month-end forecast."""
+    cache_key = f"stats:overview:{month or 'default'}"
+    cached = cache_get(cache_key)
+    if cached is not None:
+        return cached
+
     conn = get_db_connection()
     try:
         c = conn.cursor()
@@ -596,7 +662,6 @@ def get_stats_overview(month: Optional[str] = Query(None)):
         c.execute("SELECT DISTINCT month FROM transactions ORDER BY month DESC")
         available_months = [row["month"] for row in c.fetchall()]
 
-        # If no month specified, default to latest month in DB
         selected_month = month
         if not selected_month and available_months:
             selected_month = available_months[0]
@@ -607,43 +672,74 @@ def get_stats_overview(month: Optional[str] = Query(None)):
             where_clause = "WHERE month = ?"
             params = [selected_month]
 
-        # Calculate Total Income (excluding Refund / Excluded)
-        c.execute(f"SELECT COALESCE(SUM(amount), 0) FROM transactions {where_clause} {'AND' if where_clause else 'WHERE'} type = 'income' AND category != 'Refund / Excluded'", params)
-        total_income = float(c.fetchone()[0] or 0)
+        and_or_where = "AND" if where_clause else "WHERE"
+        stmts = [
+            (f"SELECT COALESCE(SUM(amount), 0) FROM transactions {where_clause} {and_or_where} type = 'income' AND category != 'Refund / Excluded'", tuple(params)),
+            (f"SELECT COALESCE(SUM(amount), 0) FROM transactions {where_clause} {and_or_where} type = 'income' AND category = 'Refund / Excluded'", tuple(params)),
+            (f"SELECT COALESCE(SUM(amount), 0) FROM transactions {where_clause} {and_or_where} type = 'expense'", tuple(params)),
+            (f"SELECT COUNT(*) FROM transactions {where_clause}", tuple(params)),
+            (f"SELECT category, SUM(amount) as cat_total FROM transactions {where_clause} {and_or_where} type = 'expense' GROUP BY category ORDER BY cat_total DESC LIMIT 1", tuple(params)),
+        ]
 
-        # Calculate Refund total (excluded from Income, offsets Expense, preserved in Net Balance)
-        c.execute(f"SELECT COALESCE(SUM(amount), 0) FROM transactions {where_clause} {'AND' if where_clause else 'WHERE'} type = 'income' AND category = 'Refund / Excluded'", params)
-        total_refund = float(c.fetchone()[0] or 0)
+        prev_month_iso = None
+        if selected_month and selected_month != "all" and "-" in selected_month:
+            try:
+                y_s, m_s = selected_month.split("-")
+                yr, mo = int(y_s), int(m_s)
+                py, pm = (yr - 1, 12) if mo == 1 else (yr, mo - 1)
+                prev_month_iso = f"{py:04d}-{pm:02d}"
+                stmts.append(("SELECT COALESCE(SUM(amount), 0) FROM transactions WHERE month = ? AND type = 'expense'", (prev_month_iso,)))
+                stmts.append(("SELECT COALESCE(SUM(amount), 0) FROM transactions WHERE month = ? AND type = 'income' AND category = 'Refund / Excluded'", (prev_month_iso,)))
+                stmts.append(("SELECT amount, end_date FROM subscriptions WHERE status = 'active' AND end_date LIKE ?", (f"{selected_month}-%",)))
+            except Exception:
+                prev_month_iso = None
 
-        # Calculate Total Expense (offset by Refund)
-        c.execute(f"SELECT COALESCE(SUM(amount), 0) FROM transactions {where_clause} {'AND' if where_clause else 'WHERE'} type = 'expense'", params)
-        raw_expense = float(c.fetchone()[0] or 0)
+        if hasattr(conn, "execute_batch_results"):
+            res_list = conn.execute_batch_results(stmts)
+        else:
+            res_list = [c.execute(s, p).fetchall() for s, p in stmts]
+
+        total_income = float(res_list[0][0][0] or 0) if res_list[0] else 0.0
+        total_refund = float(res_list[1][0][0] or 0) if res_list[1] else 0.0
+        raw_expense = float(res_list[2][0][0] or 0) if res_list[2] else 0.0
         total_expense = max(0.0, raw_expense - total_refund)
+        total_transactions = int(res_list[3][0][0] or 0) if res_list[3] else 0
+        top_cat_row = res_list[4][0] if res_list[4] else None
 
-        # Transaction count
-        c.execute(f"SELECT COUNT(*) FROM transactions {where_clause}", params)
-        total_transactions = c.fetchone()[0]
-
-        # Top spending category
-        c.execute(f"""
-            SELECT category, SUM(amount) as cat_total 
-            FROM transactions 
-            {where_clause} {'AND' if where_clause else 'WHERE'} type = 'expense'
-            GROUP BY category 
-            ORDER BY cat_total DESC 
-            LIMIT 1
-        """, params)
-        top_cat_row = c.fetchone()
         top_category = {
             "name": top_cat_row["category"] if top_cat_row else "None",
             "amount": top_cat_row["cat_total"] if top_cat_row else 0,
-            "percentage": round((top_cat_row["cat_total"] / raw_expense * 100), 1) if (top_cat_row and raw_expense > 0) else 0
+            "percentage": round((top_cat_row["cat_total"] / raw_expense * 100), 1) if (top_cat_row and raw_expense > 0) else 0,
         }
+
+        prev_month_expense = None
+        expense_mom_pct = None
+        forecast_expense = None
+        if prev_month_iso and len(res_list) >= 8:
+            prev_raw = float(res_list[5][0][0] or 0) if res_list[5] else 0.0
+            prev_ref = float(res_list[6][0][0] or 0) if res_list[6] else 0.0
+            prev_month_expense = max(0.0, prev_raw - prev_ref)
+            if prev_month_expense > 0:
+                expense_mom_pct = round(((total_expense - prev_month_expense) / prev_month_expense) * 100.0, 1)
+
+            today_vn = get_vn_today()
+            if selected_month == today_vn.strftime("%Y-%m"):
+                days_in_m = calendar.monthrange(today_vn.year, today_vn.month)[1]
+                elapsed = max(1, today_vn.day)
+                remaining_days = max(0, days_in_m - elapsed)
+                daily_pace = total_expense / elapsed
+                today_iso = today_vn.isoformat()
+                upcoming_subs = sum(
+                    float(sr["amount"] or 0)
+                    for sr in res_list[7]
+                    if str(sr["end_date"] or "")[:10] > today_iso
+                )
+                forecast_expense = round(total_expense + daily_pace * remaining_days + upcoming_subs)
 
         net_balance = total_income + total_refund - raw_expense
         savings_rate = round((net_balance / total_income * 100), 1) if total_income > 0 else 0.0
 
-        return {
+        result = {
             "selected_month": selected_month or "all",
             "available_months": available_months,
             "total_income": total_income,
@@ -652,8 +748,13 @@ def get_stats_overview(month: Optional[str] = Query(None)):
             "net_balance": net_balance,
             "savings_rate": savings_rate,
             "total_transactions": total_transactions,
-            "top_category": top_category
+            "top_category": top_category,
+            "prev_month_expense": prev_month_expense,
+            "expense_mom_pct": expense_mom_pct,
+            "forecast_expense": forecast_expense,
         }
+        cache_set(cache_key, result, ttl_sec=5.0)
+        return result
     finally:
         conn.close()
 
@@ -1919,15 +2020,18 @@ def update_settings(payload: SettingsUpdate):
             continue
         if k in secret_fields and str(v).strip() == "":
             continue
-        c.execute("INSERT INTO settings (key, value) VALUES (?, ?) ON CONFLICT(key) DO UPDATE SET value = excluded.value", (k, str(v).strip()))
+        val_to_store = _hash_pin(str(v).strip()) if k == "app_pin" else str(v).strip()
+        c.execute("INSERT INTO settings (key, value) VALUES (?, ?) ON CONFLICT(key) DO UPDATE SET value = excluded.value", (k, val_to_store))
     conn.commit()
     conn.close()
+    cache_invalidate("auth:")
     new_pin = str(updates.get("app_pin") or "").strip()
     if new_pin:
+        stored_pin, _ = _get_configured_pin()
         resp = JSONResponse({"status": "success"})
         resp.set_cookie(
             key=PIN_COOKIE_NAME,
-            value=_make_pin_token(new_pin),
+            value=_make_pin_token(stored_pin),
             max_age=30 * 86400,
             httponly=True,
             samesite="lax",
@@ -2960,60 +3064,6 @@ def delete_habit(habit_id: int):
     conn.commit()
     conn.close()
     sync_manager.broadcast({"event": "data_changed", "tab": "habits", "action": "delete", "habit_id": habit_id, "timestamp": datetime.datetime.now().isoformat()})
-    return {"success": True}
-
-# =========================================================================
-# SECTION 4: JOURNAL & MOOD (AppFlowy)
-# =========================================================================
-
-@app.get("/api/journal")
-def get_journal(date: Optional[str] = None, limit: int = 15):
-    conn = get_db_connection()
-    c = conn.cursor()
-
-    if date:
-        c.execute("SELECT * FROM journal_entries WHERE date = ?", (date,))
-        row = c.fetchone()
-        entry = dict(row) if row else None
-        conn.close()
-        return {"entry": entry}
-
-    c.execute("SELECT * FROM journal_entries ORDER BY date DESC LIMIT ?", (limit,))
-    entries = [dict(row) for row in c.fetchall()]
-    conn.close()
-    return {"entries": entries}
-
-@app.post("/api/journal")
-def save_journal(entry: JournalEntryCreate):
-    conn = get_db_connection()
-    c = conn.cursor()
-    c.execute("""
-        INSERT INTO journal_entries (date, title, content, mood, gratitude, improvement, updated_at)
-        VALUES (?, ?, ?, ?, ?, ?, CURRENT_TIMESTAMP)
-        ON CONFLICT(date) DO UPDATE SET
-            title = excluded.title,
-            content = excluded.content,
-            mood = excluded.mood,
-            gratitude = excluded.gratitude,
-            improvement = excluded.improvement,
-            updated_at = CURRENT_TIMESTAMP
-    """, (entry.date, entry.title or "", entry.content or "", entry.mood or "good", entry.gratitude or "", entry.improvement or ""))
-    conn.commit()
-
-    c.execute("SELECT * FROM journal_entries WHERE date = ?", (entry.date,))
-    saved = dict(c.fetchone())
-    conn.close()
-    sync_manager.broadcast({"event": "data_changed", "tab": "journal", "action": "save", "date": entry.date, "timestamp": datetime.datetime.now().isoformat()})
-    return saved
-
-@app.delete("/api/journal/{entry_id}")
-def delete_journal(entry_id: int):
-    conn = get_db_connection()
-    c = conn.cursor()
-    c.execute("DELETE FROM journal_entries WHERE id = ?", (entry_id,))
-    conn.commit()
-    conn.close()
-    sync_manager.broadcast({"event": "data_changed", "tab": "journal", "action": "delete", "entry_id": entry_id, "timestamp": datetime.datetime.now().isoformat()})
     return {"success": True}
 
 # =========================================================================

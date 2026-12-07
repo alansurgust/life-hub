@@ -13,6 +13,18 @@ function doPost(e) {
     );
     var file = folder.createFile(blob);
 
+    // Optional 30-day retention cleanup for old backups
+    if (payload.retentionDays && Number(payload.retentionDays) > 0) {
+      var cutoffMs = Date.now() - Number(payload.retentionDays) * 86400000;
+      var files = folder.getFiles();
+      while (files.hasNext()) {
+        var f = files.next();
+        if (f.getId() !== file.getId() && f.getDateCreated().getTime() < cutoffMs) {
+          f.setTrashed(true);
+        }
+      }
+    }
+
     return ContentService.createTextOutput(
       JSON.stringify({ ok: true, id: file.getId(), name: file.getName(), url: file.getUrl() })
     ).setMimeType(ContentService.MimeType.JSON);

@@ -107,6 +107,7 @@ async def run_encrypted_gdrive_backup(export_fn: Callable[[], Dict[str, Any]]) -
         "filename": filename,
         "mimeType": "application/octet-stream",
         "data": b64_data,
+        "retentionDays": 30,
     }
 
     async with httpx.AsyncClient(timeout=30.0, follow_redirects=True) as client:

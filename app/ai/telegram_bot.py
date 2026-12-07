@@ -4,6 +4,7 @@ import json
 import logging
 import os
 import re
+import time
 from typing import Any, Dict, List, Optional, Tuple
 
 import httpx
@@ -366,6 +367,53 @@ async def notify_new_expense_to_telegram(
     date_iso: str,
 ) -> int:
     return await notify_new_transaction_to_telegram(tx_id, "expense", amount, description, category, date_iso)
+
+
+def build_habits_checkin_keyboard() -> Optional[Dict[str, Any]]:
+    """Build 1-tap inline check-in buttons for today's remaining habits."""
+    today_str = _get_vn_today().isoformat()
+    conn = get_db_connection()
+    try:
+        habits = conn.execute("SELECT id, name FROM habits ORDER BY id ASC").fetchall()
+        done_ids = {
+            r["habit_id"]
+            for r in conn.execute("SELECT habit_id FROM habit_logs WHERE date = ? AND status = 1", (today_str,)).fetchall()
+        }
+    finally:
+        conn.close()
+
+    remaining = [h for h in habits if h["id"] not in done_ids]
+    if not remaining:
+        return None
+    rows = []
+    for i in range(0, len(remaining[:10]), 2):
+        chunk = remaining[i:i + 2]
+        rows.append([
+            {"text": f"✓ {str(h['name'])[:22]}", "callback_data": f"habdone:{h['id']}"}
+            for h in chunk
+        ])
+    return {"inline_keyboard": rows}
+
+
+def build_tasks_complete_keyboard() -> Optional[Dict[str, Any]]:
+    """Build 1-tap inline complete buttons for top pending tasks."""
+    conn = get_db_connection()
+    try:
+        rows_db = conn.execute(
+            "SELECT id, title FROM todos WHERE status != 'completed' ORDER BY due_date ASC, id ASC LIMIT 6"
+        ).fetchall()
+    finally:
+        conn.close()
+    if not rows_db:
+        return None
+    rows = []
+    for i in range(0, len(rows_db), 2):
+        chunk = rows_db[i:i + 2]
+        rows.append([
+            {"text": f"✓ {str(t['title'])[:22]}", "callback_data": f"tododone:{t['id']}"}
+            for t in chunk
+        ])
+    return {"inline_keyboard": rows}
 
 
 async def register_telegram_webhook() -> Dict[str, Any]:
@@ -1020,8 +1068,30 @@ async def _transcribe_telegram_voice(file_id: str) -> Tuple[str, str]:
         return "", f"Lỗi xử lý tin nhắn thoại: {e}"
 
 
+_SEEN_UPDATE_IDS: Dict[int, float] = {}
+
+
+def _is_duplicate_update(update_id: Any) -> bool:
+    if update_id is None:
+        return False
+    try:
+        uid = int(update_id)
+    except Exception:
+        return False
+    now = time.monotonic()
+    for k in [k for k, ts in _SEEN_UPDATE_IDS.items() if now - ts > 300.0]:
+        _SEEN_UPDATE_IDS.pop(k, None)
+    if uid in _SEEN_UPDATE_IDS:
+        return True
+    _SEEN_UPDATE_IDS[uid] = now
+    return False
+
+
 async def handle_telegram_update(update: Dict[str, Any]) -> bool:
     """Process an incoming Telegram webhook update. Returns True if DB data mutated."""
+    if _is_duplicate_update(update.get("update_id")):
+        return False
+
     cb = update.get("callback_query")
     if isinstance(cb, dict):
         cb_id = str(cb.get("id") or "")
@@ -1037,6 +1107,50 @@ async def handle_telegram_update(update: Dict[str, Any]) -> bool:
         if allowed and str(cb_chat_id) not in allowed:
             await answer_callback_query(cb_id, "Unauthorized")
             return False
+
+        if cb_data.startswith("habdone:"):
+            try:
+                hid = int(cb_data.split(":", 1)[1])
+            except Exception:
+                await answer_callback_query(cb_id, "ID không hợp lệ")
+                return False
+            today_str = _get_vn_today().isoformat()
+            conn = get_db_connection()
+            try:
+                conn.execute("DELETE FROM deleted_records WHERE table_name = 'habit_logs' AND record_uid LIKE ?", (f"%||{today_str}",))
+                c = conn.cursor()
+                c.execute("INSERT OR IGNORE INTO habit_logs (habit_id, date, status) VALUES (?, ?, 1)", (hid, today_str))
+                if c.rowcount > 0:
+                    c.execute("UPDATE habits SET streak = streak + 1, best_streak = MAX(best_streak, streak + 1), updated_at = CURRENT_TIMESTAMP WHERE id = ?", (hid,))
+                conn.commit()
+            finally:
+                conn.close()
+            await answer_callback_query(cb_id, "✓ Đã tick thói quen hôm nay!")
+            if cb_msg_id:
+                kb = build_habits_checkin_keyboard() or {"inline_keyboard": []}
+                await edit_telegram_message(cb_chat_id, int(cb_msg_id), _build_habits_list(), reply_markup=kb)
+            return True
+
+        if cb_data.startswith("tododone:"):
+            try:
+                tid = int(cb_data.split(":", 1)[1])
+            except Exception:
+                await answer_callback_query(cb_id, "ID không hợp lệ")
+                return False
+            conn = get_db_connection()
+            try:
+                conn.execute(
+                    "UPDATE todos SET status = 'completed', completed_at = CURRENT_TIMESTAMP, updated_at = CURRENT_TIMESTAMP WHERE id = ?",
+                    (tid,),
+                )
+                conn.commit()
+            finally:
+                conn.close()
+            await answer_callback_query(cb_id, "✓ Đã hoàn thành việc!")
+            if cb_msg_id:
+                kb = build_tasks_complete_keyboard() or {"inline_keyboard": []}
+                await edit_telegram_message(cb_chat_id, int(cb_msg_id), _build_tasks_list(), reply_markup=kb)
+            return True
 
         if cb_data.startswith("todook:"):
             await answer_callback_query(cb_id, "Đã giữ nguyên phân loại!")
@@ -1244,10 +1358,10 @@ async def handle_telegram_update(update: Dict[str, Any]) -> bool:
         await send_telegram_message(chat_id, await _build_gmail_summary())
         return False
     if cmd == "/tasks":
-        await send_telegram_message(chat_id, _build_tasks_list())
+        await send_telegram_message(chat_id, _build_tasks_list(), reply_markup=build_tasks_complete_keyboard())
         return False
     if cmd == "/habits":
-        await send_telegram_message(chat_id, _build_habits_list())
+        await send_telegram_message(chat_id, _build_habits_list(), reply_markup=build_habits_checkin_keyboard())
         return False
     if cmd == "/finance":
         await send_telegram_message(chat_id, _build_finance_summary())

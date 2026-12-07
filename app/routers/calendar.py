@@ -320,6 +320,88 @@ async def sync_google_calendar_to_turso(months: Optional[List[str]] = None) -> D
     }
 
 
+async def sync_google_calendar_upcoming(days: int = 3) -> Dict[str, Any]:
+    """Lightweight 1-call sync for the next N days (used every 5 min to save Apps Script quota)."""
+    from app.ai.telegram_bot import _call_gworkspace, _get_gworkspace_config
+
+    gw_url, _ = _get_gworkspace_config()
+    if not gw_url:
+        return {"ok": False, "error": "GWORKSPACE_WEBHOOK_URL not configured", "synced_count": 0}
+
+    now_vn = _get_vn_now()
+    start_iso = now_vn.replace(hour=0, minute=0, second=0, microsecond=0).isoformat()
+    end_iso = (now_vn + datetime.timedelta(days=days)).replace(hour=23, minute=59, second=59, microsecond=0).isoformat()
+    res = await _call_gworkspace({"action": "calendar_list", "start": start_iso, "end": end_iso})
+    if not res.get("ok"):
+        return {"ok": False, "error": str(res.get("error") or "Failed"), "synced_count": 0}
+
+    remote_events = res.get("events") or []
+    now_str = now_vn.strftime("%H:%M %d/%m/%Y")
+
+    def _upsert_upcoming() -> int:
+        stmts = []
+        seen = set()
+        for ev in remote_events:
+            gid = str(ev.get("id") or "").strip()
+            st = str(ev.get("start") or "").strip()
+            en = str(ev.get("end") or "").strip()
+            date_part = st[:10]
+            if not gid or len(date_part) != 10:
+                continue
+            row_id = f"gcal:{gid}||{st}"
+            if row_id in seen:
+                continue
+            seen.add(row_id)
+            all_day = 1 if ev.get("all_day") else 0
+            stmts.append((
+                """
+                INSERT INTO calendar_events (
+                    id, google_event_id, date, start_time, end_time, all_day,
+                    title, location, description, synced_to_google, updated_at
+                ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, 1, CURRENT_TIMESTAMP)
+                ON CONFLICT(id) DO UPDATE SET
+                    google_event_id = excluded.google_event_id,
+                    date = excluded.date,
+                    start_time = excluded.start_time,
+                    end_time = excluded.end_time,
+                    all_day = excluded.all_day,
+                    title = excluded.title,
+                    location = excluded.location,
+                    description = excluded.description,
+                    synced_to_google = 1,
+                    updated_at = CURRENT_TIMESTAMP
+                """,
+                (
+                    row_id, gid, date_part,
+                    "00:00" if all_day else st[11:16],
+                    "23:59" if all_day else en[11:16],
+                    all_day,
+                    str(ev.get("title") or "Event"),
+                    str(ev.get("location") or "").strip(),
+                    str(ev.get("description") or "").strip(),
+                ),
+            ))
+        stmts.append((
+            "INSERT INTO settings (key, value) VALUES ('last_gcal_sync', ?) ON CONFLICT(key) DO UPDATE SET value = excluded.value",
+            (now_str,),
+        ))
+        conn = get_db_connection()
+        try:
+            if hasattr(conn, "execute_batch"):
+                conn.execute_batch(stmts)
+            else:
+                c = conn.cursor()
+                for s, p in stmts:
+                    c.execute(s, p)
+                conn.commit()
+        finally:
+            conn.close()
+        return len(seen)
+
+    cnt = await asyncio.to_thread(_upsert_upcoming)
+    return {"ok": True, "synced_count": cnt, "last_sync": now_str}
+
+
 @router.get("/api/calendar/month")
 async def get_calendar_month(month: Optional[str] = Query(None)):
     today_vn = _get_vn_today()
@@ -336,16 +418,28 @@ async def get_calendar_month(month: Optional[str] = Query(None)):
     gw_url, _ = _get_gworkspace_config()
     google_connected = bool(gw_url)
 
-    conn = get_db_connection()
-    try:
-        row_sync = conn.execute("SELECT value FROM settings WHERE key = 'last_gcal_sync'").fetchone()
-        last_sync = str(row_sync["value"] or "").strip() if row_sync else ""
-        month_synced_cnt = conn.execute(
-            "SELECT COUNT(*) FROM calendar_events WHERE date LIKE ? AND synced_to_google = 1",
-            (f"{month_iso}-%",),
-        ).fetchone()[0]
-    finally:
-        conn.close()
+    def _read_month_meta():
+        conn = get_db_connection()
+        try:
+            if hasattr(conn, "execute_batch_results"):
+                r_sync, r_cnt = conn.execute_batch_results([
+                    ("SELECT value FROM settings WHERE key = 'last_gcal_sync'", ()),
+                    ("SELECT COUNT(*) FROM calendar_events WHERE date LIKE ? AND synced_to_google = 1", (f"{month_iso}-%",)),
+                ])
+                ls = str(r_sync[0]["value"] or "").strip() if r_sync else ""
+                cnt = int(r_cnt[0][0] or 0) if r_cnt else 0
+                return ls, cnt
+            row_sync = conn.execute("SELECT value FROM settings WHERE key = 'last_gcal_sync'").fetchone()
+            ls = str(row_sync["value"] or "").strip() if row_sync else ""
+            cnt = conn.execute(
+                "SELECT COUNT(*) FROM calendar_events WHERE date LIKE ? AND synced_to_google = 1",
+                (f"{month_iso}-%",),
+            ).fetchone()[0]
+            return ls, cnt
+        finally:
+            conn.close()
+
+    last_sync, month_synced_cnt = await asyncio.to_thread(_read_month_meta)
 
     # If Google Calendar is connected and this month has never been synced yet, pull it once
     if google_connected and (not last_sync or month_synced_cnt == 0):
@@ -353,70 +447,67 @@ async def get_calendar_month(month: Optional[str] = Query(None)):
         if sync_res.get("last_sync"):
             last_sync = sync_res["last_sync"]
 
+    def _read_month_rows():
+        conn = get_db_connection()
+        try:
+            stmts = [
+                ("SELECT * FROM calendar_events WHERE date LIKE ? ORDER BY date ASC, start_time ASC", (f"{month_iso}-%",)),
+                ("SELECT id, title, due_date, priority, status, category FROM todos WHERE due_date LIKE ? ORDER BY due_date ASC", (f"{month_iso}-%",)),
+                ("SELECT id, name, amount, billing_cycle, end_date FROM subscriptions WHERE status = 'active' AND end_date LIKE ? ORDER BY end_date ASC", (f"{month_iso}-%",)),
+            ]
+            if hasattr(conn, "execute_batch_results"):
+                return conn.execute_batch_results(stmts)
+            c = conn.cursor()
+            return [c.execute(s, p).fetchall() for s, p in stmts]
+        finally:
+            conn.close()
+
+    cal_rows, todo_rows, sub_rows = await asyncio.to_thread(_read_month_rows)
+
     events: List[Dict[str, Any]] = []
-    conn = get_db_connection()
-    try:
-        c = conn.cursor()
-        # 1. Persistent Google / local Calendar events stored in Turso
-        c.execute(
-            "SELECT * FROM calendar_events WHERE date LIKE ? ORDER BY date ASC, start_time ASC",
-            (f"{month_iso}-%",),
-        )
-        for r in c.fetchall():
-            all_day = bool(r["all_day"])
-            st_t = str(r["start_time"] or "").strip()
-            en_t = str(r["end_time"] or "").strip()
-            time_txt = "All day" if all_day else (f"{st_t} - {en_t}" if st_t and en_t else (st_t or "All day"))
-            events.append({
-                "id": r["id"],
-                "date": str(r["date"] or "")[:10],
-                "time": time_txt,
-                "title": r["title"],
-                "source": "gcal",
-                "subtitle": str(r["description"] or "").strip(),
-                "location": str(r["location"] or "").strip(),
-                "status": "synced" if r["synced_to_google"] else "pending_sync",
-                "synced_to_google": bool(r["synced_to_google"]),
-            })
+    for r in cal_rows:
+        all_day = bool(r["all_day"])
+        st_t = str(r["start_time"] or "").strip()
+        en_t = str(r["end_time"] or "").strip()
+        time_txt = "All day" if all_day else (f"{st_t} - {en_t}" if st_t and en_t else (st_t or "All day"))
+        events.append({
+            "id": r["id"],
+            "date": str(r["date"] or "")[:10],
+            "time": time_txt,
+            "title": r["title"],
+            "source": "gcal",
+            "subtitle": str(r["description"] or "").strip(),
+            "location": str(r["location"] or "").strip(),
+            "status": "synced" if r["synced_to_google"] else "pending_sync",
+            "synced_to_google": bool(r["synced_to_google"]),
+        })
 
-        # 2. Planner Tasks
-        c.execute(
-            "SELECT id, title, due_date, priority, status, category FROM todos WHERE due_date LIKE ? ORDER BY due_date ASC",
-            (f"{month_iso}-%",),
-        )
-        for r in c.fetchall():
-            events.append({
-                "id": f"task-{r['id']}",
-                "raw_id": r["id"],
-                "date": str(r["due_date"] or "")[:10],
-                "time": str(r["priority"] or "normal").upper(),
-                "title": r["title"],
-                "source": "task",
-                "subtitle": r["category"] or "Task",
-                "location": "",
-                "status": r["status"] or "pending",
-            })
+    for r in todo_rows:
+        events.append({
+            "id": f"task-{r['id']}",
+            "raw_id": r["id"],
+            "date": str(r["due_date"] or "")[:10],
+            "time": str(r["priority"] or "normal").upper(),
+            "title": r["title"],
+            "source": "task",
+            "subtitle": r["category"] or "Task",
+            "location": "",
+            "status": r["status"] or "pending",
+        })
 
-        # 3. Active Subscriptions
-        c.execute(
-            "SELECT id, name, amount, billing_cycle, end_date FROM subscriptions WHERE status = 'active' AND end_date LIKE ? ORDER BY end_date ASC",
-            (f"{month_iso}-%",),
-        )
-        for r in c.fetchall():
-            amt = int(float(r["amount"] or 0))
-            events.append({
-                "id": f"sub-{r['id']}",
-                "raw_id": r["id"],
-                "date": str(r["end_date"] or "")[:10],
-                "time": str(r["billing_cycle"] or "monthly"),
-                "title": f"Renew: {r['name']}",
-                "source": "subscription",
-                "subtitle": f"{amt:,} VND",
-                "location": "",
-                "status": "active",
-            })
-    finally:
-        conn.close()
+    for r in sub_rows:
+        amt = int(float(r["amount"] or 0))
+        events.append({
+            "id": f"sub-{r['id']}",
+            "raw_id": r["id"],
+            "date": str(r["end_date"] or "")[:10],
+            "time": str(r["billing_cycle"] or "monthly"),
+            "title": f"Renew: {r['name']}",
+            "source": "subscription",
+            "subtitle": f"{amt:,} VND",
+            "location": "",
+            "status": "active",
+        })
 
     # 4. Family Birthdays from Notes/Memory
     try:
