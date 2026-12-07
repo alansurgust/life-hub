@@ -561,8 +561,8 @@ function switchLifeTab(tabName) {
   const currentTransitionId = ++tabSwitchTransitionId;
   lifeState.currentTab = tabName;
 
-  // 7 unified tabs
-  const tabs = ['dashboard', 'finance', 'subscriptions', 'calendar', 'todos', 'english', 'journal'];
+  // 8 unified tabs
+  const tabs = ['dashboard', 'finance', 'subscriptions', 'calendar', 'todos', 'study', 'english', 'journal'];
 
   // Immediately spring slide navigation indicator pill on both desktop & mobile
   updateSlidingPills(tabName);
@@ -600,6 +600,7 @@ function switchLifeTab(tabName) {
     subscriptions: { title: 'Subscriptions', sub: '' },
     calendar: { title: 'Calendar', sub: '' },
     todos: { title: 'Planner', sub: '' },
+    study: { title: 'HUST Academic', sub: '' },
     english: { title: 'English', sub: '' },
     journal: { title: 'Journal', sub: '' }
   };
@@ -610,7 +611,7 @@ function switchLifeTab(tabName) {
   if (pSub) pSub.textContent = '';
 
   // Toggle Header action button groups
-  const ctrlGroups = ['Dashboard', 'Finance', 'Subscriptions', 'Calendar', 'Todos', 'English', 'Journal'];
+  const ctrlGroups = ['Dashboard', 'Finance', 'Subscriptions', 'Calendar', 'Todos', 'Study', 'English', 'Journal'];
   ctrlGroups.forEach(g => {
     const ctrl = document.getElementById(`header${g}Controls`);
     if (ctrl) {
@@ -631,6 +632,8 @@ function switchLifeTab(tabName) {
     loadCalendarMonth();
   } else if (tabName === 'todos') {
     switchPlannerSubTab(lifeState.plannerSubTab || 'todos');
+  } else if (tabName === 'study') {
+    if (typeof loadHustAcademic === 'function') loadHustAcademic();
   } else if (tabName === 'english') {
     if (typeof loadEnglishData === 'function') loadEnglishData();
   } else if (tabName === 'journal') {

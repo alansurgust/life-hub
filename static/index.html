@@ -169,6 +169,13 @@
             <span class="text-[10px] px-2 py-0.5 rounded-full font-bold bg-[#BABDB2] text-[#352116]" id="sidebarTodosBadge">0</span>
           </button>
 
+          <button onclick="switchLifeTab('study')" id="navTabStudy" class="relative z-10 w-full flex items-center justify-between px-3.5 py-2.5 rounded-xl transition cursor-pointer text-[#6F7C6B] hover:text-[#352116] hover:bg-[#E2E5DE] tap-spring">
+            <div class="flex items-center gap-3">
+              <i data-lucide="graduation-cap" class="w-4 h-4"></i>
+              <span>HUST</span>
+            </div>
+          </button>
+
           <button onclick="switchLifeTab('english')" id="navTabEnglish" class="relative z-10 w-full flex items-center justify-between px-3.5 py-2.5 rounded-xl transition cursor-pointer text-[#6F7C6B] hover:text-[#352116] hover:bg-[#E2E5DE] tap-spring">
             <div class="flex items-center gap-3">
               <i data-lucide="mic" class="w-4 h-4"></i>
@@ -1497,6 +1504,115 @@
       </div>
     </section>
 
+    <!-- ================= SECTION: HUST ACADEMIC ================= -->
+    <section id="section-study" class="space-y-6 hidden">
+      <div class="flex flex-wrap items-center justify-between gap-3">
+        <div>
+          <h2 class="text-lg font-extrabold text-[#352116] flex items-center gap-2">
+            <i data-lucide="graduation-cap" class="w-5 h-5 text-[#8A5A44]"></i> HUST Academic Tracker
+          </h2>
+          <p id="hustProgramBadge" class="text-xs text-[#6F7C6B] font-semibold">Kỹ thuật Cơ điện tử 2025 (K70 - Cử nhân)</p>
+        </div>
+        <a href="https://ctsv.hust.edu.vn/so-tay-sv" target="_blank" rel="noopener" class="px-3 py-1.5 rounded-xl bg-[#FFF9F6] border border-[#BABDB2] text-xs font-bold text-[#352116] hover:bg-[#F2E4DC] transition">📘 Sổ tay SV HUST</a>
+      </div>
+
+      <!-- KPI Cards -->
+      <div id="hustKpiGrid" class="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-3"></div>
+
+      <!-- Target CPA & Simulator -->
+      <div class="grid grid-cols-1 lg:grid-cols-12 gap-5">
+        <div class="lg:col-span-5 bg-[#FFF9F6] border border-[#BABDB2] rounded-3xl p-5 space-y-3 shadow-xs">
+          <div class="flex items-center justify-between">
+            <h3 class="text-sm font-extrabold text-[#352116]">🎯 Mục tiêu &amp; Định hướng</h3>
+            <button onclick="saveHustProfile()" class="px-3 py-1 rounded-xl bg-[#352116] text-[#FFF9F6] text-xs font-bold hover:opacity-90 cursor-pointer">Lưu</button>
+          </div>
+          <div class="grid grid-cols-2 gap-2 text-xs">
+            <div>
+              <label class="block font-bold text-[#6F7C6B] mb-1">Target CPA</label>
+              <input id="hustTargetCpaInput" type="number" step="0.05" min="2.0" max="4.0" value="3.20" class="w-full rounded-xl px-2.5 py-1.5 border border-[#BABDB2] bg-[#FFF0E9] font-bold">
+            </div>
+            <div>
+              <label class="block font-bold text-[#6F7C6B] mb-1">Mô đun tự chọn</label>
+              <select id="hustModuleSelect" class="w-full rounded-xl px-2.5 py-1.5 border border-[#BABDB2] bg-[#FFF0E9] font-bold">
+                <option value="MOD1">MOD1: SX Tự động</option>
+                <option value="MOD2">MOD2: Thiết bị TĐ</option>
+                <option value="MOD3">MOD3: Robot</option>
+                <option value="MOD4">MOD4: HTCĐT Thông minh</option>
+              </select>
+            </div>
+          </div>
+          <div id="hustTargetSummary" class="text-xs text-[#352116] bg-[#FFF0E9] border border-[#BABDB2]/70 rounded-2xl p-3 leading-relaxed"></div>
+          <div>
+            <div class="text-xs font-extrabold text-[#352116] mb-1.5">💡 Gợi ý học cải thiện</div>
+            <div id="hustRetakeList" class="space-y-1.5"></div>
+          </div>
+        </div>
+
+        <div class="lg:col-span-7 bg-[#FFF9F6] border border-[#BABDB2] rounded-3xl p-5 space-y-3 shadow-xs">
+          <div class="flex flex-wrap items-center justify-between gap-2">
+            <h3 class="text-sm font-extrabold text-[#352116]">🧮 Giả lập điểm kỳ 20261</h3>
+            <div id="hustSimResult" class="text-xs text-[#3E5247]"></div>
+          </div>
+          <div id="hustSimInputs" class="grid grid-cols-1 sm:grid-cols-2 gap-2"></div>
+        </div>
+      </div>
+
+      <!-- Current Semester Schedule -->
+      <div class="bg-[#FFF9F6] border border-[#BABDB2] rounded-3xl p-5 space-y-3 shadow-xs">
+        <h3 class="text-sm font-extrabold text-[#352116]">📅 Các môn đang học kỳ này (20261)</h3>
+        <div id="hustCurrentSchedule" class="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-3"></div>
+      </div>
+
+      <!-- Curriculum Progress -->
+      <div class="bg-[#FFF9F6] border border-[#BABDB2] rounded-3xl p-5 space-y-3 shadow-xs">
+        <h3 class="text-sm font-extrabold text-[#352116]">📊 Tiến độ Chương trình đào tạo (132 TC tính CPA)</h3>
+        <div id="hustBlockProgress" class="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-3"></div>
+      </div>
+
+      <!-- Full Course Table -->
+      <div class="bg-[#FFF9F6] border border-[#BABDB2] rounded-3xl p-5 space-y-3 shadow-xs">
+        <div class="flex flex-wrap items-center justify-between gap-2">
+          <div class="flex flex-wrap gap-1.5">
+            <button data-hust-filter="all" onclick="setHustCourseFilter('all')" class="px-3 py-1.5 rounded-xl text-xs font-bold bg-[#352116] text-[#FFF9F6] cursor-pointer">Tất cả</button>
+            <button data-hust-filter="in_progress" onclick="setHustCourseFilter('in_progress')" class="px-3 py-1.5 rounded-xl text-xs font-bold bg-[#F2E4DC] text-[#352116] cursor-pointer">Đang học</button>
+            <button data-hust-filter="completed" onclick="setHustCourseFilter('completed')" class="px-3 py-1.5 rounded-xl text-xs font-bold bg-[#F2E4DC] text-[#352116] cursor-pointer">Đã xong</button>
+            <button data-hust-filter="planned" onclick="setHustCourseFilter('planned')" class="px-3 py-1.5 rounded-xl text-xs font-bold bg-[#F2E4DC] text-[#352116] cursor-pointer">Dự kiến</button>
+            <button data-hust-filter="MOD" onclick="setHustCourseFilter('MOD')" class="px-3 py-1.5 rounded-xl text-xs font-bold bg-[#F2E4DC] text-[#352116] cursor-pointer">Mô đun đã chọn</button>
+          </div>
+          <input id="hustCourseSearch" oninput="renderHustCoursesTable()" type="text" placeholder="Tìm mã HP hoặc tên môn..." class="rounded-xl px-3 py-1.5 text-xs border border-[#BABDB2] bg-[#FFF0E9] w-full sm:w-56">
+        </div>
+        <div class="overflow-x-auto">
+          <table class="w-full text-left border-collapse">
+            <thead>
+              <tr class="border-b border-[#BABDB2] text-[11px] font-bold text-[#6F7C6B] uppercase">
+                <th class="py-2 px-2">Mã HP</th>
+                <th class="py-2 px-2">Tên học phần</th>
+                <th class="py-2 px-2 text-center">TC</th>
+                <th class="py-2 px-2">Khối</th>
+                <th class="py-2 px-2 text-center">Kỳ</th>
+                <th class="py-2 px-2 text-center">QT</th>
+                <th class="py-2 px-2 text-center">Thi</th>
+                <th class="py-2 px-2 text-center">Chữ</th>
+                <th class="py-2 px-2 text-center">Trạng thái</th>
+                <th class="py-2 px-2 text-right">Thao tác</th>
+              </tr>
+            </thead>
+            <tbody id="hustCoursesTableBody"></tbody>
+          </table>
+        </div>
+      </div>
+
+      <!-- Quick HUST Regulations Reference -->
+      <div class="bg-[#FFF9F6] border border-[#BABDB2] rounded-3xl p-5 space-y-2 text-xs text-[#352116]">
+        <div class="font-extrabold text-sm">📜 Quy chế HUST tóm tắt (<a href="https://ctsv.hust.edu.vn/so-tay-sv" target="_blank" rel="noopener" class="underline text-[#8A5A44]">ctsv.hust.edu.vn/so-tay-sv</a>)</div>
+        <ul class="list-disc pl-5 space-y-1 text-[#6F7C6B]">
+          <li><b class="text-[#352116]">Thang điểm 4:</b> A+/A (4.0) • B+ (3.5) • B (3.0) • C+ (2.5) • C (2.0) • D+ (1.5) • D (1.0) • F (0.0). Điểm thành phần &lt; 3.0 là điểm liệt (F).</li>
+          <li><b class="text-[#352116]">Xếp loại học lực (CPA):</b> Xuất sắc 3.60–4.00 • Giỏi 3.20–3.59 • Khá 2.50–3.19 • Trung bình 2.00–2.49 • Yếu &lt; 2.00.</li>
+          <li><b class="text-[#352116]">Điều kiện tốt nghiệp K70 Cơ điện tử:</b> Hoàn thành 132 TC tính CPA + 5 môn GDTC + 4 môn GDQP-AN, CPA &ge; 2.00.</li>
+        </ul>
+      </div>
+    </section>
+
     <!-- ================= SECTION 4: JOURNAL ================= -->
     <section id="section-journal" class="space-y-6 hidden">
       <!-- VIEW: JOURNAL -->
@@ -1575,6 +1691,115 @@
             </div>
           </div>
         </div>
+      </div>
+    </section>
+
+    <!-- ================= SECTION: HUST ACADEMIC ================= -->
+    <section id="section-study" class="space-y-6 hidden">
+      <div class="flex flex-wrap items-center justify-between gap-3">
+        <div>
+          <h2 class="text-lg font-extrabold text-[#352116] flex items-center gap-2">
+            <i data-lucide="graduation-cap" class="w-5 h-5 text-[#8A5A44]"></i> HUST Academic Tracker
+          </h2>
+          <p id="hustProgramBadge" class="text-xs text-[#6F7C6B] font-semibold">Kỹ thuật Cơ điện tử 2025 (K70 - Cử nhân)</p>
+        </div>
+        <a href="https://ctsv.hust.edu.vn/so-tay-sv" target="_blank" rel="noopener" class="px-3 py-1.5 rounded-xl bg-[#FFF9F6] border border-[#BABDB2] text-xs font-bold text-[#352116] hover:bg-[#F2E4DC] transition">📘 Sổ tay SV HUST</a>
+      </div>
+
+      <!-- KPI Cards -->
+      <div id="hustKpiGrid" class="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-3"></div>
+
+      <!-- Target CPA & Simulator -->
+      <div class="grid grid-cols-1 lg:grid-cols-12 gap-5">
+        <div class="lg:col-span-5 bg-[#FFF9F6] border border-[#BABDB2] rounded-3xl p-5 space-y-3 shadow-xs">
+          <div class="flex items-center justify-between">
+            <h3 class="text-sm font-extrabold text-[#352116]">🎯 Mục tiêu &amp; Định hướng</h3>
+            <button onclick="saveHustProfile()" class="px-3 py-1 rounded-xl bg-[#352116] text-[#FFF9F6] text-xs font-bold hover:opacity-90 cursor-pointer">Lưu</button>
+          </div>
+          <div class="grid grid-cols-2 gap-2 text-xs">
+            <div>
+              <label class="block font-bold text-[#6F7C6B] mb-1">Target CPA</label>
+              <input id="hustTargetCpaInput" type="number" step="0.05" min="2.0" max="4.0" value="3.20" class="w-full rounded-xl px-2.5 py-1.5 border border-[#BABDB2] bg-[#FFF0E9] font-bold">
+            </div>
+            <div>
+              <label class="block font-bold text-[#6F7C6B] mb-1">Mô đun tự chọn</label>
+              <select id="hustModuleSelect" class="w-full rounded-xl px-2.5 py-1.5 border border-[#BABDB2] bg-[#FFF0E9] font-bold">
+                <option value="MOD1">MOD1: SX Tự động</option>
+                <option value="MOD2">MOD2: Thiết bị TĐ</option>
+                <option value="MOD3">MOD3: Robot</option>
+                <option value="MOD4">MOD4: HTCĐT Thông minh</option>
+              </select>
+            </div>
+          </div>
+          <div id="hustTargetSummary" class="text-xs text-[#352116] bg-[#FFF0E9] border border-[#BABDB2]/70 rounded-2xl p-3 leading-relaxed"></div>
+          <div>
+            <div class="text-xs font-extrabold text-[#352116] mb-1.5">💡 Gợi ý học cải thiện</div>
+            <div id="hustRetakeList" class="space-y-1.5"></div>
+          </div>
+        </div>
+
+        <div class="lg:col-span-7 bg-[#FFF9F6] border border-[#BABDB2] rounded-3xl p-5 space-y-3 shadow-xs">
+          <div class="flex flex-wrap items-center justify-between gap-2">
+            <h3 class="text-sm font-extrabold text-[#352116]">🧮 Giả lập điểm kỳ 20261</h3>
+            <div id="hustSimResult" class="text-xs text-[#3E5247]"></div>
+          </div>
+          <div id="hustSimInputs" class="grid grid-cols-1 sm:grid-cols-2 gap-2"></div>
+        </div>
+      </div>
+
+      <!-- Current Semester Schedule -->
+      <div class="bg-[#FFF9F6] border border-[#BABDB2] rounded-3xl p-5 space-y-3 shadow-xs">
+        <h3 class="text-sm font-extrabold text-[#352116]">📅 Các môn đang học kỳ này (20261)</h3>
+        <div id="hustCurrentSchedule" class="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-3"></div>
+      </div>
+
+      <!-- Curriculum Progress -->
+      <div class="bg-[#FFF9F6] border border-[#BABDB2] rounded-3xl p-5 space-y-3 shadow-xs">
+        <h3 class="text-sm font-extrabold text-[#352116]">📊 Tiến độ Chương trình đào tạo (132 TC tính CPA)</h3>
+        <div id="hustBlockProgress" class="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-3"></div>
+      </div>
+
+      <!-- Full Course Table -->
+      <div class="bg-[#FFF9F6] border border-[#BABDB2] rounded-3xl p-5 space-y-3 shadow-xs">
+        <div class="flex flex-wrap items-center justify-between gap-2">
+          <div class="flex flex-wrap gap-1.5">
+            <button data-hust-filter="all" onclick="setHustCourseFilter('all')" class="px-3 py-1.5 rounded-xl text-xs font-bold bg-[#352116] text-[#FFF9F6] cursor-pointer">Tất cả</button>
+            <button data-hust-filter="in_progress" onclick="setHustCourseFilter('in_progress')" class="px-3 py-1.5 rounded-xl text-xs font-bold bg-[#F2E4DC] text-[#352116] cursor-pointer">Đang học</button>
+            <button data-hust-filter="completed" onclick="setHustCourseFilter('completed')" class="px-3 py-1.5 rounded-xl text-xs font-bold bg-[#F2E4DC] text-[#352116] cursor-pointer">Đã xong</button>
+            <button data-hust-filter="planned" onclick="setHustCourseFilter('planned')" class="px-3 py-1.5 rounded-xl text-xs font-bold bg-[#F2E4DC] text-[#352116] cursor-pointer">Dự kiến</button>
+            <button data-hust-filter="MOD" onclick="setHustCourseFilter('MOD')" class="px-3 py-1.5 rounded-xl text-xs font-bold bg-[#F2E4DC] text-[#352116] cursor-pointer">Mô đun đã chọn</button>
+          </div>
+          <input id="hustCourseSearch" oninput="renderHustCoursesTable()" type="text" placeholder="Tìm mã HP hoặc tên môn..." class="rounded-xl px-3 py-1.5 text-xs border border-[#BABDB2] bg-[#FFF0E9] w-full sm:w-56">
+        </div>
+        <div class="overflow-x-auto">
+          <table class="w-full text-left border-collapse">
+            <thead>
+              <tr class="border-b border-[#BABDB2] text-[11px] font-bold text-[#6F7C6B] uppercase">
+                <th class="py-2 px-2">Mã HP</th>
+                <th class="py-2 px-2">Tên học phần</th>
+                <th class="py-2 px-2 text-center">TC</th>
+                <th class="py-2 px-2">Khối</th>
+                <th class="py-2 px-2 text-center">Kỳ</th>
+                <th class="py-2 px-2 text-center">QT</th>
+                <th class="py-2 px-2 text-center">Thi</th>
+                <th class="py-2 px-2 text-center">Chữ</th>
+                <th class="py-2 px-2 text-center">Trạng thái</th>
+                <th class="py-2 px-2 text-right">Thao tác</th>
+              </tr>
+            </thead>
+            <tbody id="hustCoursesTableBody"></tbody>
+          </table>
+        </div>
+      </div>
+
+      <!-- Quick HUST Regulations Reference -->
+      <div class="bg-[#FFF9F6] border border-[#BABDB2] rounded-3xl p-5 space-y-2 text-xs text-[#352116]">
+        <div class="font-extrabold text-sm">📜 Quy chế HUST tóm tắt (<a href="https://ctsv.hust.edu.vn/so-tay-sv" target="_blank" rel="noopener" class="underline text-[#8A5A44]">ctsv.hust.edu.vn/so-tay-sv</a>)</div>
+        <ul class="list-disc pl-5 space-y-1 text-[#6F7C6B]">
+          <li><b class="text-[#352116]">Thang điểm 4:</b> A+/A (4.0) • B+ (3.5) • B (3.0) • C+ (2.5) • C (2.0) • D+ (1.5) • D (1.0) • F (0.0). Điểm thành phần &lt; 3.0 là điểm liệt (F).</li>
+          <li><b class="text-[#352116]">Xếp loại học lực (CPA):</b> Xuất sắc 3.60–4.00 • Giỏi 3.20–3.59 • Khá 2.50–3.19 • Trung bình 2.00–2.49 • Yếu &lt; 2.00.</li>
+          <li><b class="text-[#352116]">Điều kiện tốt nghiệp K70 Cơ điện tử:</b> Hoàn thành 132 TC tính CPA + 5 môn GDTC + 4 môn GDQP-AN, CPA &ge; 2.00.</li>
+        </ul>
       </div>
     </section>
 
@@ -2099,11 +2324,15 @@
       <span class="lg-nav__icon"><i data-lucide="check-square" class="w-5 h-5"></i></span>
       <span class="lg-nav__label">Planner</span>
     </button>
-    <button type="button" role="tab" data-lg-item="4" data-tab="english" id="mobileNav_english" aria-selected="false" aria-label="English" class="lg-track__item">
+    <button type="button" role="tab" data-lg-item="4" data-tab="study" id="mobileNav_study" aria-selected="false" aria-label="HUST" class="lg-track__item">
+      <span class="lg-nav__icon"><i data-lucide="graduation-cap" class="w-5 h-5"></i></span>
+      <span class="lg-nav__label">HUST</span>
+    </button>
+    <button type="button" role="tab" data-lg-item="5" data-tab="english" id="mobileNav_english" aria-selected="false" aria-label="English" class="lg-track__item">
       <span class="lg-nav__icon"><i data-lucide="mic" class="w-5 h-5"></i></span>
       <span class="lg-nav__label">English</span>
     </button>
-    <button type="button" role="tab" data-lg-item="5" data-tab="journal" id="mobileNav_journal" aria-selected="false" aria-label="Journal" class="lg-track__item">
+    <button type="button" role="tab" data-lg-item="6" data-tab="journal" id="mobileNav_journal" aria-selected="false" aria-label="Journal" class="lg-track__item">
       <span class="lg-nav__icon"><i data-lucide="book-open" class="w-5 h-5"></i></span>
       <span class="lg-nav__label">Journal</span>
     </button>
@@ -2194,15 +2423,72 @@
     </div>
   </div>
 
+  <!-- HUST Course Edit Modal -->
+  <div id="hustCourseModal" class="hidden fixed inset-0 z-50 bg-black/40 backdrop-blur-xs flex items-center justify-center p-4">
+    <div class="bg-[#FFF9F6] border border-[#BABDB2] rounded-3xl w-full max-w-md p-5 shadow-xl space-y-3">
+      <div class="flex items-center justify-between">
+        <h3 id="hustEditCourseHeader" class="text-sm font-extrabold text-[#352116]">Cập nhật học phần</h3>
+        <button onclick="closeEditHustCourseModal()" class="w-8 h-8 rounded-xl bg-[#F2E4DC] text-[#352116] font-bold cursor-pointer">✕</button>
+      </div>
+      <form onsubmit="submitEditHustCourse(event)" class="space-y-3 text-xs">
+        <input type="hidden" id="hustEditCourseId">
+        <div class="grid grid-cols-2 gap-2">
+          <div>
+            <label class="block font-bold text-[#352116] mb-1">Trạng thái</label>
+            <select id="hustEditStatus" class="w-full rounded-xl px-2.5 py-2 border border-[#BABDB2] bg-[#FFF0E9] font-semibold">
+              <option value="planned">Dự kiến</option>
+              <option value="in_progress">Đang học</option>
+              <option value="completed">Đã hoàn thành</option>
+            </select>
+          </div>
+          <div>
+            <label class="block font-bold text-[#352116] mb-1">Học kỳ (vd: 20261)</label>
+            <input id="hustEditSemester" type="text" class="w-full rounded-xl px-2.5 py-2 border border-[#BABDB2] bg-[#FFF0E9] font-semibold">
+          </div>
+        </div>
+        <div class="grid grid-cols-3 gap-2">
+          <div>
+            <label class="block font-bold text-[#352116] mb-1">Điểm QT</label>
+            <input id="hustEditQt" type="number" step="0.1" min="0" max="10" class="w-full rounded-xl px-2.5 py-2 border border-[#BABDB2] bg-[#FFF0E9]">
+          </div>
+          <div>
+            <label class="block font-bold text-[#352116] mb-1">Điểm Thi</label>
+            <input id="hustEditExam" type="number" step="0.1" min="0" max="10" class="w-full rounded-xl px-2.5 py-2 border border-[#BABDB2] bg-[#FFF0E9]">
+          </div>
+          <div>
+            <label class="block font-bold text-[#352116] mb-1">Điểm chữ</label>
+            <select id="hustEditLetter" class="w-full rounded-xl px-2.5 py-2 border border-[#BABDB2] bg-[#FFF0E9] font-bold">
+              <option value="">--</option>
+              <option value="A+">A+</option><option value="A">A</option>
+              <option value="B+">B+</option><option value="B">B</option>
+              <option value="C+">C+</option><option value="C">C</option>
+              <option value="D+">D+</option><option value="D">D</option>
+              <option value="F">F</option>
+            </select>
+          </div>
+        </div>
+        <div>
+          <label class="block font-bold text-[#352116] mb-1">Lịch học / Ghi chú phòng học</label>
+          <textarea id="hustEditSchedule" rows="2" class="w-full rounded-xl px-2.5 py-2 border border-[#BABDB2] bg-[#FFF0E9]"></textarea>
+        </div>
+        <div class="flex justify-end gap-2 pt-1">
+          <button type="button" onclick="closeEditHustCourseModal()" class="px-3 py-2 rounded-xl bg-[#F2E4DC] text-[#352116] font-bold cursor-pointer">Hủy</button>
+          <button type="submit" class="px-4 py-2 rounded-xl bg-[#352116] text-[#FFF9F6] font-bold cursor-pointer">Lưu</button>
+        </div>
+      </form>
+    </div>
+  </div>
+
   <!-- Toast Container -->
   <div id="toastContainer" class="fixed top-4 right-4 z-50 flex flex-col gap-2 pointer-events-none max-w-sm"></div>
 
   <!-- Application Logic -->
-  <script src="/static/js/app.js?v=3.5.0"></script>
-  <script src="/static/js/life_hub.js?v=3.5.0"></script>
-  <script src="/static/js/calendar_budgets.js?v=3.5.0"></script>
-  <script src="/static/js/english_tracker.js?v=3.5.0"></script>
-  <script src="/static/js/liquid_glass_nav.js?v=3.5.0"></script>
+  <script src="/static/js/app.js?v=3.6.0"></script>
+  <script src="/static/js/life_hub.js?v=3.6.0"></script>
+  <script src="/static/js/calendar_budgets.js?v=3.6.0"></script>
+  <script src="/static/js/hust_academic.js?v=3.6.0"></script>
+  <script src="/static/js/english_tracker.js?v=3.6.0"></script>
+  <script src="/static/js/liquid_glass_nav.js?v=3.6.0"></script>
   <script>
     if ('serviceWorker' in navigator) {
       window.addEventListener('load', () => {

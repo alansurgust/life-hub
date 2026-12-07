@@ -1491,6 +1491,7 @@ async def handle_telegram_update(update: Dict[str, Any]) -> bool:
             f"/birthdays - Family birthdays from memory\n"
             f"/vocab - Spaced repetition English vocab review\n"
             f"/weekly - 7-day Weekly Digest\n"
+            f"/hust - HUST K70 transcript, GPA/CPA & schedule\n"
             f"/importantmail - Important unread Gmail digest\n"
             f"/calendar - Google Calendar (next 7 days)\n"
             f"/gmail - Recent Gmail inbox\n"
@@ -1523,6 +1524,9 @@ async def handle_telegram_update(update: Dict[str, Any]) -> bool:
         return False
     if cmd == "/weekly":
         await send_telegram_message(chat_id, build_weekly_digest())
+        return False
+    if cmd in ("/hust", "/diem"):
+        await send_telegram_message(chat_id, build_hust_summary_text())
         return False
     if cmd in ("/importantmail", "/impmail"):
         await send_telegram_message(chat_id, await check_and_send_important_gmail(dry_run=True))
@@ -2071,6 +2075,50 @@ async def check_and_send_vocab_review() -> int:
             conn.close()
         return 1
     return 0
+
+
+def build_hust_summary_text() -> str:
+    from app.routers.hust_academic import compute_hust_summary
+    conn = get_db_connection()
+    try:
+        data = compute_hust_summary(conn)
+    finally:
+        conn.close()
+
+    prof = data.get("profile", {})
+    m = data.get("metrics", {})
+    sems = data.get("semesters", [])
+    tgt = data.get("target_analysis", {})
+    retakes = data.get("retake_suggestions", [])
+    courses = data.get("courses", [])
+
+    lines = [
+        f"🎓 HUST Academic — {prof.get('program_name', 'K70 Cơ điện tử')}",
+        f"• CPA hiện tại: {m.get('cpa', 0):.2f} ({m.get('classification', '')})",
+        f"• Tín chỉ tích lũy: {m.get('earned_credits', 0)}/{m.get('total_required_credits', 132)} TC | Đang học: {m.get('in_progress_credits', 0)} TC",
+        f"• GDTC: {m.get('gdtc_done', 0)}/{m.get('gdtc_required', 5)} môn | GDQP: {m.get('gdqp_done', 0)}/{m.get('gdqp_required', 4)} môn | Cảnh báo: {m.get('warning_level', 'Mức 0')}",
+    ]
+    sem_parts = [f"{s['semester']}: {s['gpa']:.2f} ({s['credits']}TC)" for s in sems if s.get("gpa") is not None]
+    if sem_parts:
+        lines.append("• GPA các kỳ: " + " | ".join(sem_parts))
+
+    need_cur = tgt.get("needed_gpa_current_term")
+    if need_cur is not None:
+        lines.append(f"🎯 Mục tiêu CPA {tgt.get('target_cpa', 3.2):.2f}: Cần GPA kỳ {prof.get('current_semester', '20261')} >= {need_cur:.2f} (hoặc TB {tgt.get('needed_gpa_remaining_all', 0):.2f} cho {m.get('remaining_credits', 0)} TC còn lại)")
+
+    if retakes:
+        top_r = retakes[0]
+        lines.append(f"💡 Gợi ý cải thiện: {top_r['code']} ({top_r['name']}, {top_r['current_grade']} {top_r['credits']}TC) -> nếu lên A, CPA tăng +{top_r['cpa_delta']:.2f} thành {top_r['if_A_cpa']:.2f}")
+
+    cur_sem = prof.get("current_semester", "20261")
+    cur_courses = [c for c in courses if c.get("status") == "in_progress" and c.get("semester") == cur_sem]
+    if cur_courses:
+        lines.append(f"\n📅 Môn đang học kỳ {cur_sem} ({len(cur_courses)} môn):")
+        for c in cur_courses:
+            sched = f" — {c['schedule_info']}" if c.get("schedule_info") else ""
+            lines.append(f"• {c['code']} {c['name']} ({c['credits']}TC){sched}")
+
+    return "\n".join(lines)
 
 
 def build_weekly_digest() -> str:

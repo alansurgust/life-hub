@@ -600,6 +600,40 @@ def init_db():
         )
         """, ()),
         ("CREATE INDEX IF NOT EXISTS idx_del_rec ON deleted_records(table_name, record_uid)", ()),
+        ("""
+        CREATE TABLE IF NOT EXISTS hust_profile (
+            id INTEGER PRIMARY KEY CHECK (id = 1),
+            program_name TEXT DEFAULT 'Kỹ thuật Cơ điện tử 2025 (K70 - Cử nhân)',
+            cohort TEXT DEFAULT 'K70',
+            current_semester TEXT DEFAULT '20261',
+            selected_module TEXT DEFAULT 'MOD1',
+            target_cpa REAL DEFAULT 3.20,
+            total_required_credits INTEGER DEFAULT 132,
+            updated_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP
+        )
+        """, ()),
+        ("""
+        CREATE TABLE IF NOT EXISTS hust_courses (
+            id INTEGER PRIMARY KEY AUTOINCREMENT,
+            code TEXT UNIQUE NOT NULL,
+            name TEXT NOT NULL,
+            credits INTEGER DEFAULT 0,
+            module_group TEXT NOT NULL,
+            module_tags TEXT DEFAULT '',
+            recommended_term INTEGER DEFAULT 1,
+            is_elective INTEGER DEFAULT 0,
+            status TEXT DEFAULT 'planned',
+            semester TEXT DEFAULT '',
+            qt_score REAL,
+            exam_score REAL,
+            letter_grade TEXT DEFAULT '',
+            grade_point REAL,
+            class_code TEXT DEFAULT '',
+            schedule_info TEXT DEFAULT '',
+            notes TEXT DEFAULT '',
+            updated_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP
+        )
+        """, ()),
     ]
 
     if hasattr(conn, "execute_batch"):
