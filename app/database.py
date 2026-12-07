@@ -701,6 +701,14 @@ def init_db():
         pass
 
     try:
+        hp_cols = [r[1] for r in cursor.execute("PRAGMA table_info(hust_profile)").fetchall()]
+        for col_name in ("student_name", "student_id", "class_name", "school_name", "student_email", "admission_year", "high_school", "hometown"):
+            if col_name not in hp_cols:
+                cursor.execute(f"ALTER TABLE hust_profile ADD COLUMN {col_name} TEXT DEFAULT ''")
+    except Exception:
+        pass
+
+    try:
         update_stmts = [
             ("UPDATE todos SET updated_at = COALESCE(completed_at, created_at, CURRENT_TIMESTAMP) WHERE updated_at IS NULL", ()),
             ("UPDATE habits SET updated_at = COALESCE(created_at, CURRENT_TIMESTAMP) WHERE updated_at IS NULL", ()),

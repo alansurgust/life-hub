@@ -379,6 +379,14 @@ class HustProfileUpdate(BaseModel):
     target_cpa: Optional[float] = None
     selected_module: Optional[str] = None
     current_semester: Optional[str] = None
+    student_name: Optional[str] = None
+    student_id: Optional[str] = None
+    class_name: Optional[str] = None
+    school_name: Optional[str] = None
+    student_email: Optional[str] = None
+    admission_year: Optional[str] = None
+    high_school: Optional[str] = None
+    hometown: Optional[str] = None
 
 
 class HustCourseUpdate(BaseModel):
@@ -432,13 +440,24 @@ def update_hust_profile(payload: HustProfileUpdate):
         if sel_mod not in MODULE_NAMES:
             sel_mod = "MOD1"
         cur_sem = (payload.current_semester or row.get("current_semester") or "20261").strip()
+        s_name = (payload.student_name if payload.student_name is not None else (row.get("student_name") or "")).strip()
+        s_id = (payload.student_id if payload.student_id is not None else (row.get("student_id") or "")).strip()
+        s_cls = (payload.class_name if payload.class_name is not None else (row.get("class_name") or "")).strip()
+        s_sch = (payload.school_name if payload.school_name is not None else (row.get("school_name") or "")).strip()
+        s_mail = (payload.student_email if payload.student_email is not None else (row.get("student_email") or "")).strip()
+        s_adm = (payload.admission_year if payload.admission_year is not None else (row.get("admission_year") or "")).strip()
+        s_hs = (payload.high_school if payload.high_school is not None else (row.get("high_school") or "")).strip()
+        s_ht = (payload.hometown if payload.hometown is not None else (row.get("hometown") or "")).strip()
         cur.execute(
             """
             UPDATE hust_profile
-            SET target_cpa = ?, selected_module = ?, current_semester = ?, updated_at = CURRENT_TIMESTAMP
+            SET target_cpa = ?, selected_module = ?, current_semester = ?,
+                student_name = ?, student_id = ?, class_name = ?, school_name = ?,
+                student_email = ?, admission_year = ?, high_school = ?, hometown = ?,
+                updated_at = CURRENT_TIMESTAMP
             WHERE id = 1
             """,
-            (target_cpa, sel_mod, cur_sem),
+            (target_cpa, sel_mod, cur_sem, s_name, s_id, s_cls, s_sch, s_mail, s_adm, s_hs, s_ht),
         )
         conn.commit()
         return compute_hust_summary(conn)

@@ -2094,10 +2094,18 @@ def build_hust_summary_text() -> str:
 
     lines = [
         f"🎓 HUST Academic — {prof.get('program_name', 'K70 Cơ điện tử')}",
+    ]
+    if prof.get("student_name") or prof.get("student_id"):
+        lines.append(
+            f"👤 {prof.get('student_name', '')} | MSSV: {prof.get('student_id', '')} | Lớp: {prof.get('class_name', '')}".strip(" |")
+        )
+    if prof.get("student_email"):
+        lines.append(f"📧 {prof['student_email']}")
+    lines.extend([
         f"• CPA hiện tại: {m.get('cpa', 0):.2f} ({m.get('classification', '')})",
         f"• Tín chỉ tích lũy: {m.get('earned_credits', 0)}/{m.get('total_required_credits', 132)} TC | Đang học: {m.get('in_progress_credits', 0)} TC",
         f"• GDTC: {m.get('gdtc_done', 0)}/{m.get('gdtc_required', 5)} môn | GDQP: {m.get('gdqp_done', 0)}/{m.get('gdqp_required', 4)} môn | Cảnh báo: {m.get('warning_level', 'Mức 0')}",
-    ]
+    ])
     sem_parts = [f"{s['semester']}: {s['gpa']:.2f} ({s['credits']}TC)" for s in sems if s.get("gpa") is not None]
     if sem_parts:
         lines.append("• GPA các kỳ: " + " | ".join(sem_parts))

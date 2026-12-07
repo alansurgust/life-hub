@@ -34,6 +34,36 @@ function renderHustAcademic() {
   const progEl = document.getElementById('hustProgramBadge');
   if (progEl) progEl.textContent = `${prof.program_name || 'Kỹ thuật Cơ điện tử 2025'} • Kỳ ${prof.current_semester || '20261'}`;
 
+  // Student Profile Banner
+  const stuCard = document.getElementById('hustStudentCard');
+  if (stuCard) {
+    if (prof.student_name || prof.student_id) {
+      const chips = [
+        prof.student_id ? `<span class="px-2.5 py-1 rounded-full bg-[#352116] text-[#FFF9F6] font-bold text-[11px]">MSSV: ${escHust(prof.student_id)}</span>` : '',
+        prof.class_name ? `<span class="px-2.5 py-1 rounded-full bg-[#F2E4DC] text-[#352116] font-bold text-[11px]">Lớp: ${escHust(prof.class_name)}</span>` : '',
+        prof.school_name ? `<span class="px-2.5 py-1 rounded-full bg-[#E2E8E0] text-[#3E5247] font-bold text-[11px]">${escHust(prof.school_name)}</span>` : '',
+        prof.admission_year ? `<span class="px-2.5 py-1 rounded-full bg-[#FFF0E9] border border-[#BABDB2] text-[#6F7C6B] font-semibold text-[11px]">Khóa ${escHust(prof.cohort || 'K70')} (${escHust(prof.admission_year)})</span>` : '',
+      ].filter(Boolean).join('');
+      const subLines = [
+        prof.student_email ? `📧 ${escHust(prof.student_email)}` : '',
+        prof.high_school ? `🏫 ${escHust(prof.high_school)}` : '',
+        prof.hometown ? `📍 ${escHust(prof.hometown)}` : '',
+      ].filter(Boolean).join(' &nbsp;•&nbsp; ');
+      stuCard.innerHTML = `
+        <div class="flex flex-wrap items-center justify-between gap-3">
+          <div>
+            <div class="text-base font-extrabold text-[#352116]">${escHust(prof.student_name || 'Sinh viên HUST')}</div>
+            ${subLines ? `<div class="text-[11px] text-[#6F7C6B] mt-1">${subLines}</div>` : ''}
+          </div>
+          <div class="flex flex-wrap items-center gap-1.5">${chips}</div>
+        </div>
+      `;
+      stuCard.classList.remove('hidden');
+    } else {
+      stuCard.classList.add('hidden');
+    }
+  }
+
   // 1. KPI Grid
   const kpiGrid = document.getElementById('hustKpiGrid');
   if (kpiGrid) {
