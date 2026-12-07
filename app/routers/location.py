@@ -1,0 +1,403 @@
+import base64
+import datetime
+import hmac
+import logging
+import math
+import os
+import secrets
+from typing import Any, Dict, List, Optional
+
+from fastapi import APIRouter, HTTPException, Query, Request
+from pydantic import BaseModel
+
+from app.database import get_db_connection
+
+logger = logging.getLogger("life_hub.location")
+router = APIRouter()
+VN_TZ = datetime.timezone(datetime.timedelta(hours=7))
+
+
+def _get_vn_today() -> datetime.date:
+    return datetime.datetime.now(VN_TZ).date()
+
+
+def _haversine_m(lat1: float, lon1: float, lat2: float, lon2: float) -> float:
+    r = 6371000.0
+    p1 = math.radians(lat1)
+    p2 = math.radians(lat2)
+    dp = math.radians(lat2 - lat1)
+    dl = math.radians(lon2 - lon1)
+    a = math.sin(dp / 2.0) ** 2 + math.cos(p1) * math.cos(p2) * (math.sin(dl / 2.0) ** 2)
+    return 2.0 * r * math.atan2(math.sqrt(a), math.sqrt(max(0.0, 1.0 - a)))
+
+
+def get_or_create_owntracks_secret() -> str:
+    env_sec = os.environ.get("OWNTRACKS_SECRET", "").strip()
+    if env_sec:
+        return env_sec
+    conn = get_db_connection()
+    try:
+        row = conn.execute("SELECT value FROM settings WHERE key = 'owntracks_secret'").fetchone()
+        if row and str(row["value"] or "").strip():
+            return str(row["value"]).strip()
+        new_sec = secrets.token_urlsafe(18)
+        conn.execute(
+            "INSERT INTO settings (key, value) VALUES ('owntracks_secret', ?) ON CONFLICT(key) DO UPDATE SET value = excluded.value",
+            (new_sec,),
+        )
+        conn.commit()
+        return new_sec
+    finally:
+        conn.close()
+
+
+def _verify_owntracks_request(request: Request) -> bool:
+    expected = get_or_create_owntracks_secret()
+    if not expected:
+        return True
+
+    q_sec = (request.query_params.get("secret") or "").strip()
+    if q_sec and hmac.compare_digest(q_sec, expected):
+        return True
+
+    h_sec = (request.headers.get("X-OwnTracks-Secret") or "").strip()
+    if h_sec and hmac.compare_digest(h_sec, expected):
+        return True
+
+    auth = (request.headers.get("Authorization") or "").strip()
+    if auth.lower().startswith("basic "):
+        try:
+            decoded = base64.b64decode(auth[6:].strip()).decode("utf-8", errors="ignore")
+            _, pwd = decoded.split(":", 1) if ":" in decoded else ("", decoded)
+            if pwd and hmac.compare_digest(pwd.strip(), expected):
+                return True
+        except Exception:
+            pass
+    return False
+
+
+def _ensure_default_places(conn) -> List[Dict[str, Any]]:
+    rows = conn.execute("SELECT id, name, lat, lon, radius_m FROM saved_places ORDER BY id ASC").fetchall()
+    if not rows:
+        try:
+            conn.execute(
+                "INSERT OR IGNORE INTO saved_places (name, lat, lon, radius_m) VALUES (?, ?, ?, ?)",
+                ("Đại học Bách khoa Hà Nội (HUST)", 21.0045, 105.8431, 350),
+            )
+            conn.commit()
+            rows = conn.execute("SELECT id, name, lat, lon, radius_m FROM saved_places ORDER BY id ASC").fetchall()
+        except Exception:
+            pass
+    return [dict(r) for r in rows]
+
+
+def _match_saved_place(lat: float, lon: float, places: List[Dict[str, Any]]) -> str:
+    best_name = ""
+    best_dist = float("inf")
+    for p in places:
+        try:
+            rad = float(p.get("radius_m") or 150)
+            d = _haversine_m(lat, lon, float(p["lat"]), float(p["lon"]))
+            if d <= rad and d < best_dist:
+                best_dist = d
+                best_name = str(p.get("name") or "")
+        except Exception:
+            continue
+    return best_name
+
+
+def compute_day_route_summary(conn, date_iso: str) -> Dict[str, Any]:
+    rows = conn.execute(
+        "SELECT tst, date, time, lat, lon, acc, alt, vel, batt, tid, device, trigger, place_name "
+        "FROM location_points WHERE date = ? ORDER BY tst ASC, id ASC",
+        (date_iso,),
+    ).fetchall()
+    points = [dict(r) for r in rows]
+    if not points:
+        return {
+            "date": date_iso,
+            "total_km": 0.0,
+            "point_count": 0,
+            "max_speed_kmh": 0,
+            "last_battery": None,
+            "first_time": "",
+            "last_time": "",
+            "stops": [],
+            "points": [],
+        }
+
+    places = _ensure_default_places(conn)
+    total_m = 0.0
+    max_vel = 0
+    last_batt = None
+    prev_pt: Optional[Dict[str, Any]] = None
+
+    for pt in points:
+        if not pt.get("place_name"):
+            matched = _match_saved_place(float(pt["lat"]), float(pt["lon"]), places)
+            if matched:
+                pt["place_name"] = matched
+
+        vel = int(pt.get("vel") or 0)
+        if vel > max_vel and vel <= 180:
+            max_vel = vel
+        batt = int(pt.get("batt") if pt.get("batt") is not None else -1)
+        if 0 <= batt <= 100:
+            last_batt = batt
+
+        if prev_pt is not None:
+            dist_m = _haversine_m(
+                float(prev_pt["lat"]), float(prev_pt["lon"]),
+                float(pt["lat"]), float(pt["lon"]),
+            )
+            dt = max(0, int(pt["tst"]) - int(prev_pt["tst"]))
+            acc = int(pt.get("acc") or 0)
+            if dist_m < 15.0 and acc > 50:
+                continue
+            if dt > 0 and (dist_m / dt) * 3.6 > 180.0:
+                continue
+            total_m += dist_m
+        prev_pt = pt
+
+    # Detect stops (clusters within 120m for >= 5 minutes, or matching a saved place)
+    stops: List[Dict[str, Any]] = []
+    cluster: List[Dict[str, Any]] = []
+
+    def _flush_cluster(cl: List[Dict[str, Any]]) -> None:
+        if not cl:
+            return
+        dur_min = round(max(0, int(cl[-1]["tst"]) - int(cl[0]["tst"])) / 60.0)
+        named = next((p.get("place_name") for p in cl if p.get("place_name")), "")
+        if dur_min >= 5 or named:
+            avg_lat = sum(float(p["lat"]) for p in cl) / len(cl)
+            avg_lon = sum(float(p["lon"]) for p in cl) / len(cl)
+            stops.append({
+                "place_name": named or f"Điểm dừng ({avg_lat:.4f}, {avg_lon:.4f})",
+                "is_named": bool(named),
+                "lat": round(avg_lat, 6),
+                "lon": round(avg_lon, 6),
+                "start_time": cl[0]["time"],
+                "end_time": cl[-1]["time"],
+                "duration_min": dur_min,
+            })
+
+    for pt in points:
+        if not cluster:
+            cluster = [pt]
+            continue
+        anchor = cluster[0]
+        d_anchor = _haversine_m(float(anchor["lat"]), float(anchor["lon"]), float(pt["lat"]), float(pt["lon"]))
+        same_named = bool(anchor.get("place_name") and anchor.get("place_name") == pt.get("place_name"))
+        if d_anchor <= 120.0 or same_named:
+            cluster.append(pt)
+        else:
+            _flush_cluster(cluster)
+            cluster = [pt]
+    _flush_cluster(cluster)
+
+    return {
+        "date": date_iso,
+        "total_km": round(total_m / 1000.0, 2),
+        "point_count": len(points),
+        "max_speed_kmh": max_vel,
+        "last_battery": last_batt,
+        "first_time": points[0]["time"],
+        "last_time": points[-1]["time"],
+        "stops": stops,
+        "points": [
+            {
+                "tst": int(p["tst"]),
+                "time": p["time"],
+                "lat": float(p["lat"]),
+                "lon": float(p["lon"]),
+                "acc": int(p.get("acc") or 0),
+                "vel": int(p.get("vel") or 0),
+                "batt": int(p.get("batt") if p.get("batt") is not None else -1),
+                "place_name": str(p.get("place_name") or ""),
+            }
+            for p in points
+        ],
+    }
+
+
+class SavedPlaceCreate(BaseModel):
+    name: str
+    lat: float
+    lon: float
+    radius_m: int = 150
+
+
+@router.post("/api/webhook/location")
+async def owntracks_webhook(request: Request):
+    if not _verify_owntracks_request(request):
+        raise HTTPException(status_code=401, detail="Invalid OwnTracks secret")
+
+    try:
+        payload = await request.json()
+    except Exception:
+        return []
+
+    if not isinstance(payload, dict) or payload.get("_type") != "location":
+        return []
+
+    try:
+        lat = float(payload["lat"])
+        lon = float(payload["lon"])
+        tst = int(payload.get("tst") or datetime.datetime.now(datetime.timezone.utc).timestamp())
+    except Exception:
+        return []
+
+    dt_vn = datetime.datetime.fromtimestamp(tst, tz=datetime.timezone.utc).astimezone(VN_TZ)
+    date_iso = dt_vn.strftime("%Y-%m-%d")
+    time_str = dt_vn.strftime("%H:%M")
+
+    acc = int(payload.get("acc") or 0)
+    alt = int(payload.get("alt") or 0)
+    vel = int(payload.get("vel") or 0)
+    batt = int(payload.get("batt") if payload.get("batt") is not None else -1)
+    tid = str(payload.get("tid") or "")[:16]
+    device = str(payload.get("device") or request.headers.get("X-Limit-D") or "")[:64]
+    trigger = str(payload.get("t") or "")[:16]
+
+    conn = get_db_connection()
+    try:
+        places = _ensure_default_places(conn)
+        place_name = _match_saved_place(lat, lon, places)
+        conn.execute(
+            """
+            INSERT OR IGNORE INTO location_points (
+                tst, date, time, lat, lon, acc, alt, vel, batt, tid, device, trigger, place_name
+            ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+            """,
+            (tst, date_iso, time_str, lat, lon, acc, alt, vel, batt, tid, device, trigger, place_name),
+        )
+        conn.commit()
+    finally:
+        conn.close()
+
+    try:
+        from app.main import sync_manager
+        sync_manager.broadcast({
+            "event": "data_changed",
+            "tab": "routes",
+            "date": date_iso,
+            "timestamp": datetime.datetime.now().isoformat(),
+        })
+    except Exception:
+        pass
+
+    return []
+
+
+@router.get("/api/location/day")
+def get_location_day(date: Optional[str] = Query(None)):
+    date_iso = (date or "").strip()[:10] or _get_vn_today().isoformat()
+    conn = get_db_connection()
+    try:
+        return compute_day_route_summary(conn, date_iso)
+    finally:
+        conn.close()
+
+
+@router.get("/api/location/stats")
+def get_location_stats(days: int = Query(14, ge=1, le=60)):
+    today = _get_vn_today()
+    start_iso = (today - datetime.timedelta(days=days - 1)).isoformat()
+    month_prefix = today.strftime("%Y-%m")
+
+    conn = get_db_connection()
+    try:
+        dates_rows = conn.execute(
+            "SELECT DISTINCT date FROM location_points WHERE date >= ? OR date LIKE ? ORDER BY date ASC",
+            (start_iso, f"{month_prefix}-%"),
+        ).fetchall()
+        date_km: Dict[str, Dict[str, Any]] = {}
+        for r in dates_rows:
+            d = str(r["date"])
+            s = compute_day_route_summary(conn, d)
+            date_km[d] = {"km": s["total_km"], "points": s["point_count"], "stops": len(s["stops"])}
+
+        daily_list = []
+        for offset in range(days - 1, -1, -1):
+            d_iso = (today - datetime.timedelta(days=offset)).isoformat()
+            info = date_km.get(d_iso, {"km": 0.0, "points": 0, "stops": 0})
+            daily_list.append({"date": d_iso, **info})
+
+        month_km = round(sum(v["km"] for k, v in date_km.items() if k.startswith(month_prefix)), 2)
+        today_km = date_km.get(today.isoformat(), {}).get("km", 0.0)
+        return {
+            "today": today.isoformat(),
+            "today_km": today_km,
+            "month": month_prefix,
+            "month_km": month_km,
+            "days": daily_list,
+        }
+    finally:
+        conn.close()
+
+
+@router.get("/api/location/setup")
+def get_location_setup():
+    base_url = os.environ.get("PUBLIC_BASE_URL", "https://surgust.io.vn").strip().rstrip("/")
+    secret = get_or_create_owntracks_secret()
+    conn = get_db_connection()
+    try:
+        places = _ensure_default_places(conn)
+    finally:
+        conn.close()
+    return {
+        "webhook_url": f"{base_url}/api/webhook/location?secret={secret}",
+        "places": places,
+    }
+
+
+@router.post("/api/location/places")
+def create_saved_place(payload: SavedPlaceCreate):
+    name = (payload.name or "").strip()
+    if not name:
+        raise HTTPException(status_code=400, detail="Place name is required")
+    rad = max(30, min(5000, int(payload.radius_m or 150)))
+    conn = get_db_connection()
+    try:
+        conn.execute(
+            """
+            INSERT INTO saved_places (name, lat, lon, radius_m) VALUES (?, ?, ?, ?)
+            ON CONFLICT(name) DO UPDATE SET lat = excluded.lat, lon = excluded.lon, radius_m = excluded.radius_m
+            """,
+            (name, float(payload.lat), float(payload.lon), rad),
+        )
+        # Tag matching points
+        pts = conn.execute("SELECT id, lat, lon FROM location_points").fetchall()
+        for pt in pts:
+            if _haversine_m(float(pt["lat"]), float(pt["lon"]), float(payload.lat), float(payload.lon)) <= rad:
+                conn.execute("UPDATE location_points SET place_name = ? WHERE id = ?", (name, pt["id"]))
+        conn.commit()
+        places = _ensure_default_places(conn)
+        return {"status": "success", "places": places}
+    finally:
+        conn.close()
+
+
+@router.delete("/api/location/places/{place_id}")
+def delete_saved_place(place_id: int):
+    conn = get_db_connection()
+    try:
+        conn.execute("DELETE FROM saved_places WHERE id = ?", (place_id,))
+        conn.commit()
+        return {"status": "success"}
+    finally:
+        conn.close()
+
+
+@router.delete("/api/location/day")
+def delete_location_day(date: str = Query(...)):
+    date_iso = (date or "").strip()[:10]
+    if len(date_iso) != 10:
+        raise HTTPException(status_code=400, detail="Valid date (YYYY-MM-DD) required")
+    conn = get_db_connection()
+    try:
+        conn.execute("DELETE FROM location_points WHERE date = ?", (date_iso,))
+        conn.commit()
+        return {"status": "success", "date": date_iso}
+    finally:
+        conn.close()

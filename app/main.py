@@ -61,6 +61,7 @@ from app.routers.calendar import router as calendar_router
 from app.routers.journal import router as journal_router
 from app.routers.finance_extras import router as finance_extras_router
 from app.routers.hust_academic import router as hust_academic_router
+from app.routers.location import router as location_router
 
 app.include_router(budgets_router)
 app.include_router(backup_router)
@@ -70,6 +71,7 @@ app.include_router(calendar_router)
 app.include_router(journal_router)
 app.include_router(finance_extras_router)
 app.include_router(hust_academic_router)
+app.include_router(location_router)
 
 # Enable CORS for flexibility
 app.add_middleware(
@@ -164,7 +166,7 @@ async def pin_auth_middleware(request: Request, call_next):
     if not path.startswith("/api/"):
         return await call_next(request)
 
-    exempt_paths = {"/api/health", "/api/webhook/sepay", "/api/webhook/telegram", "/api/auth/status", "/api/auth/login", "/api/auth/logout"}
+    exempt_paths = {"/api/health", "/api/webhook/sepay", "/api/webhook/telegram", "/api/webhook/location", "/api/auth/status", "/api/auth/login", "/api/auth/logout"}
     if path in exempt_paths:
         return await call_next(request)
 

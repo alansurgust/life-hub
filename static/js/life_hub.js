@@ -488,21 +488,29 @@ function switchNotebookSubTab(sub) {
 }
 
 function switchPlannerSubTab(sub) {
-  const target = sub === 'habits' ? 'habits' : 'todos';
+  const target = sub === 'habits' ? 'habits' : (sub === 'routes' ? 'routes' : 'todos');
   lifeState.plannerSubTab = target;
   const tView = document.getElementById('plannerTodosView');
   const hView = document.getElementById('plannerHabitsView');
+  const rView = document.getElementById('plannerRoutesView');
   const tBtn = document.getElementById('subtabBtnTodos');
   const hBtn = document.getElementById('subtabBtnHabits');
+  const rBtn = document.getElementById('subtabBtnRoutes');
   const btnNewTodo = document.getElementById('headerBtnNewTodo');
   const btnClearTodos = document.getElementById('headerBtnClearTodos');
   const btnNewHabit = document.getElementById('headerBtnNewHabit');
 
+  const activeCls = 'flex items-center gap-1.5 px-4 py-1.5 rounded-xl text-xs font-bold transition cursor-pointer bg-[#FFF9F6] text-[#3E5247] shadow-2xs border border-[#BABDB2]/80';
+  const idleCls = 'flex items-center gap-1.5 px-4 py-1.5 rounded-xl text-xs font-medium transition cursor-pointer text-[#6F7C6B] hover:text-[#352116]';
+
+  if (tView) tView.classList.toggle('hidden', target !== 'todos');
+  if (hView) hView.classList.toggle('hidden', target !== 'habits');
+  if (rView) rView.classList.toggle('hidden', target !== 'routes');
+  if (tBtn) tBtn.className = target === 'todos' ? activeCls : idleCls;
+  if (hBtn) hBtn.className = target === 'habits' ? activeCls : idleCls;
+  if (rBtn) rBtn.className = target === 'routes' ? activeCls : idleCls;
+
   if (target === 'todos') {
-    if (tView) tView.classList.remove('hidden');
-    if (hView) hView.classList.add('hidden');
-    if (tBtn) tBtn.className = 'flex items-center gap-1.5 px-4 py-1.5 rounded-xl text-xs font-bold transition cursor-pointer bg-[#FFF9F6] text-[#3E5247] shadow-2xs border border-[#BABDB2]/80';
-    if (hBtn) hBtn.className = 'flex items-center gap-1.5 px-4 py-1.5 rounded-xl text-xs font-medium transition cursor-pointer text-[#6F7C6B] hover:text-[#352116]';
     if (btnNewTodo) btnNewTodo.classList.remove('hidden');
     if (btnClearTodos) btnClearTodos.classList.remove('hidden');
     if (btnNewHabit) {
@@ -512,11 +520,7 @@ function switchPlannerSubTab(sub) {
     if (!lifeState.todos || lifeState.todos.length === 0) renderTodoSkeletons();
     loadTodos();
     loadTodoStats();
-  } else {
-    if (tView) tView.classList.add('hidden');
-    if (hView) hView.classList.remove('hidden');
-    if (hBtn) hBtn.className = 'flex items-center gap-1.5 px-4 py-1.5 rounded-xl text-xs font-bold transition cursor-pointer bg-[#FFF9F6] text-[#3E5247] shadow-2xs border border-[#BABDB2]/80';
-    if (tBtn) tBtn.className = 'flex items-center gap-1.5 px-4 py-1.5 rounded-xl text-xs font-medium transition cursor-pointer text-[#6F7C6B] hover:text-[#352116]';
+  } else if (target === 'habits') {
     if (btnNewTodo) btnNewTodo.classList.add('hidden');
     if (btnClearTodos) btnClearTodos.classList.add('hidden');
     if (btnNewHabit) {
@@ -525,6 +529,16 @@ function switchPlannerSubTab(sub) {
     }
     if (!lifeState.habits || lifeState.habits.length === 0) renderHabitSkeletons();
     loadHabits();
+  } else {
+    if (btnNewTodo) btnNewTodo.classList.add('hidden');
+    if (btnClearTodos) btnClearTodos.classList.add('hidden');
+    if (btnNewHabit) {
+      btnNewHabit.classList.remove('md:inline-flex');
+      btnNewHabit.classList.add('hidden');
+    }
+    if (typeof window.initRoutesTab === 'function') {
+      window.initRoutesTab();
+    }
   }
   if (window.lucide) lucide.createIcons();
 }

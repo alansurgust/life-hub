@@ -1,0 +1,303 @@
+// OwnTracks GPS Route Tracker & Map UI (Planner -> Routes)
+(function () {
+  let routesInitialized = false;
+  let leafletLoaded = false;
+  let leafletLoadingPromise = null;
+  let routeMap = null;
+  let routeLayerGroup = null;
+  let currentRouteDate = '';
+
+  function getTodayIsoVN() {
+    const now = new Date();
+    const utcMs = now.getTime() + now.getTimezoneOffset() * 60000;
+    const vn = new Date(utcMs + 7 * 3600000);
+    return vn.toISOString().slice(0, 10);
+  }
+
+  function ensureLeaflet() {
+    if (leafletLoaded && window.L) return Promise.resolve(window.L);
+    if (leafletLoadingPromise) return leafletLoadingPromise;
+
+    leafletLoadingPromise = new Promise((resolve, reject) => {
+      if (!document.getElementById('leaflet-css')) {
+        const link = document.createElement('link');
+        link.id = 'leaflet-css';
+        link.rel = 'stylesheet';
+        link.href = 'https://unpkg.com/leaflet@1.9.4/dist/leaflet.css';
+        document.head.appendChild(link);
+      }
+      const script = document.createElement('script');
+      script.src = 'https://unpkg.com/leaflet@1.9.4/dist/leaflet.js';
+      script.onload = () => {
+        leafletLoaded = true;
+        resolve(window.L);
+      };
+      script.onerror = (e) => reject(e);
+      document.head.appendChild(script);
+    });
+    return leafletLoadingPromise;
+  }
+
+  function escapeHtml(str) {
+    return String(str || '')
+      .replace(/&/g, '&amp;')
+      .replace(/</g, '&lt;')
+      .replace(/>/g, '&gt;')
+      .replace(/"/g, '&quot;');
+  }
+
+  async function renderRouteMap(data) {
+    const container = document.getElementById('routesMapContainer');
+    if (!container) return;
+
+    try {
+      const L = await ensureLeaflet();
+      if (!routeMap) {
+        routeMap = L.map(container).setView([21.0045, 105.8431], 13);
+        L.tileLayer('https://{s}.tile.openstreetmap.org/{z}/{x}/{y}.png', {
+          maxZoom: 19,
+          attribution: '&copy; OpenStreetMap',
+        }).addTo(routeMap);
+        routeLayerGroup = L.layerGroup().addTo(routeMap);
+      }
+
+      setTimeout(() => {
+        if (routeMap) routeMap.invalidateSize();
+      }, 120);
+
+      routeLayerGroup.clearLayers();
+      const pts = data.points || [];
+      const stops = data.stops || [];
+
+      if (pts.length === 0) {
+        routeMap.setView([21.0045, 105.8431], 13);
+        return;
+      }
+
+      const latlngs = pts.map((p) => [p.lat, p.lon]);
+      if (latlngs.length >= 2) {
+        L.polyline(latlngs, {
+          color: '#3E5247',
+          weight: 4,
+          opacity: 0.85,
+        }).addTo(routeLayerGroup);
+      }
+
+      // Start & End markers
+      const first = pts[0];
+      const last = pts[pts.length - 1];
+      L.circleMarker([first.lat, first.lon], {
+        radius: 7,
+        color: '#FFFFFF',
+        weight: 2,
+        fillColor: '#16A34A',
+        fillOpacity: 1,
+      })
+        .bindPopup(`<b>Bắt đầu (${escapeHtml(first.time)})</b><br>${escapeHtml(first.place_name || `${first.lat.toFixed(4)}, ${first.lon.toFixed(4)}`)}`)
+        .addTo(routeLayerGroup);
+
+      L.circleMarker([last.lat, last.lon], {
+        radius: 7,
+        color: '#FFFFFF',
+        weight: 2,
+        fillColor: '#DC2626',
+        fillOpacity: 1,
+      })
+        .bindPopup(`<b>Vị trí cuối (${escapeHtml(last.time)})</b><br>${escapeHtml(last.place_name || `${last.lat.toFixed(4)}, ${last.lon.toFixed(4)}`)}`)
+        .addTo(routeLayerGroup);
+
+      stops.forEach((st) => {
+        L.circleMarker([st.lat, st.lon], {
+          radius: 6,
+          color: '#3E5247',
+          weight: 2,
+          fillColor: '#F59E0B',
+          fillOpacity: 0.9,
+        })
+          .bindPopup(`<b>${escapeHtml(st.place_name)}</b><br>${escapeHtml(st.start_time)} – ${escapeHtml(st.end_time)} (${st.duration_min} phút)`)
+          .addTo(routeLayerGroup);
+      });
+
+      const bounds = L.latLngBounds(latlngs);
+      routeMap.fitBounds(bounds, { padding: [30, 30], maxZoom: 16 });
+    } catch (err) {
+      container.innerHTML = '<div class="flex items-center justify-center h-full text-xs text-[#6F7C6B]">Không tải được bản đồ Leaflet.</div>';
+    }
+  }
+
+  window.loadRoutesDay = async function (dateStr) {
+    const input = document.getElementById('routesDateInput');
+    const targetDate = (dateStr || (input && input.value) || currentRouteDate || getTodayIsoVN()).slice(0, 10);
+    currentRouteDate = targetDate;
+    if (input) input.value = targetDate;
+
+    try {
+      const res = await fetch(`/api/location/day?date=${encodeURIComponent(targetDate)}`);
+      if (!res.ok) return;
+      const data = await res.json();
+
+      const kmEl = document.getElementById('routesKpiDayKm');
+      const metaEl = document.getElementById('routesKpiDayMeta');
+      const stopsEl = document.getElementById('routesKpiStops');
+      const battEl = document.getElementById('routesKpiBattery');
+
+      if (kmEl) kmEl.textContent = `${Number(data.total_km || 0).toFixed(2)} km`;
+      if (metaEl) {
+        const span = data.first_time && data.last_time ? ` • ${data.first_time}–${data.last_time}` : '';
+        metaEl.textContent = `${data.point_count || 0} điểm GPS${span}`;
+      }
+      const stops = data.stops || [];
+      if (stopsEl) stopsEl.textContent = `${stops.length} điểm`;
+      if (battEl) battEl.textContent = data.last_battery != null ? `Pin lần cuối: ${data.last_battery}%` : 'Pin lần cuối: --';
+
+      const stopsList = document.getElementById('routesStopsList');
+      if (stopsList) {
+        if (!stops.length) {
+          stopsList.innerHTML = '<div class="text-xs text-[#6F7C6B]">Chưa có điểm dừng nào được ghi nhận trong ngày này.</div>';
+        } else {
+          stopsList.innerHTML = stops
+            .map((st) => {
+              const btnSave = st.is_named
+                ? ''
+                : `<button type="button" onclick="savePlacePrompt(${st.lat}, ${st.lon})" class="text-[11px] font-bold text-[#3E5247] hover:underline cursor-pointer shrink-0">+ Đặt tên</button>`;
+              return `
+                <div class="flex items-center justify-between gap-2 p-2.5 rounded-xl bg-[#F2E4DC]/40 border border-[#BABDB2]/60">
+                  <div>
+                    <div class="font-bold text-[#352116]">${escapeHtml(st.place_name)}</div>
+                    <div class="text-[11px] text-[#6F7C6B]">${escapeHtml(st.start_time)} – ${escapeHtml(st.end_time)} (${st.duration_min} phút)</div>
+                  </div>
+                  ${btnSave}
+                </div>
+              `;
+            })
+            .join('');
+        }
+      }
+
+      await renderRouteMap(data);
+    } catch (e) {
+      console.error('loadRoutesDay error:', e);
+    }
+  };
+
+  window.shiftRoutesDay = function (delta) {
+    const base = currentRouteDate || getTodayIsoVN();
+    const d = new Date(`${base}T00:00:00`);
+    d.setDate(d.getDate() + delta);
+    const nextIso = d.toISOString().slice(0, 10);
+    window.loadRoutesDay(nextIso);
+  };
+
+  window.loadRoutesStats = async function () {
+    try {
+      const res = await fetch('/api/location/stats?days=14');
+      if (!res.ok) return;
+      const data = await res.json();
+
+      const mEl = document.getElementById('routesKpiMonthKm');
+      const mMeta = document.getElementById('routesKpiMonthMeta');
+      if (mEl) mEl.textContent = `${Number(data.month_km || 0).toFixed(2)} km`;
+      if (mMeta) mMeta.textContent = `Tháng ${data.month || ''}`;
+
+      const listEl = document.getElementById('routesStatsList');
+      if (listEl) {
+        const days = (data.days || []).slice().reverse();
+        const maxKm = Math.max(1, ...days.map((x) => Number(x.km || 0)));
+        listEl.innerHTML = days
+          .map((d) => {
+            const pct = Math.min(100, Math.round((Number(d.km || 0) / maxKm) * 100));
+            return `
+              <button type="button" onclick="loadRoutesDay('${d.date}')" class="w-full text-left flex items-center gap-3 p-1.5 rounded-lg hover:bg-[#F2E4DC]/50 transition cursor-pointer">
+                <span class="w-20 font-mono text-[11px] font-semibold text-[#352116] shrink-0">${d.date.slice(5)}</span>
+                <div class="flex-1 h-2 rounded-full bg-[#F2E4DC] overflow-hidden">
+                  <div class="h-full rounded-full bg-[#3E5247]" style="width:${pct}%"></div>
+                </div>
+                <span class="w-16 text-right font-bold text-[11px] text-[#3E5247] tabular-nums shrink-0">${Number(d.km || 0).toFixed(1)} km</span>
+              </button>
+            `;
+          })
+          .join('');
+      }
+    } catch (e) {
+      console.error('loadRoutesStats error:', e);
+    }
+  };
+
+  window.loadRoutesSetup = async function () {
+    try {
+      const res = await fetch('/api/location/setup');
+      if (!res.ok) return;
+      const data = await res.json();
+      const inp = document.getElementById('routesWebhookUrlInput');
+      if (inp && data.webhook_url) inp.value = data.webhook_url;
+    } catch (e) {
+      console.error('loadRoutesSetup error:', e);
+    }
+  };
+
+  window.toggleRoutesSetup = function () {
+    const card = document.getElementById('routesSetupCard');
+    if (!card) return;
+    card.classList.toggle('hidden');
+    if (!card.classList.contains('hidden')) {
+      window.loadRoutesSetup();
+    }
+  };
+
+  window.copyOwnTracksUrl = async function () {
+    const inp = document.getElementById('routesWebhookUrlInput');
+    const btn = document.getElementById('routesCopyBtn');
+    if (!inp || !inp.value) return;
+    try {
+      await navigator.clipboard.writeText(inp.value);
+      if (btn) {
+        btn.textContent = 'Đã copy!';
+        setTimeout(() => { btn.textContent = 'Copy URL'; }, 1800);
+      }
+    } catch (_) {
+      inp.select();
+      document.execCommand('copy');
+    }
+  };
+
+  window.savePlacePrompt = async function (lat, lon) {
+    const name = window.prompt('Đặt tên cho địa điểm này (vd: Nhà, Quán cafe, Phòng gym):');
+    if (!name || !name.trim()) return;
+    try {
+      const res = await fetch('/api/location/places', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ name: name.trim(), lat, lon, radius_m: 150 }),
+      });
+      if (res.ok) {
+        window.loadRoutesDay(currentRouteDate);
+      }
+    } catch (e) {
+      console.error('savePlacePrompt error:', e);
+    }
+  };
+
+  window.deleteRoutesDay = async function () {
+    const d = currentRouteDate || getTodayIsoVN();
+    if (!window.confirm(`Xóa toàn bộ điểm GPS của ngày ${d}?`)) return;
+    try {
+      const res = await fetch(`/api/location/day?date=${encodeURIComponent(d)}`, { method: 'DELETE' });
+      if (res.ok) {
+        window.loadRoutesDay(d);
+        window.loadRoutesStats();
+      }
+    } catch (e) {
+      console.error('deleteRoutesDay error:', e);
+    }
+  };
+
+  window.initRoutesTab = function () {
+    if (!currentRouteDate) currentRouteDate = getTodayIsoVN();
+    if (!routesInitialized) {
+      routesInitialized = true;
+      window.loadRoutesSetup();
+    }
+    window.loadRoutesDay(currentRouteDate);
+    window.loadRoutesStats();
+  };
+})();

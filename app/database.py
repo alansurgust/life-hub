@@ -634,6 +634,37 @@ def init_db():
             updated_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP
         )
         """, ()),
+        ("""
+        CREATE TABLE IF NOT EXISTS location_points (
+            id INTEGER PRIMARY KEY AUTOINCREMENT,
+            tst INTEGER NOT NULL,
+            date TEXT NOT NULL,
+            time TEXT NOT NULL,
+            lat REAL NOT NULL,
+            lon REAL NOT NULL,
+            acc INTEGER DEFAULT 0,
+            alt INTEGER DEFAULT 0,
+            vel INTEGER DEFAULT 0,
+            batt INTEGER DEFAULT -1,
+            tid TEXT DEFAULT '',
+            device TEXT DEFAULT '',
+            trigger TEXT DEFAULT '',
+            place_name TEXT DEFAULT '',
+            created_at DATETIME DEFAULT CURRENT_TIMESTAMP,
+            UNIQUE(tst, lat, lon)
+        )
+        """, ()),
+        ("CREATE INDEX IF NOT EXISTS idx_location_date_tst ON location_points(date, tst)", ()),
+        ("""
+        CREATE TABLE IF NOT EXISTS saved_places (
+            id INTEGER PRIMARY KEY AUTOINCREMENT,
+            name TEXT NOT NULL UNIQUE,
+            lat REAL NOT NULL,
+            lon REAL NOT NULL,
+            radius_m INTEGER DEFAULT 150,
+            created_at DATETIME DEFAULT CURRENT_TIMESTAMP
+        )
+        """, ()),
     ]
 
     if hasattr(conn, "execute_batch"):

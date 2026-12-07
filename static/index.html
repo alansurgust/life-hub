@@ -946,6 +946,10 @@
             <i data-lucide="flame" class="w-3.5 h-3.5"></i>
             <span>Habits</span>
           </button>
+          <button onclick="switchPlannerSubTab('routes')" id="subtabBtnRoutes" class="flex items-center gap-1.5 px-4 py-1.5 rounded-xl text-xs font-medium transition cursor-pointer text-[#6F7C6B] hover:text-[#352116]">
+            <i data-lucide="map-pin" class="w-3.5 h-3.5"></i>
+            <span>Routes</span>
+          </button>
         </div>
       </div>
 
@@ -1192,6 +1196,100 @@
       <div id="habitListContainer" class="space-y-4">
         <!-- Rendered via life_hub.js -->
       </div>
+      </div>
+
+      <!-- SUB-VIEW 3: ROUTES (OwnTracks GPS) -->
+      <div id="plannerRoutesView" class="space-y-5 hidden">
+        <!-- Toolbar -->
+        <div class="flex flex-wrap items-center justify-between gap-3 bg-[#FFF9F6] p-3.5 rounded-2xl border border-[#BABDB2] shadow-2xs">
+          <div class="flex items-center gap-2">
+            <button type="button" onclick="shiftRoutesDay(-1)" class="px-2.5 py-1.5 rounded-xl bg-[#F2E4DC] hover:bg-[#E2E5DE] text-[#352116] text-xs font-bold cursor-pointer" title="Ngày trước">‹</button>
+            <input type="date" id="routesDateInput" onchange="loadRoutesDay(this.value)" class="px-3 py-1.5 rounded-xl bg-[#FFF9F6] border border-[#BABDB2] text-xs font-bold text-[#352116]" />
+            <button type="button" onclick="shiftRoutesDay(1)" class="px-2.5 py-1.5 rounded-xl bg-[#F2E4DC] hover:bg-[#E2E5DE] text-[#352116] text-xs font-bold cursor-pointer" title="Ngày sau">›</button>
+            <button type="button" onclick="loadRoutesDay()" class="px-3 py-1.5 rounded-xl bg-[#EEF1ED] hover:bg-[#E2E5DE] text-[#3E5247] text-xs font-bold cursor-pointer">Làm mới</button>
+          </div>
+          <div class="flex items-center gap-2">
+            <button type="button" onclick="toggleRoutesSetup()" class="inline-flex items-center gap-1.5 px-3.5 py-1.5 rounded-xl bg-[#3E5247] hover:bg-[#2F4037] text-[#FFF9F6] text-xs font-bold cursor-pointer shadow-2xs">
+              <i data-lucide="smartphone" class="w-3.5 h-3.5"></i>
+              <span>Cài đặt OwnTracks (iPhone)</span>
+            </button>
+          </div>
+        </div>
+
+        <!-- Collapsible OwnTracks Setup Card -->
+        <div id="routesSetupCard" class="hidden bg-[#FFF9F6] p-5 rounded-2xl border border-[#BABDB2] shadow-2xs space-y-3">
+          <div class="flex items-center justify-between">
+            <h3 class="text-sm font-extrabold text-[#352116]">Kết nối OwnTracks trên iPhone (HTTP Mode)</h3>
+            <button type="button" onclick="toggleRoutesSetup()" class="text-xs font-bold text-[#6F7C6B] hover:text-[#352116] cursor-pointer">Đóng</button>
+          </div>
+          <div class="flex flex-col sm:flex-row items-stretch sm:items-center gap-2">
+            <input type="text" id="routesWebhookUrlInput" readonly class="flex-1 px-3 py-2 rounded-xl bg-[#F2E4DC]/60 border border-[#BABDB2] text-xs font-mono text-[#352116]" value="Đang tải..." />
+            <button type="button" onclick="copyOwnTracksUrl()" id="routesCopyBtn" class="px-4 py-2 rounded-xl bg-[#3E5247] hover:bg-[#2F4037] text-[#FFF9F6] text-xs font-bold cursor-pointer shrink-0">Copy URL</button>
+          </div>
+          <ol class="text-xs text-[#6F7C6B] space-y-1 list-decimal list-inside">
+            <li>Cài app <strong>OwnTracks</strong> trên App Store và cấp quyền Vị trí: <strong>Luôn luôn (Always)</strong> + Vị trí chính xác.</li>
+            <li>Mở OwnTracks → <strong>(i) → Settings</strong> → đổi <strong>Mode</strong> sang <strong>HTTP</strong>.</li>
+            <li>Dán đường link vừa copy ở trên vào mục <strong>URL</strong>, đặt Device ID (vd: <code>iphone</code>), Tracker ID (vd: <code>TC</code>), tắt Authentication.</li>
+            <li>Chọn chế độ <strong>Significant</strong> (tiết kiệm pin) hoặc <strong>Move</strong> (chi tiết), rồi bấm nút mũi tên tải lên để gửi thử.</li>
+          </ol>
+        </div>
+
+        <!-- 3 KPI Cards -->
+        <div class="grid grid-cols-1 md:grid-cols-3 gap-4 sm:gap-5">
+          <div class="bg-[#FFF9F6] p-5 rounded-2xl border border-[#BABDB2] shadow-2xs">
+            <div class="flex items-center justify-between mb-2">
+              <span class="text-xs font-bold text-[#6F7C6B] uppercase tracking-wider">Quãng đường ngày</span>
+              <div class="w-9 h-9 rounded-xl bg-[#EEF1ED] border border-[#CFD5CE] text-[#3E5247] flex items-center justify-center">
+                <i data-lucide="route" class="w-4 h-4"></i>
+              </div>
+            </div>
+            <div id="routesKpiDayKm" class="text-2xl sm:text-[28px] font-extrabold text-[#3E5247] tabular-nums">0.00 km</div>
+            <div id="routesKpiDayMeta" class="text-xs text-[#6F7C6B] mt-1">0 điểm GPS</div>
+          </div>
+
+          <div class="bg-[#FFF9F6] p-5 rounded-2xl border border-[#BABDB2] shadow-2xs">
+            <div class="flex items-center justify-between mb-2">
+              <span class="text-xs font-bold text-[#6F7C6B] uppercase tracking-wider">Tổng tháng này</span>
+              <div class="w-9 h-9 rounded-xl bg-[#EEF1ED] border border-[#CFD5CE] text-[#3E5247] flex items-center justify-center">
+                <i data-lucide="calendar-range" class="w-4 h-4"></i>
+              </div>
+            </div>
+            <div id="routesKpiMonthKm" class="text-2xl sm:text-[28px] font-extrabold text-[#352116] tabular-nums">0.00 km</div>
+            <div id="routesKpiMonthMeta" class="text-xs text-[#6F7C6B] mt-1">14 ngày gần nhất</div>
+          </div>
+
+          <div class="bg-[#FFF9F6] p-5 rounded-2xl border border-[#BABDB2] shadow-2xs">
+            <div class="flex items-center justify-between mb-2">
+              <span class="text-xs font-bold text-[#6F7C6B] uppercase tracking-wider">Điểm dừng &amp; Pin</span>
+              <div class="w-9 h-9 rounded-xl bg-[#EEF1ED] border border-[#CFD5CE] text-[#3E5247] flex items-center justify-center">
+                <i data-lucide="map-pinned" class="w-4 h-4"></i>
+              </div>
+            </div>
+            <div id="routesKpiStops" class="text-2xl sm:text-[28px] font-extrabold text-[#352116] tabular-nums">0 điểm</div>
+            <div id="routesKpiBattery" class="text-xs text-[#6F7C6B] mt-1">Pin lần cuối: --</div>
+          </div>
+        </div>
+
+        <!-- Map Card -->
+        <div class="bg-[#FFF9F6] p-4 rounded-2xl border border-[#BABDB2] shadow-2xs space-y-3">
+          <div class="flex items-center justify-between">
+            <h3 class="text-sm font-extrabold text-[#352116]">Bản đồ lộ trình trong ngày</h3>
+            <button type="button" onclick="deleteRoutesDay()" class="text-[11px] font-semibold text-[#A04030] hover:underline cursor-pointer">Xóa dữ liệu ngày này</button>
+          </div>
+          <div id="routesMapContainer" class="w-full rounded-xl border border-[#BABDB2]/70 overflow-hidden bg-[#F2E4DC]/40" style="height: 380px;"></div>
+        </div>
+
+        <!-- 2-Column Details: Stops | 14-day History -->
+        <div class="grid grid-cols-1 lg:grid-cols-2 gap-5">
+          <div class="bg-[#FFF9F6] p-5 rounded-2xl border border-[#BABDB2] shadow-2xs space-y-3">
+            <h3 class="text-sm font-extrabold text-[#352116]">Các điểm dừng chân trong ngày</h3>
+            <div id="routesStopsList" class="space-y-2 text-xs text-[#6F7C6B]">Chưa có dữ liệu điểm dừng.</div>
+          </div>
+          <div class="bg-[#FFF9F6] p-5 rounded-2xl border border-[#BABDB2] shadow-2xs space-y-3">
+            <h3 class="text-sm font-extrabold text-[#352116]">Thống kê 14 ngày gần nhất</h3>
+            <div id="routesStatsList" class="space-y-2 text-xs text-[#6F7C6B]">Đang tải...</div>
+          </div>
+        </div>
       </div>
     </section>
 
@@ -2493,6 +2591,7 @@
   <script src="/static/js/life_hub.js?v=3.6.0"></script>
   <script src="/static/js/calendar_budgets.js?v=3.7.0"></script>
   <script src="/static/js/hust_academic.js?v=3.7.0"></script>
+  <script src="/static/js/location_tracker.js?v=1.0.0"></script>
   <script src="/static/js/english_tracker.js?v=3.6.0"></script>
   <script src="/static/js/liquid_glass_nav.js?v=3.6.0"></script>
   <script>

@@ -545,6 +545,34 @@ def _build_habits_list() -> str:
     return "\n".join(lines)
 
 
+def _build_route_summary(date_iso: Optional[str] = None) -> str:
+    target_date = (date_iso or "").strip()[:10] or _get_vn_today().isoformat()
+    conn = get_db_connection()
+    try:
+        from app.routers.location import compute_day_route_summary
+        s = compute_day_route_summary(conn, target_date)
+    finally:
+        conn.close()
+
+    if s["point_count"] == 0:
+        return f"📍 Lộ trình ngày {target_date}:\nChưa có dữ liệu GPS nào từ OwnTracks."
+
+    lines = [
+        f"📍 Lộ trình ngày {target_date}:",
+        f"• Tổng quãng đường: {s['total_km']:.2f} km ({s['point_count']} điểm GPS)",
+    ]
+    if s.get("first_time") and s.get("last_time"):
+        lines.append(f"• Thời gian ghi nhận: {s['first_time']} → {s['last_time']}")
+    if s.get("last_battery") is not None:
+        lines.append(f"• Pin thiết bị lần cuối: {s['last_battery']}%")
+    stops = s.get("stops") or []
+    if stops:
+        lines.append("\nCác điểm dừng chính:")
+        for st in stops[:10]:
+            lines.append(f"• {st['start_time']}–{st['end_time']} ({st['duration_min']}p): {st['place_name']}")
+    return "\n".join(lines)
+
+
 def _build_finance_summary() -> str:
     today = _get_vn_today()
     month_str = today.strftime("%Y-%m")
@@ -635,6 +663,25 @@ def _load_ai_context() -> Dict[str, Any]:
     c.execute("SELECT title, content, category FROM notes ORDER BY is_pinned DESC, updated_at DESC LIMIT 15")
     notes = [dict(r) for r in c.fetchall()]
 
+    try:
+        from app.routers.location import compute_day_route_summary
+        loc_sum = compute_day_route_summary(conn, today_str)
+        today_location = {
+            "total_km": loc_sum.get("total_km", 0.0),
+            "point_count": loc_sum.get("point_count", 0),
+            "stops": [
+                {
+                    "place_name": s.get("place_name"),
+                    "start_time": s.get("start_time"),
+                    "end_time": s.get("end_time"),
+                    "duration_min": s.get("duration_min"),
+                }
+                for s in (loc_sum.get("stops") or [])[:10]
+            ],
+        }
+    except Exception:
+        today_location = {"total_km": 0.0, "point_count": 0, "stops": []}
+
     c.execute(
         """
         SELECT date, type, amount, category, description
@@ -722,6 +769,25 @@ def _load_ai_context() -> Dict[str, Any]:
     except Exception:
         hust_courses_in_progress = []
 
+    try:
+        from app.routers.location import compute_day_route_summary
+        loc_sum = compute_day_route_summary(conn, today_str)
+        today_location = {
+            "total_km": loc_sum.get("total_km", 0.0),
+            "point_count": loc_sum.get("point_count", 0),
+            "stops": [
+                {
+                    "place_name": s.get("place_name"),
+                    "start_time": s.get("start_time"),
+                    "end_time": s.get("end_time"),
+                    "duration_min": s.get("duration_min"),
+                }
+                for s in (loc_sum.get("stops") or [])[:10]
+            ],
+        }
+    except Exception:
+        today_location = {"total_km": 0.0, "point_count": 0, "stops": []}
+
     c.execute(
         """
         SELECT date, type, amount, category, description
@@ -742,6 +808,7 @@ def _load_ai_context() -> Dict[str, Any]:
         "habits": habits,
         "notes": notes,
         "english_today": english_today,
+        "today_location": today_location,
         "today_calendar_events": today_calendar_events,
         "upcoming_calendar_14d": upcoming_calendar_14d,
         "upcoming_exams": upcoming_exams,
@@ -1017,6 +1084,7 @@ async def _handle_ai_message(chat_id: str, text: str) -> Tuple[str, bool, List[D
         f"- Pending Todos ({len(ctx['todos'])}): {ctx['todos']}\n"
         f"- Habits today: {ctx['habits']}\n"
         f"- English Speaking Today: {ctx['english_today']}\n"
+        f"- Today's GPS Route & Distance: {ctx['today_location']}\n"
         f"- Today's Calendar Events (Turso): {ctx['today_calendar_events']}\n"
         f"- Upcoming Calendar (next 14d, Turso): {ctx['upcoming_calendar_14d']}\n"
         f"- Upcoming Exams (Turso Calendar): {ctx['upcoming_exams']}\n"
@@ -1941,6 +2009,7 @@ async def handle_telegram_update(update: Dict[str, Any]) -> bool:
             f"/vocab - Spaced repetition English vocab review\n"
             f"/speak [chủ đề] - Bật chế độ ghi âm & chấm điểm nói Tiếng Anh\n"
             f"/stop - Tắt chế độ luyện nói Tiếng Anh\n"
+            f"/route - Xem lộ trình & số km đã đi hôm nay (OwnTracks)\n"
             f"/weekly - 7-day Weekly Digest\n"
             f"/hust - HUST K70 transcript, GPA/CPA & schedule\n"
             f"/importantmail - Important unread Gmail digest\n"
@@ -1996,6 +2065,9 @@ async def handle_telegram_update(update: Dict[str, Any]) -> bool:
         return False
     if cmd == "/finance":
         await send_telegram_message(chat_id, _build_finance_summary())
+        return False
+    if cmd in ("/route", "/km", "/location"):
+        await send_telegram_message(chat_id, _build_route_summary())
         return False
     if cmd in ("/speak", "/english"):
         topic_arg = text[len(text.split()[0]):].strip()
