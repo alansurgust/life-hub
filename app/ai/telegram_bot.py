@@ -294,6 +294,70 @@ async def notify_new_todo_to_telegram(todo_id: int, title: str, due_date: str, d
     return sent
 
 
+def build_income_category_keyboard(tx_id: int, current_cat: str = "") -> Dict[str, Any]:
+    return {
+        "inline_keyboard": [
+            [
+                {
+                    "text": "✓ Salary & Income" if current_cat == "Salary & Income" else "Salary & Income",
+                    "callback_data": f"txcat:{tx_id}:Salary & Income",
+                },
+                {
+                    "text": "✓ Refund / Excluded" if current_cat == "Refund / Excluded" else "Refund / Excluded",
+                    "callback_data": f"txcat:{tx_id}:Refund / Excluded",
+                },
+            ],
+            [
+                {
+                    "text": "✓ Other" if current_cat == "Other" else "Other",
+                    "callback_data": f"txcat:{tx_id}:Other",
+                },
+                {
+                    "text": "✓ Giữ nguyên",
+                    "callback_data": f"txok:{tx_id}",
+                },
+            ],
+        ]
+    }
+
+
+async def notify_new_transaction_to_telegram(
+    tx_id: int,
+    tx_type: str,
+    amount: float,
+    description: str,
+    category: str,
+    date_iso: str,
+) -> int:
+    """Send a balance movement notification (income or expense) with inline category picker buttons."""
+    token = _get_bot_token()
+    allowed = _get_allowed_chat_ids()
+    if not token or not allowed:
+        return 0
+
+    amt_val = int(round(float(amount or 0)))
+    is_income = (tx_type or "").lower() == "income"
+    if is_income:
+        header = f"💰 Tiền vào: +{amt_val:,} VND"
+        kb = build_income_category_keyboard(tx_id, category)
+    else:
+        header = f"💸 Tiền ra: -{amt_val:,} VND"
+        kb = build_expense_category_keyboard(tx_id, category)
+
+    msg_text = (
+        f"{header}\n"
+        f"• Nội dung: {description}\n"
+        f"• Ngày: {date_iso}\n"
+        f"• Phân loại hiện tại: {category}\n\n"
+        f"Chọn mục bên dưới nếu muốn đổi phân loại:"
+    )
+    sent = 0
+    for cid in allowed:
+        if await send_telegram_message(cid, msg_text, reply_markup=kb):
+            sent += 1
+    return sent
+
+
 async def notify_new_expense_to_telegram(
     tx_id: int,
     amount: float,
@@ -301,26 +365,7 @@ async def notify_new_expense_to_telegram(
     category: str,
     date_iso: str,
 ) -> int:
-    """Send an expense notification with interactive category picker buttons."""
-    token = _get_bot_token()
-    allowed = _get_allowed_chat_ids()
-    if not token or not allowed:
-        return 0
-
-    amt_txt = f"{int(round(float(amount or 0))):,} VND"
-    msg_text = (
-        f"💸 Chi tiêu mới: {amt_txt}\n"
-        f"• Nội dung: {description}\n"
-        f"• Ngày: {date_iso}\n"
-        f"• Phân loại hiện tại: {category}\n\n"
-        f"Chọn mục bên dưới nếu muốn đổi phân loại:"
-    )
-    kb = build_expense_category_keyboard(tx_id, category)
-    sent = 0
-    for cid in allowed:
-        if await send_telegram_message(cid, msg_text, reply_markup=kb):
-            sent += 1
-    return sent
+    return await notify_new_transaction_to_telegram(tx_id, "expense", amount, description, category, date_iso)
 
 
 async def register_telegram_webhook() -> Dict[str, Any]:
@@ -699,9 +744,10 @@ def _execute_bot_actions(
                 tx_id = c.lastrowid
                 mutated = True
                 notes_out.append(f"+ {tx_type}: {int(amt):,} VND ({cat})")
-                if tx_type == "expense" and created_expenses_out is not None and tx_id:
+                if tx_type in ("expense", "income") and created_expenses_out is not None and tx_id:
                     created_expenses_out.append({
                         "id": int(tx_id),
+                        "tx_type": tx_type,
                         "amount": amt,
                         "description": desc,
                         "category": cat,
@@ -1076,11 +1122,13 @@ async def handle_telegram_update(update: Dict[str, Any]) -> bool:
                 desc_for_rule = ""
                 tx_amt = 0.0
                 tx_date = ""
+                tx_type = "expense"
                 try:
-                    row = conn.execute("SELECT id, amount, description, raw_description, date FROM transactions WHERE id = ?", (tx_id,)).fetchone()
+                    row = conn.execute("SELECT id, type, amount, description, raw_description, date FROM transactions WHERE id = ?", (tx_id,)).fetchone()
                     if not row:
                         await answer_callback_query(cb_id, "Không tìm thấy giao dịch")
                         return False
+                    tx_type = str(row["type"] or "expense").lower()
                     desc_for_rule = str(row["description"] or row["raw_description"] or "").strip()
                     tx_amt = float(row["amount"] or 0)
                     tx_date = str(row["date"] or "")
@@ -1101,18 +1149,21 @@ async def handle_telegram_update(update: Dict[str, Any]) -> bool:
 
                 await answer_callback_query(cb_id, f"Đã đổi sang {new_cat}!")
                 if cb_msg_id:
+                    amt_val = int(round(tx_amt))
+                    hdr = f"💰 Tiền vào: +{amt_val:,} VND" if tx_type == "income" else f"💸 Tiền ra: -{amt_val:,} VND"
                     updated_txt = (
-                        f"💸 Chi tiêu: {int(round(tx_amt)):,} VND\n"
+                        f"{hdr}\n"
                         f"• Nội dung: {desc_for_rule}\n"
                         f"• Ngày: {tx_date}\n"
                         f"• ✅ Đã phân loại: {new_cat}\n\n"
                         f"Bấm chọn mục khác nếu muốn đổi lại:"
                     )
+                    kb = build_income_category_keyboard(tx_id, new_cat) if tx_type == "income" else build_expense_category_keyboard(tx_id, new_cat)
                     await edit_telegram_message(
                         cb_chat_id,
                         int(cb_msg_id),
                         updated_txt,
-                        reply_markup=build_expense_category_keyboard(tx_id, new_cat),
+                        reply_markup=kb,
                     )
                 try:
                     from app.routers.budgets import check_and_send_budget_alerts
@@ -1205,7 +1256,7 @@ async def handle_telegram_update(update: Dict[str, Any]) -> bool:
     reply, mutated, created_expenses, created_todos = await _handle_ai_message(str(chat_id), text)
     if len(created_expenses) == 1 and len(created_todos) == 0:
         exp = created_expenses[0]
-        kb = build_expense_category_keyboard(exp["id"], exp["category"])
+        kb = build_income_category_keyboard(exp["id"], exp["category"]) if exp.get("tx_type") == "income" else build_expense_category_keyboard(exp["id"], exp["category"])
         await send_telegram_message(chat_id, f"{voice_prefix}{reply}\n\nChọn mục bên dưới nếu muốn đổi phân loại:", reply_markup=kb)
     elif len(created_todos) == 1 and len(created_expenses) == 0:
         td = created_todos[0]
@@ -1214,7 +1265,7 @@ async def handle_telegram_update(update: Dict[str, Any]) -> bool:
     else:
         await send_telegram_message(chat_id, f"{voice_prefix}{reply}")
         for exp in created_expenses[:5]:
-            await notify_new_expense_to_telegram(exp["id"], exp["amount"], exp["description"], exp["category"], exp["date"])
+            await notify_new_transaction_to_telegram(exp["id"], exp.get("tx_type", "expense"), exp["amount"], exp["description"], exp["category"], exp["date"])
         for td in created_todos[:5]:
             await notify_new_todo_to_telegram(td["id"], td["title"], td["due_date"], td["category"])
     return mutated

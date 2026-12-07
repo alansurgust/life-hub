@@ -936,12 +936,13 @@ def create_transaction(item: TransactionCreate):
     conn.close()
 
     learn_user_rule(item.description, item.category)
-    if tx_type == "expense" and new_id and sync_manager.loop and sync_manager.loop.is_running():
+    if tx_type in ("expense", "income") and new_id and sync_manager.loop and sync_manager.loop.is_running():
         try:
-            from app.ai.telegram_bot import notify_new_expense_to_telegram
+            from app.ai.telegram_bot import notify_new_transaction_to_telegram
             asyncio.run_coroutine_threadsafe(
-                notify_new_expense_to_telegram(
+                notify_new_transaction_to_telegram(
                     int(new_id),
+                    tx_type,
                     float(item.amount),
                     item.description,
                     item.category,
@@ -1690,9 +1691,10 @@ async def ingest_sepay_transactions(items: list[dict], source: str = "sepay") ->
                 tx.get("ai_confidence", 0.8), 1 if tx.get("is_manual_category") else 0,
                 tx.get("created_at") or get_vn_now().strftime("%Y-%m-%d %H:%M:%S")
             ))
-            if tx_type == "expense" and c.lastrowid:
+            if tx_type in ("expense", "income") and c.lastrowid:
                 inserted_expenses.append({
                     "id": int(c.lastrowid),
+                    "tx_type": tx_type,
                     "amount": float(tx["amount"]),
                     "description": tx["description"],
                     "category": cat,
@@ -1726,13 +1728,13 @@ async def ingest_sepay_transactions(items: list[dict], source: str = "sepay") ->
     if inserted > 0:
         if inserted_expenses:
             try:
-                from app.ai.telegram_bot import notify_new_expense_to_telegram
+                from app.ai.telegram_bot import notify_new_transaction_to_telegram
                 for exp in inserted_expenses[:5]:
-                    await notify_new_expense_to_telegram(
-                        exp["id"], exp["amount"], exp["description"], exp["category"], exp["date"]
+                    await notify_new_transaction_to_telegram(
+                        exp["id"], exp.get("tx_type", "expense"), exp["amount"], exp["description"], exp["category"], exp["date"]
                     )
             except Exception as tg_exp_ex:
-                logger.debug(f"[SePay -> ExpenseNotify] Error: {tg_exp_ex}")
+                logger.debug(f"[SePay -> TxNotify] Error: {tg_exp_ex}")
         try:
             from app.routers.budgets import check_and_send_budget_alerts
             await check_and_send_budget_alerts()
