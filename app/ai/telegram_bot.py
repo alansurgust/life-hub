@@ -1972,6 +1972,31 @@ async def handle_telegram_update(update: Dict[str, Any]) -> bool:
                 return True
 
         voice_obj = msg.get("voice") or msg.get("audio")
+        loc_obj = msg.get("location")
+        if isinstance(loc_obj, dict) and loc_obj.get("latitude") is not None and loc_obj.get("longitude") is not None:
+            lat = float(loc_obj["latitude"])
+            lon = float(loc_obj["longitude"])
+            now_vn = datetime.datetime.now(VN_TZ)
+            tst = int(now_vn.timestamp())
+            conn = get_db_connection()
+            try:
+                conn.execute(
+                    """
+                    INSERT OR IGNORE INTO location_points (
+                        tst, date, time, lat, lon, acc, alt, vel, batt, tid, device, trigger, place_name
+                    ) VALUES (?, ?, ?, ?, ?, 15, 0, 0, -1, 'TG', 'telegram_pin', 'tg', '')
+                    """,
+                    (tst, now_vn.strftime("%Y-%m-%d"), now_vn.strftime("%H:%M"), lat, lon),
+                )
+                conn.commit()
+            finally:
+                conn.close()
+            await send_telegram_message(
+                chat_id,
+                f"📍 Đã lưu vị trí của bạn ({lat:.5f}, {lon:.5f}). Bây giờ bạn có thể hỏi: \"Tìm quán ăn gần tôi\".",
+            )
+            return True
+
         if isinstance(voice_obj, dict) and voice_obj.get("file_id"):
             caption = str(msg.get("caption") or "").strip().lower()
             speak_state = _get_speak_mode(str(chat_id))
@@ -2010,6 +2035,7 @@ async def handle_telegram_update(update: Dict[str, Any]) -> bool:
             f"/speak [chủ đề] - Bật chế độ ghi âm & chấm điểm nói Tiếng Anh\n"
             f"/stop - Tắt chế độ luyện nói Tiếng Anh\n"
             f"/route - Xem lộ trình & số km đã đi hôm nay (OwnTracks)\n"
+            f"/find <từ khóa> - Tìm quán ăn/địa điểm gần bạn qua Google Maps\n"
             f"/weekly - 7-day Weekly Digest\n"
             f"/hust - HUST K70 transcript, GPA/CPA & schedule\n"
             f"/importantmail - Important unread Gmail digest\n"
@@ -2069,6 +2095,12 @@ async def handle_telegram_update(update: Dict[str, Any]) -> bool:
     if cmd in ("/route", "/km", "/location"):
         await send_telegram_message(chat_id, _build_route_summary())
         return False
+    if cmd in ("/find", "/nearby"):
+        q_arg = text[len(text.split()[0]):].strip() or "quán ăn gần tôi"
+        from app.ai.places_search import search_and_format_places_for_telegram
+        place_reply = await search_and_format_places_for_telegram(q_arg)
+        await send_telegram_message(chat_id, place_reply)
+        return False
     if cmd in ("/speak", "/english"):
         topic_arg = text[len(text.split()[0]):].strip()
         topic = topic_arg or "Daily English Conversation"
@@ -2089,6 +2121,12 @@ async def handle_telegram_update(update: Dict[str, Any]) -> bool:
     if cmd in ("/stop", "/endspeak"):
         _set_speak_mode(str(chat_id), False)
         await send_telegram_message(chat_id, "✅ Đã tắt chế độ luyện nói Tiếng Anh. Bot đã quay lại chế độ trợ lý cá nhân.")
+        return False
+
+    from app.ai.places_search import is_place_search_query, search_and_format_places_for_telegram
+    if is_place_search_query(text):
+        place_reply = await search_and_format_places_for_telegram(text)
+        await send_telegram_message(chat_id, f"{voice_prefix}{place_reply}")
         return False
 
     reply, mutated, created_expenses, created_todos = await _handle_ai_message(str(chat_id), text)
