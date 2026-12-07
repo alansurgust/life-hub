@@ -5,6 +5,7 @@ import json
 import logging
 import os
 import re
+import tempfile
 import time
 from typing import Any, Dict, List, Optional, Tuple
 
@@ -663,16 +664,15 @@ def _load_ai_context() -> Dict[str, Any]:
 
     try:
         c.execute(
-            "SELECT COUNT(*) AS sessions, COALESCE(SUM(duration_sec), 0) AS total_sec FROM english_sessions WHERE date = ?",
+            "SELECT COUNT(*) AS sessions FROM english_sessions WHERE date = ?",
             (today_str,),
         )
         erow = c.fetchone()
         english_today = {
             "sessions": int(erow["sessions"] or 0) if erow else 0,
-            "total_sec": int(erow["total_sec"] or 0) if erow else 0,
         }
     except Exception:
-        english_today = {"sessions": 0, "total_sec": 0}
+        english_today = {"sessions": 0}
 
     try:
         c.execute(
@@ -1108,6 +1108,310 @@ async def _handle_ai_message(chat_id: str, text: str) -> Tuple[str, bool, List[D
         return "Xin lỗi, trợ lý AI đang bận. Bạn có thể thử lại hoặc dùng /today, /tasks, /habits, /finance.", False, [], []
 
 
+_SPEAK_MODE: Dict[str, Dict[str, Any]] = {}
+
+
+def _get_speak_mode(chat_id: str) -> Dict[str, Any]:
+    cid = str(chat_id)
+    if cid in _SPEAK_MODE:
+        return _SPEAK_MODE[cid]
+    conn = get_db_connection()
+    try:
+        row = conn.execute(
+            "SELECT value FROM settings WHERE key = ?",
+            (f"tg_speak_mode_{cid}",),
+        ).fetchone()
+        if row and row["value"]:
+            data = json.loads(str(row["value"]))
+            if isinstance(data, dict):
+                _SPEAK_MODE[cid] = data
+                return data
+    except Exception:
+        pass
+    finally:
+        conn.close()
+    return {"active": False, "topic": "Daily English Conversation", "question": ""}
+
+
+def _set_speak_mode(chat_id: str, active: bool, topic: str = "Daily English Conversation", question: str = "") -> Dict[str, Any]:
+    cid = str(chat_id)
+    state = {
+        "active": bool(active),
+        "topic": (topic or "Daily English Conversation").strip() or "Daily English Conversation",
+        "question": (question or "").strip(),
+    }
+    _SPEAK_MODE[cid] = state
+    conn = get_db_connection()
+    try:
+        conn.execute(
+            "INSERT INTO settings (key, value) VALUES (?, ?) ON CONFLICT(key) DO UPDATE SET value = excluded.value",
+            (f"tg_speak_mode_{cid}", json.dumps(state, ensure_ascii=False)),
+        )
+        conn.commit()
+    except Exception as e:
+        logger.debug(f"[Telegram SpeakUp] Save state error: {e}")
+    finally:
+        conn.close()
+    return state
+
+
+def build_speak_stop_keyboard() -> Dict[str, Any]:
+    return {
+        "inline_keyboard": [
+            [{"text": "🛑 Kết thúc luyện nói", "callback_data": "speak:stop"}]
+        ]
+    }
+
+
+def _resolve_speaking_keys() -> Dict[str, str]:
+    keys = {
+        "groq": os.environ.get("GROQ_API_KEY", "").strip(),
+        "openrouter": os.environ.get("OPENROUTER_API_KEY", "").strip(),
+        "openrouter_model": os.environ.get("OPENROUTER_MODEL", "").strip(),
+        "gemini": os.environ.get("GEMINI_API_KEY", "").strip(),
+        "gdrive": os.environ.get("GDRIVE_WEBHOOK_URL", "").strip(),
+    }
+    missing_map = {
+        "groq": "groq_api_key",
+        "openrouter": "openrouter_api_key",
+        "gemini": "gemini_api_key",
+        "gdrive": "gdrive_webhook_url",
+    }
+    need_db = [db_k for k, db_k in missing_map.items() if not keys[k]]
+    if need_db:
+        conn = get_db_connection()
+        try:
+            for k, db_k in missing_map.items():
+                if not keys[k]:
+                    row = conn.execute("SELECT value FROM settings WHERE key = ?", (db_k,)).fetchone()
+                    if row and row["value"]:
+                        keys[k] = str(row["value"]).strip()
+        finally:
+            conn.close()
+    return keys
+
+
+def _format_speaking_telegram_reply(
+    res: Dict[str, Any],
+    topic: str,
+    duration_str: str = "",
+    saved_drive: bool = False,
+) -> str:
+    scores = res.get("scores") or {}
+    avg = float(scores.get("average") or 0)
+    pron = float(scores.get("pronunciation") or 0)
+    flu = float(scores.get("fluency") or 0)
+    vocab = float(scores.get("vocabulary") or 0)
+    gram = float(scores.get("grammar") or 0)
+    wpm = int(res.get("wpm") or 0)
+    hes = int(res.get("hesitations") or 0)
+    transcript = str(res.get("transcript") or "").strip()
+    feedback = str(res.get("feedback") or "").strip()
+    highlights = str(res.get("highlights") or "").strip()
+    improvements = str(res.get("improvements") or "").strip()
+    unclear = res.get("unclear_words") or []
+    corrections = res.get("corrections") or []
+    native = res.get("native_alternatives") or {}
+    follow_up = str(res.get("follow_up_question") or "").strip()
+
+    meta_parts = [topic]
+    if duration_str:
+        meta_parts.append(duration_str)
+    if wpm > 0:
+        meta_parts.append(f"{wpm} WPM")
+    if hes > 0:
+        meta_parts.append(f"{hes} ngập ngừng")
+
+    lines = [
+        f"🎙️ SpeakUp Assessment ({' • '.join(meta_parts)})",
+        "",
+        f"📊 Điểm tổng: {avg:.1f}/10",
+        f"• Pronunciation: {pron:.1f} | Fluency: {flu:.1f}",
+        f"• Vocabulary: {vocab:.1f} | Grammar: {gram:.1f}",
+    ]
+    if transcript:
+        t_show = transcript if len(transcript) <= 500 else transcript[:497] + "..."
+        lines.extend(["", f"🗣️ Bạn đã nói:\n\"{t_show}\""])
+    if feedback:
+        lines.extend(["", f"💬 Nhận xét:\n{feedback}"])
+    if highlights:
+        lines.extend(["", f"✨ Điểm tốt:\n{highlights}"])
+    if improvements:
+        lines.extend(["", f"🎯 Cần cải thiện:\n{improvements}"])
+    if unclear:
+        lines.append("")
+        lines.append("🔤 Từ cần chú ý phát âm:")
+        for uw in unclear[:3]:
+            if isinstance(uw, dict) and uw.get("word"):
+                ipa = f" {uw.get('ipa')}" if uw.get("ipa") else ""
+                tip = f" — {uw.get('tip')}" if uw.get("tip") else ""
+                lines.append(f"• {uw['word']}{ipa}{tip}")
+    if corrections:
+        lines.append("")
+        lines.append("✏️ Gợi ý sửa câu:")
+        for c_item in corrections[:3]:
+            if isinstance(c_item, dict) and c_item.get("original") and c_item.get("fixed"):
+                reason = f" ({c_item.get('reason')})" if c_item.get("reason") else ""
+                lines.append(f"• \"{c_item['original']}\" -> \"{c_item['fixed']}\"{reason}")
+    casual = str(native.get("casual") or "").strip()
+    polite = str(native.get("polite") or "").strip()
+    if casual or polite:
+        lines.append("")
+        lines.append("🌟 Cách nói tự nhiên (Native Vibe):")
+        if casual:
+            lines.append(f"• Casual: {casual}")
+        if polite:
+            lines.append(f"• Polite: {polite}")
+    if follow_up:
+        lines.extend(["", f"❓ Câu hỏi tiếp theo (bấm mic trả lời luôn):\n{follow_up}"])
+
+    save_note = "✅ Đã lưu vào SpeakUp" + (" + Google Drive." if saved_drive else ".")
+    lines.extend(["", save_note])
+
+    out = "\n".join(lines).replace("**", "").strip()
+    if len(out) > 3900:
+        out = out[:3897] + "..."
+    return out
+
+
+async def _assess_telegram_english_voice(
+    chat_id: str,
+    voice_obj: Dict[str, Any],
+    topic: str = "Daily English Conversation",
+    question: str = "",
+) -> Tuple[str, bool]:
+    """Download Telegram voice note, score English speaking via speaking_assessor, and save to english_sessions."""
+    token = _get_bot_token()
+    if not token:
+        return "Thiếu TELEGRAM_BOT_TOKEN.", False
+    file_id = str(voice_obj.get("file_id") or "").strip()
+    if not file_id:
+        return "Không tìm thấy file thoại.", False
+
+    keys = _resolve_speaking_keys()
+    if not keys["groq"] and (os.environ.get("RENDER") or os.environ.get("RENDER_EXTERNAL_URL")):
+        return "Chưa cấu hình GROQ_API_KEY để nhận dạng giọng nói Tiếng Anh.", False
+    if not keys["openrouter"] and not keys["gemini"]:
+        return "Chưa cấu hình OPENROUTER_API_KEY hoặc GEMINI_API_KEY để chấm điểm Speaking.", False
+
+    tmp_path = ""
+    try:
+        async with httpx.AsyncClient(timeout=30.0) as client:
+            meta_res = await client.get(f"https://api.telegram.org/bot{token}/getFile", params={"file_id": file_id})
+            if meta_res.status_code != 200:
+                return f"Không tải được metadata file thoại (HTTP {meta_res.status_code}).", False
+            file_path = (meta_res.json().get("result") or {}).get("file_path") or ""
+            if not file_path:
+                return "Không tìm thấy đường dẫn file thoại trên Telegram.", False
+
+            audio_res = await client.get(f"https://api.telegram.org/file/bot{token}/{file_path}")
+            if audio_res.status_code != 200 or not audio_res.content:
+                return f"Không tải được nội dung file thoại (HTTP {audio_res.status_code}).", False
+            if len(audio_res.content) > 25 * 1024 * 1024:
+                return "File thoại vượt quá giới hạn 25MB.", False
+
+        raw_ext = (os.path.splitext(file_path)[1] or ".ogg").lower()
+        allowed_exts = {".flac", ".mp3", ".mp4", ".mpeg", ".mpga", ".m4a", ".ogg", ".opus", ".wav", ".webm"}
+        ext = ".ogg" if raw_ext == ".oga" or raw_ext not in allowed_exts else raw_ext
+        mime_map = {
+            ".ogg": "audio/ogg",
+            ".opus": "audio/ogg",
+            ".mp3": "audio/mpeg",
+            ".mpga": "audio/mpeg",
+            ".mpeg": "audio/mpeg",
+            ".m4a": "audio/mp4",
+            ".mp4": "audio/mp4",
+            ".wav": "audio/wav",
+            ".webm": "audio/webm",
+            ".flac": "audio/flac",
+        }
+        mime = mime_map.get(ext, "audio/ogg")
+
+        with tempfile.NamedTemporaryFile(suffix=ext, delete=False) as tf:
+            tf.write(audio_res.content)
+            tmp_path = tf.name
+
+        from app.ai.speaking_assessor import assess_speaking_file, upload_audio_to_gdrive
+
+        res = await asyncio.to_thread(
+            assess_speaking_file,
+            tmp_path,
+            api_key=keys["gemini"],
+            topic=topic,
+            question=question,
+            openrouter_api_key=keys["openrouter"],
+            openrouter_model=keys["openrouter_model"],
+            groq_api_key=keys["groq"],
+        )
+
+        audio_url = ""
+        saved_drive = False
+        if keys["gdrive"]:
+            drive_res = await asyncio.to_thread(
+                upload_audio_to_gdrive,
+                audio_res.content,
+                f"telegram_voice{ext}",
+                mime,
+                keys["gdrive"],
+                topic,
+            )
+            if drive_res.get("saved"):
+                saved_drive = True
+                audio_url = str(drive_res.get("url") or "")
+
+        dur_sec = int(voice_obj.get("duration") or 0)
+        duration_str = f"{dur_sec // 60}m{dur_sec % 60:02d}s" if dur_sec > 0 else ""
+
+        scores = res.get("scores") or {}
+        session_id = f"tg-{int(time.time() * 1000)}"
+        today_str = _get_vn_today().isoformat()
+        conn = get_db_connection()
+        try:
+            conn.execute(
+                """
+                INSERT INTO english_sessions (
+                    id, date, topic, duration, pronunciation, vocabulary, grammar, fluency,
+                    feedback, highlights, improvements, audio_url, created_at, updated_at
+                ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, CURRENT_TIMESTAMP, CURRENT_TIMESTAMP)
+                """,
+                (
+                    session_id,
+                    today_str,
+                    topic,
+                    duration_str,
+                    float(scores.get("pronunciation") or 0),
+                    float(scores.get("vocabulary") or 0),
+                    float(scores.get("grammar") or 0),
+                    float(scores.get("fluency") or 0),
+                    str(res.get("feedback") or ""),
+                    str(res.get("highlights") or ""),
+                    str(res.get("improvements") or ""),
+                    audio_url,
+                ),
+            )
+            conn.commit()
+        finally:
+            conn.close()
+
+        state = _get_speak_mode(chat_id)
+        if state.get("active"):
+            _set_speak_mode(chat_id, True, topic, str(res.get("follow_up_question") or ""))
+
+        reply_txt = _format_speaking_telegram_reply(res, topic, duration_str, saved_drive)
+        return reply_txt, True
+    except ValueError as ve:
+        return f"⚠️ {ve}", False
+    except Exception as e:
+        logger.warning(f"[Telegram SpeakUp] Error: {e}")
+        return f"⚠️ Lỗi khi chấm điểm bài nói Tiếng Anh: {str(e)[:180]}", False
+    finally:
+        if tmp_path and os.path.exists(tmp_path):
+            try:
+                os.remove(tmp_path)
+            except Exception:
+                pass
+
+
 async def _transcribe_telegram_voice(file_id: str) -> Tuple[str, str]:
     """Download Telegram voice/audio note and transcribe via Groq Whisper."""
     token = _get_bot_token()
@@ -1395,6 +1699,20 @@ async def handle_telegram_update(update: Dict[str, Any]) -> bool:
             await answer_callback_query(cb_id, msg_ans)
             return True
 
+        if cb_data == "speak:stop":
+            _set_speak_mode(str(cb_chat_id), False)
+            await answer_callback_query(cb_id, "Đã tắt chế độ luyện nói Tiếng Anh")
+            if cb_msg_id:
+                orig_txt = str(cb_msg.get("text") or "").strip()
+                await edit_telegram_message(
+                    cb_chat_id,
+                    int(cb_msg_id),
+                    orig_txt,
+                    reply_markup={"inline_keyboard": []},
+                )
+            await send_telegram_message(cb_chat_id, "✅ Đã kết thúc chế độ luyện nói Tiếng Anh. Bạn có thể nhắn hoặc gửi voice tiếng Việt như bình thường.")
+            return False
+
         if cb_data.startswith("todook:"):
             await answer_callback_query(cb_id, "Đã giữ nguyên phân loại!")
             orig_txt = str(cb_msg.get("text") or "").split("\n\nChọn mục bên dưới")[0]
@@ -1587,6 +1905,20 @@ async def handle_telegram_update(update: Dict[str, Any]) -> bool:
 
         voice_obj = msg.get("voice") or msg.get("audio")
         if isinstance(voice_obj, dict) and voice_obj.get("file_id"):
+            caption = str(msg.get("caption") or "").strip().lower()
+            speak_state = _get_speak_mode(str(chat_id))
+            speak_kws = ("speak", "english", "tiếng anh", "chấm điểm", "chấm nói")
+            if speak_state.get("active") or any(k in caption for k in speak_kws):
+                topic = str(speak_state.get("topic") or "Daily English Conversation")
+                question = str(speak_state.get("question") or "")
+                await send_telegram_message(chat_id, "⏳ Đang nghe và chấm điểm bài nói Tiếng Anh của bạn...")
+                speak_reply, speak_mutated = await _assess_telegram_english_voice(
+                    str(chat_id), voice_obj, topic=topic, question=question
+                )
+                kb = build_speak_stop_keyboard() if speak_state.get("active") else None
+                await send_telegram_message(chat_id, speak_reply, reply_markup=kb)
+                return speak_mutated
+
             transcript, err = await _transcribe_telegram_voice(str(voice_obj["file_id"]))
             if err:
                 await send_telegram_message(chat_id, err)
@@ -1607,6 +1939,8 @@ async def handle_telegram_update(update: Dict[str, Any]) -> bool:
             f"/evening - Evening wrap-up (Spending, Habits, Speaking)\n"
             f"/birthdays - Family birthdays from memory\n"
             f"/vocab - Spaced repetition English vocab review\n"
+            f"/speak [chủ đề] - Bật chế độ ghi âm & chấm điểm nói Tiếng Anh\n"
+            f"/stop - Tắt chế độ luyện nói Tiếng Anh\n"
             f"/weekly - 7-day Weekly Digest\n"
             f"/hust - HUST K70 transcript, GPA/CPA & schedule\n"
             f"/importantmail - Important unread Gmail digest\n"
@@ -1662,6 +1996,27 @@ async def handle_telegram_update(update: Dict[str, Any]) -> bool:
         return False
     if cmd == "/finance":
         await send_telegram_message(chat_id, _build_finance_summary())
+        return False
+    if cmd in ("/speak", "/english"):
+        topic_arg = text[len(text.split()[0]):].strip()
+        topic = topic_arg or "Daily English Conversation"
+        _set_speak_mode(str(chat_id), True, topic, "")
+        await send_telegram_message(
+            chat_id,
+            (
+                f"🎙️ Đã bật chế độ luyện nói Tiếng Anh (SpeakUp)\n"
+                f"• Chủ đề: {topic}\n\n"
+                f"Hãy bấm giữ nút mic trên Telegram và nói Tiếng Anh. "
+                f"Bot sẽ tự chấm điểm (Pronunciation, Fluency, Vocabulary, Grammar), "
+                f"chỉ ra lỗi phát âm/ngữ pháp, gợi ý cách nói tự nhiên và lưu thẳng vào tab SpeakUp.\n\n"
+                f"Khi xong, bấm nút bên dưới hoặc gõ /stop."
+            ),
+            reply_markup=build_speak_stop_keyboard(),
+        )
+        return False
+    if cmd in ("/stop", "/endspeak"):
+        _set_speak_mode(str(chat_id), False)
+        await send_telegram_message(chat_id, "✅ Đã tắt chế độ luyện nói Tiếng Anh. Bot đã quay lại chế độ trợ lý cá nhân.")
         return False
 
     reply, mutated, created_expenses, created_todos = await _handle_ai_message(str(chat_id), text)
