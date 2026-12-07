@@ -68,21 +68,56 @@
   <style>
     /* Warm Dark Mode overrides */
     html.warm-dark body { background-color: #1A1614 !important; color: #F5EBE6 !important; }
-    html.warm-dark .bg-\[\#FFF0E9\], html.warm-dark .bg-\[\#FFF9F6\] { background-color: #241F1C !important; color: #F5EBE6 !important; }
-    html.warm-dark .bg-\[\#F2E4DC\] { background-color: #2E2723 !important; color: #E6DCD5 !important; }
+    html.warm-dark .bg-\[\#FFF0E9\],
+    html.warm-dark .bg-\[\#FFF9F6\],
+    html.warm-dark .bg-\[\#FFF0E9\]\/30,
+    html.warm-dark .bg-\[\#FFF0E9\]\/40,
+    html.warm-dark .bg-\[\#FFF0E9\]\/50,
+    html.warm-dark .bg-\[\#FFF0E9\]\/60,
+    html.warm-dark .bg-\[\#FFF0E9\]\/70,
+    html.warm-dark .bg-\[\#FFF9F6\]\/80,
+    html.warm-dark .bg-\[\#FFF9F6\]\/90,
+    html.warm-dark .bg-\[\#FFF9F6\]\/95 { background-color: #241F1C !important; color: #F5EBE6 !important; }
+    html.warm-dark .bg-\[\#F5E6DF\] { background-color: #201B18 !important; color: #F5EBE6 !important; }
+    html.warm-dark .bg-\[\#F2E4DC\],
+    html.warm-dark .bg-\[\#F2E4DC\]\/60,
+    html.warm-dark .bg-\[\#F2E4DC\]\/70 { background-color: #2E2723 !important; color: #E6DCD5 !important; }
     html.warm-dark .bg-white { background-color: #2A2421 !important; color: #F5EBE6 !important; }
+    html.warm-dark .bg-\[\#EEF1ED\],
+    html.warm-dark .bg-\[\#E2E5DE\],
+    html.warm-dark .bg-\[\#E2E8E0\] { background-color: #25302A !important; color: #D6E5DC !important; }
+    html.warm-dark .bg-\[\#FCF0E3\],
+    html.warm-dark .bg-\[\#FCF0E3\]\/40 { background-color: #36261C !important; color: #F5DEC9 !important; }
+    html.warm-dark .bg-\[\#FCEEED\] { background-color: #382320 !important; color: #F5D5D0 !important; }
     html.warm-dark .text-\[\#352116\] { color: #F5EBE6 !important; }
     html.warm-dark .text-\[\#6F7C6B\] { color: #A8B5A4 !important; }
-    html.warm-dark .border-\[\#BABDB2\] { border-color: #3E3631 !important; }
+    html.warm-dark .text-\[\#3E5247\] { color: #9DC4AE !important; }
+    html.warm-dark .text-\[\#D05D0A\],
+    html.warm-dark .text-\[\#B34E06\] { color: #F08A43 !important; }
+    html.warm-dark .text-\[\#8A5A44\] { color: #D4A383 !important; }
+    html.warm-dark .border-\[\#BABDB2\],
+    html.warm-dark .border-\[\#BABDB2\]\/40,
+    html.warm-dark .border-\[\#BABDB2\]\/60,
+    html.warm-dark .border-\[\#BABDB2\]\/70,
+    html.warm-dark .border-\[\#BABDB2\]\/80 { border-color: #3E3631 !important; }
+    html.warm-dark .border-\[\#CFD5CE\] { border-color: #34423A !important; }
     html.warm-dark input, html.warm-dark select, html.warm-dark textarea {
       background-color: #1F1A17 !important; color: #F5EBE6 !important; border-color: #4A403A !important;
     }
-    html.warm-dark .hover\:bg-\[\#F2E4DC\]:hover { background-color: #352D29 !important; }
+    html.warm-dark .hover\:bg-\[\#F2E4DC\]:hover,
+    html.warm-dark .hover\:bg-\[\#F2E4DC\]\/30:hover,
+    html.warm-dark .hover\:bg-\[\#F2E4DC\]\/60:hover,
+    html.warm-dark .hover\:bg-\[\#F2E4DC\]\/70:hover,
+    html.warm-dark .hover\:bg-white:hover,
+    html.warm-dark .hover\:bg-\[\#FFF9F6\]:hover { background-color: #352D29 !important; }
   </style>
   <script>
-    if (localStorage.getItem('lh_theme') === 'warm-dark') {
-      document.documentElement.classList.add('warm-dark');
-    }
+    (function () {
+      var savedTheme = localStorage.getItem('lh_theme');
+      if (savedTheme === 'warm-dark' || savedTheme === 'dark') {
+        document.documentElement.classList.add('warm-dark');
+      }
+    })();
   </script>
 </head>
 <body class="bg-[#FFF0E9] text-[#352116] h-screen h-[100dvh] min-h-[100dvh] overflow-hidden antialiased font-sans selection:bg-[#6F7C6B] selection:text-[#FFF9F6]">

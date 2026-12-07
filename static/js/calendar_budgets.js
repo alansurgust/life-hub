@@ -531,7 +531,7 @@ function renderWeekTimeGrid(container, filteredEvents, holidaysByDate) {
 // ================= DEBTS & SPLIT =================
 async function loadDebts() {
   const listEl = document.getElementById('debtsList');
-  const sumEl = document.getElementById('debtsSummaryText');
+  const sumEl = document.getElementById('debtsSummaryRow') || document.getElementById('debtsSummaryText');
   if (!listEl) return;
   try {
     const res = await fetch('/api/debts');
@@ -671,7 +671,7 @@ async function deleteAiMemory(id) {
 // ================= WARM DARK MODE =================
 function toggleWarmDarkMode() {
   const isDark = document.documentElement.classList.toggle('warm-dark');
-  localStorage.setItem('lh_theme', isDark ? 'dark' : 'light');
+  localStorage.setItem('lh_theme', isDark ? 'warm-dark' : 'light');
   const btn = document.getElementById('themeToggleBtn');
   if (btn) btn.textContent = isDark ? '☀️' : '🌙';
 }

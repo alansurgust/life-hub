@@ -1022,6 +1022,9 @@ async def _transcribe_telegram_voice(file_id: str) -> Tuple[str, str]:
             if audio_res.status_code != 200 or not audio_res.content:
                 return "", f"Không tải được nội dung file thoại (HTTP {audio_res.status_code})."
 
+            if len(audio_res.content) > 25 * 1024 * 1024:
+                return "", "File thoại vượt quá giới hạn 25MB của Groq Whisper."
+
             raw_ext = (os.path.splitext(file_path)[1] or ".ogg").lower()
             allowed_exts = {".flac", ".mp3", ".mp4", ".mpeg", ".mpga", ".m4a", ".ogg", ".opus", ".wav", ".webm"}
             ext = ".ogg" if raw_ext == ".oga" or raw_ext not in allowed_exts else raw_ext
@@ -1040,27 +1043,44 @@ async def _transcribe_telegram_voice(file_id: str) -> Tuple[str, str]:
             mime = mime_map.get(ext, "audio/ogg")
 
             last_status = 0
+            last_err = ""
             transcript = ""
             for w_model in ("whisper-large-v3-turbo", "whisper-large-v3"):
+                form_data = {
+                    "model": w_model,
+                    "language": "vi",
+                    "prompt": "Tiếng Việt, Life Hub OS, Google Calendar, Spotify, iCloud, Viettel, ElevenLabs",
+                    "response_format": "json",
+                }
                 whisper_res = await client.post(
                     "https://api.groq.com/openai/v1/audio/transcriptions",
                     headers={"Authorization": f"Bearer {groq_key}"},
                     files={"file": (f"voice{ext}", audio_res.content, mime)},
-                    data={
-                        "model": w_model,
-                        "language": "vi",
-                        "prompt": "Tiếng Việt, Life Hub OS, Google Calendar, Spotify, iCloud, Viettel, ElevenLabs",
-                        "response_format": "json",
-                    },
+                    data=form_data,
                 )
+                if whisper_res.status_code == 400:
+                    # Retry once without optional prompt in case of strict parameter validation
+                    form_no_prompt = {"model": w_model, "language": "vi", "response_format": "json"}
+                    whisper_res = await client.post(
+                        "https://api.groq.com/openai/v1/audio/transcriptions",
+                        headers={"Authorization": f"Bearer {groq_key}"},
+                        files={"file": (f"voice{ext}", audio_res.content, mime)},
+                        data=form_no_prompt,
+                    )
                 last_status = whisper_res.status_code
                 if whisper_res.status_code == 200:
                     transcript = str(whisper_res.json().get("text") or "").strip()
                     break
+                try:
+                    err_body = whisper_res.json()
+                    last_err = str(((err_body.get("error") or {}).get("message")) or "").strip()
+                except Exception:
+                    last_err = whisper_res.text[:160].strip()
                 logger.warning(f"[Telegram Voice] Groq {w_model} HTTP {whisper_res.status_code}: {whisper_res.text[:250]}")
 
             if last_status != 200:
-                return "", f"Groq Whisper lỗi HTTP {last_status}."
+                detail = f": {last_err[:140]}" if last_err else ""
+                return "", f"Groq Whisper lỗi HTTP {last_status}{detail}"
             if not transcript:
                 return "", "Không nghe rõ nội dung trong tin nhắn thoại."
             return transcript, ""
@@ -1090,6 +1110,8 @@ async def _extract_receipt_from_photo(file_id: str) -> Tuple[Optional[Dict[str, 
                 return None, f"Không tải được ảnh (HTTP {img_res.status_code})."
 
             b64 = base64.b64encode(img_res.content).decode("ascii")
+            img_ext = (os.path.splitext(file_path)[1] or ".jpg").lower()
+            img_mime = "image/png" if img_ext == ".png" else ("image/webp" if img_ext == ".webp" else "image/jpeg")
             valid_cats = ", ".join(VALID_FINANCE_CATEGORIES.keys())
             today_iso = _get_vn_today().isoformat()
             prompt = (
@@ -1114,7 +1136,7 @@ async def _extract_receipt_from_photo(file_id: str) -> Tuple[Optional[Dict[str, 
                             "role": "user",
                             "content": [
                                 {"type": "text", "text": prompt},
-                                {"type": "image_url", "image_url": {"url": f"data:image/jpeg;base64,{b64}"}},
+                                {"type": "image_url", "image_url": {"url": f"data:{img_mime};base64,{b64}"}},
                             ],
                         }],
                     },
@@ -1123,9 +1145,18 @@ async def _extract_receipt_from_photo(file_id: str) -> Tuple[Optional[Dict[str, 
                     raw = (((res.json().get("choices") or [{}])[0]).get("message") or {}).get("content") or "{}"
                     from app.ai.speaking_assessor import _parse_json_response
                     parsed = _parse_json_response(raw)
-                    amt = float(parsed.get("amount") or 0)
+                    raw_amt = parsed.get("amount")
+                    try:
+                        if isinstance(raw_amt, str):
+                            raw_amt = raw_amt.replace(",", "").strip()
+                        amt = float(raw_amt or 0)
+                    except (TypeError, ValueError):
+                        amt = 0.0
                     if amt > 0:
+                        parsed["amount"] = amt
                         return parsed, ""
+                else:
+                    logger.warning(f"[Telegram OCR] {model} HTTP {res.status_code}: {res.text[:200]}")
             return None, "Không đọc được số tiền từ ảnh hóa đơn này."
     except Exception as e:
         logger.warning(f"[Telegram OCR] Error: {e}")
@@ -2131,12 +2162,15 @@ async def check_and_send_important_gmail(dry_run: bool = False) -> str | int:
         return 0
 
     conn = get_db_connection()
-    c = conn.cursor()
-    row = c.execute("SELECT value FROM settings WHERE key = 'tg_notified_gmail'").fetchone()
     try:
-        seen = json.loads(row["value"]) if (row and row["value"]) else []
-    except Exception:
-        seen = []
+        c = conn.cursor()
+        row = c.execute("SELECT value FROM settings WHERE key = 'tg_notified_gmail'").fetchone()
+        try:
+            seen = json.loads(row["value"]) if (row and row["value"]) else []
+        except Exception:
+            seen = []
+    finally:
+        conn.close()
     seen_set = set(seen)
 
     new_msgs = []
@@ -2145,7 +2179,6 @@ async def check_and_send_important_gmail(dry_run: bool = False) -> str | int:
         if key not in seen_set:
             new_msgs.append((key, m))
     if not new_msgs:
-        conn.close()
         return 0
 
     text = "📬 Email quan trọng mới:\n" + "\n".join(f"• {m.get('from')}\n  {m.get('subject')}" for _, m in new_msgs[:5])
@@ -2156,12 +2189,15 @@ async def check_and_send_important_gmail(dry_run: bool = False) -> str | int:
     if delivered:
         for k, _ in new_msgs:
             seen.append(k)
-        c.execute(
-            "INSERT INTO settings (key, value) VALUES ('tg_notified_gmail', ?) ON CONFLICT(key) DO UPDATE SET value = excluded.value",
-            (json.dumps(seen[-100:]),),
-        )
-        conn.commit()
-    conn.close()
+        conn = get_db_connection()
+        try:
+            conn.execute(
+                "INSERT INTO settings (key, value) VALUES ('tg_notified_gmail', ?) ON CONFLICT(key) DO UPDATE SET value = excluded.value",
+                (json.dumps(seen[-100:]),),
+            )
+            conn.commit()
+        finally:
+            conn.close()
     return len(new_msgs) if delivered else 0
 
 
