@@ -666,16 +666,45 @@ async def _transcribe_telegram_voice(file_id: str) -> Tuple[str, str]:
             if audio_res.status_code != 200 or not audio_res.content:
                 return "", f"Không tải được nội dung file thoại (HTTP {audio_res.status_code})."
 
-            ext = os.path.splitext(file_path)[1] or ".ogg"
-            whisper_res = await client.post(
-                "https://api.groq.com/openai/v1/audio/transcriptions",
-                headers={"Authorization": f"Bearer {groq_key}"},
-                files={"file": (f"voice{ext}", audio_res.content, "audio/ogg")},
-                data={"model": "whisper-large-v3-turbo", "response_format": "json"},
-            )
-            if whisper_res.status_code != 200:
-                return "", f"Groq Whisper lỗi HTTP {whisper_res.status_code}."
-            transcript = str(whisper_res.json().get("text") or "").strip()
+            raw_ext = (os.path.splitext(file_path)[1] or ".ogg").lower()
+            allowed_exts = {".flac", ".mp3", ".mp4", ".mpeg", ".mpga", ".m4a", ".ogg", ".opus", ".wav", ".webm"}
+            ext = ".ogg" if raw_ext == ".oga" or raw_ext not in allowed_exts else raw_ext
+            mime_map = {
+                ".ogg": "audio/ogg",
+                ".opus": "audio/ogg",
+                ".mp3": "audio/mpeg",
+                ".mpga": "audio/mpeg",
+                ".mpeg": "audio/mpeg",
+                ".m4a": "audio/mp4",
+                ".mp4": "audio/mp4",
+                ".wav": "audio/wav",
+                ".webm": "audio/webm",
+                ".flac": "audio/flac",
+            }
+            mime = mime_map.get(ext, "audio/ogg")
+
+            last_status = 0
+            transcript = ""
+            for w_model in ("whisper-large-v3-turbo", "whisper-large-v3"):
+                whisper_res = await client.post(
+                    "https://api.groq.com/openai/v1/audio/transcriptions",
+                    headers={"Authorization": f"Bearer {groq_key}"},
+                    files={"file": (f"voice{ext}", audio_res.content, mime)},
+                    data={
+                        "model": w_model,
+                        "language": "vi",
+                        "prompt": "Tiếng Việt, Life Hub OS, Google Calendar, Spotify, iCloud, Viettel, ElevenLabs",
+                        "response_format": "json",
+                    },
+                )
+                last_status = whisper_res.status_code
+                if whisper_res.status_code == 200:
+                    transcript = str(whisper_res.json().get("text") or "").strip()
+                    break
+                logger.warning(f"[Telegram Voice] Groq {w_model} HTTP {whisper_res.status_code}: {whisper_res.text[:250]}")
+
+            if last_status != 200:
+                return "", f"Groq Whisper lỗi HTTP {last_status}."
             if not transcript:
                 return "", "Không nghe rõ nội dung trong tin nhắn thoại."
             return transcript, ""
