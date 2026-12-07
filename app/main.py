@@ -936,6 +936,21 @@ def create_transaction(item: TransactionCreate):
     conn.close()
 
     learn_user_rule(item.description, item.category)
+    if tx_type == "expense" and new_id and sync_manager.loop and sync_manager.loop.is_running():
+        try:
+            from app.ai.telegram_bot import notify_new_expense_to_telegram
+            asyncio.run_coroutine_threadsafe(
+                notify_new_expense_to_telegram(
+                    int(new_id),
+                    float(item.amount),
+                    item.description,
+                    item.category,
+                    date_iso,
+                ),
+                sync_manager.loop,
+            )
+        except Exception:
+            pass
     sync_manager.broadcast({"event": "data_changed", "tab": "finance", "action": "create", "id": new_id, "timestamp": datetime.datetime.now().isoformat()})
     return {"status": "success", "id": new_id}
 
@@ -1657,6 +1672,7 @@ async def ingest_sepay_transactions(items: list[dict], source: str = "sepay") ->
 
     inserted = 0
     renewed_subs = []
+    inserted_expenses = []
     if candidates:
         categorized = await batch_categorize_transactions(candidates)
         for tx in categorized:
@@ -1674,6 +1690,14 @@ async def ingest_sepay_transactions(items: list[dict], source: str = "sepay") ->
                 tx.get("ai_confidence", 0.8), 1 if tx.get("is_manual_category") else 0,
                 tx.get("created_at") or get_vn_now().strftime("%Y-%m-%d %H:%M:%S")
             ))
+            if tx_type == "expense" and c.lastrowid:
+                inserted_expenses.append({
+                    "id": int(c.lastrowid),
+                    "amount": float(tx["amount"]),
+                    "description": tx["description"],
+                    "category": cat,
+                    "date": tx["date"],
+                })
             inserted += 1
         try:
             from app.routers.subscriptions import auto_match_and_renew_subscriptions
@@ -1700,6 +1724,15 @@ async def ingest_sepay_transactions(items: list[dict], source: str = "sepay") ->
             logger.debug(f"[SePay -> SubNotify] Error: {tg_sub_ex}")
 
     if inserted > 0:
+        if inserted_expenses:
+            try:
+                from app.ai.telegram_bot import notify_new_expense_to_telegram
+                for exp in inserted_expenses[:5]:
+                    await notify_new_expense_to_telegram(
+                        exp["id"], exp["amount"], exp["description"], exp["category"], exp["date"]
+                    )
+            except Exception as tg_exp_ex:
+                logger.debug(f"[SePay -> ExpenseNotify] Error: {tg_exp_ex}")
         try:
             from app.routers.budgets import check_and_send_budget_alerts
             await check_and_send_budget_alerts()

@@ -144,8 +144,12 @@ async def _build_gmail_summary() -> str:
     return "\n".join(lines)
 
 
-async def send_telegram_message(chat_id: int | str, text: str) -> bool:
-    """Send a plain text message to a Telegram chat."""
+async def send_telegram_message(
+    chat_id: int | str,
+    text: str,
+    reply_markup: Optional[Dict[str, Any]] = None,
+) -> bool:
+    """Send a plain text message to a Telegram chat, optionally with inline keyboard."""
     token = _get_bot_token()
     if not token:
         logger.warning("[Telegram] TELEGRAM_BOT_TOKEN not configured.")
@@ -153,11 +157,14 @@ async def send_telegram_message(chat_id: int | str, text: str) -> bool:
     msg = (text or "").strip() or "Done."
     if len(msg) > 4000:
         msg = msg[:3997] + "..."
+    payload: Dict[str, Any] = {"chat_id": chat_id, "text": msg}
+    if reply_markup:
+        payload["reply_markup"] = reply_markup
     try:
         async with httpx.AsyncClient(timeout=15.0) as client:
             res = await client.post(
                 f"https://api.telegram.org/bot{token}/sendMessage",
-                json={"chat_id": chat_id, "text": msg},
+                json=payload,
             )
             if res.status_code != 200:
                 logger.warning(f"[Telegram] sendMessage HTTP {res.status_code}: {res.text[:200]}")
@@ -168,13 +175,118 @@ async def send_telegram_message(chat_id: int | str, text: str) -> bool:
         return False
 
 
+async def answer_callback_query(callback_query_id: str, text: str = "") -> None:
+    token = _get_bot_token()
+    if not token or not callback_query_id:
+        return
+    try:
+        async with httpx.AsyncClient(timeout=10.0) as client:
+            await client.post(
+                f"https://api.telegram.org/bot{token}/answerCallbackQuery",
+                json={"callback_query_id": callback_query_id, "text": text[:180]},
+            )
+    except Exception as e:
+        logger.debug(f"[Telegram] answerCallbackQuery error: {e}")
+
+
+async def edit_telegram_message(
+    chat_id: int | str,
+    message_id: int,
+    text: str,
+    reply_markup: Optional[Dict[str, Any]] = None,
+) -> bool:
+    token = _get_bot_token()
+    if not token:
+        return False
+    payload: Dict[str, Any] = {
+        "chat_id": chat_id,
+        "message_id": message_id,
+        "text": (text or "").strip()[:4000],
+    }
+    if reply_markup is not None:
+        payload["reply_markup"] = reply_markup
+    try:
+        async with httpx.AsyncClient(timeout=15.0) as client:
+            res = await client.post(
+                f"https://api.telegram.org/bot{token}/editMessageText",
+                json=payload,
+            )
+            return res.status_code == 200
+    except Exception as e:
+        logger.debug(f"[Telegram] editMessageText error: {e}")
+        return False
+
+
+EXPENSE_PICKER_ROWS = [
+    ["Food", "Beverage", "Transport"],
+    ["Shopping", "Bills & Utilities", "Entertainment"],
+    ["Health", "Invest & Savings", "Robotics"],
+]
+
+
+def build_expense_category_keyboard(tx_id: int, current_cat: str = "") -> Dict[str, Any]:
+    rows = []
+    for r in EXPENSE_PICKER_ROWS:
+        rows.append([
+            {
+                "text": f"✓ {cat}" if cat == current_cat else cat,
+                "callback_data": f"txcat:{tx_id}:{cat}",
+            }
+            for cat in r
+        ])
+    rows.append([
+        {
+            "text": "✓ Other" if current_cat == "Other" else "Other",
+            "callback_data": f"txcat:{tx_id}:Other",
+        },
+        {
+            "text": "✓ Giữ nguyên",
+            "callback_data": f"txok:{tx_id}",
+        },
+    ])
+    return {"inline_keyboard": rows}
+
+
+async def notify_new_expense_to_telegram(
+    tx_id: int,
+    amount: float,
+    description: str,
+    category: str,
+    date_iso: str,
+) -> int:
+    """Send an expense notification with interactive category picker buttons."""
+    token = _get_bot_token()
+    allowed = _get_allowed_chat_ids()
+    if not token or not allowed:
+        return 0
+
+    amt_txt = f"{int(round(float(amount or 0))):,} VND"
+    msg_text = (
+        f"💸 Chi tiêu mới: {amt_txt}\n"
+        f"• Nội dung: {description}\n"
+        f"• Ngày: {date_iso}\n"
+        f"• Phân loại hiện tại: {category}\n\n"
+        f"Chọn mục bên dưới nếu muốn đổi phân loại:"
+    )
+    kb = build_expense_category_keyboard(tx_id, category)
+    sent = 0
+    for cid in allowed:
+        if await send_telegram_message(cid, msg_text, reply_markup=kb):
+            sent += 1
+    return sent
+
+
 async def register_telegram_webhook() -> Dict[str, Any]:
     """Register /api/webhook/telegram with Telegram Bot API."""
     token = _get_bot_token()
     if not token:
         return {"ok": False, "error": "TELEGRAM_BOT_TOKEN not configured"}
     webhook_url = f"{_get_public_base_url()}/api/webhook/telegram"
-    payload: Dict[str, Any] = {"url": webhook_url, "drop_pending_updates": False}
+    payload: Dict[str, Any] = {
+        "url": webhook_url,
+        "drop_pending_updates": False,
+        "allowed_updates": ["message", "edited_message", "callback_query"],
+    }
     secret = get_webhook_secret()
     if secret:
         payload["secret_token"] = secret
@@ -407,7 +519,10 @@ def _load_ai_context() -> Dict[str, Any]:
 _CHAT_HISTORY: Dict[str, List[Tuple[str, str]]] = {}
 
 
-def _execute_bot_actions(actions: List[Dict[str, Any]]) -> Tuple[bool, List[str]]:
+def _execute_bot_actions(
+    actions: List[Dict[str, Any]],
+    created_expenses_out: Optional[List[Dict[str, Any]]] = None,
+) -> Tuple[bool, List[str]]:
     """Execute validated assistant actions in SQLite. Returns (mutated, action_notes)."""
     if not isinstance(actions, list) or not actions:
         return False, []
@@ -526,8 +641,17 @@ def _execute_bot_actions(actions: List[Dict[str, Any]]) -> Tuple[bool, List[str]
                     """,
                     (date_iso, month_iso, week_iso, tx_type, amt, cat, desc, desc),
                 )
+                tx_id = c.lastrowid
                 mutated = True
                 notes_out.append(f"+ {tx_type}: {int(amt):,} VND ({cat})")
+                if tx_type == "expense" and created_expenses_out is not None and tx_id:
+                    created_expenses_out.append({
+                        "id": int(tx_id),
+                        "amount": amt,
+                        "description": desc,
+                        "category": cat,
+                        "date": date_iso,
+                    })
 
             elif atype == "save_memory":
                 title = str(act.get("title") or "").strip()
@@ -646,7 +770,8 @@ async def _handle_ai_message(chat_id: str, text: str) -> Tuple[str, bool]:
         res = await asyncio.to_thread(_call_openrouter_json, sys_prompt, user_prompt, openrouter_key)
         reply = str(res.get("reply") or "Done!").strip().replace("**", "")
         actions = res.get("actions") or []
-        mutated, action_notes = _execute_bot_actions(actions)
+        created_expenses: List[Dict[str, Any]] = []
+        mutated, action_notes = _execute_bot_actions(actions, created_expenses_out=created_expenses)
 
         # Handle Google Calendar creation actions asynchronously
         for act in actions:
@@ -705,10 +830,10 @@ async def _handle_ai_message(chat_id: str, text: str) -> Tuple[str, bool]:
         hist.append((text, reply[:300]))
         if len(hist) > 6:
             del hist[:-6]
-        return reply, mutated
+        return reply, mutated, created_expenses
     except Exception as e:
         logger.warning(f"[Telegram AI] Error: {e}")
-        return "Xin lỗi, trợ lý AI đang bận. Bạn có thể thử lại hoặc dùng /today, /tasks, /habits, /finance.", False
+        return "Xin lỗi, trợ lý AI đang bận. Bạn có thể thử lại hoặc dùng /today, /tasks, /habits, /finance.", False, []
 
 
 async def _transcribe_telegram_voice(file_id: str) -> Tuple[str, str]:
@@ -791,6 +916,97 @@ async def _transcribe_telegram_voice(file_id: str) -> Tuple[str, str]:
 
 async def handle_telegram_update(update: Dict[str, Any]) -> bool:
     """Process an incoming Telegram webhook update. Returns True if DB data mutated."""
+    cb = update.get("callback_query")
+    if isinstance(cb, dict):
+        cb_id = str(cb.get("id") or "")
+        cb_data = str(cb.get("data") or "")
+        cb_msg = cb.get("message") or {}
+        cb_chat = cb_msg.get("chat") or {}
+        cb_chat_id = cb_chat.get("id")
+        cb_msg_id = cb_msg.get("message_id")
+        if cb_chat_id is None:
+            return False
+
+        allowed = _get_allowed_chat_ids()
+        if allowed and str(cb_chat_id) not in allowed:
+            await answer_callback_query(cb_id, "Unauthorized")
+            return False
+
+        if cb_data.startswith("txok:"):
+            await answer_callback_query(cb_id, "Đã giữ nguyên phân loại!")
+            orig_txt = str(cb_msg.get("text") or "").split("\n\nChọn mục bên dưới")[0]
+            if cb_msg_id:
+                await edit_telegram_message(
+                    cb_chat_id,
+                    int(cb_msg_id),
+                    f"{orig_txt}\n\n✅ Đã xác nhận phân loại.",
+                    reply_markup={"inline_keyboard": []},
+                )
+            return False
+
+        if cb_data.startswith("txcat:"):
+            parts = cb_data.split(":", 2)
+            if len(parts) == 3:
+                try:
+                    tx_id = int(parts[1])
+                except Exception:
+                    await answer_callback_query(cb_id, "ID không hợp lệ")
+                    return False
+                new_cat = parts[2].strip()
+                if new_cat not in VALID_FINANCE_CATEGORIES:
+                    await answer_callback_query(cb_id, "Danh mục không hợp lệ")
+                    return False
+
+                conn = get_db_connection()
+                desc_for_rule = ""
+                tx_amt = 0.0
+                tx_date = ""
+                try:
+                    row = conn.execute("SELECT id, amount, description, raw_description, date FROM transactions WHERE id = ?", (tx_id,)).fetchone()
+                    if not row:
+                        await answer_callback_query(cb_id, "Không tìm thấy giao dịch")
+                        return False
+                    desc_for_rule = str(row["description"] or row["raw_description"] or "").strip()
+                    tx_amt = float(row["amount"] or 0)
+                    tx_date = str(row["date"] or "")
+                    conn.execute(
+                        "UPDATE transactions SET category = ?, is_manual_category = 1, updated_at = CURRENT_TIMESTAMP WHERE id = ?",
+                        (new_cat, tx_id),
+                    )
+                    conn.commit()
+                finally:
+                    conn.close()
+
+                if desc_for_rule:
+                    try:
+                        from app.ai.categorizer import learn_user_rule
+                        learn_user_rule(desc_for_rule, new_cat)
+                    except Exception:
+                        pass
+
+                await answer_callback_query(cb_id, f"Đã đổi sang {new_cat}!")
+                if cb_msg_id:
+                    updated_txt = (
+                        f"💸 Chi tiêu: {int(round(tx_amt)):,} VND\n"
+                        f"• Nội dung: {desc_for_rule}\n"
+                        f"• Ngày: {tx_date}\n"
+                        f"• ✅ Đã phân loại: {new_cat}\n\n"
+                        f"Bấm chọn mục khác nếu muốn đổi lại:"
+                    )
+                    await edit_telegram_message(
+                        cb_chat_id,
+                        int(cb_msg_id),
+                        updated_txt,
+                        reply_markup=build_expense_category_keyboard(tx_id, new_cat),
+                    )
+                try:
+                    from app.routers.budgets import check_and_send_budget_alerts
+                    await check_and_send_budget_alerts(tx_date[:7] if len(tx_date) >= 7 else None)
+                except Exception:
+                    pass
+                return True
+        return False
+
     msg = update.get("message") or update.get("edited_message")
     if not isinstance(msg, dict):
         return False
@@ -871,8 +1087,15 @@ async def handle_telegram_update(update: Dict[str, Any]) -> bool:
         await send_telegram_message(chat_id, _build_finance_summary())
         return False
 
-    reply, mutated = await _handle_ai_message(str(chat_id), text)
-    await send_telegram_message(chat_id, f"{voice_prefix}{reply}")
+    reply, mutated, created_expenses = await _handle_ai_message(str(chat_id), text)
+    if len(created_expenses) == 1:
+        exp = created_expenses[0]
+        kb = build_expense_category_keyboard(exp["id"], exp["category"])
+        await send_telegram_message(chat_id, f"{voice_prefix}{reply}\n\nChọn mục bên dưới nếu muốn đổi phân loại:", reply_markup=kb)
+    else:
+        await send_telegram_message(chat_id, f"{voice_prefix}{reply}")
+        for exp in created_expenses[:5]:
+            await notify_new_expense_to_telegram(exp["id"], exp["amount"], exp["description"], exp["category"], exp["date"])
     return mutated
 
 
