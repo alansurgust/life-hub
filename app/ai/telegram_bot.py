@@ -16,6 +16,35 @@ logger = logging.getLogger("life_hub.telegram_bot")
 VN_TZ = datetime.timezone(datetime.timedelta(hours=7))
 VALID_FINANCE_CATEGORIES = {c["name"]: c["type"] for c in DEFAULT_CATEGORIES}
 
+TODO_CATEGORY_ALIASES = {
+    "study": ("Học tập", "Học tập (Study)"),
+    "học tập": ("Học tập", "Học tập (Study)"),
+    "hoc tap": ("Học tập", "Học tập (Study)"),
+    "học": ("Học tập", "Học tập (Study)"),
+    "work": ("Công việc", "Công việc (Work)"),
+    "công việc": ("Công việc", "Công việc (Work)"),
+    "cong viec": ("Công việc", "Công việc (Work)"),
+    "health": ("Sức khỏe", "Sức khỏe (Health)"),
+    "sức khỏe": ("Sức khỏe", "Sức khỏe (Health)"),
+    "suc khoe": ("Sức khỏe", "Sức khỏe (Health)"),
+    "finance": ("Tài chính", "Tài chính (Finance)"),
+    "tài chính": ("Tài chính", "Tài chính (Finance)"),
+    "tai chinh": ("Tài chính", "Tài chính (Finance)"),
+    "personal": ("Cá nhân", "Cá nhân (Personal)"),
+    "cá nhân": ("Cá nhân", "Cá nhân (Personal)"),
+    "ca nhan": ("Cá nhân", "Cá nhân (Personal)"),
+}
+
+
+def _normalize_todo_category(raw: str) -> Tuple[str, str]:
+    key = (raw or "").strip().lower()
+    if key in TODO_CATEGORY_ALIASES:
+        return TODO_CATEGORY_ALIASES[key]
+    for alias, pair in TODO_CATEGORY_ALIASES.items():
+        if alias in key:
+            return pair
+    return ("Cá nhân", "Cá nhân (Personal)")
+
 
 def _get_vn_today() -> datetime.date:
     return datetime.datetime.now(VN_TZ).date()
@@ -403,16 +432,53 @@ def _execute_bot_actions(actions: List[Dict[str, Any]]) -> Tuple[bool, List[str]
                 priority = str(act.get("priority") or "normal").strip().lower()
                 if priority not in ("urgent", "high", "normal", "low"):
                     priority = "normal"
-                category = str(act.get("category") or "Personal").strip() or "Personal"
+                db_cat, cat_label = _normalize_todo_category(str(act.get("category") or "Personal"))
                 c.execute(
                     """
                     INSERT INTO todos (title, description, due_date, priority, status, category, pomodoro_est, updated_at)
                     VALUES (?, ?, ?, ?, 'pending', ?, 1, CURRENT_TIMESTAMP)
                     """,
-                    (title, str(act.get("description") or "").strip(), due_date, priority, category),
+                    (title, str(act.get("description") or "").strip(), due_date, priority, db_cat),
+                )
+                new_id = c.lastrowid
+                mutated = True
+                notes_out.append(f"+ Task #{new_id}: {title} ({due_date}) • Phân loại: {cat_label} (nhắn lại nếu muốn đổi mục)")
+
+            elif atype == "update_todo":
+                todo_id = act.get("todo_id")
+                target_row = None
+                if todo_id is not None:
+                    target_row = c.execute("SELECT * FROM todos WHERE id = ?", (int(todo_id),)).fetchone()
+                if not target_row and act.get("title"):
+                    target_row = c.execute(
+                        "SELECT * FROM todos WHERE title LIKE ? ORDER BY id DESC LIMIT 1",
+                        (f"%{str(act.get('title')).strip()}%",),
+                    ).fetchone()
+                if not target_row:
+                    continue
+
+                tid = target_row["id"]
+                new_title = str(act.get("new_title") or act.get("title") or target_row["title"]).strip() or target_row["title"]
+                new_due = str(act.get("due_date") or target_row["due_date"]).strip() or target_row["due_date"]
+                new_prio = str(act.get("priority") or target_row["priority"]).strip().lower()
+                if new_prio not in ("urgent", "high", "normal", "low"):
+                    new_prio = target_row["priority"]
+                new_status = str(act.get("status") or target_row["status"]).strip().lower()
+                if new_status not in ("pending", "in_progress", "completed"):
+                    new_status = target_row["status"]
+                raw_cat = str(act.get("category") or target_row["category"] or "Personal")
+                db_cat, cat_label = _normalize_todo_category(raw_cat)
+
+                c.execute(
+                    """
+                    UPDATE todos
+                    SET title = ?, due_date = ?, priority = ?, status = ?, category = ?, updated_at = CURRENT_TIMESTAMP
+                    WHERE id = ?
+                    """,
+                    (new_title, new_due, new_prio, new_status, db_cat, tid),
                 )
                 mutated = True
-                notes_out.append(f"+ Task: {title} ({due_date})")
+                notes_out.append(f"✓ Đã cập nhật Task #{tid}: {new_title} • Phân loại: {cat_label}")
 
             elif atype == "complete_todo":
                 todo_id = act.get("todo_id")
@@ -540,12 +606,22 @@ async def _handle_ai_message(chat_id: str, text: str) -> Tuple[str, bool]:
         f"Valid Finance categories ONLY: {valid_cats}.\n"
         "Return ONLY valid JSON: {\"reply\": \"...\", \"actions\": [...]}.\n"
         "Supported action objects:\n"
-        "- {\"type\": \"add_todo\", \"title\": \"...\", \"due_date\": \"YYYY-MM-DD\", \"priority\": \"normal|high|urgent|low\", \"category\": \"Work|Study|Health|Personal|Finance\"}\n"
+        "- {\"type\": \"add_todo\", \"title\": \"...\", \"due_date\": \"YYYY-MM-DD\", \"priority\": \"normal|high|urgent|low\", \"category\": \"Study|Work|Health|Personal|Finance\"}\n"
+        "- {\"type\": \"update_todo\", \"todo_id\": 123, \"category\": \"Study|Work|Health|Personal|Finance\", \"new_title\": \"...\", \"due_date\": \"YYYY-MM-DD\", \"priority\": \"normal|high|urgent|low\"}\n"
         "- {\"type\": \"complete_todo\", \"todo_id\": 123}\n"
         "- {\"type\": \"checkin_habit\", \"habit_id\": 5}\n"
         "- {\"type\": \"add_transaction\", \"tx_type\": \"expense|income\", \"amount\": 45000, \"category\": \"Beverage\", \"description\": \"...\", \"date\": \"YYYY-MM-DD\"}\n"
         "- {\"type\": \"save_memory\", \"title\": \"Short Title\", \"content\": \"Fact to remember about health/family/personal\", \"category\": \"Health|Family|Personal\"}\n"
         "- {\"type\": \"create_calendar_event\", \"title\": \"...\", \"start\": \"YYYY-MM-DDTHH:MM:SS+07:00\", \"end\": \"YYYY-MM-DDTHH:MM:SS+07:00\", \"location\": \"...\", \"description\": \"...\"}\n"
+        "TASK CLASSIFICATION RULES (for add_todo / update_todo):\n"
+        "- The user is a university student (HUST Mechatronics). Classify tasks accurately by meaning:\n"
+        "  • \"Study\": coursework, homework, engineering drawing (vẽ kỹ thuật, đồ họa kỹ thuật), lab, coding, reading, exam prep, English practice.\n"
+        "  • \"Health\": exercise, gym, swimming, walking, running, doctor/medical, sleep.\n"
+        "  • \"Finance\": paying bills, bank transfers, insurance, subscriptions, budgeting.\n"
+        "  • \"Personal\": errands, family matters, shopping, chores.\n"
+        "  • \"Work\": part-time job, meetings, external work.\n"
+        "- Whenever you add a task, explicitly tell the user which category you classified it into and invite them to reply if they want to change it.\n"
+        "- Whenever the user says a task's category is wrong or asks to move/reclassify a task (e.g. 'đổi sang Học tập', 'cái đó là việc học'), IMMEDIATELY emit update_todo with the matching todo_id from Pending Todos.\n"
         "When updating an existing memory note (same title), ALWAYS keep ALL existing facts from that note and merge the new information in (never drop older details). Escape newlines properly in JSON.\n"
         "Use actions ONLY when the user asks to add/schedule/complete/log/remember something. Otherwise return actions: []."
     )
