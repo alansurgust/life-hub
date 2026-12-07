@@ -488,29 +488,21 @@ function switchNotebookSubTab(sub) {
 }
 
 function switchPlannerSubTab(sub) {
-  const target = sub === 'habits' ? 'habits' : (sub === 'routes' ? 'routes' : 'todos');
+  const target = sub === 'habits' ? 'habits' : 'todos';
   lifeState.plannerSubTab = target;
   const tView = document.getElementById('plannerTodosView');
   const hView = document.getElementById('plannerHabitsView');
-  const rView = document.getElementById('plannerRoutesView');
   const tBtn = document.getElementById('subtabBtnTodos');
   const hBtn = document.getElementById('subtabBtnHabits');
-  const rBtn = document.getElementById('subtabBtnRoutes');
   const btnNewTodo = document.getElementById('headerBtnNewTodo');
   const btnClearTodos = document.getElementById('headerBtnClearTodos');
   const btnNewHabit = document.getElementById('headerBtnNewHabit');
 
-  const activeCls = 'flex items-center gap-1.5 px-4 py-1.5 rounded-xl text-xs font-bold transition cursor-pointer bg-[#FFF9F6] text-[#3E5247] shadow-2xs border border-[#BABDB2]/80';
-  const idleCls = 'flex items-center gap-1.5 px-4 py-1.5 rounded-xl text-xs font-medium transition cursor-pointer text-[#6F7C6B] hover:text-[#352116]';
-
-  if (tView) tView.classList.toggle('hidden', target !== 'todos');
-  if (hView) hView.classList.toggle('hidden', target !== 'habits');
-  if (rView) rView.classList.toggle('hidden', target !== 'routes');
-  if (tBtn) tBtn.className = target === 'todos' ? activeCls : idleCls;
-  if (hBtn) hBtn.className = target === 'habits' ? activeCls : idleCls;
-  if (rBtn) rBtn.className = target === 'routes' ? activeCls : idleCls;
-
   if (target === 'todos') {
+    if (tView) tView.classList.remove('hidden');
+    if (hView) hView.classList.add('hidden');
+    if (tBtn) tBtn.className = 'flex items-center gap-1.5 px-4 py-1.5 rounded-xl text-xs font-bold transition cursor-pointer bg-[#FFF9F6] text-[#3E5247] shadow-2xs border border-[#BABDB2]/80';
+    if (hBtn) hBtn.className = 'flex items-center gap-1.5 px-4 py-1.5 rounded-xl text-xs font-medium transition cursor-pointer text-[#6F7C6B] hover:text-[#352116]';
     if (btnNewTodo) btnNewTodo.classList.remove('hidden');
     if (btnClearTodos) btnClearTodos.classList.remove('hidden');
     if (btnNewHabit) {
@@ -520,7 +512,11 @@ function switchPlannerSubTab(sub) {
     if (!lifeState.todos || lifeState.todos.length === 0) renderTodoSkeletons();
     loadTodos();
     loadTodoStats();
-  } else if (target === 'habits') {
+  } else {
+    if (tView) tView.classList.add('hidden');
+    if (hView) hView.classList.remove('hidden');
+    if (hBtn) hBtn.className = 'flex items-center gap-1.5 px-4 py-1.5 rounded-xl text-xs font-bold transition cursor-pointer bg-[#FFF9F6] text-[#3E5247] shadow-2xs border border-[#BABDB2]/80';
+    if (tBtn) tBtn.className = 'flex items-center gap-1.5 px-4 py-1.5 rounded-xl text-xs font-medium transition cursor-pointer text-[#6F7C6B] hover:text-[#352116]';
     if (btnNewTodo) btnNewTodo.classList.add('hidden');
     if (btnClearTodos) btnClearTodos.classList.add('hidden');
     if (btnNewHabit) {
@@ -529,16 +525,6 @@ function switchPlannerSubTab(sub) {
     }
     if (!lifeState.habits || lifeState.habits.length === 0) renderHabitSkeletons();
     loadHabits();
-  } else {
-    if (btnNewTodo) btnNewTodo.classList.add('hidden');
-    if (btnClearTodos) btnClearTodos.classList.add('hidden');
-    if (btnNewHabit) {
-      btnNewHabit.classList.remove('md:inline-flex');
-      btnNewHabit.classList.add('hidden');
-    }
-    if (typeof window.initRoutesTab === 'function') {
-      window.initRoutesTab();
-    }
   }
   if (window.lucide) lucide.createIcons();
 }
@@ -563,6 +549,8 @@ function switchLifeTab(tabName) {
   if (prevTab === tabName) {
     if (tabName === 'todos') {
       switchPlannerSubTab(lifeState.plannerSubTab || 'todos');
+    } else if (tabName === 'routes') {
+      if (typeof window.initRoutesTab === 'function') window.initRoutesTab();
     } else if (tabName === 'calendar') {
       loadCalendarMonth();
     } else if (tabName === 'journal') {
@@ -575,8 +563,8 @@ function switchLifeTab(tabName) {
   const currentTransitionId = ++tabSwitchTransitionId;
   lifeState.currentTab = tabName;
 
-  // 8 unified tabs
-  const tabs = ['dashboard', 'finance', 'subscriptions', 'calendar', 'todos', 'study', 'english', 'journal'];
+  // 9 unified tabs
+  const tabs = ['dashboard', 'finance', 'subscriptions', 'calendar', 'todos', 'routes', 'study', 'english', 'journal'];
 
   // Immediately spring slide navigation indicator pill on both desktop & mobile
   updateSlidingPills(tabName);
@@ -614,6 +602,7 @@ function switchLifeTab(tabName) {
     subscriptions: { title: 'Subscriptions', sub: '' },
     calendar: { title: 'Calendar', sub: '' },
     todos: { title: 'Planner', sub: '' },
+    routes: { title: 'Routes', sub: '' },
     study: { title: 'HUST Academic', sub: '' },
     english: { title: 'English', sub: '' },
     journal: { title: 'Journal', sub: '' }
@@ -625,7 +614,7 @@ function switchLifeTab(tabName) {
   if (pSub) pSub.textContent = '';
 
   // Toggle Header action button groups
-  const ctrlGroups = ['Dashboard', 'Finance', 'Subscriptions', 'Calendar', 'Todos', 'Study', 'English', 'Journal'];
+  const ctrlGroups = ['Dashboard', 'Finance', 'Subscriptions', 'Calendar', 'Todos', 'Routes', 'Study', 'English', 'Journal'];
   ctrlGroups.forEach(g => {
     const ctrl = document.getElementById(`header${g}Controls`);
     if (ctrl) {
@@ -646,6 +635,8 @@ function switchLifeTab(tabName) {
     loadCalendarMonth();
   } else if (tabName === 'todos') {
     switchPlannerSubTab(lifeState.plannerSubTab || 'todos');
+  } else if (tabName === 'routes') {
+    if (typeof window.initRoutesTab === 'function') window.initRoutesTab();
   } else if (tabName === 'study') {
     if (typeof loadHustAcademic === 'function') loadHustAcademic();
   } else if (tabName === 'english') {
@@ -685,7 +676,9 @@ function switchLifeTab(tabName) {
       }
     });
 
-    if (tabName === 'todos') {
+    if (tabName === 'routes') {
+      if (typeof window.initRoutesTab === 'function') window.initRoutesTab();
+    } else if (tabName === 'todos') {
       if (lifeState.plannerSubTab === 'habits' && habitCharts && habitCharts.area) {
         habitCharts.area.resize();
       } else if (todoCharts) {
