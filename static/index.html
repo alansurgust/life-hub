@@ -65,6 +65,25 @@
   </script>
   <script src="/static/vendor/lucide.min.js"></script>
   <link rel="stylesheet" href="/static/css/style.css?v=2.24.0">
+  <style>
+    /* Warm Dark Mode overrides */
+    html.warm-dark body { background-color: #1A1614 !important; color: #F5EBE6 !important; }
+    html.warm-dark .bg-\[\#FFF0E9\], html.warm-dark .bg-\[\#FFF9F6\] { background-color: #241F1C !important; color: #F5EBE6 !important; }
+    html.warm-dark .bg-\[\#F2E4DC\] { background-color: #2E2723 !important; color: #E6DCD5 !important; }
+    html.warm-dark .bg-white { background-color: #2A2421 !important; color: #F5EBE6 !important; }
+    html.warm-dark .text-\[\#352116\] { color: #F5EBE6 !important; }
+    html.warm-dark .text-\[\#6F7C6B\] { color: #A8B5A4 !important; }
+    html.warm-dark .border-\[\#BABDB2\] { border-color: #3E3631 !important; }
+    html.warm-dark input, html.warm-dark select, html.warm-dark textarea {
+      background-color: #1F1A17 !important; color: #F5EBE6 !important; border-color: #4A403A !important;
+    }
+    html.warm-dark .hover\:bg-\[\#F2E4DC\]:hover { background-color: #352D29 !important; }
+  </style>
+  <script>
+    if (localStorage.getItem('lh_theme') === 'warm-dark') {
+      document.documentElement.classList.add('warm-dark');
+    }
+  </script>
 </head>
 <body class="bg-[#FFF0E9] text-[#352116] h-screen h-[100dvh] min-h-[100dvh] overflow-hidden antialiased font-sans selection:bg-[#6F7C6B] selection:text-[#FFF9F6]">
 
@@ -133,6 +152,10 @@
 
       <!-- Bottom Sidebar: Storage info & Settings -->
       <div class="p-3 border-t border-[#BABDB2] space-y-2.5">
+        <button onclick="openAiMemoryModal()" class="w-full flex items-center justify-between px-3 py-2 rounded-xl bg-[#FFF9F6] hover:bg-[#F2E4DC] text-[#352116] border border-[#BABDB2] text-xs font-bold transition cursor-pointer shadow-2xs">
+          <span class="flex items-center gap-2"><i data-lucide="brain" class="w-3.5 h-3.5 text-[#8A5A44]"></i> AI Memory</span>
+          <span class="text-[10px] text-[#6F7C6B]">Manage</span>
+        </button>
         <button onclick="openSettingsModal()" class="w-full flex items-center justify-between px-3 py-2 rounded-xl bg-[#FFF9F6] hover:bg-[#F2E4DC] text-[#352116] border border-[#BABDB2] text-xs font-bold transition cursor-pointer shadow-2xs">
           <span class="flex items-center gap-2">
             <i data-lucide="settings" class="w-3.5 h-3.5 text-[#6F7C6B]"></i>
@@ -299,6 +322,10 @@
 
 
 
+            <!-- Warm Dark Mode Toggle -->
+            <button id="themeToggleBtn" onclick="toggleWarmDarkMode()" title="Toggle Warm Dark Mode" class="w-9 h-9 rounded-xl bg-[#FFF9F6] hover:bg-[#F2E4DC] border border-[#BABDB2] flex items-center justify-center text-sm transition cursor-pointer shadow-2xs">
+              🌙
+            </button>
             <!-- Global Reload Button -->
             <button onclick="reloadActiveTabData()" id="reloadBtn" title="Refresh data" class="hidden sm:inline-flex p-1.5 sm:p-2 rounded-xl text-[#6F7C6B] hover:text-[#352116] hover:bg-[#F2E4DC] border border-[#BABDB2] bg-[#FFF9F6] transition group items-center gap-1.5 text-xs font-bold shadow-2xs cursor-pointer">
               <i data-lucide="rotate-cw" id="reloadIcon" class="w-4 h-4 text-[#6F7C6B] group-hover:text-[#6F7C6B] transition"></i>
@@ -703,6 +730,23 @@
       </div>
       <div id="monthlyBudgetsGrid" class="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-3">
         <div class="text-xs text-[#6F7C6B] py-2">Loading budgets...</div>
+      </div>
+    </div>
+
+    <!-- Debts & Split Tracker Card -->
+    <div id="debtsCard" class="bg-[#FFF9F6] border border-[#BABDB2] rounded-3xl p-5 shadow-xs space-y-3">
+      <div class="flex flex-wrap items-center justify-between gap-2">
+        <div>
+          <h3 class="text-sm font-extrabold text-[#352116] flex items-center gap-2">
+            <i data-lucide="hand-coins" class="w-4 h-4 text-[#8A5A44]"></i> Debts &amp; Split Tracker
+          </h3>
+          <p class="text-[11px] text-[#6F7C6B]">Track money owed to you or by you, with due-date reminders</p>
+        </div>
+        <button onclick="openAddDebtPrompt()" class="px-3 py-1.5 rounded-xl bg-[#352116] text-[#FFF9F6] text-xs font-bold hover:opacity-90 transition cursor-pointer">+ Add Debt</button>
+      </div>
+      <div id="debtsSummaryRow" class="flex flex-wrap gap-3 text-xs font-bold"></div>
+      <div id="debtsList" class="space-y-2">
+        <div class="text-xs text-[#6F7C6B] py-2">Loading debts...</div>
       </div>
     </div>
 
@@ -1371,6 +1415,10 @@
             </div>
 
             <div class="flex flex-wrap items-center gap-1.5">
+              <div class="inline-flex rounded-xl bg-[#F2E4DC] p-0.5 border border-[#BABDB2]">
+                <button id="calViewBtn_month" onclick="setCalendarViewMode('month')" class="px-2.5 py-1 rounded-lg text-[11px] font-bold bg-[#352116] text-[#FFF9F6] transition cursor-pointer">Month</button>
+                <button id="calViewBtn_week" onclick="setCalendarViewMode('week')" class="px-2.5 py-1 rounded-lg text-[11px] font-bold text-[#6F7C6B] hover:text-[#352116] transition cursor-pointer">Week</button>
+              </div>
               <span id="calGoogleStatusBadge" class="text-[11px] px-2.5 py-1 rounded-full bg-[#F2E4DC] text-[#6F7C6B] font-semibold border border-[#BABDB2]">Google: Checking...</span>
             </div>
           </div>
@@ -1386,10 +1434,11 @@
             <span id="calCountsSummary" class="text-[11px] text-[#6F7C6B] font-semibold"></span>
           </div>
 
-          <div class="grid grid-cols-7 gap-1.5 text-center text-[11px] font-bold text-[#6F7C6B] uppercase tracking-wider pt-1">
+          <div id="calMonthHeaderRow" class="grid grid-cols-7 gap-1.5 text-center text-[11px] font-bold text-[#6F7C6B] uppercase tracking-wider pt-1">
             <div>Mon</div><div>Tue</div><div>Wed</div><div>Thu</div><div>Fri</div><div>Sat</div><div>Sun</div>
           </div>
           <div id="unifiedCalendarGrid" class="grid grid-cols-7 gap-1.5"></div>
+          <div id="unifiedCalendarWeekGrid" class="hidden overflow-x-auto"></div>
         </div>
 
         <!-- Right 4 cols: Selected Day & Upcoming -->
@@ -1742,6 +1791,15 @@
             <option value="Cá nhân">Personal</option>
           </select>
         </div>
+        <div>
+          <label class="block font-bold text-[#352116] mb-1">Recurrence</label>
+          <select id="todoModalRecurrence" class="w-full bg-[#FFF0E9] border border-[#BABDB2] rounded-xl px-3 py-2 text-xs font-semibold text-[#352116] outline-none">
+            <option value="none">One-time</option>
+            <option value="daily">Daily</option>
+            <option value="weekly">Weekly</option>
+            <option value="monthly">Monthly</option>
+          </select>
+        </div>
       </div>
 
       <div class="flex items-center justify-end gap-2 pt-2 border-t border-[#BABDB2]/60">
@@ -2043,10 +2101,11 @@
   <div id="calendarEventModal" class="hidden fixed inset-0 z-50 bg-black/40 backdrop-blur-xs flex items-center justify-center p-4">
     <div class="bg-[#FFF9F6] w-full max-w-md rounded-2xl border border-[#BABDB2] shadow-xl p-5 space-y-4">
       <div class="flex items-center justify-between border-b border-[#BABDB2]/70 pb-3">
-        <h3 class="text-base font-extrabold text-[#352116]">Add Google Calendar Event</h3>
+        <h3 id="calEvModalTitle" class="text-base font-extrabold text-[#352116]">Add Google Calendar Event</h3>
         <button type="button" onclick="closeCalendarEventModal()" class="p-1 rounded-lg hover:bg-[#F2E4DC] text-[#6F7C6B] cursor-pointer">✕</button>
       </div>
       <form onsubmit="submitCalendarEvent(event)" class="space-y-3">
+        <input type="hidden" id="calEvId" value="">
         <div>
           <label class="block text-xs font-bold text-[#352116] mb-1">Event Title</label>
           <input type="text" id="calEvTitle" required placeholder="e.g. Dentist appointment, Team sync..." class="w-full bg-[#FFF0E9] border border-[#BABDB2] rounded-xl px-3 py-2 text-xs text-[#352116] outline-none focus:border-[#3E5247]">
@@ -2081,15 +2140,34 @@
     </div>
   </div>
 
+  <!-- AI Memory Manager Modal -->
+  <div id="aiMemoryModal" class="hidden fixed inset-0 z-50 bg-black/40 backdrop-blur-xs flex items-center justify-center p-4">
+    <div class="bg-[#FFF9F6] border border-[#BABDB2] rounded-3xl w-full max-w-lg p-5 shadow-xl space-y-4 max-h-[85vh] flex flex-col">
+      <div class="flex items-center justify-between">
+        <div>
+          <h3 class="text-base font-extrabold text-[#352116] flex items-center gap-2">🧠 AI Memory Manager</h3>
+          <p class="text-[11px] text-[#6F7C6B]">View, add, or remove long-term notes &amp; preferences remembered by your AI</p>
+        </div>
+        <button onclick="closeAiMemoryModal()" class="w-8 h-8 rounded-xl bg-[#F2E4DC] text-[#352116] font-bold hover:opacity-80 cursor-pointer">✕</button>
+      </div>
+      <div class="flex justify-end">
+        <button onclick="addAiMemoryPrompt()" class="px-3 py-1.5 rounded-xl bg-[#352116] text-[#FFF9F6] text-xs font-bold hover:opacity-90 cursor-pointer">+ Add Memory</button>
+      </div>
+      <div id="aiMemoryList" class="overflow-y-auto space-y-2 pr-1 flex-1">
+        <div class="text-xs text-[#6F7C6B] py-4 text-center">Loading memories...</div>
+      </div>
+    </div>
+  </div>
+
   <!-- Toast Container -->
   <div id="toastContainer" class="fixed top-4 right-4 z-50 flex flex-col gap-2 pointer-events-none max-w-sm"></div>
 
   <!-- Application Logic -->
-  <script src="/static/js/app.js?v=3.4.0"></script>
-  <script src="/static/js/life_hub.js?v=3.4.0"></script>
-  <script src="/static/js/calendar_budgets.js?v=3.4.0"></script>
-  <script src="/static/js/english_tracker.js?v=3.4.0"></script>
-  <script src="/static/js/liquid_glass_nav.js?v=3.4.0"></script>
+  <script src="/static/js/app.js?v=3.5.0"></script>
+  <script src="/static/js/life_hub.js?v=3.5.0"></script>
+  <script src="/static/js/calendar_budgets.js?v=3.5.0"></script>
+  <script src="/static/js/english_tracker.js?v=3.5.0"></script>
+  <script src="/static/js/liquid_glass_nav.js?v=3.5.0"></script>
   <script>
     if ('serviceWorker' in navigator) {
       window.addEventListener('load', () => {

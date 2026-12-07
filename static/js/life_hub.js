@@ -1684,6 +1684,7 @@ function openTodoModal(todoId = null) {
   const due = document.getElementById('todoModalDueDate');
   const priority = document.getElementById('todoModalPriority');
   const cat = document.getElementById('todoModalCategory');
+  const rec = document.getElementById('todoModalRecurrence');
   const pomo = document.getElementById('todoModalPomoEst');
 
   if (!modal) return;
@@ -1698,6 +1699,7 @@ function openTodoModal(todoId = null) {
     if (due) due.value = todo.due_date || new Date().toISOString().split('T')[0];
     if (priority) priority.value = todo.priority || 'normal';
     if (cat) cat.value = todo.category || 'Công việc';
+    if (rec) rec.value = todo.recurrence || 'none';
     if (pomo) pomo.value = todo.pomodoro_est || 1;
   } else {
     if (idInput) idInput.value = '';
@@ -1707,6 +1709,7 @@ function openTodoModal(todoId = null) {
     if (due) due.value = new Date().toISOString().split('T')[0];
     if (priority) priority.value = 'normal';
     if (cat) cat.value = 'Công việc';
+    if (rec) rec.value = 'none';
     if (pomo) pomo.value = 1;
   }
 
@@ -1725,6 +1728,7 @@ async function saveTodoModalAction() {
   const due = document.getElementById('todoModalDueDate')?.value;
   const priority = document.getElementById('todoModalPriority')?.value || 'normal';
   const category = document.getElementById('todoModalCategory')?.value || 'Công việc';
+  const recurrence = document.getElementById('todoModalRecurrence')?.value || 'none';
   const pomo = parseInt(document.getElementById('todoModalPomoEst')?.value || '1', 10);
 
   if (!title) {
@@ -1739,6 +1743,7 @@ async function saveTodoModalAction() {
     due_date: due || new Date().toISOString().split('T')[0],
     priority,
     category,
+    recurrence,
     pomodoro_est: isNaN(pomo) ? 1 : pomo
   };
 

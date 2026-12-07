@@ -1,4 +1,5 @@
 import asyncio
+import base64
 import datetime
 import json
 import logging
@@ -1068,6 +1069,69 @@ async def _transcribe_telegram_voice(file_id: str) -> Tuple[str, str]:
         return "", f"Lỗi xử lý tin nhắn thoại: {e}"
 
 
+async def _extract_receipt_from_photo(file_id: str) -> Tuple[Optional[Dict[str, Any]], str]:
+    """Download Telegram photo and extract transaction JSON via OpenRouter Vision."""
+    token = _get_bot_token()
+    openrouter_key = os.environ.get("OPENROUTER_API_KEY", "").strip()
+    if not token or not openrouter_key:
+        return None, "Thiếu TELEGRAM_BOT_TOKEN hoặc OPENROUTER_API_KEY."
+
+    try:
+        async with httpx.AsyncClient(timeout=30.0) as client:
+            meta_res = await client.get(f"https://api.telegram.org/bot{token}/getFile", params={"file_id": file_id})
+            if meta_res.status_code != 200:
+                return None, f"Không tải được metadata ảnh (HTTP {meta_res.status_code})."
+            file_path = (meta_res.json().get("result") or {}).get("file_path") or ""
+            if not file_path:
+                return None, "Không tìm thấy file ảnh trên Telegram."
+
+            img_res = await client.get(f"https://api.telegram.org/file/bot{token}/{file_path}")
+            if img_res.status_code != 200 or not img_res.content:
+                return None, f"Không tải được ảnh (HTTP {img_res.status_code})."
+
+            b64 = base64.b64encode(img_res.content).decode("ascii")
+            valid_cats = ", ".join(VALID_FINANCE_CATEGORIES.keys())
+            today_iso = _get_vn_today().isoformat()
+            prompt = (
+                f"Extract the transaction from this receipt/transfer screenshot. Today is {today_iso}. "
+                f"Valid categories: {valid_cats}. "
+                "Return ONLY valid JSON: {\"amount\": 45000, \"tx_type\": \"expense|income\", \"category\": \"Food\", \"description\": \"Short store/item name\", \"date\": \"YYYY-MM-DD\"}."
+            )
+
+            for model in ("google/gemini-2.5-flash-lite", "openai/gpt-4o-mini"):
+                res = await client.post(
+                    "https://openrouter.ai/api/v1/chat/completions",
+                    headers={
+                        "Authorization": f"Bearer {openrouter_key}",
+                        "Content-Type": "application/json",
+                        "HTTP-Referer": "https://surgust.io.vn",
+                    },
+                    json={
+                        "model": model,
+                        "temperature": 0.1,
+                        "response_format": {"type": "json_object"},
+                        "messages": [{
+                            "role": "user",
+                            "content": [
+                                {"type": "text", "text": prompt},
+                                {"type": "image_url", "image_url": {"url": f"data:image/jpeg;base64,{b64}"}},
+                            ],
+                        }],
+                    },
+                )
+                if res.status_code == 200:
+                    raw = (((res.json().get("choices") or [{}])[0]).get("message") or {}).get("content") or "{}"
+                    from app.ai.speaking_assessor import _parse_json_response
+                    parsed = _parse_json_response(raw)
+                    amt = float(parsed.get("amount") or 0)
+                    if amt > 0:
+                        return parsed, ""
+            return None, "Không đọc được số tiền từ ảnh hóa đơn này."
+    except Exception as e:
+        logger.warning(f"[Telegram OCR] Error: {e}")
+        return None, f"Lỗi đọc ảnh hóa đơn: {e}"
+
+
 _SEEN_UPDATE_IDS: Dict[int, float] = {}
 
 
@@ -1150,6 +1214,37 @@ async def handle_telegram_update(update: Dict[str, Any]) -> bool:
             if cb_msg_id:
                 kb = build_tasks_complete_keyboard() or {"inline_keyboard": []}
                 await edit_telegram_message(cb_chat_id, int(cb_msg_id), _build_tasks_list(), reply_markup=kb)
+            return True
+
+        if cb_data.startswith("vocabok:") or cb_data.startswith("vocabagain:"):
+            is_ok = cb_data.startswith("vocabok:")
+            vid = cb_data.split(":", 1)[1].strip()
+            today_vn = _get_vn_today()
+            conn = get_db_connection()
+            try:
+                row = conn.execute("SELECT id, word, review_interval, status FROM english_vocab WHERE id = ?", (vid,)).fetchone()
+                if not row:
+                    await answer_callback_query(cb_id, "Không tìm thấy từ vựng")
+                    return False
+                cur_int = int(row["review_interval"] or 1)
+                if is_ok:
+                    next_int = 3 if cur_int <= 1 else (7 if cur_int <= 3 else (14 if cur_int <= 7 else 30))
+                    new_status = "mastered" if next_int >= 30 else "practicing"
+                    next_date = (today_vn + datetime.timedelta(days=next_int)).isoformat()
+                    msg_ans = f"✓ Nhớ rồi! Ôn lại sau {next_int} ngày"
+                else:
+                    next_int = 1
+                    new_status = "practicing"
+                    next_date = (today_vn + datetime.timedelta(days=1)).isoformat()
+                    msg_ans = "↻ Đã hẹn ôn lại vào ngày mai"
+                conn.execute(
+                    "UPDATE english_vocab SET review_interval = ?, next_review_date = ?, status = ?, updated_at = CURRENT_TIMESTAMP WHERE id = ?",
+                    (next_int, next_date, new_status, vid),
+                )
+                conn.commit()
+            finally:
+                conn.close()
+            await answer_callback_query(cb_id, msg_ans)
             return True
 
         if cb_data.startswith("todook:"):
@@ -1305,6 +1400,43 @@ async def handle_telegram_update(update: Dict[str, Any]) -> bool:
     text = str(msg.get("text") or "").strip()
     voice_prefix = ""
     if not text:
+        photos = msg.get("photo")
+        if isinstance(photos, list) and photos:
+            best_photo = photos[-1] if isinstance(photos[-1], dict) else {}
+            fid = str(best_photo.get("file_id") or "")
+            if fid:
+                parsed, err = await _extract_receipt_from_photo(fid)
+                if err or not parsed:
+                    await send_telegram_message(chat_id, err or "Không đọc được hóa đơn.")
+                    return False
+                amt = float(parsed.get("amount") or 0)
+                cat = str(parsed.get("category") or "Other").strip()
+                if cat not in VALID_FINANCE_CATEGORIES:
+                    cat = "Other"
+                tx_type = str(parsed.get("tx_type") or VALID_FINANCE_CATEGORIES.get(cat, "expense")).lower()
+                if tx_type not in ("expense", "income"):
+                    tx_type = "expense"
+                date_iso, month_iso, week_iso = parse_vietnamese_date(str(parsed.get("date") or _get_vn_today().isoformat()))
+                desc = str(parsed.get("description") or cat).strip()
+                conn = get_db_connection()
+                try:
+                    c = conn.cursor()
+                    c.execute(
+                        """
+                        INSERT INTO transactions (
+                            date, month, week, type, amount, category, description, raw_description,
+                            ai_confidence, is_manual_category, updated_at
+                        ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, 0.9, 0, CURRENT_TIMESTAMP)
+                        """,
+                        (date_iso, month_iso, week_iso, tx_type, amt, cat, desc, f"[OCR] {desc}"),
+                    )
+                    tx_id = int(c.lastrowid)
+                    conn.commit()
+                finally:
+                    conn.close()
+                await notify_new_transaction_to_telegram(tx_id, tx_type, amt, desc, cat, date_iso)
+                return True
+
         voice_obj = msg.get("voice") or msg.get("audio")
         if isinstance(voice_obj, dict) and voice_obj.get("file_id"):
             transcript, err = await _transcribe_telegram_voice(str(voice_obj["file_id"]))
@@ -1326,6 +1458,9 @@ async def handle_telegram_update(update: Dict[str, Any]) -> bool:
             f"/morning - Morning briefing (Calendar, Tasks, Expiring Subs)\n"
             f"/evening - Evening wrap-up (Spending, Habits, Speaking)\n"
             f"/birthdays - Family birthdays from memory\n"
+            f"/vocab - Spaced repetition English vocab review\n"
+            f"/weekly - 7-day Weekly Digest\n"
+            f"/importantmail - Important unread Gmail digest\n"
             f"/calendar - Google Calendar (next 7 days)\n"
             f"/gmail - Recent Gmail inbox\n"
             f"/tasks - Pending tasks\n"
@@ -1350,6 +1485,16 @@ async def handle_telegram_update(update: Dict[str, Any]) -> bool:
         return False
     if cmd in ("/birthdays", "/birthday"):
         await send_telegram_message(chat_id, build_birthdays_list())
+        return False
+    if cmd == "/vocab":
+        v_txt, v_kb = build_vocab_review_payload()
+        await send_telegram_message(chat_id, v_txt, reply_markup=v_kb)
+        return False
+    if cmd == "/weekly":
+        await send_telegram_message(chat_id, build_weekly_digest())
+        return False
+    if cmd in ("/importantmail", "/impmail"):
+        await send_telegram_message(chat_id, await check_and_send_important_gmail(dry_run=True))
         return False
     if cmd in ("/calendar", "/cal"):
         await send_telegram_message(chat_id, await _build_calendar_summary())
@@ -1821,3 +1966,246 @@ async def check_and_send_birthday_reminders() -> int:
         conn.commit()
     conn.close()
     return sent_count
+
+
+def build_vocab_review_payload() -> Tuple[str, Optional[Dict[str, Any]]]:
+    today_iso = _get_vn_today().isoformat()
+    conn = get_db_connection()
+    try:
+        rows = conn.execute(
+            """
+            SELECT id, word, phonetic, meaning, example
+            FROM english_vocab
+            WHERE status != 'mastered' AND (next_review_date IS NULL OR next_review_date = '' OR next_review_date <= ?)
+            ORDER BY next_review_date ASC, date_added ASC
+            LIMIT 3
+            """,
+            (today_iso,),
+        ).fetchall()
+    finally:
+        conn.close()
+
+    if not rows:
+        return "📚 Hôm nay không có từ vựng nào đến hạn ôn tập!", None
+
+    lines = ["📚 Ôn tập từ vựng hôm nay (Spaced Repetition):"]
+    kb_rows = []
+    for r in rows:
+        ph = f" {r['phonetic']}" if r["phonetic"] else ""
+        lines.append(f"• {r['word']}{ph}: {r['meaning']}")
+        if r["example"]:
+            lines.append(f"  Ví dụ: {r['example']}")
+        w_short = str(r["word"])[:14]
+        kb_rows.append([
+            {"text": f"✓ Nhớ: {w_short}", "callback_data": f"vocabok:{r['id']}"},
+            {"text": f"↻ Ôn lại: {w_short}", "callback_data": f"vocabagain:{r['id']}"},
+        ])
+    return "\n".join(lines), {"inline_keyboard": kb_rows}
+
+
+async def check_and_send_vocab_review() -> int:
+    token = _get_bot_token()
+    allowed = _get_allowed_chat_ids()
+    if not token or not allowed:
+        return 0
+    now_vn = datetime.datetime.now(VN_TZ)
+    mins = now_vn.hour * 60 + now_vn.minute
+    if not (20 * 60 + 30 <= mins < 21 * 60 + 15):
+        return 0
+    today_iso = now_vn.date().isoformat()
+    conn = get_db_connection()
+    try:
+        row = conn.execute("SELECT value FROM settings WHERE key = 'tg_last_vocab_review'").fetchone()
+        if row and str(row["value"] or "").strip() == today_iso:
+            return 0
+    finally:
+        conn.close()
+
+    text, kb = build_vocab_review_payload()
+    if not kb:
+        return 0
+    delivered = False
+    for cid in allowed:
+        if await send_telegram_message(cid, text, reply_markup=kb):
+            delivered = True
+    if delivered:
+        conn = get_db_connection()
+        try:
+            conn.execute(
+                "INSERT INTO settings (key, value) VALUES ('tg_last_vocab_review', ?) ON CONFLICT(key) DO UPDATE SET value = excluded.value",
+                (today_iso,),
+            )
+            conn.commit()
+        finally:
+            conn.close()
+        return 1
+    return 0
+
+
+def build_weekly_digest() -> str:
+    today_vn = _get_vn_today()
+    start_7d = (today_vn - datetime.timedelta(days=6)).isoformat()
+    today_iso = today_vn.isoformat()
+    next_7d = (today_vn + datetime.timedelta(days=7)).isoformat()
+    conn = get_db_connection()
+    try:
+        c = conn.cursor()
+        inc = float(c.execute("SELECT COALESCE(SUM(amount), 0) FROM transactions WHERE date >= ? AND date <= ? AND type = 'income' AND category != 'Refund / Excluded'", (start_7d, today_iso)).fetchone()[0] or 0)
+        ref = float(c.execute("SELECT COALESCE(SUM(amount), 0) FROM transactions WHERE date >= ? AND date <= ? AND type = 'income' AND category = 'Refund / Excluded'", (start_7d, today_iso)).fetchone()[0] or 0)
+        raw_exp = float(c.execute("SELECT COALESCE(SUM(amount), 0) FROM transactions WHERE date >= ? AND date <= ? AND type = 'expense'", (start_7d, today_iso)).fetchone()[0] or 0)
+        exp = max(0.0, raw_exp - ref)
+        top_cat = c.execute("SELECT category, SUM(amount) AS t FROM transactions WHERE date >= ? AND date <= ? AND type = 'expense' GROUP BY category ORDER BY t DESC LIMIT 1", (start_7d, today_iso)).fetchone()
+        hab_cnt = c.execute("SELECT COUNT(*) FROM habit_logs WHERE date >= ? AND date <= ? AND status = 1", (start_7d, today_iso)).fetchone()[0]
+        sp_cnt = c.execute("SELECT COUNT(*) FROM english_sessions WHERE date >= ? AND date <= ?", (start_7d, today_iso)).fetchone()[0]
+        cal_next = c.execute("SELECT COUNT(*) FROM calendar_events WHERE date > ? AND date <= ?", (today_iso, next_7d)).fetchone()[0]
+    finally:
+        conn.close()
+
+    top_str = f"{top_cat['category']} ({int(top_cat['t']):,}đ)" if top_cat else "Không có"
+    return "\n".join([
+        f"📊 Tổng kết tuần ({start_7d} -> {today_iso}):",
+        f"• Thu / Chi: +{int(inc):,}đ / -{int(exp):,}đ",
+        f"• Chi nhiều nhất: {top_str}",
+        f"• Thói quen: {hab_cnt} lượt check-in • Speaking: {sp_cnt} buổi",
+        f"• Lịch tuần tới: {cal_next} sự kiện đã đồng bộ",
+    ])
+
+
+async def check_and_send_weekly_digest() -> int:
+    token = _get_bot_token()
+    allowed = _get_allowed_chat_ids()
+    if not token or not allowed:
+        return 0
+    now_vn = datetime.datetime.now(VN_TZ)
+    if now_vn.weekday() != 6 or not (20 * 60 <= now_vn.hour * 60 + now_vn.minute < 21 * 60):
+        return 0
+    today_iso = now_vn.date().isoformat()
+    conn = get_db_connection()
+    try:
+        row = conn.execute("SELECT value FROM settings WHERE key = 'tg_last_weekly_digest'").fetchone()
+        if row and str(row["value"] or "").strip() == today_iso:
+            return 0
+    finally:
+        conn.close()
+
+    text = build_weekly_digest()
+    delivered = False
+    for cid in allowed:
+        if await send_telegram_message(cid, text):
+            delivered = True
+    if delivered:
+        conn = get_db_connection()
+        try:
+            conn.execute(
+                "INSERT INTO settings (key, value) VALUES ('tg_last_weekly_digest', ?) ON CONFLICT(key) DO UPDATE SET value = excluded.value",
+                (today_iso,),
+            )
+            conn.commit()
+        finally:
+            conn.close()
+        return 1
+    return 0
+
+
+async def check_and_send_important_gmail(dry_run: bool = False) -> str | int:
+    gw_url, _ = _get_gworkspace_config()
+    if not gw_url:
+        return "Gmail chưa kết nối." if dry_run else 0
+    res = await _call_gworkspace({"action": "gmail_recent", "query": "is:unread in:inbox", "limit": 10})
+    if not res.get("ok"):
+        return f"Lỗi đọc Gmail: {res.get('error')}" if dry_run else 0
+
+    kws = ("hust.edu.vn", "techcombank", "vietcombank", "sepay", "momo", "vnpay", "invoice", "receipt", "billing", "gia hạn", "thanh toán", "học phí")
+    msgs = [
+        m for m in (res.get("messages") or [])
+        if any(k in f"{m.get('from', '')} {m.get('subject', '')} {m.get('snippet', '')}".lower() for k in kws)
+    ]
+    if dry_run:
+        if not msgs:
+            return "📭 Không có email quan trọng chưa đọc (trường học / ngân hàng / hóa đơn)."
+        return "📬 Email quan trọng chưa đọc:\n" + "\n".join(f"• {m.get('from')}: {m.get('subject')}" for m in msgs[:6])
+
+    token = _get_bot_token()
+    allowed = _get_allowed_chat_ids()
+    if not token or not allowed or not msgs:
+        return 0
+
+    conn = get_db_connection()
+    c = conn.cursor()
+    row = c.execute("SELECT value FROM settings WHERE key = 'tg_notified_gmail'").fetchone()
+    try:
+        seen = json.loads(row["value"]) if (row and row["value"]) else []
+    except Exception:
+        seen = []
+    seen_set = set(seen)
+
+    new_msgs = []
+    for m in msgs:
+        key = f"{m.get('date')}||{m.get('subject')}"
+        if key not in seen_set:
+            new_msgs.append((key, m))
+    if not new_msgs:
+        conn.close()
+        return 0
+
+    text = "📬 Email quan trọng mới:\n" + "\n".join(f"• {m.get('from')}\n  {m.get('subject')}" for _, m in new_msgs[:5])
+    delivered = False
+    for cid in allowed:
+        if await send_telegram_message(cid, text):
+            delivered = True
+    if delivered:
+        for k, _ in new_msgs:
+            seen.append(k)
+        c.execute(
+            "INSERT INTO settings (key, value) VALUES ('tg_notified_gmail', ?) ON CONFLICT(key) DO UPDATE SET value = excluded.value",
+            (json.dumps(seen[-100:]),),
+        )
+        conn.commit()
+    conn.close()
+    return len(new_msgs) if delivered else 0
+
+
+async def check_and_send_debt_reminders() -> int:
+    token = _get_bot_token()
+    allowed = _get_allowed_chat_ids()
+    if not token or not allowed:
+        return 0
+    today_iso = _get_vn_today().isoformat()
+    conn = get_db_connection()
+    try:
+        rows = conn.execute(
+            "SELECT id, person, amount, direction, due_date, note FROM debts WHERE status = 'open' AND due_date != '' AND due_date <= ?",
+            (today_iso,),
+        ).fetchall()
+        row = conn.execute("SELECT value FROM settings WHERE key = 'tg_notified_debts'").fetchone()
+        try:
+            notified = json.loads(row["value"]) if (row and row["value"]) else []
+        except Exception:
+            notified = []
+        notified_set = set(notified)
+        sent = 0
+        for r in rows:
+            dkey = f"{r['id']}||{today_iso}"
+            if dkey in notified_set:
+                continue
+            verb = "nợ bạn" if r["direction"] == "owed_to_me" else "bạn cần trả"
+            msg = f"🤝 Nhắc khoản vay/mượn đến hạn ({r['due_date']}):\n• {r['person']} ({verb}): {int(float(r['amount'] or 0)):,} VND"
+            if r["note"]:
+                msg += f"\n• Ghi chú: {r['note']}"
+            ok = False
+            for cid in allowed:
+                if await send_telegram_message(cid, msg):
+                    ok = True
+            if ok:
+                notified.append(dkey)
+                notified_set.add(dkey)
+                sent += 1
+        if sent > 0:
+            conn.execute(
+                "INSERT INTO settings (key, value) VALUES ('tg_notified_debts', ?) ON CONFLICT(key) DO UPDATE SET value = excluded.value",
+                (json.dumps(notified[-100:]),),
+            )
+            conn.commit()
+        return sent
+    finally:
+        conn.close()

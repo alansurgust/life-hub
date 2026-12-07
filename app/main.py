@@ -59,6 +59,7 @@ from app.routers.subscriptions import router as subscriptions_router
 from app.routers.telegram import router as telegram_router
 from app.routers.calendar import router as calendar_router
 from app.routers.journal import router as journal_router
+from app.routers.finance_extras import router as finance_extras_router
 
 app.include_router(budgets_router)
 app.include_router(backup_router)
@@ -66,6 +67,7 @@ app.include_router(subscriptions_router)
 app.include_router(telegram_router)
 app.include_router(calendar_router)
 app.include_router(journal_router)
+app.include_router(finance_extras_router)
 
 # Enable CORS for flexibility
 app.add_middleware(
@@ -487,6 +489,16 @@ async def startup_cloud_listener():
                         except Exception as bkp_err:
                             logger.debug(f"[NightlyBackup] Loop error: {bkp_err}")
 
+                        try:
+                            from app.ai.telegram_bot import check_and_send_vocab_review, check_and_send_weekly_digest, check_and_send_important_gmail, check_and_send_debt_reminders
+                            await check_and_send_vocab_review()
+                            await check_and_send_weekly_digest()
+                            await check_and_send_debt_reminders()
+                            if tick % 3 == 0:
+                                await check_and_send_important_gmail(dry_run=False)
+                        except Exception as extra_tg_err:
+                            logger.debug(f"[ExtraTGWorkers] Loop error: {extra_tg_err}")
+
                         if os.environ.get("GWORKSPACE_WEBHOOK_URL", "").strip():
                             try:
                                 if tick % 12 == 0:
@@ -625,6 +637,9 @@ def sync_todo_toggle_delta(payload: TodoToggleDelta):
 
         completed_at = datetime.datetime.now().isoformat() if new_status == "completed" else None
         c.execute("UPDATE todos SET status = ?, completed_at = ?, updated_at = CURRENT_TIMESTAMP WHERE id = ?", (new_status, completed_at, row["id"]))
+        if new_status == "completed":
+            full_row = c.execute("SELECT * FROM todos WHERE id = ?", (row["id"],)).fetchone()
+            _spawn_next_recurring_todo(conn, full_row)
         conn.commit()
 
         sync_manager.broadcast({
@@ -2549,16 +2564,63 @@ def get_todos(
     conn.close()
     return todos
 
+def _spawn_next_recurring_todo(conn, todo_row) -> None:
+    if not todo_row:
+        return
+    rec = str(todo_row["recurrence"] if "recurrence" in todo_row else "none").strip().lower()
+    if rec not in ("daily", "weekly", "monthly"):
+        return
+    try:
+        cur_due = datetime.date.fromisoformat(str(todo_row["due_date"] or "")[:10])
+    except Exception:
+        cur_due = get_vn_today()
+    if rec == "daily":
+        next_due = cur_due + datetime.timedelta(days=1)
+    elif rec == "weekly":
+        next_due = cur_due + datetime.timedelta(days=7)
+    else:
+        nm = cur_due.month + 1
+        ny = cur_due.year
+        if nm > 12:
+            nm = 1
+            ny += 1
+        next_due = datetime.date(ny, nm, min(cur_due.day, calendar.monthrange(ny, nm)[1]))
+
+    next_iso = next_due.isoformat()
+    c = conn.cursor()
+    exists = c.execute("SELECT 1 FROM todos WHERE title = ? AND due_date = ? AND status != 'completed'", (todo_row["title"], next_iso)).fetchone()
+    if exists:
+        return
+    c.execute(
+        """
+        INSERT INTO todos (title, description, due_date, priority, category, pomodoro_est, recurrence, status, updated_at)
+        VALUES (?, ?, ?, ?, ?, ?, ?, 'pending', CURRENT_TIMESTAMP)
+        """,
+        (
+            todo_row["title"],
+            todo_row["description"] or "",
+            next_iso,
+            todo_row["priority"] or "normal",
+            todo_row["category"] or "Công việc",
+            todo_row["pomodoro_est"] or 1,
+            rec,
+        ),
+    )
+
+
 @app.post("/api/todos")
 def create_todo(item: TodoCreate):
     conn = get_db_connection()
     c = conn.cursor()
+    rec = (item.recurrence or "none").strip().lower()
+    if rec not in ("none", "daily", "weekly", "monthly"):
+        rec = "none"
     uid = f"{item.title}||{item.due_date}"
     c.execute("DELETE FROM deleted_records WHERE table_name = 'todos' AND record_uid = ?", (uid,))
     c.execute("""
-        INSERT INTO todos (title, description, due_date, priority, category, pomodoro_est, status, updated_at)
-        VALUES (?, ?, ?, ?, ?, ?, 'pending', CURRENT_TIMESTAMP)
-    """, (item.title, item.description or "", item.due_date, item.priority or "normal", item.category or "Công việc", item.pomodoro_est or 1))
+        INSERT INTO todos (title, description, due_date, priority, category, pomodoro_est, recurrence, status, updated_at)
+        VALUES (?, ?, ?, ?, ?, ?, ?, 'pending', CURRENT_TIMESTAMP)
+    """, (item.title, item.description or "", item.due_date, item.priority or "normal", item.category or "Công việc", item.pomodoro_est or 1, rec))
     new_id = c.lastrowid
     conn.commit()
     c.execute("SELECT * FROM todos WHERE id = ?", (new_id,))
@@ -2620,6 +2682,7 @@ def toggle_todo(todo_id: int):
     new_status = "pending" if todo["status"] == "completed" else "completed"
     if new_status == "completed":
         c.execute("UPDATE todos SET status = 'completed', completed_at = CURRENT_TIMESTAMP, updated_at = CURRENT_TIMESTAMP WHERE id = ?", (todo_id,))
+        _spawn_next_recurring_todo(conn, todo)
     else:
         c.execute("UPDATE todos SET status = 'pending', completed_at = NULL, updated_at = CURRENT_TIMESTAMP WHERE id = ?", (todo_id,))
 
@@ -2643,6 +2706,8 @@ def update_todo_status(todo_id: int, item: TodoStatusUpdate):
 
     if item.status == "completed":
         c.execute("UPDATE todos SET status = ?, completed_at = CURRENT_TIMESTAMP, updated_at = CURRENT_TIMESTAMP WHERE id = ?", (item.status, todo_id))
+        todo_row = c.execute("SELECT * FROM todos WHERE id = ?", (todo_id,)).fetchone()
+        _spawn_next_recurring_todo(conn, todo_row)
     else:
         c.execute("UPDATE todos SET status = ?, completed_at = NULL, updated_at = CURRENT_TIMESTAMP WHERE id = ?", (item.status, todo_id))
     conn.commit()
@@ -3758,6 +3823,9 @@ def export_sync_data():
         c.execute("SELECT * FROM calendar_events")
         calendar_events = [dict(r) for r in c.fetchall()]
 
+        c.execute("SELECT * FROM debts")
+        debts = [dict(r) for r in c.fetchall()]
+
         # Clean up and exclude any stale tombstones for habits that are actively logged
         active_habit_log_uids = {f"{r['habit_name']}||{r['date']}" for r in habit_logs if r.get('habit_name') and r.get('date')}
         all_del = [dict(r) for r in c.execute("SELECT table_name, record_uid, deleted_at FROM deleted_records").fetchall()]
@@ -3776,7 +3844,8 @@ def export_sync_data():
             "english_vocab": english_vocab,
             "subscriptions": subscriptions,
             "category_budgets": category_budgets,
-            "calendar_events": calendar_events
+            "calendar_events": calendar_events,
+            "debts": debts
         }
     finally:
         conn.close()

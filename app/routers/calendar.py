@@ -634,14 +634,86 @@ async def create_calendar_event(payload: CalendarEventCreate):
     return {"status": "success", "id": local_id, "google_event_id": google_id, "synced_to_google": synced}
 
 
+@router.put("/api/calendar/events/{event_id:path}")
+async def update_calendar_event(event_id: str, payload: CalendarEventCreate):
+    title = (payload.title or "").strip()
+    date_str = (payload.date or "").strip()[:10]
+    if not title or len(date_str) != 10:
+        raise HTTPException(status_code=400, detail="Title and valid date (YYYY-MM-DD) are required")
+
+    st = (payload.start_time or "09:00").strip()[:5]
+    en = (payload.end_time or "10:00").strip()[:5]
+    loc = (payload.location or "").strip()
+    desc = (payload.description or "").strip()
+
+    def _update_local():
+        conn = get_db_connection()
+        try:
+            row = conn.execute("SELECT google_event_id FROM calendar_events WHERE id = ?", (event_id,)).fetchone()
+            if not row:
+                return None
+            gid = str(row["google_event_id"] or "")
+            conn.execute(
+                """
+                UPDATE calendar_events
+                SET date = ?, start_time = ?, end_time = ?, title = ?, location = ?, description = ?, updated_at = CURRENT_TIMESTAMP
+                WHERE id = ?
+                """,
+                (date_str, st, en, title, loc, desc, event_id),
+            )
+            conn.commit()
+            return gid
+        finally:
+            conn.close()
+
+    gid = await asyncio.to_thread(_update_local)
+    if gid is None:
+        raise HTTPException(status_code=404, detail="Calendar event not found")
+
+    if gid:
+        from app.ai.telegram_bot import _call_gworkspace, _get_gworkspace_config
+        gw_url, _ = _get_gworkspace_config()
+        if gw_url:
+            await _call_gworkspace({
+                "action": "calendar_update",
+                "event_id": gid,
+                "title": title,
+                "start": f"{date_str}T{st}:00+07:00",
+                "end": f"{date_str}T{en}:00+07:00",
+                "location": loc,
+                "description": desc,
+            })
+
+    from app.main import sync_manager
+    sync_manager.broadcast({
+        "event": "data_changed",
+        "tab": "calendar",
+        "action": "update",
+        "timestamp": datetime.datetime.now().isoformat(),
+    })
+    return {"status": "success", "id": event_id}
+
+
 @router.delete("/api/calendar/events/{event_id:path}")
-def delete_calendar_event(event_id: str):
-    conn = get_db_connection()
-    try:
-        conn.execute("DELETE FROM calendar_events WHERE id = ?", (event_id,))
-        conn.commit()
-    finally:
-        conn.close()
+async def delete_calendar_event(event_id: str):
+    def _delete_local():
+        conn = get_db_connection()
+        try:
+            row = conn.execute("SELECT google_event_id FROM calendar_events WHERE id = ?", (event_id,)).fetchone()
+            gid = str(row["google_event_id"] or "") if row else ""
+            conn.execute("DELETE FROM calendar_events WHERE id = ?", (event_id,))
+            conn.commit()
+            return gid
+        finally:
+            conn.close()
+
+    gid = await asyncio.to_thread(_delete_local)
+    if gid:
+        from app.ai.telegram_bot import _call_gworkspace, _get_gworkspace_config
+        gw_url, _ = _get_gworkspace_config()
+        if gw_url:
+            await _call_gworkspace({"action": "calendar_delete", "event_id": gid})
+
     from app.main import sync_manager
     sync_manager.broadcast({
         "event": "data_changed",

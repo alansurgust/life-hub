@@ -57,6 +57,7 @@ class TodoCreate(BaseModel):
     priority: Optional[str] = "normal"
     category: Optional[str] = "Công việc"
     pomodoro_est: Optional[int] = 1
+    recurrence: Optional[str] = "none"
 
 class TodoStatusUpdate(BaseModel):
     status: str
@@ -70,6 +71,7 @@ class TodoUpdate(BaseModel):
     category: Optional[str] = None
     pomodoro_est: Optional[int] = None
     pomodoro_done: Optional[int] = None
+    recurrence: Optional[str] = None
 
 # ----------------- SECTION 3: HABIT MODELS -----------------
 class HabitCreate(BaseModel):

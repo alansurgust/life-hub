@@ -578,6 +578,20 @@ def init_db():
         """, ()),
         ("CREATE INDEX IF NOT EXISTS idx_cal_events_date ON calendar_events(date)", ()),
         ("""
+        CREATE TABLE IF NOT EXISTS debts (
+            id INTEGER PRIMARY KEY AUTOINCREMENT,
+            person TEXT NOT NULL,
+            amount REAL NOT NULL,
+            direction TEXT NOT NULL DEFAULT 'owed_to_me' CHECK (direction IN ('owed_to_me', 'i_owe')),
+            note TEXT DEFAULT '',
+            due_date TEXT DEFAULT '',
+            status TEXT NOT NULL DEFAULT 'open' CHECK (status IN ('open', 'settled')),
+            settled_at DATETIME,
+            created_at DATETIME DEFAULT CURRENT_TIMESTAMP,
+            updated_at DATETIME DEFAULT CURRENT_TIMESTAMP
+        )
+        """, ()),
+        ("""
         CREATE TABLE IF NOT EXISTS deleted_records (
             table_name TEXT NOT NULL,
             record_uid TEXT NOT NULL,
@@ -633,6 +647,22 @@ def init_db():
         cols = [r[1] for r in cursor.execute("PRAGMA table_info(english_sessions)").fetchall()]
         if "audio_url" not in cols:
             cursor.execute("ALTER TABLE english_sessions ADD COLUMN audio_url TEXT DEFAULT ''")
+    except Exception:
+        pass
+
+    try:
+        t_cols = [r[1] for r in cursor.execute("PRAGMA table_info(todos)").fetchall()]
+        if "recurrence" not in t_cols:
+            cursor.execute("ALTER TABLE todos ADD COLUMN recurrence TEXT DEFAULT 'none'")
+    except Exception:
+        pass
+
+    try:
+        v_cols = [r[1] for r in cursor.execute("PRAGMA table_info(english_vocab)").fetchall()]
+        if "next_review_date" not in v_cols:
+            cursor.execute("ALTER TABLE english_vocab ADD COLUMN next_review_date TEXT DEFAULT ''")
+        if "review_interval" not in v_cols:
+            cursor.execute("ALTER TABLE english_vocab ADD COLUMN review_interval INTEGER DEFAULT 1")
     except Exception:
         pass
 

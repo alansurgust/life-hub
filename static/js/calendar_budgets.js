@@ -83,6 +83,7 @@ const calState = {
   selectedDate: `${_vnNowCal.getFullYear()}-${String(_vnNowCal.getMonth() + 1).padStart(2, '0')}-${String(_vnNowCal.getDate()).padStart(2, '0')}`,
   today: `${_vnNowCal.getFullYear()}-${String(_vnNowCal.getMonth() + 1).padStart(2, '0')}-${String(_vnNowCal.getDate()).padStart(2, '0')}`,
   filter: 'all',
+  viewMode: 'month',
   events: [],
   holidays: [],
   counts: {},
@@ -203,51 +204,65 @@ function renderUnifiedCalendar() {
   });
 
   const grid = document.getElementById('unifiedCalendarGrid');
-  if (grid) {
-    const firstDay = new Date(year, month - 1, 1);
-    const startOffset = (firstDay.getDay() + 6) % 7; // Monday = 0
-    const daysInMonth = new Date(year, month, 0).getDate();
-    const cells = [];
-
-    for (let i = 0; i < startOffset; i++) {
-      cells.push('<div class="min-h-[92px] rounded-xl bg-[#FFF0E9]/30 border border-transparent"></div>');
+  const monthHdr = document.getElementById('calMonthHeaderRow');
+  const weekGrid = document.getElementById('unifiedCalendarWeekGrid');
+  if (calState.viewMode === 'week') {
+    if (grid) grid.classList.add('hidden');
+    if (monthHdr) monthHdr.classList.add('hidden');
+    if (weekGrid) {
+      weekGrid.classList.remove('hidden');
+      renderWeekTimeGrid(weekGrid, filtered, holidaysByDate);
     }
+  } else {
+    if (weekGrid) weekGrid.classList.add('hidden');
+    if (monthHdr) monthHdr.classList.remove('hidden');
+    if (grid) {
+      grid.classList.remove('hidden');
+      const firstDay = new Date(year, month - 1, 1);
+      const startOffset = (firstDay.getDay() + 6) % 7; // Monday = 0
+      const daysInMonth = new Date(year, month, 0).getDate();
+      const cells = [];
 
-    for (let d = 1; d <= daysInMonth; d++) {
-      const dateIso = `${year}-${String(month).padStart(2, '0')}-${String(d).padStart(2, '0')}`;
-      const isToday = dateIso === calState.today;
-      const isSel = dateIso === calState.selectedDate;
-      const dayEvents = byDate[dateIso] || [];
-      const dayHolidays = holidaysByDate[dateIso] || [];
-      const isHoliday = dayHolidays.length > 0;
+      for (let i = 0; i < startOffset; i++) {
+        cells.push('<div class="min-h-[92px] rounded-xl bg-[#FFF0E9]/30 border border-transparent"></div>');
+      }
 
-      const borderCls = isHoliday
-        ? (isSel
-          ? 'border-[#3E5247] ring-2 ring-[#3E5247]/40 bg-[#BDD2C5]'
-          : (isToday ? 'border-[#D05D0A] ring-1 ring-[#D05D0A] bg-[#C9DACF]' : 'border-[#3E5247] bg-[#C9DACF] hover:bg-[#BBD0C2]'))
-        : (isSel
-          ? 'border-[#3E5247] ring-2 ring-[#3E5247]/20 bg-white'
-          : (isToday ? 'border-[#D05D0A] bg-[#FCF0E3]/40' : 'border-[#BABDB2]/70 bg-[#FFF0E9]/50 hover:bg-white'));
+      for (let d = 1; d <= daysInMonth; d++) {
+        const dateIso = `${year}-${String(month).padStart(2, '0')}-${String(d).padStart(2, '0')}`;
+        const isToday = dateIso === calState.today;
+        const isSel = dateIso === calState.selectedDate;
+        const dayEvents = byDate[dateIso] || [];
+        const dayHolidays = holidaysByDate[dateIso] || [];
+        const isHoliday = dayHolidays.length > 0;
 
-      const holidayTitle = isHoliday ? ` title="${_calEsc(dayHolidays.map(h => h.name).join(' • '))}"` : '';
+        const borderCls = isHoliday
+          ? (isSel
+            ? 'border-[#3E5247] ring-2 ring-[#3E5247]/40 bg-[#BDD2C5]'
+            : (isToday ? 'border-[#D05D0A] ring-1 ring-[#D05D0A] bg-[#C9DACF]' : 'border-[#3E5247] bg-[#C9DACF] hover:bg-[#BBD0C2]'))
+          : (isSel
+            ? 'border-[#3E5247] ring-2 ring-[#3E5247]/20 bg-white'
+            : (isToday ? 'border-[#D05D0A] bg-[#FCF0E3]/40' : 'border-[#BABDB2]/70 bg-[#FFF0E9]/50 hover:bg-white'));
 
-      const chips = dayEvents.slice(0, 3).map(ev => {
-        const st = _calBadgeStyle(ev.source);
-        return `<div class="truncate px-1.5 py-0.5 rounded-md border text-[10px] font-semibold leading-tight ${st.chip}">${_calEsc(ev.title)}</div>`;
-      }).join('');
-      const more = dayEvents.length > 3 ? `<div class="text-[10px] font-bold text-[#6F7C6B] px-1">+${dayEvents.length - 3} more</div>` : '';
+        const holidayTitle = isHoliday ? ` title="${_calEsc(dayHolidays.map(h => h.name).join(' • '))}"` : '';
 
-      cells.push(`
-        <div onclick="selectCalendarDay('${dateIso}')"${holidayTitle} class="min-h-[92px] rounded-xl border p-1.5 cursor-pointer transition flex flex-col gap-1 ${borderCls}">
-          <div class="flex items-center justify-between">
-            <span class="text-xs font-extrabold ${isToday ? 'px-1.5 py-0.5 rounded-md bg-[#D05D0A] text-white' : (isHoliday ? 'text-[#203329]' : 'text-[#352116]')}">${d}</span>
-            ${dayEvents.length ? `<span class="text-[10px] ${isHoliday ? 'text-[#2F4037]' : 'text-[#6F7C6B]'} font-bold">${dayEvents.length}</span>` : ''}
+        const chips = dayEvents.slice(0, 3).map(ev => {
+          const st = _calBadgeStyle(ev.source);
+          return `<div class="truncate px-1.5 py-0.5 rounded-md border text-[10px] font-semibold leading-tight ${st.chip}">${_calEsc(ev.title)}</div>`;
+        }).join('');
+        const more = dayEvents.length > 3 ? `<div class="text-[10px] font-bold text-[#6F7C6B] px-1">+${dayEvents.length - 3} more</div>` : '';
+
+        cells.push(`
+          <div onclick="selectCalendarDay('${dateIso}')"${holidayTitle} class="min-h-[92px] rounded-xl border p-1.5 cursor-pointer transition flex flex-col gap-1 ${borderCls}">
+            <div class="flex items-center justify-between">
+              <span class="text-xs font-extrabold ${isToday ? 'px-1.5 py-0.5 rounded-md bg-[#D05D0A] text-white' : (isHoliday ? 'text-[#203329]' : 'text-[#352116]')}">${d}</span>
+              ${dayEvents.length ? `<span class="text-[10px] ${isHoliday ? 'text-[#2F4037]' : 'text-[#6F7C6B]'} font-bold">${dayEvents.length}</span>` : ''}
+            </div>
+            <div class="space-y-0.5 overflow-hidden">${chips}${more}</div>
           </div>
-          <div class="space-y-0.5 overflow-hidden">${chips}${more}</div>
-        </div>
-      `);
+        `);
+      }
+      grid.innerHTML = cells.join('');
     }
-    grid.innerHTML = cells.join('');
   }
 
   // Selected Day list
@@ -272,7 +287,7 @@ function renderUnifiedCalendar() {
       const eventCards = dayItems.map(ev => {
         const st = _calBadgeStyle(ev.source);
         const delBtn = ev.source === 'gcal'
-          ? `<button type="button" onclick="deleteCalendarEvent('${_calEsc(ev.id)}')" class="text-[10px] text-[#9BA59D] hover:text-[#D05D0A] px-1 cursor-pointer" title="Remove">✕</button>`
+          ? `<button type="button" onclick="openEditCalendarEvent('${_calEsc(ev.id)}')" class="text-[10px] text-[#6F7C6B] hover:text-[#3E5247] px-1 cursor-pointer" title="Edit">✎</button><button type="button" onclick="deleteCalendarEvent('${_calEsc(ev.id)}')" class="text-[10px] text-[#9BA59D] hover:text-[#D05D0A] px-1 cursor-pointer" title="Remove">✕</button>`
           : '';
         return `
           <div class="p-2.5 rounded-xl border bg-[#FFF0E9]/60 border-[#BABDB2]/80 space-y-1">
@@ -321,12 +336,35 @@ function renderUnifiedCalendar() {
 function openCalendarEventModal(dateOverride) {
   const modal = document.getElementById('calendarEventModal');
   if (!modal) return;
+  const idEl = document.getElementById('calEvId');
+  if (idEl) idEl.value = '';
+  const tEl = document.getElementById('calEvModalTitle');
+  if (tEl) tEl.textContent = 'Add Google Calendar Event';
   document.getElementById('calEvTitle').value = '';
   document.getElementById('calEvDate').value = dateOverride || calState.selectedDate || calState.today;
   document.getElementById('calEvStart').value = '09:00';
   document.getElementById('calEvEnd').value = '10:00';
   document.getElementById('calEvLocation').value = '';
   document.getElementById('calEvDesc').value = '';
+  modal.classList.remove('hidden');
+}
+
+function openEditCalendarEvent(eventId) {
+  const ev = (calState.events || []).find(x => x.id === eventId);
+  if (!ev) return;
+  const modal = document.getElementById('calendarEventModal');
+  if (!modal) return;
+  const idEl = document.getElementById('calEvId');
+  if (idEl) idEl.value = ev.id;
+  const tEl = document.getElementById('calEvModalTitle');
+  if (tEl) tEl.textContent = 'Edit Calendar Event';
+  document.getElementById('calEvTitle').value = ev.title || '';
+  document.getElementById('calEvDate').value = ev.date || calState.selectedDate;
+  const parts = String(ev.time || '').split(' - ');
+  document.getElementById('calEvStart').value = (parts[0] && parts[0].includes(':')) ? parts[0].slice(0, 5) : '09:00';
+  document.getElementById('calEvEnd').value = (parts[1] && parts[1].includes(':')) ? parts[1].slice(0, 5) : '10:00';
+  document.getElementById('calEvLocation').value = ev.location || '';
+  document.getElementById('calEvDesc').value = ev.subtitle || '';
   modal.classList.remove('hidden');
 }
 
@@ -339,6 +377,7 @@ async function submitCalendarEvent(e) {
   e.preventDefault();
   const btn = document.getElementById('calEvSubmitBtn');
   if (btn) btn.disabled = true;
+  const editId = document.getElementById('calEvId')?.value.trim() || '';
   const payload = {
     title: document.getElementById('calEvTitle').value.trim(),
     date: document.getElementById('calEvDate').value,
@@ -348,17 +387,19 @@ async function submitCalendarEvent(e) {
     description: document.getElementById('calEvDesc').value.trim(),
   };
   try {
-    const res = await fetch('/api/calendar/events', {
-      method: 'POST',
+    const url = editId ? `/api/calendar/events/${encodeURIComponent(editId)}` : '/api/calendar/events';
+    const method = editId ? 'PUT' : 'POST';
+    const res = await fetch(url, {
+      method,
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify(payload),
     });
     const data = await res.json();
-    if (!res.ok) throw new Error(data.detail || 'Failed to create event');
+    if (!res.ok) throw new Error(data.detail || 'Failed to save event');
     closeCalendarEventModal();
     calState.selectedDate = payload.date;
     await loadCalendarMonth(payload.date.slice(0, 7));
-    if (typeof showToast === 'function') showToast('Event added to Google Calendar!', 'success');
+    if (typeof showToast === 'function') showToast(editId ? 'Event updated!' : 'Event added to Google Calendar!', 'success');
   } catch (err) {
     if (typeof showToast === 'function') showToast(err.message, 'error');
   } finally {
@@ -396,3 +437,246 @@ async function deleteCalendarEvent(eventId) {
     console.warn('[Calendar] Delete error:', err);
   }
 }
+
+
+// ================= CALENDAR WEEK TIME-GRID (06:00-23:00) =================
+function setCalendarViewMode(mode) {
+  calState.viewMode = mode === 'week' ? 'week' : 'month';
+  const mBtn = document.getElementById('calViewBtn_month');
+  const wBtn = document.getElementById('calViewBtn_week');
+  if (mBtn && wBtn) {
+    if (calState.viewMode === 'week') {
+      wBtn.className = 'px-2.5 py-1 rounded-lg font-bold bg-[#3E5247] text-[#FFF9F6] cursor-pointer';
+      mBtn.className = 'px-2.5 py-1 rounded-lg font-semibold text-[#6F7C6B] cursor-pointer';
+    } else {
+      mBtn.className = 'px-2.5 py-1 rounded-lg font-bold bg-[#3E5247] text-[#FFF9F6] cursor-pointer';
+      wBtn.className = 'px-2.5 py-1 rounded-lg font-semibold text-[#6F7C6B] cursor-pointer';
+    }
+  }
+  renderUnifiedCalendar();
+}
+
+function renderWeekTimeGrid(container, filteredEvents, holidaysByDate) {
+  const anchorStr = calState.selectedDate || calState.today;
+  const [ay, am, ad] = anchorStr.split('-').map(Number);
+  const anchor = new Date(ay, am - 1, ad);
+  const mondayOffset = (anchor.getDay() + 6) % 7;
+  const monday = new Date(anchor);
+  monday.setDate(anchor.getDate() - mondayOffset);
+
+  const weekDays = [];
+  for (let i = 0; i < 7; i++) {
+    const d = new Date(monday);
+    d.setDate(monday.getDate() + i);
+    const iso = `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`;
+    weekDays.push({ iso, label: d.toLocaleDateString('en-US', { weekday: 'short', day: 'numeric' }) });
+  }
+
+  const byDate = {};
+  filteredEvents.forEach(ev => {
+    if (!byDate[ev.date]) byDate[ev.date] = [];
+    byDate[ev.date].push(ev);
+  });
+
+  const hours = [];
+  for (let h = 6; h <= 23; h++) hours.push(h);
+
+  let html = '<div class="min-w-[680px] border border-[#BABDB2] rounded-xl overflow-hidden">';
+  // Header row
+  html += '<div class="grid grid-cols-8 bg-[#F2E4DC] border-b border-[#BABDB2] text-[11px] font-bold text-[#352116]">';
+  html += '<div class="p-2 text-center text-[#6F7C6B]">Time</div>';
+  weekDays.forEach(wd => {
+    const isH = (holidaysByDate[wd.iso] || []).length > 0;
+    const isT = wd.iso === calState.today;
+    const isS = wd.iso === calState.selectedDate;
+    const cls = isH ? 'bg-[#C9DACF] text-[#203329]' : (isT ? 'bg-[#FCF0E3] text-[#D05D0A]' : (isS ? 'bg-white' : ''));
+    html += `<div onclick="selectCalendarDay('${wd.iso}')" class="p-2 text-center border-l border-[#BABDB2]/70 cursor-pointer ${cls}">${wd.label}</div>`;
+  });
+  html += '</div>';
+
+  // All-day / tasks / subs / holidays strip
+  html += '<div class="grid grid-cols-8 border-b border-[#BABDB2] bg-[#FFF0E9]/40 text-[10px]">';
+  html += '<div class="p-1.5 text-center font-bold text-[#6F7C6B]">All day</div>';
+  weekDays.forEach(wd => {
+    const items = (byDate[wd.iso] || []).filter(e => !String(e.time || '').includes(':'));
+    const hols = holidaysByDate[wd.iso] || [];
+    const holBadges = hols.map(h => `<div class="truncate px-1 py-0.5 rounded bg-[#C84B09] text-white font-bold">${_calEsc(h.name)}</div>`).join('');
+    const evBadges = items.slice(0, 3).map(ev => {
+      const st = _calBadgeStyle(ev.source);
+      return `<div class="truncate px-1 py-0.5 rounded border font-semibold ${st.chip}">${_calEsc(ev.title)}</div>`;
+    }).join('');
+    html += `<div onclick="selectCalendarDay('${wd.iso}')" class="p-1 border-l border-[#BABDB2]/60 space-y-0.5 cursor-pointer">${holBadges}${evBadges}</div>`;
+  });
+  html += '</div>';
+
+  // Hourly rows 06:00 -> 23:00
+  hours.forEach(h => {
+    const hStr = String(h).padStart(2, '0');
+    html += '<div class="grid grid-cols-8 border-b border-[#BABDB2]/40 text-[10px] min-h-[34px]">';
+    html += `<div class="px-1.5 py-1 text-right text-[#6F7C6B] font-semibold tabular-nums">${hStr}:00</div>`;
+    weekDays.forEach(wd => {
+      const slotItems = (byDate[wd.iso] || []).filter(ev => {
+        const t = String(ev.time || '');
+        return t.includes(':') && parseInt(t.slice(0, 2), 10) === h;
+      });
+      const chips = slotItems.map(ev => `<div class="truncate px-1.5 py-0.5 rounded bg-[#EEF1ED] border border-[#CFD5CE] text-[#3E5247] font-bold" title="${_calEsc(ev.time + ' ' + ev.title)}">${_calEsc(ev.time.slice(0, 5))} ${_calEsc(ev.title)}</div>`).join('');
+      html += `<div onclick="selectCalendarDay('${wd.iso}')" class="p-0.5 border-l border-[#BABDB2]/40 space-y-0.5 cursor-pointer hover:bg-[#F2E4DC]/30">${chips}</div>`;
+    });
+    html += '</div>';
+  });
+  html += '</div>';
+  container.innerHTML = html;
+}
+
+// ================= DEBTS & SPLIT =================
+async function loadDebts() {
+  const listEl = document.getElementById('debtsList');
+  const sumEl = document.getElementById('debtsSummaryText');
+  if (!listEl) return;
+  try {
+    const res = await fetch('/api/debts');
+    if (!res.ok) return;
+    const data = await res.json();
+    const s = data.summary || {};
+    const fmt = (n) => `${Math.round(Number(n || 0)).toLocaleString('vi-VN')} ₫`;
+    if (sumEl) {
+      sumEl.textContent = `Owed to you: ${fmt(s.owed_to_me)} • You owe: ${fmt(s.i_owe)} • Open: ${s.open_count || 0}`;
+    }
+    const items = data.items || [];
+    if (!items.length) {
+      listEl.innerHTML = '<div class="text-xs text-[#6F7C6B] py-1">No debts recorded yet.</div>';
+      return;
+    }
+    listEl.innerHTML = items.map(d => {
+      const isOwedToMe = d.direction === 'owed_to_me';
+      const settled = d.status === 'settled';
+      const badgeCls = settled ? 'bg-[#F2E4DC] text-[#6F7C6B]' : (isOwedToMe ? 'bg-[#EEF1ED] text-[#3E5247]' : 'bg-[#FCEEED] text-[#D05D0A]');
+      const dirTxt = isOwedToMe ? 'Owes you' : 'You owe';
+      return `
+        <div class="p-3 rounded-xl border border-[#BABDB2]/80 bg-[#FFF0E9]/60 space-y-1.5 ${settled ? 'opacity-60' : ''}">
+          <div class="flex items-center justify-between gap-2">
+            <span class="text-xs font-extrabold text-[#352116] truncate">${_calEsc(d.person)}</span>
+            <span class="px-2 py-0.5 rounded-md text-[10px] font-bold ${badgeCls}">${settled ? 'Settled' : dirTxt}</span>
+          </div>
+          <div class="text-sm font-black tabular-nums ${isOwedToMe ? 'text-[#3E5247]' : 'text-[#D05D0A]'}">${fmt(d.amount)}</div>
+          ${d.note || d.due_date ? `<div class="text-[11px] text-[#6F7C6B] truncate">${_calEsc(d.note)}${d.due_date ? ' • Due ' + d.due_date : ''}</div>` : ''}
+          <div class="flex items-center justify-end gap-1.5 pt-1">
+            <button type="button" onclick="toggleSettleDebt(${d.id})" class="px-2 py-0.5 rounded-lg bg-[#FFF9F6] border border-[#BABDB2] text-[10px] font-bold text-[#3E5247] cursor-pointer">${settled ? 'Reopen' : '✓ Settled'}</button>
+            <button type="button" onclick="deleteDebt(${d.id})" class="px-2 py-0.5 rounded-lg bg-[#FFF9F6] border border-[#BABDB2] text-[10px] font-bold text-[#D05D0A] cursor-pointer">✕</button>
+          </div>
+        </div>
+      `;
+    }).join('');
+  } catch (e) {
+    console.warn('[Debts] Load error:', e);
+  }
+}
+
+async function openAddDebtPrompt() {
+  const person = prompt('Person name (e.g. Minh, Lan):');
+  if (!person || !person.trim()) return;
+  const amtRaw = prompt('Amount (VND):');
+  const amount = Number(String(amtRaw || '').replace(/[^\d.]/g, ''));
+  if (!amount || amount <= 0) return;
+  const dirChoice = prompt('Type 1 if they owe you, or 2 if you owe them:', '1');
+  const direction = String(dirChoice || '').trim() === '2' ? 'i_owe' : 'owed_to_me';
+  const note = prompt('Note (optional):', '') || '';
+  const due_date = prompt('Due date YYYY-MM-DD (optional):', '') || '';
+  try {
+    const res = await fetch('/api/debts', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ person: person.trim(), amount, direction, note: note.trim(), due_date: due_date.trim() })
+    });
+    if (res.ok) await loadDebts();
+  } catch (e) {
+    console.warn('[Debts] Create error:', e);
+  }
+}
+
+async function toggleSettleDebt(id) {
+  const res = await fetch(`/api/debts/${id}/settle`, { method: 'POST' });
+  if (res.ok) await loadDebts();
+}
+
+async function deleteDebt(id) {
+  if (!confirm('Delete this debt entry?')) return;
+  const res = await fetch(`/api/debts/${id}`, { method: 'DELETE' });
+  if (res.ok) await loadDebts();
+}
+
+// ================= AI MEMORY MANAGER =================
+function openAiMemoryModal() {
+  const modal = document.getElementById('aiMemoryModal');
+  if (modal) {
+    modal.classList.remove('hidden');
+    loadAiMemories();
+  }
+}
+
+function closeAiMemoryModal() {
+  const modal = document.getElementById('aiMemoryModal');
+  if (modal) modal.classList.add('hidden');
+}
+
+async function loadAiMemories() {
+  const listEl = document.getElementById('aiMemoryList');
+  if (!listEl) return;
+  listEl.innerHTML = '<div class="text-xs text-[#6F7C6B] py-4 text-center">Loading AI memories...</div>';
+  try {
+    const res = await fetch('/api/notes');
+    const data = await res.json();
+    const notes = Array.isArray(data) ? data : (data.items || data.notes || []);
+    if (!notes.length) {
+      listEl.innerHTML = '<div class="text-xs text-[#6F7C6B] py-4 text-center">No saved memories yet.</div>';
+      return;
+    }
+    listEl.innerHTML = notes.map(n => `
+      <div class="p-3 rounded-xl border border-[#BABDB2] bg-[#FFF0E9]/60 space-y-1.5">
+        <div class="flex items-center justify-between gap-2">
+          <span class="text-xs font-extrabold text-[#352116]">${_calEsc(n.title)}</span>
+          <div class="flex items-center gap-1.5">
+            <span class="px-2 py-0.5 rounded-md bg-[#EEF1ED] text-[#3E5247] text-[10px] font-bold">${_calEsc(n.category || 'Personal')}</span>
+            <button type="button" onclick="deleteAiMemory(${n.id})" class="text-xs text-[#D05D0A] hover:underline px-1 cursor-pointer">Delete</button>
+          </div>
+        </div>
+        <div class="text-xs text-[#352116] whitespace-pre-wrap leading-relaxed">${_calEsc(n.content)}</div>
+      </div>
+    `).join('');
+  } catch (e) {
+    listEl.innerHTML = '<div class="text-xs text-[#D05D0A] py-4 text-center">Failed to load memories.</div>';
+  }
+}
+
+async function addAiMemoryPrompt() {
+  const title = prompt('Memory title (e.g. Sở thích cá nhân):');
+  if (!title || !title.trim()) return;
+  const content = prompt('Details for tiểu cường to remember:');
+  if (!content || !content.trim()) return;
+  const category = prompt('Category (Personal / Family / Health):', 'Personal') || 'Personal';
+  await fetch('/api/notes', {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ title: title.trim(), content: content.trim(), category: category.trim(), is_pinned: 1 })
+  });
+  await loadAiMemories();
+}
+
+async function deleteAiMemory(id) {
+  if (!confirm('Delete this AI memory note?')) return;
+  await fetch(`/api/notes/${id}`, { method: 'DELETE' });
+  await loadAiMemories();
+}
+
+// ================= WARM DARK MODE =================
+function toggleWarmDarkMode() {
+  const isDark = document.documentElement.classList.toggle('warm-dark');
+  localStorage.setItem('lh_theme', isDark ? 'dark' : 'light');
+  const btn = document.getElementById('themeToggleBtn');
+  if (btn) btn.textContent = isDark ? '☀️' : '🌙';
+}
+
+document.addEventListener('DOMContentLoaded', () => {
+  const btn = document.getElementById('themeToggleBtn');
+  if (btn) btn.textContent = document.documentElement.classList.contains('warm-dark') ? '☀️' : '🌙';
+});

@@ -57,6 +57,38 @@ function doPost(e) {
       });
     }
 
+    if (action === "calendar_delete") {
+      const eventId = String(body.event_id || "").trim();
+      if (!eventId) return _jsonOut({ ok: false, error: "event_id required" });
+      const cal = CalendarApp.getDefaultCalendar();
+      let deleted = 0;
+      try {
+        const ev = cal.getEventById(eventId);
+        if (ev) {
+          ev.deleteEvent();
+          deleted = 1;
+        }
+      } catch (e1) {}
+      return _jsonOut({ ok: true, deleted: deleted });
+    }
+
+    if (action === "calendar_update") {
+      const eventId = String(body.event_id || "").trim();
+      if (!eventId) return _jsonOut({ ok: false, error: "event_id required" });
+      const cal = CalendarApp.getDefaultCalendar();
+      const ev = cal.getEventById(eventId);
+      if (!ev) return _jsonOut({ ok: false, error: "Event not found on Google Calendar" });
+      if (body.title) ev.setTitle(String(body.title).trim());
+      if (body.start && body.end) {
+        const sDt = new Date(body.start);
+        const eDt = new Date(body.end);
+        if (!isNaN(sDt.getTime()) && !isNaN(eDt.getTime())) ev.setTime(sDt, eDt);
+      }
+      if (body.location !== undefined) ev.setLocation(String(body.location || ""));
+      if (body.description !== undefined) ev.setDescription(String(body.description || ""));
+      return _jsonOut({ ok: true, id: ev.getId() });
+    }
+
     if (action === "gmail_recent") {
       const query = String(body.query || "in:inbox").trim();
       const limit = Math.min(Math.max(Number(body.limit || 8), 1), 15);

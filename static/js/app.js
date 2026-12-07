@@ -289,7 +289,8 @@ async function refreshDashboard() {
     renderActiveTrendChart(),
     loadDailyStats(),
     loadTransactions(),
-    typeof loadMonthlyBudgets === 'function' ? loadMonthlyBudgets() : Promise.resolve()
+    typeof loadMonthlyBudgets === 'function' ? loadMonthlyBudgets() : Promise.resolve(),
+    typeof loadDebts === 'function' ? loadDebts() : Promise.resolve()
   ]);
 }
 
@@ -1871,14 +1872,14 @@ async function resetAllData() {
 
 function exportCSV() {
   const m = state.selectedMonth || 'all';
-  const url = `/api/export/csv?month=${encodeURIComponent(m)}`;
+  const url = `/api/export/excel?month=${encodeURIComponent(m)}`;
   const a = document.createElement('a');
   a.href = url;
-  a.download = `bao_cao_chi_tieu_${m}.csv`;
+  a.download = `lifehub_finance_${m}.xlsx`;
   document.body.appendChild(a);
   a.click();
   a.remove();
-  showToast('Downloading Excel / CSV report...', 'success');
+  showToast('Downloading multi-sheet Excel report (.xlsx)...', 'success');
 }
 
 // ----------------- MANUAL TRANSACTION MODAL -----------------
