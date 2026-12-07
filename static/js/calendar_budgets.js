@@ -544,7 +544,7 @@ async function loadDebts() {
     }
     const items = data.items || [];
     if (!items.length) {
-      listEl.innerHTML = '<div class="text-xs text-[#6F7C6B] py-1">No debts recorded yet.</div>';
+      listEl.innerHTML = '<div class="text-xs text-[#6F7C6B] py-1 sm:col-span-2">No debts recorded yet.</div>';
       return;
     }
     listEl.innerHTML = items.map(d => {
