@@ -247,6 +247,53 @@ def build_expense_category_keyboard(tx_id: int, current_cat: str = "") -> Dict[s
     return {"inline_keyboard": rows}
 
 
+TODO_PICKER_OPTIONS = [
+    ("Study", "Học tập"),
+    ("Work", "Công việc"),
+    ("Health", "Sức khỏe"),
+    ("Personal", "Cá nhân"),
+    ("Finance", "Tài chính"),
+]
+
+
+def build_todo_category_keyboard(todo_id: int, current_db_cat: str = "") -> Dict[str, Any]:
+    row1 = [
+        {
+            "text": f"✓ {en}" if db_cat == current_db_cat else en,
+            "callback_data": f"todocat:{todo_id}:{en}",
+        }
+        for en, db_cat in TODO_PICKER_OPTIONS[:3]
+    ]
+    row2 = [
+        {
+            "text": f"✓ {en}" if db_cat == current_db_cat else en,
+            "callback_data": f"todocat:{todo_id}:{en}",
+        }
+        for en, db_cat in TODO_PICKER_OPTIONS[3:]
+    ] + [{"text": "✓ Giữ nguyên", "callback_data": f"todook:{todo_id}"}]
+    return {"inline_keyboard": [row1, row2]}
+
+
+async def notify_new_todo_to_telegram(todo_id: int, title: str, due_date: str, db_cat: str) -> int:
+    token = _get_bot_token()
+    allowed = _get_allowed_chat_ids()
+    if not token or not allowed:
+        return 0
+    _, cat_label = _normalize_todo_category(db_cat)
+    msg_text = (
+        f"📌 Việc cần làm #{todo_id}: {title}\n"
+        f"• Hạn: {due_date}\n"
+        f"• Phân loại hiện tại: {cat_label}\n\n"
+        f"Chọn mục bên dưới nếu muốn đổi phân loại:"
+    )
+    kb = build_todo_category_keyboard(todo_id, db_cat)
+    sent = 0
+    for cid in allowed:
+        if await send_telegram_message(cid, msg_text, reply_markup=kb):
+            sent += 1
+    return sent
+
+
 async def notify_new_expense_to_telegram(
     tx_id: int,
     amount: float,
@@ -522,6 +569,7 @@ _CHAT_HISTORY: Dict[str, List[Tuple[str, str]]] = {}
 def _execute_bot_actions(
     actions: List[Dict[str, Any]],
     created_expenses_out: Optional[List[Dict[str, Any]]] = None,
+    created_todos_out: Optional[List[Dict[str, Any]]] = None,
 ) -> Tuple[bool, List[str]]:
     """Execute validated assistant actions in SQLite. Returns (mutated, action_notes)."""
     if not isinstance(actions, list) or not actions:
@@ -557,7 +605,14 @@ def _execute_bot_actions(
                 )
                 new_id = c.lastrowid
                 mutated = True
-                notes_out.append(f"+ Task #{new_id}: {title} ({due_date}) • Phân loại: {cat_label} (nhắn lại nếu muốn đổi mục)")
+                notes_out.append(f"+ Task #{new_id}: {title} ({due_date}) • Phân loại: {cat_label}")
+                if created_todos_out is not None and new_id:
+                    created_todos_out.append({
+                        "id": int(new_id),
+                        "title": title,
+                        "due_date": due_date,
+                        "category": db_cat,
+                    })
 
             elif atype == "update_todo":
                 todo_id = act.get("todo_id")
@@ -771,7 +826,12 @@ async def _handle_ai_message(chat_id: str, text: str) -> Tuple[str, bool]:
         reply = str(res.get("reply") or "Done!").strip().replace("**", "")
         actions = res.get("actions") or []
         created_expenses: List[Dict[str, Any]] = []
-        mutated, action_notes = _execute_bot_actions(actions, created_expenses_out=created_expenses)
+        created_todos: List[Dict[str, Any]] = []
+        mutated, action_notes = _execute_bot_actions(
+            actions,
+            created_expenses_out=created_expenses,
+            created_todos_out=created_todos,
+        )
 
         # Handle Google Calendar creation actions asynchronously
         for act in actions:
@@ -830,10 +890,10 @@ async def _handle_ai_message(chat_id: str, text: str) -> Tuple[str, bool]:
         hist.append((text, reply[:300]))
         if len(hist) > 6:
             del hist[:-6]
-        return reply, mutated, created_expenses
+        return reply, mutated, created_expenses, created_todos
     except Exception as e:
         logger.warning(f"[Telegram AI] Error: {e}")
-        return "Xin lỗi, trợ lý AI đang bận. Bạn có thể thử lại hoặc dùng /today, /tasks, /habits, /finance.", False, []
+        return "Xin lỗi, trợ lý AI đang bận. Bạn có thể thử lại hoặc dùng /today, /tasks, /habits, /finance.", False, [], []
 
 
 async def _transcribe_telegram_voice(file_id: str) -> Tuple[str, str]:
@@ -931,6 +991,61 @@ async def handle_telegram_update(update: Dict[str, Any]) -> bool:
         if allowed and str(cb_chat_id) not in allowed:
             await answer_callback_query(cb_id, "Unauthorized")
             return False
+
+        if cb_data.startswith("todook:"):
+            await answer_callback_query(cb_id, "Đã giữ nguyên phân loại!")
+            orig_txt = str(cb_msg.get("text") or "").split("\n\nChọn mục bên dưới")[0]
+            if cb_msg_id:
+                await edit_telegram_message(
+                    cb_chat_id,
+                    int(cb_msg_id),
+                    f"{orig_txt}\n\n✅ Đã xác nhận phân loại.",
+                    reply_markup={"inline_keyboard": []},
+                )
+            return False
+
+        if cb_data.startswith("todocat:"):
+            parts = cb_data.split(":", 2)
+            if len(parts) == 3:
+                try:
+                    todo_id = int(parts[1])
+                except Exception:
+                    await answer_callback_query(cb_id, "ID không hợp lệ")
+                    return False
+                db_cat, cat_label = _normalize_todo_category(parts[2].strip())
+                conn = get_db_connection()
+                todo_title = ""
+                todo_due = ""
+                try:
+                    row = conn.execute("SELECT id, title, due_date FROM todos WHERE id = ?", (todo_id,)).fetchone()
+                    if not row:
+                        await answer_callback_query(cb_id, "Không tìm thấy việc cần làm")
+                        return False
+                    todo_title = str(row["title"] or "")
+                    todo_due = str(row["due_date"] or "")
+                    conn.execute(
+                        "UPDATE todos SET category = ?, updated_at = CURRENT_TIMESTAMP WHERE id = ?",
+                        (db_cat, todo_id),
+                    )
+                    conn.commit()
+                finally:
+                    conn.close()
+
+                await answer_callback_query(cb_id, f"Đã đổi sang {cat_label}!")
+                if cb_msg_id:
+                    updated_txt = (
+                        f"📌 Việc cần làm #{todo_id}: {todo_title}\n"
+                        f"• Hạn: {todo_due}\n"
+                        f"• ✅ Đã phân loại: {cat_label}\n\n"
+                        f"Bấm chọn mục khác nếu muốn đổi lại:"
+                    )
+                    await edit_telegram_message(
+                        cb_chat_id,
+                        int(cb_msg_id),
+                        updated_txt,
+                        reply_markup=build_todo_category_keyboard(todo_id, db_cat),
+                    )
+                return True
 
         if cb_data.startswith("txok:"):
             await answer_callback_query(cb_id, "Đã giữ nguyên phân loại!")
@@ -1087,15 +1202,21 @@ async def handle_telegram_update(update: Dict[str, Any]) -> bool:
         await send_telegram_message(chat_id, _build_finance_summary())
         return False
 
-    reply, mutated, created_expenses = await _handle_ai_message(str(chat_id), text)
-    if len(created_expenses) == 1:
+    reply, mutated, created_expenses, created_todos = await _handle_ai_message(str(chat_id), text)
+    if len(created_expenses) == 1 and len(created_todos) == 0:
         exp = created_expenses[0]
         kb = build_expense_category_keyboard(exp["id"], exp["category"])
+        await send_telegram_message(chat_id, f"{voice_prefix}{reply}\n\nChọn mục bên dưới nếu muốn đổi phân loại:", reply_markup=kb)
+    elif len(created_todos) == 1 and len(created_expenses) == 0:
+        td = created_todos[0]
+        kb = build_todo_category_keyboard(td["id"], td["category"])
         await send_telegram_message(chat_id, f"{voice_prefix}{reply}\n\nChọn mục bên dưới nếu muốn đổi phân loại:", reply_markup=kb)
     else:
         await send_telegram_message(chat_id, f"{voice_prefix}{reply}")
         for exp in created_expenses[:5]:
             await notify_new_expense_to_telegram(exp["id"], exp["amount"], exp["description"], exp["category"], exp["date"])
+        for td in created_todos[:5]:
+            await notify_new_todo_to_telegram(td["id"], td["title"], td["due_date"], td["category"])
     return mutated
 
 
