@@ -99,6 +99,7 @@ def _needs_calendar_context(text: str) -> bool:
     kws = (
         "lịch", "calendar", "mai", "hôm nay", "tuần", "họp", "hẹn", "khám",
         "sự kiện", "thời khóa biểu", "schedule", "event", "meeting", "tomorrow", "today", "week",
+        "thi", "kỳ thi", "lịch thi", "exam", "ôn thi", "học phần", "môn", "tháng sau", "tháng 1",
     )
     return any(k in low for k in kws)
 
@@ -595,6 +596,8 @@ def _load_ai_context() -> Dict[str, Any]:
     today = _get_vn_today()
     today_str = today.isoformat()
     month_str = today.strftime("%Y-%m")
+    tomorrow_str = (today + datetime.timedelta(days=1)).isoformat()
+    next_14d_str = (today + datetime.timedelta(days=14)).isoformat()
     conn = get_db_connection()
     c = conn.cursor()
 
@@ -602,6 +605,21 @@ def _load_ai_context() -> Dict[str, Any]:
         "SELECT id, title, due_date, priority, category FROM todos WHERE status != 'completed' ORDER BY due_date ASC, id ASC LIMIT 15"
     )
     todos = [dict(r) for r in c.fetchall()]
+
+    try:
+        c.execute(
+            """
+            SELECT id, title, category
+            FROM todos
+            WHERE status = 'completed'
+              AND (substr(completed_at, 1, 10) = ? OR (completed_at IS NULL AND due_date = ?))
+            ORDER BY id DESC LIMIT 15
+            """,
+            (today_str, today_str),
+        )
+        completed_todos_today = [dict(r) for r in c.fetchall()]
+    except Exception:
+        completed_todos_today = []
 
     c.execute(
         """
@@ -631,6 +649,71 @@ def _load_ai_context() -> Dict[str, Any]:
     today_expense = max(0.0, today_raw_exp - today_ref)
     today_income = sum(float(t["amount"] or 0) for t in today_transactions if t["type"] == "income" and t["category"] != "Refund / Excluded")
 
+    cat_totals: Dict[str, Dict[str, int]] = {}
+    for t in today_transactions:
+        if t.get("type") == "expense":
+            cat = str(t.get("category") or "Other")
+            entry = cat_totals.setdefault(cat, {"total": 0, "count": 0})
+            entry["total"] += int(round(float(t.get("amount") or 0)))
+            entry["count"] += 1
+    today_expense_by_category = [
+        {"category": cat, "total": info["total"], "count": info["count"]}
+        for cat, info in sorted(cat_totals.items(), key=lambda kv: kv[1]["total"], reverse=True)
+    ]
+
+    try:
+        c.execute(
+            "SELECT COUNT(*) AS sessions, COALESCE(SUM(duration_sec), 0) AS total_sec FROM english_sessions WHERE date = ?",
+            (today_str,),
+        )
+        erow = c.fetchone()
+        english_today = {
+            "sessions": int(erow["sessions"] or 0) if erow else 0,
+            "total_sec": int(erow["total_sec"] or 0) if erow else 0,
+        }
+    except Exception:
+        english_today = {"sessions": 0, "total_sec": 0}
+
+    try:
+        c.execute(
+            "SELECT date, start_time, end_time, title, location FROM calendar_events WHERE date = ? ORDER BY start_time ASC LIMIT 20",
+            (today_str,),
+        )
+        today_calendar_events = [dict(r) for r in c.fetchall()]
+    except Exception:
+        today_calendar_events = []
+
+    try:
+        c.execute(
+            "SELECT date, start_time, end_time, title, location FROM calendar_events WHERE date >= ? AND date <= ? ORDER BY date ASC, start_time ASC LIMIT 25",
+            (tomorrow_str, next_14d_str),
+        )
+        upcoming_calendar_14d = [dict(r) for r in c.fetchall()]
+    except Exception:
+        upcoming_calendar_14d = []
+
+    try:
+        c.execute(
+            """
+            SELECT date, start_time, end_time, title, location, description
+            FROM calendar_events
+            WHERE date >= ? AND (title LIKE '%Thi CK%' OR title LIKE '%Lịch thi%' OR title LIKE '%Exam%' OR description LIKE '%Lịch thi%')
+            ORDER BY date ASC, start_time ASC LIMIT 20
+            """,
+            (today_str,),
+        )
+        upcoming_exams = [dict(r) for r in c.fetchall()]
+    except Exception:
+        upcoming_exams = []
+
+    try:
+        c.execute(
+            "SELECT code, name, class_code, schedule_info, notes FROM hust_courses WHERE status = 'in_progress' ORDER BY code ASC"
+        )
+        hust_courses_in_progress = [dict(r) for r in c.fetchall()]
+    except Exception:
+        hust_courses_in_progress = []
+
     c.execute(
         """
         SELECT date, type, amount, category, description
@@ -647,10 +730,17 @@ def _load_ai_context() -> Dict[str, Any]:
         "today": today_str,
         "month": month_str,
         "todos": todos,
+        "completed_todos_today": completed_todos_today,
         "habits": habits,
         "notes": notes,
+        "english_today": english_today,
+        "today_calendar_events": today_calendar_events,
+        "upcoming_calendar_14d": upcoming_calendar_14d,
+        "upcoming_exams": upcoming_exams,
+        "hust_courses_in_progress": hust_courses_in_progress,
         "today_expense": today_expense,
         "today_income": today_income,
+        "today_expense_by_category": today_expense_by_category,
         "today_transactions": today_transactions,
         "recent_transactions": recent_transactions,
         "finance_summary": _build_finance_summary(),
@@ -832,13 +922,15 @@ def _execute_bot_actions(
     return mutated, notes_out
 
 
-async def _handle_ai_message(chat_id: str, text: str) -> Tuple[str, bool]:
+async def _handle_ai_message(chat_id: str, text: str) -> Tuple[str, bool, List[Dict[str, Any]], List[Dict[str, Any]]]:
     openrouter_key = os.environ.get("OPENROUTER_API_KEY", "").strip()
     if not openrouter_key:
         return (
             "OPENROUTER_API_KEY is not configured on the server yet.\n"
             "You can still use /today, /tasks, /habits, /finance right now!",
             False,
+            [],
+            [],
         )
 
     ctx = _load_ai_context()
@@ -871,10 +963,10 @@ async def _handle_ai_message(chat_id: str, text: str) -> Tuple[str, bool]:
 
     valid_cats = ", ".join(VALID_FINANCE_CATEGORIES.keys())
     sys_prompt = (
-        "You are the user's private Life Hub OS personal assistant on Telegram. "
-        "Respond concisely and warmly in the same language the user uses (usually Vietnamese). "
-        "CRITICAL FORMATTING RULE: Output clean plain text ONLY. NEVER use Markdown bold/italic asterisks (`**` or `*`); use simple `•` or `-` bullets instead.\n"
-        "You have access to the user's tasks, habits, today's & recent transactions, monthly finance summary, personal/health/family memory notes, and (when queried) Google Calendar & Gmail.\n"
+        "You are the user's private Life Hub OS executive assistant on Telegram. "
+        "Respond concisely, sharply, and warmly in the same language the user uses (usually Vietnamese). "
+        "CRITICAL FORMATTING RULE: Output clean plain text ONLY. NEVER use Markdown bold/italic asterisks (`**` or `*`); use simple `•` or `-` bullets and clean line breaks for mobile readability.\n"
+        "You have access to the user's pending & completed todos, habits, English speaking sessions, personal/health/family notes, today's & recent transactions, monthly finance summary, Turso Calendar (today, next 14d, upcoming exams), HUST in-progress courses, and (when queried) live Google Calendar & Gmail.\n"
         "Distinguish clearly between Today's Spending (Today's Transactions) vs This Month's Total (Finance summary).\n"
         f"Today is {ctx['today']} (UTC+7).\n"
         f"Valid Finance categories ONLY: {valid_cats}.\n"
@@ -887,7 +979,17 @@ async def _handle_ai_message(chat_id: str, text: str) -> Tuple[str, bool]:
         "- {\"type\": \"add_transaction\", \"tx_type\": \"expense|income\", \"amount\": 45000, \"category\": \"Beverage\", \"description\": \"...\", \"date\": \"YYYY-MM-DD\"}\n"
         "- {\"type\": \"save_memory\", \"title\": \"Short Title\", \"content\": \"Fact to remember about health/family/personal\", \"category\": \"Health|Family|Personal\"}\n"
         "- {\"type\": \"create_calendar_event\", \"title\": \"...\", \"start\": \"YYYY-MM-DDTHH:MM:SS+07:00\", \"end\": \"YYYY-MM-DDTHH:MM:SS+07:00\", \"location\": \"...\", \"description\": \"...\"}\n"
-        "TASK CLASSIFICATION RULES (for add_todo / update_todo):\n"
+        "CRITICAL RESPONSE RULES:\n"
+        "1. NO EMPTY PROMISES / NO STALLING: You only get ONE turn per user message. NEVER say 'Em sẽ kiểm tra lại ngay ạ', 'Để em xem lại', or apologize without answering. Answer completely right now using the provided context. Only state data is missing if it truly does not exist in the context.\n"
+        "2. EXAM SCHEDULE QUERIES (lịch thi / môn thi / khi nào thi / phòng thi): Always use 'Upcoming Exams (Turso Calendar)' AND 'HUST In-Progress Courses' (check `notes` for exam dates/rooms). NEVER confuse weekly class schedule (`schedule_info`) with exam dates. Present exams chronologically in a clean scannable list:\n"
+        "   • DD/MM/YYYY (HH:MM-HH:MM): Tên môn (Mã HP) - Phòng ...\n"
+        "   Also state how many days remain until the earliest exam, and briefly note if any in-progress courses (e.g., GDTC PE2501, PE1015) have no centralized exam date yet.\n"
+        "3. DAILY OVERVIEW / EVALUATION QUERIES (tổng quan trong ngày / đánh giá ngày / hôm nay thế nào / review ngày): DO NOT dump a raw list of individual transactions! Only list individual transactions if the user explicitly asks for 'chi tiết chi tiêu' or 'các khoản chi hôm nay'. Instead, give a sharp, structured daily evaluation:\n"
+        "   • Đánh giá tổng quan (X/10): 1-2 câu nhận xét chân thực về nhịp độ hôm nay (công việc, kỷ luật thói quen, học tập, tài chính).\n"
+        "   • Điểm làm tốt: Việc đã hoàn thành hôm nay, thói quen đã check-in, luyện nói tiếng Anh (nếu có).\n"
+        "   • Điểm cần cải thiện: Thói quen còn thiếu, việc tồn/quá hạn, hoặc chi tiêu hôm nay (chỉ nêu tổng chi ròng + nhóm chi lớn nhất nếu cần, KHÔNG liệt kê từng giao dịch nhỏ lẻ).\n"
+        "   • Ưu tiên tiếp theo: 1-2 gợi ý cụ thể cho tối nay hoặc ngày mai (dựa trên lịch ngày mai, việc ưu tiên cao, hoặc kỳ thi sắp tới).\n"
+        "4. TASK CLASSIFICATION RULES (for add_todo / update_todo):\n"
         "- The user is a university student (HUST Mechatronics). Classify tasks accurately by meaning:\n"
         "  • \"Study\": coursework, homework, engineering drawing (vẽ kỹ thuật, đồ họa kỹ thuật), lab, coding, reading, exam prep, English practice.\n"
         "  • \"Health\": exercise, gym, swimming, walking, running, doctor/medical, sleep.\n"
@@ -903,13 +1005,20 @@ async def _handle_ai_message(chat_id: str, text: str) -> Tuple[str, bool]:
     history_str = "\n".join(f"User: {u}\nAssistant: {a}" for u, a in history) if history else "None"
     user_prompt = (
         f"Context:\n"
-        f"- Pending Todos: {ctx['todos']}\n"
+        f"- Completed Todos Today ({len(ctx['completed_todos_today'])}): {ctx['completed_todos_today']}\n"
+        f"- Pending Todos ({len(ctx['todos'])}): {ctx['todos']}\n"
         f"- Habits today: {ctx['habits']}\n"
+        f"- English Speaking Today: {ctx['english_today']}\n"
+        f"- Today's Calendar Events (Turso): {ctx['today_calendar_events']}\n"
+        f"- Upcoming Calendar (next 14d, Turso): {ctx['upcoming_calendar_14d']}\n"
+        f"- Upcoming Exams (Turso Calendar): {ctx['upcoming_exams']}\n"
+        f"- HUST In-Progress Courses (20261): {ctx['hust_courses_in_progress']}\n"
         f"- Personal/Health/Family Notes: {ctx['notes']}\n"
-        f"- Google Calendar (next 7d): {cal_events_ctx}\n"
+        f"- Google Calendar (live 7d): {cal_events_ctx}\n"
         f"- Gmail Recent: {gmail_ctx}\n"
-        f"- Today ({ctx['today']}): Income={int(ctx['today_income']):,} VND, Expense={int(ctx['today_expense']):,} VND\n"
-        f"- Today's Transactions ({len(ctx['today_transactions'])}): {ctx['today_transactions']}\n"
+        f"- Today ({ctx['today']}): Income={int(ctx['today_income']):,} VND, Net Expense={int(ctx['today_expense']):,} VND\n"
+        f"- Today's Spending Summary by Category: {ctx['today_expense_by_category']}\n"
+        f"- Today's Transactions ({len(ctx['today_transactions'])} - for detail lookup ONLY; do not dump in daily review): {ctx['today_transactions']}\n"
         f"- Recent Month Transactions (latest 15): {ctx['recent_transactions']}\n"
         f"- {ctx['finance_summary']}\n"
         f"- Recent Conversation:\n{history_str}\n\n"
