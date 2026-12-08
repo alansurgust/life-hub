@@ -682,6 +682,15 @@ def _load_ai_context() -> Dict[str, Any]:
     except Exception:
         today_location = {"total_km": 0.0, "point_count": 0, "stops": []}
 
+    try:
+        c.execute(
+            "SELECT time, content FROM daily_activity_logs WHERE date = ? ORDER BY time ASC, id ASC LIMIT 40",
+            (today_str,),
+        )
+        today_activity_logs = [dict(r) for r in c.fetchall()]
+    except Exception:
+        today_activity_logs = []
+
     c.execute(
         """
         SELECT date, type, amount, category, description
@@ -788,6 +797,15 @@ def _load_ai_context() -> Dict[str, Any]:
     except Exception:
         today_location = {"total_km": 0.0, "point_count": 0, "stops": []}
 
+    try:
+        c.execute(
+            "SELECT time, content FROM daily_activity_logs WHERE date = ? ORDER BY time ASC, id ASC LIMIT 40",
+            (today_str,),
+        )
+        today_activity_logs = [dict(r) for r in c.fetchall()]
+    except Exception:
+        today_activity_logs = []
+
     c.execute(
         """
         SELECT date, type, amount, category, description
@@ -809,6 +827,7 @@ def _load_ai_context() -> Dict[str, Any]:
         "notes": notes,
         "english_today": english_today,
         "today_location": today_location,
+        "today_activity_logs": today_activity_logs,
         "today_calendar_events": today_calendar_events,
         "upcoming_calendar_14d": upcoming_calendar_14d,
         "upcoming_exams": upcoming_exams,
@@ -989,6 +1008,19 @@ def _execute_bot_actions(
                 mutated = True
                 notes_out.append(f"Saved memory: {title}")
 
+            elif atype == "log_activity":
+                content = str(act.get("content") or "").strip()
+                if not content:
+                    continue
+                now_vn = datetime.datetime.now(VN_TZ)
+                log_time = str(act.get("time") or now_vn.strftime("%H:%M")).strip()[:5]
+                c.execute(
+                    "INSERT INTO daily_activity_logs (date, time, content, source) VALUES (?, ?, ?, 'telegram')",
+                    (today_str, log_time, content),
+                )
+                mutated = True
+                notes_out.append(f"📝 Đã ghi nhật ký lúc {log_time}: {content}")
+
         if mutated:
             conn.commit()
     finally:
@@ -1053,6 +1085,8 @@ async def _handle_ai_message(chat_id: str, text: str) -> Tuple[str, bool, List[D
         "- {\"type\": \"checkin_habit\", \"habit_id\": 5}\n"
         "- {\"type\": \"add_transaction\", \"tx_type\": \"expense|income\", \"amount\": 45000, \"category\": \"Beverage\", \"description\": \"...\", \"date\": \"YYYY-MM-DD\"}\n"
         "- {\"type\": \"save_memory\", \"title\": \"Short Title\", \"content\": \"Fact to remember about health/family/personal\", \"category\": \"Health|Family|Personal\"}\n"
+        "- {\"type\": \"log_activity\", \"content\": \"Short timestamped log of what the user just did/said/went\", \"time\": \"HH:MM\"}\n"
+        "- {\"type\": \"generate_daily_journal\"}\n"
         "- {\"type\": \"create_calendar_event\", \"title\": \"...\", \"start\": \"YYYY-MM-DDTHH:MM:SS+07:00\", \"end\": \"YYYY-MM-DDTHH:MM:SS+07:00\", \"location\": \"...\", \"description\": \"...\"}\n"
         "CRITICAL RESPONSE RULES:\n"
         "1. NO EMPTY PROMISES / NO STALLING: You only get ONE turn per user message. NEVER say 'Em sẽ kiểm tra lại ngay ạ', 'Để em xem lại', or apologize without answering. Answer completely right now using the provided context. Only state data is missing if it truly does not exist in the context.\n"
@@ -1074,6 +1108,8 @@ async def _handle_ai_message(chat_id: str, text: str) -> Tuple[str, bool, List[D
         "- Whenever you add a task, explicitly tell the user which category you classified it into and invite them to reply if they want to change it.\n"
         "- Whenever the user says a task's category is wrong or asks to move/reclassify a task (e.g. 'đổi sang Học tập', 'cái đó là việc học'), IMMEDIATELY emit update_todo with the matching todo_id from Pending Todos.\n"
         "When updating an existing memory note (same title), ALWAYS keep ALL existing facts from that note and merge the new information in (never drop older details). Escape newlines properly in JSON.\n"
+        "5. REAL-TIME DAILY ACTIVITY LOGGING: Whenever the user updates you about what they are doing, where they just arrived/left, a small milestone, or a thought/feeling during the day (e.g. 'bây giờ tôi về nhà', 'vừa ăn cơm xong', 'mới đi thư viện về', 'hôm nay học hơi mệt'), IMMEDIATELY emit `log_activity` (leaving `time` as current HH:MM) so it is saved for their end-of-day Journal.\n"
+        "6. END-OF-DAY JOURNAL SYNTHESIS: Whenever the user asks to wrap up or save the day into their Journal (e.g. 'tổng hợp cuối ngày vào journal', 'viết nhật ký hôm nay'), emit `generate_daily_journal`.\n"
         "Use actions ONLY when the user asks to add/schedule/complete/log/remember something. Otherwise return actions: []."
     )
     history = _CHAT_HISTORY.get(str(chat_id), [])[-4:]
@@ -1085,6 +1121,7 @@ async def _handle_ai_message(chat_id: str, text: str) -> Tuple[str, bool, List[D
         f"- Habits today: {ctx['habits']}\n"
         f"- English Speaking Today: {ctx['english_today']}\n"
         f"- Today's GPS Route & Distance: {ctx['today_location']}\n"
+        f"- Today's Activity Logs ({len(ctx['today_activity_logs'])}): {ctx['today_activity_logs']}\n"
         f"- Today's Calendar Events (Turso): {ctx['today_calendar_events']}\n"
         f"- Upcoming Calendar (next 14d, Turso): {ctx['upcoming_calendar_14d']}\n"
         f"- Upcoming Exams (Turso Calendar): {ctx['upcoming_exams']}\n"
@@ -1163,6 +1200,11 @@ async def _handle_ai_message(chat_id: str, text: str) -> Tuple[str, bool, List[D
                     action_notes.append(f"+ Google Calendar: {ev.get('title', act.get('title'))} ({ev.get('start', act.get('start'))})")
                 else:
                     action_notes.append(f"! Calendar error: {cal_res.get('error', 'Failed')}")
+
+        if any(isinstance(act, dict) and str(act.get("type") or "").strip().lower() == "generate_daily_journal" for act in actions):
+            j_msg, _ = await synthesize_and_save_daily_journal()
+            reply = j_msg
+            mutated = True
 
         if action_notes:
             reply = f"{reply}\n\n" + "\n".join(action_notes)
@@ -2036,6 +2078,9 @@ async def handle_telegram_update(update: Dict[str, Any]) -> bool:
             f"/stop - Tắt chế độ luyện nói Tiếng Anh\n"
             f"/route - Xem lộ trình & số km đã đi hôm nay (OwnTracks)\n"
             f"/find <từ khóa> - Tìm quán ăn/địa điểm gần bạn qua Google Maps\n"
+            f"179 - Kiểm tra tiến độ Học bổng STEM Chính phủ (NĐ 179 & HUST)\n"
+            f"/log <nội dung> - Ghi nhanh mốc nhật ký trong ngày\n"
+            f"/journal - Tổng hợp cuối ngày & lưu thẳng vào tab Journal\n"
             f"/weekly - 7-day Weekly Digest\n"
             f"/hust - HUST K70 transcript, GPA/CPA & schedule\n"
             f"/importantmail - Important unread Gmail digest\n"
@@ -2095,6 +2140,31 @@ async def handle_telegram_update(update: Dict[str, Any]) -> bool:
     if cmd in ("/route", "/km", "/location"):
         await send_telegram_message(chat_id, _build_route_summary())
         return False
+    if cmd in ("179", "/179"):
+        from app.ai.scholarship_179 import check_scholarship_179_status
+        await send_telegram_message(chat_id, await check_scholarship_179_status())
+        return False
+    if cmd == "/log":
+        log_body = text[len(text.split()[0]):].strip()
+        if not log_body:
+            await send_telegram_message(chat_id, "Hãy nhập nội dung sau /log, ví dụ: /log Bây giờ tôi về nhà")
+            return False
+        now_vn = datetime.datetime.now(VN_TZ)
+        conn = get_db_connection()
+        try:
+            conn.execute(
+                "INSERT INTO daily_activity_logs (date, time, content, source) VALUES (?, ?, ?, 'telegram')",
+                (now_vn.strftime("%Y-%m-%d"), now_vn.strftime("%H:%M"), log_body),
+            )
+            conn.commit()
+        finally:
+            conn.close()
+        await send_telegram_message(chat_id, f"📝 Đã ghi nhật ký lúc {now_vn.strftime('%H:%M')}: {log_body}")
+        return True
+    if cmd in ("/journal", "/wrapup"):
+        j_msg, _ = await synthesize_and_save_daily_journal()
+        await send_telegram_message(chat_id, j_msg)
+        return True
     if cmd in ("/find", "/nearby"):
         q_arg = text[len(text.split()[0]):].strip() or "quán ăn gần tôi"
         from app.ai.places_search import search_and_format_places_for_telegram
@@ -2406,8 +2476,163 @@ def build_evening_summary() -> str:
     return "\n".join(lines)
 
 
+async def synthesize_and_save_daily_journal(date_iso: Optional[str] = None) -> Tuple[str, Dict[str, Any]]:
+    """Aggregate today's activity logs, completed tasks, habits, route, English & spending into journal_entries."""
+    today_vn = _get_vn_today()
+    target_date = (date_iso or "").strip()[:10] or today_vn.isoformat()
+    conn = get_db_connection()
+    try:
+        c = conn.cursor()
+        logs = [
+            dict(r)
+            for r in c.execute(
+                "SELECT time, content FROM daily_activity_logs WHERE date = ? ORDER BY time ASC, id ASC",
+                (target_date,),
+            ).fetchall()
+        ]
+        done_todos = [
+            dict(r)
+            for r in c.execute(
+                "SELECT title, category FROM todos WHERE status = 'completed' AND (substr(completed_at, 1, 10) = ? OR (completed_at IS NULL AND due_date = ?))",
+                (target_date, target_date),
+            ).fetchall()
+        ]
+        pending_todos = [
+            dict(r)
+            for r in c.execute(
+                "SELECT title, priority FROM todos WHERE status != 'completed' ORDER BY due_date ASC, id ASC LIMIT 8"
+            ).fetchall()
+        ]
+        total_habits = int(c.execute("SELECT COUNT(*) FROM habits").fetchone()[0] or 0)
+        done_habits = [
+            str(r["name"])
+            for r in c.execute(
+                "SELECT h.name FROM habits h JOIN habit_logs hl ON hl.habit_id = h.id WHERE hl.date = ? AND hl.status = 1",
+                (target_date,),
+            ).fetchall()
+        ]
+        eng_cnt = int(c.execute("SELECT COUNT(*) FROM english_sessions WHERE date = ?", (target_date,)).fetchone()[0] or 0)
+        exp_raw = float(c.execute("SELECT COALESCE(SUM(amount), 0) FROM transactions WHERE date = ? AND type = 'expense'", (target_date,)).fetchone()[0] or 0)
+        ref_amt = float(c.execute("SELECT COALESCE(SUM(amount), 0) FROM transactions WHERE date = ? AND type = 'income' AND category = 'Refund / Excluded'", (target_date,)).fetchone()[0] or 0)
+        net_exp = max(0.0, exp_raw - ref_amt)
+        inc_amt = float(c.execute("SELECT COALESCE(SUM(amount), 0) FROM transactions WHERE date = ? AND type = 'income' AND category != 'Refund / Excluded'", (target_date,)).fetchone()[0] or 0)
+
+        try:
+            from app.routers.location import compute_day_route_summary
+            loc_sum = compute_day_route_summary(conn, target_date)
+        except Exception:
+            loc_sum = {"total_km": 0.0, "stops": []}
+
+        existing_j = c.execute("SELECT title, content, mood, gratitude, improvement FROM journal_entries WHERE date = ?", (target_date,)).fetchone()
+    finally:
+        conn.close()
+
+    timeline_lines = [f"• {lg['time']}: {lg['content']}" for lg in logs]
+    done_lines = [f"• {t['title']}" for t in done_todos]
+    stops_txt = ", ".join(f"{s['place_name']} ({s['start_time']}–{s['end_time']})" for s in (loc_sum.get("stops") or [])[:5])
+
+    title = f"Nhật ký ngày {target_date[8:10]}/{target_date[5:7]}/{target_date[:4]}"
+    mood = "good"
+    parts: List[str] = []
+    if timeline_lines:
+        parts.append("Dòng thời gian trong ngày:\n" + "\n".join(timeline_lines))
+    if done_lines:
+        parts.append("Việc đã hoàn thành:\n" + "\n".join(done_lines))
+    parts.append(
+        "Tổng kết chỉ số:\n"
+        f"• Thói quen: {len(done_habits)}/{total_habits}" + (f" ({', '.join(done_habits)})" if done_habits else "") + "\n"
+        f"• Di chuyển: {float(loc_sum.get('total_km') or 0):.2f} km" + (f" • Điểm dừng: {stops_txt}" if stops_txt else "") + "\n"
+        f"• Luyện nói Tiếng Anh: {eng_cnt} buổi\n"
+        f"• Tài chính hôm nay: Chi {int(net_exp):,} VND | Thu {int(inc_amt):,} VND"
+    )
+    content = "\n\n".join(parts)
+    gratitude = f"Hoàn thành {len(done_todos)} việc và {len(done_habits)} thói quen trong ngày."
+    improvement = (
+        f"Còn {len(pending_todos)} việc chưa xong để ưu tiên cho ngày mai."
+        if pending_todos
+        else "Giữ vững nhịp độ hiện tại."
+    )
+
+    openrouter_key = os.environ.get("OPENROUTER_API_KEY", "").strip()
+    if openrouter_key:
+        try:
+            from app.ai.speaking_assessor import _call_openrouter_json
+            sp = (
+                "Bạn là trợ lý tổng hợp nhật ký cuối ngày cho Life Hub OS. "
+                "Dựa trên dữ liệu thực tế trong ngày (dòng thời gian hoạt động, việc đã làm, thói quen, di chuyển, chi tiêu), "
+                "hãy viết một trang nhật ký tiếng Việt ngắn gọn, tự nhiên, sâu sắc (KHÔNG dùng dấu ** hay *). "
+                "Trả về JSON: {\"title\": \"Tiêu đề ngắn gọn\", \"mood\": \"great|good|neutral|stressed|tired\", "
+                "\"content\": \"Đoạn tổng kết mạch lạc kèm các mốc giờ quan trọng\", "
+                "\"gratitude\": \"1 câu điều tích cực/biết ơn hôm nay\", "
+                "\"improvement\": \"1 câu điều cần cải thiện ngày mai\"}."
+            )
+            up = (
+                f"Ngày: {target_date}\n"
+                f"Nhật ký nhanh trong ngày: {logs}\n"
+                f"Việc đã xong: {done_todos}\n"
+                f"Việc còn tồn: {pending_todos}\n"
+                f"Thói quen: {len(done_habits)}/{total_habits} ({done_habits})\n"
+                f"Di chuyển: {loc_sum.get('total_km', 0)} km, Điểm dừng: {stops_txt}\n"
+                f"Tiếng Anh: {eng_cnt} buổi | Chi: {int(net_exp):,} VND, Thu: {int(inc_amt):,} VND\n"
+                f"Ghi chú cũ (nếu có): {dict(existing_j) if existing_j else 'None'}"
+            )
+            ai_res = await asyncio.to_thread(_call_openrouter_json, sp, up, openrouter_key)
+            if isinstance(ai_res, dict) and str(ai_res.get("content") or "").strip():
+                title = str(ai_res.get("title") or title).replace("**", "").strip()
+                m_val = str(ai_res.get("mood") or "good").strip().lower()
+                mood = m_val if m_val in ("great", "good", "neutral", "stressed", "tired") else "good"
+                content = str(ai_res.get("content") or content).replace("**", "").strip()
+                gratitude = str(ai_res.get("gratitude") or gratitude).replace("**", "").strip()
+                improvement = str(ai_res.get("improvement") or improvement).replace("**", "").strip()
+        except Exception as e:
+            logger.debug(f"[Journal Synthesis] AI fallback to deterministic: {e}")
+
+    conn = get_db_connection()
+    try:
+        c = conn.cursor()
+        c.execute(
+            """
+            INSERT INTO journal_entries (date, title, content, mood, gratitude, improvement, updated_at)
+            VALUES (?, ?, ?, ?, ?, ?, CURRENT_TIMESTAMP)
+            ON CONFLICT(date) DO UPDATE SET
+                title = excluded.title,
+                content = excluded.content,
+                mood = excluded.mood,
+                gratitude = excluded.gratitude,
+                improvement = excluded.improvement,
+                updated_at = CURRENT_TIMESTAMP
+            """,
+            (target_date, title, content, mood, gratitude, improvement),
+        )
+        conn.commit()
+        saved = dict(c.execute("SELECT * FROM journal_entries WHERE date = ?", (target_date,)).fetchone())
+    finally:
+        conn.close()
+
+    try:
+        from app.main import sync_manager
+        sync_manager.broadcast({
+            "event": "data_changed",
+            "tab": "journal",
+            "action": "save",
+            "date": target_date,
+            "timestamp": datetime.datetime.now().isoformat(),
+        })
+    except Exception:
+        pass
+
+    tg_msg = (
+        f"📓 Đã tổng hợp & lưu vào tab Journal ({target_date}):\n"
+        f"• {title}\n\n"
+        f"{content}\n\n"
+        f"✨ Điểm tích cực: {gratitude}\n"
+        f"🎯 Ngày mai: {improvement}"
+    )
+    return tg_msg, saved
+
+
 async def check_and_send_daily_briefings() -> int:
-    """Send 07:30 morning briefing and 21:30 evening summary once per day."""
+    """Send 07:30 morning briefing and 21:30 evening summary (+ auto-save Journal) once per day."""
     token = _get_bot_token()
     allowed = _get_allowed_chat_ids()
     if not token or not allowed:
@@ -2433,7 +2658,11 @@ async def check_and_send_daily_briefings() -> int:
     finally:
         conn.close()
 
-    text = await build_morning_briefing() if target_key == "tg_last_morning_brief" else build_evening_summary()
+    if target_key == "tg_last_morning_brief":
+        text = await build_morning_briefing()
+    else:
+        j_msg, _ = await synthesize_and_save_daily_journal(today_iso)
+        text = f"{build_evening_summary()}\n\n{j_msg}"
     delivered = False
     for cid in allowed:
         if await send_telegram_message(cid, text):
