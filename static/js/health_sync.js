@@ -96,6 +96,7 @@
 
     const barEl = document.getElementById('dashHealthStepsBar');
     const sleepEl = document.getElementById('dashHealthSleep');
+    const sleepWinEl = document.getElementById('dashHealthSleepWindow');
     const hrEl = document.getElementById('dashHealthHr');
     const kcalEl = document.getElementById('dashHealthKcal');
     const badgeEl = document.getElementById('dashHealthSyncBadge');
@@ -105,6 +106,7 @@
       stepsEl.textContent = '--';
       if (barEl) barEl.style.width = '0%';
       if (sleepEl) sleepEl.textContent = '--';
+      if (sleepWinEl) sleepWinEl.textContent = '';
       if (hrEl) hrEl.textContent = '--';
       if (kcalEl) kcalEl.textContent = '--';
       renderHrChart(null);
@@ -118,6 +120,11 @@
 
     if (sleepEl) {
       sleepEl.textContent = target.sleep_label && target.sleep_label !== '--' ? target.sleep_label : '--';
+    }
+    if (sleepWinEl) {
+      const bt = target.bed_time || '';
+      const wt = target.wake_time || '';
+      sleepWinEl.textContent = (bt || wt) ? `${bt || '--'} → ${wt || '--'}` : '';
     }
     if (hrEl) {
       const rhr = Number(target.resting_hr || target.avg_hr || 0);
@@ -191,7 +198,8 @@
           tbody.innerHTML = _healthHistory
             .map((h) => {
               const s = Number(h.steps || 0) > 0 ? Number(h.steps).toLocaleString('vi-VN') : '--';
-              const sl = h.sleep_label && h.sleep_label !== '--' ? h.sleep_label : '--';
+              const win = (h.bed_time || h.wake_time) ? ` (${h.bed_time || '--'}→${h.wake_time || '--'})` : '';
+              const sl = (h.sleep_label && h.sleep_label !== '--') ? `${h.sleep_label}${win}` : '--';
               const hrMain = Number(h.resting_hr || h.avg_hr || 0);
               const hrRange = (h.min_hr && h.max_hr) ? ` (${h.min_hr}–${h.max_hr})` : '';
               const hrTxt = hrMain > 0 ? `${hrMain} bpm${hrRange}` : '--';
