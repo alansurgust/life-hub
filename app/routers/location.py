@@ -230,10 +230,47 @@ def compute_day_route_summary(conn, date_iso: str) -> Dict[str, Any]:
         else:
             merged.append(st)
 
+    # Overnight stitching across midnight: connect early-morning stop with previous night's trailing points
+    if merged and merged[0]["start_time"] < "10:00":
+        first_stop = merged[0]
+        try:
+            prev_date = (datetime.date.fromisoformat(date_iso) - datetime.timedelta(days=1)).isoformat()
+            prev_label = f"{prev_date[8:10]}/{prev_date[5:7]}"
+            prev_rows = conn.execute(
+                "SELECT tst, time, lat, lon, place_name FROM location_points WHERE date = ? ORDER BY tst DESC, id DESC LIMIT 300",
+                (prev_date,),
+            ).fetchall()
+            prev_start_pt = None
+            for pr in prev_rows:
+                p_lat = float(pr["lat"])
+                p_lon = float(pr["lon"])
+                p_name = str(pr["place_name"] or "").strip() or _match_saved_place(p_lat, p_lon, places)
+                same_named = bool(first_stop["is_named"] and p_name and p_name == first_stop["place_name"])
+                near_first = _haversine_m(first_stop["lat"], first_stop["lon"], p_lat, p_lon) <= 350.0
+                if same_named or near_first:
+                    prev_start_pt = pr
+                else:
+                    break
+
+            if prev_start_pt is not None:
+                first_stop["start_time"] = f"{prev_start_pt['time']} ({prev_label})"
+                first_stop["_start_tst"] = int(prev_start_pt["tst"])
+                first_stop["duration_min"] = round(max(0, first_stop["_end_tst"] - first_stop["_start_tst"]) / 60.0)
+                first_stop["is_overnight"] = True
+                if not first_stop["is_named"]:
+                    first_stop["place_name"] = f"Overnight ({first_stop['lat']:.4f}, {first_stop['lon']:.4f})"
+            elif first_stop["start_time"] <= "03:00" and first_stop["duration_min"] >= 180:
+                first_stop["is_overnight"] = True
+                if not first_stop["is_named"]:
+                    first_stop["place_name"] = f"Overnight ({first_stop['lat']:.4f}, {first_stop['lon']:.4f})"
+        except Exception:
+            pass
+
     stops: List[Dict[str, Any]] = [
         {
             "place_name": s["place_name"],
             "is_named": s["is_named"],
+            "is_overnight": bool(s.get("is_overnight")),
             "lat": s["lat"],
             "lon": s["lon"],
             "start_time": s["start_time"],
