@@ -159,19 +159,21 @@ def compute_day_route_summary(conn, date_iso: str) -> Dict[str, Any]:
             total_m += dist_m
         prev_pt = pt
 
-    # Detect stops (clusters within 120m for >= 5 minutes, or matching a saved place)
-    stops: List[Dict[str, Any]] = []
+    # Detect stops (clusters within 250m for >= 5 minutes, or matching a saved place)
+    raw_stops: List[Dict[str, Any]] = []
     cluster: List[Dict[str, Any]] = []
 
     def _flush_cluster(cl: List[Dict[str, Any]]) -> None:
         if not cl:
             return
-        dur_min = round(max(0, int(cl[-1]["tst"]) - int(cl[0]["tst"])) / 60.0)
+        start_tst = int(cl[0]["tst"])
+        end_tst = int(cl[-1]["tst"])
+        dur_min = round(max(0, end_tst - start_tst) / 60.0)
         named = next((p.get("place_name") for p in cl if p.get("place_name")), "")
         if dur_min >= 5 or named:
             avg_lat = sum(float(p["lat"]) for p in cl) / len(cl)
             avg_lon = sum(float(p["lon"]) for p in cl) / len(cl)
-            stops.append({
+            raw_stops.append({
                 "place_name": named or f"Điểm dừng ({avg_lat:.4f}, {avg_lon:.4f})",
                 "is_named": bool(named),
                 "lat": round(avg_lat, 6),
@@ -179,21 +181,67 @@ def compute_day_route_summary(conn, date_iso: str) -> Dict[str, Any]:
                 "start_time": cl[0]["time"],
                 "end_time": cl[-1]["time"],
                 "duration_min": dur_min,
+                "_start_tst": start_tst,
+                "_end_tst": end_tst,
+                "_count": len(cl),
             })
 
     for pt in points:
         if not cluster:
             cluster = [pt]
             continue
-        anchor = cluster[0]
-        d_anchor = _haversine_m(float(anchor["lat"]), float(anchor["lon"]), float(pt["lat"]), float(pt["lon"]))
-        same_named = bool(anchor.get("place_name") and anchor.get("place_name") == pt.get("place_name"))
-        if d_anchor <= 120.0 or same_named:
+        c_lat = sum(float(p["lat"]) for p in cluster) / len(cluster)
+        c_lon = sum(float(p["lon"]) for p in cluster) / len(cluster)
+        d_centroid = _haversine_m(c_lat, c_lon, float(pt["lat"]), float(pt["lon"]))
+        cl_named = next((p.get("place_name") for p in cluster if p.get("place_name")), "")
+        same_named = bool(cl_named and cl_named == pt.get("place_name"))
+        if d_centroid <= 250.0 or same_named:
             cluster.append(pt)
         else:
             _flush_cluster(cluster)
             cluster = [pt]
     _flush_cluster(cluster)
+
+    # Post-merge consecutive stops that are nearby (<= 350m) or share the same named place (gap <= 30 min)
+    merged: List[Dict[str, Any]] = []
+    for st in raw_stops:
+        if not merged:
+            merged.append(st)
+            continue
+        prev = merged[-1]
+        gap_min = (st["_start_tst"] - prev["_end_tst"]) / 60.0
+        dist_m = _haversine_m(prev["lat"], prev["lon"], st["lat"], st["lon"])
+        same_place = bool(prev["is_named"] and st["is_named"] and prev["place_name"] == st["place_name"])
+        if gap_min <= 30.0 and (same_place or dist_m <= 350.0):
+            total_cnt = prev["_count"] + st["_count"]
+            new_lat = (prev["lat"] * prev["_count"] + st["lat"] * st["_count"]) / total_cnt
+            new_lon = (prev["lon"] * prev["_count"] + st["lon"] * st["_count"]) / total_cnt
+            prev["lat"] = round(new_lat, 6)
+            prev["lon"] = round(new_lon, 6)
+            prev["end_time"] = st["end_time"]
+            prev["_end_tst"] = max(prev["_end_tst"], st["_end_tst"])
+            prev["_count"] = total_cnt
+            prev["duration_min"] = round(max(0, prev["_end_tst"] - prev["_start_tst"]) / 60.0)
+            if not prev["is_named"] and st["is_named"]:
+                prev["place_name"] = st["place_name"]
+                prev["is_named"] = True
+            elif not prev["is_named"]:
+                prev["place_name"] = f"Điểm dừng ({prev['lat']:.4f}, {prev['lon']:.4f})"
+        else:
+            merged.append(st)
+
+    stops: List[Dict[str, Any]] = [
+        {
+            "place_name": s["place_name"],
+            "is_named": s["is_named"],
+            "lat": s["lat"],
+            "lon": s["lon"],
+            "start_time": s["start_time"],
+            "end_time": s["end_time"],
+            "duration_min": s["duration_min"],
+        }
+        for s in merged
+    ]
 
     return {
         "date": date_iso,
