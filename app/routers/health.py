@@ -203,6 +203,36 @@ def _parse_hr_series(val: Any) -> List[Dict[str, Any]]:
     return points
 
 
+def _parse_hr_pairs(times_val: Any, values_val: Any) -> List[Dict[str, Any]]:
+    """Zip parallel newline-separated hr_times and hr_values (fast Shortcuts vector output) and bucket if dense."""
+    if not times_val or not values_val:
+        return []
+    t_lines = [x.strip() for x in re.split(r"[\r\n;]+", str(times_val)) if x.strip()]
+    v_lines = [x.strip() for x in re.split(r"[\r\n;]+", str(values_val)) if x.strip()]
+    raw_pts: List[Dict[str, Any]] = []
+    for t_raw, v_raw in zip(t_lines, v_lines):
+        t_str = _parse_hhmm(t_raw)
+        bpm = _parse_int(v_raw)
+        if t_str and bpm is not None and 25 <= bpm <= 240:
+            raw_pts.append({"t": t_str, "bpm": bpm})
+    if not raw_pts:
+        return []
+    raw_pts.sort(key=lambda p: p["t"])
+    # If dense (> 72 readings/day), average into 30-minute buckets for a clean intraday chart
+    if len(raw_pts) > 72:
+        buckets: Dict[str, List[int]] = {}
+        for p in raw_pts:
+            hh, mm = p["t"].split(":")
+            b_mm = "00" if int(mm) < 30 else "30"
+            key = f"{hh}:{b_mm}"
+            buckets.setdefault(key, []).append(p["bpm"])
+        return [
+            {"t": k, "bpm": int(round(sum(vals) / len(vals)))}
+            for k, vals in sorted(buckets.items())
+        ]
+    return raw_pts
+
+
 def _decode_hr_series(raw: Any) -> List[Dict[str, Any]]:
     if not raw:
         return []
@@ -293,6 +323,8 @@ def upsert_health_metrics(conn, payload: Dict[str, Any]) -> Tuple[Dict[str, Any]
     hr_points_in = _parse_hr_series(
         payload.get("hr_series") if payload.get("hr_series") is not None else payload.get("heart_rate_series")
     )
+    if not hr_points_in and (payload.get("hr_times") or payload.get("hr_values")):
+        hr_points_in = _parse_hr_pairs(payload.get("hr_times"), payload.get("hr_values"))
     if hr_points_in:
         hr_series_str = json.dumps(hr_points_in, ensure_ascii=False)
         if ahr_in is None:
