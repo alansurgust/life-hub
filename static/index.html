@@ -523,6 +523,62 @@
                 <div id="dashExamCountdownList" class="grid grid-cols-1 sm:grid-cols-2 gap-2"></div>
               </div>
 
+              <!-- Card: Health Sync (Mi Band / Garmin / Apple Health) -->
+              <div id="dashHealthCard" class="bg-[#FFF9F6] p-5 sm:p-6 rounded-2xl border border-[#BABDB2] shadow-2xs space-y-3">
+                <div class="flex flex-wrap items-center justify-between gap-2">
+                  <div class="flex items-center gap-2">
+                    <i data-lucide="heart-pulse" class="w-4 h-4 text-[#D05D0A]"></i>
+                    <h3 class="font-bold text-[#352116] text-sm tracking-tight">Health Sync (Mi Band / Garmin / Apple Health)</h3>
+                  </div>
+                  <div class="flex items-center gap-2">
+                    <span id="dashHealthSyncBadge" class="text-[11px] font-bold px-2.5 py-0.5 rounded-full bg-[#EEF1ED] text-[#3E5247]">Chưa đồng bộ</span>
+                    <button type="button" onclick="toggleHealthSetupGuide()" class="text-[11px] font-bold px-2.5 py-1 rounded-lg bg-[#FFF0E9] border border-[#BABDB2] text-[#352116] hover:bg-[#F2E4DC] transition cursor-pointer">
+                      Setup iPhone
+                    </button>
+                  </div>
+                </div>
+
+                <div class="grid grid-cols-2 sm:grid-cols-4 gap-2.5">
+                  <div class="p-3 rounded-xl bg-[#FFF0E9] border border-[#BABDB2]/70 space-y-1.5">
+                    <div class="text-[11px] font-semibold text-[#6F7C6B]">Bước chân</div>
+                    <div id="dashHealthSteps" class="text-base font-extrabold text-[#352116]">--</div>
+                    <div class="w-full h-1.5 rounded-full bg-[#BABDB2]/40 overflow-hidden">
+                      <div id="dashHealthStepsBar" class="h-full bg-[#3E5247] rounded-full transition-all" style="width: 0%"></div>
+                    </div>
+                  </div>
+                  <div class="p-3 rounded-xl bg-[#FFF0E9] border border-[#BABDB2]/70 space-y-1">
+                    <div class="text-[11px] font-semibold text-[#6F7C6B]">Giấc ngủ</div>
+                    <div id="dashHealthSleep" class="text-base font-extrabold text-[#352116]">--</div>
+                  </div>
+                  <div class="p-3 rounded-xl bg-[#FFF0E9] border border-[#BABDB2]/70 space-y-1">
+                    <div class="text-[11px] font-semibold text-[#6F7C6B]">Nhịp tim nghỉ</div>
+                    <div id="dashHealthHr" class="text-base font-extrabold text-[#352116]">--</div>
+                  </div>
+                  <div class="p-3 rounded-xl bg-[#FFF0E9] border border-[#BABDB2]/70 space-y-1">
+                    <div class="text-[11px] font-semibold text-[#6F7C6B]">Calo vận động</div>
+                    <div id="dashHealthKcal" class="text-base font-extrabold text-[#352116]">--</div>
+                  </div>
+                </div>
+
+                <div id="dashHealthAvg7d" class="text-[11px] text-[#6F7C6B]">Trung bình 7 ngày: chưa có dữ liệu</div>
+
+                <div id="dashHealthSetupPanel" class="hidden p-3.5 rounded-xl bg-[#EEF1ED]/70 border border-[#BABDB2] space-y-2.5 text-xs text-[#352116]">
+                  <div class="font-bold">Kết nối Mi Band / Garmin qua Apple Health + Apple Shortcuts:</div>
+                  <div class="flex flex-col sm:flex-row gap-2">
+                    <input id="dashHealthWebhookUrl" type="text" readonly value="Đang tải Webhook URL..."
+                           class="flex-1 bg-[#FFF9F6] border border-[#BABDB2] rounded-lg px-2.5 py-1.5 text-[11px] font-mono text-[#352116]">
+                    <button type="button" onclick="copyHealthWebhookUrl()" class="px-3 py-1.5 rounded-lg bg-[#3E5247] text-[#FFF9F6] font-bold text-[11px] hover:bg-[#2F4037] transition cursor-pointer shrink-0">
+                      Copy URL
+                    </button>
+                  </div>
+                  <ol class="list-decimal list-inside space-y-1 text-[11px] text-[#352116]/90">
+                    <li>Trên iPhone: mở <b>Mi Fitness / Zepp Life</b> (hoặc <b>Garmin Connect</b>) → Hồ sơ → Dữ liệu bên thứ 3 → bật đồng bộ sang <b>Apple Health</b>.</li>
+                    <li>Mở app <b>Phím tắt (Shortcuts)</b> → tạo Automation hằng ngày (vd 07:00 &amp; 22:30).</li>
+                    <li>Dùng hành động <b>Find Health Samples</b> (Steps, Sleep, Resting Heart Rate, Active Energy) → <b>Get Contents of URL</b> (Method: POST, Request Body: JSON) gửi tới Webhook URL ở trên.</li>
+                  </ol>
+                </div>
+              </div>
+
               <!-- Card: Today's Habit Check-in -->
               <div class="bg-[#FFF9F6] p-5 sm:p-6 rounded-2xl border border-[#BABDB2] shadow-2xs">
                 <div class="flex items-center justify-between mb-4">
@@ -2537,6 +2593,7 @@
   <script src="/static/js/location_tracker.js?v=1.0.2"></script>
   <script src="/static/js/journal_timeline.js?v=1.0.0"></script>
   <script src="/static/js/exam_countdown.js?v=1.0.0"></script>
+  <script src="/static/js/health_sync.js?v=1.0.0"></script>
   <script src="/static/js/english_tracker.js?v=3.6.0"></script>
   <script>
     if ('serviceWorker' in navigator) {

@@ -686,6 +686,26 @@ def init_db():
         )
         """, ()),
         ("CREATE INDEX IF NOT EXISTS idx_tg_hist_chat ON telegram_chat_history(chat_id, id)", ()),
+        ("""
+        CREATE TABLE IF NOT EXISTS health_metrics (
+            id INTEGER PRIMARY KEY AUTOINCREMENT,
+            date TEXT NOT NULL UNIQUE,
+            steps INTEGER DEFAULT 0,
+            sleep_minutes INTEGER DEFAULT 0,
+            bed_time TEXT DEFAULT '',
+            wake_time TEXT DEFAULT '',
+            resting_hr INTEGER DEFAULT 0,
+            avg_hr INTEGER DEFAULT 0,
+            active_calories REAL DEFAULT 0,
+            distance_km REAL DEFAULT 0,
+            workout_minutes INTEGER DEFAULT 0,
+            water_ml INTEGER DEFAULT 0,
+            source TEXT DEFAULT 'apple_health',
+            raw_json TEXT DEFAULT '',
+            updated_at DATETIME DEFAULT CURRENT_TIMESTAMP
+        )
+        """, ()),
+        ("CREATE INDEX IF NOT EXISTS idx_health_metrics_date ON health_metrics(date)", ()),
     ]
 
     if hasattr(conn, "execute_batch"):

@@ -1,0 +1,494 @@
+import datetime
+import hmac
+import json
+import logging
+import os
+import re
+import secrets
+from typing import Any, Dict, List, Optional, Tuple
+
+from fastapi import APIRouter, HTTPException, Query, Request
+from pydantic import BaseModel
+
+from app.database import get_db_connection
+
+logger = logging.getLogger("life_hub.health")
+router = APIRouter()
+VN_TZ = datetime.timezone(datetime.timedelta(hours=7))
+
+
+def _get_vn_today() -> datetime.date:
+    return datetime.datetime.now(VN_TZ).date()
+
+
+def get_or_create_health_secret() -> str:
+    env_sec = os.environ.get("HEALTH_WEBHOOK_SECRET", "").strip()
+    if env_sec:
+        return env_sec
+    conn = get_db_connection()
+    try:
+        row = conn.execute("SELECT value FROM settings WHERE key = 'health_webhook_secret'").fetchone()
+        if row and str(row["value"] or "").strip():
+            return str(row["value"]).strip()
+        new_sec = secrets.token_urlsafe(18)
+        conn.execute(
+            "INSERT INTO settings (key, value) VALUES ('health_webhook_secret', ?) ON CONFLICT(key) DO UPDATE SET value = excluded.value",
+            (new_sec,),
+        )
+        conn.commit()
+        return new_sec
+    finally:
+        conn.close()
+
+
+def _verify_health_request(request: Request) -> bool:
+    expected = get_or_create_health_secret()
+    if not expected:
+        return True
+
+    q_sec = (request.query_params.get("secret") or "").strip()
+    if q_sec and hmac.compare_digest(q_sec, expected):
+        return True
+
+    h_sec = (request.headers.get("X-Health-Secret") or "").strip()
+    if h_sec and hmac.compare_digest(h_sec, expected):
+        return True
+
+    auth = (request.headers.get("Authorization") or "").strip()
+    if auth.lower().startswith("bearer "):
+        tok = auth[7:].strip()
+        if tok and hmac.compare_digest(tok, expected):
+            return True
+
+    return False
+
+
+def _parse_float(val: Any) -> Optional[float]:
+    if val is None or isinstance(val, bool):
+        return None
+    if isinstance(val, (int, float)):
+        return float(val)
+    s = str(val).strip()
+    if not s:
+        return None
+    # Remove thousands separators like 10,245 or 10.245 when followed by 3 digits and no decimal
+    cleaned = s.replace("\u00a0", " ")
+    # Extract first numeric token
+    m = re.search(r"-?\d[\d.,]*", cleaned)
+    if not m:
+        return None
+    num_str = m.group(0)
+    # Handle comma thousands separator (e.g. "10,245" or "10,245.5")
+    if "," in num_str and "." in num_str:
+        num_str = num_str.replace(",", "")
+    elif "," in num_str:
+        parts = num_str.split(",")
+        if len(parts[-1]) == 3 and len(parts) >= 2:
+            num_str = num_str.replace(",", "")
+        else:
+            num_str = num_str.replace(",", ".")
+    elif num_str.count(".") >= 2:
+        num_str = num_str.replace(".", "")
+    try:
+        return float(num_str)
+    except Exception:
+        return None
+
+
+def _parse_int(val: Any) -> Optional[int]:
+    f = _parse_float(val)
+    if f is None:
+        return None
+    return int(round(f))
+
+
+def _parse_hhmm(val: Any) -> str:
+    if val is None:
+        return ""
+    s = str(val).strip()
+    if not s:
+        return ""
+    # Match HH:MM (optional :SS) with optional AM/PM
+    m = re.search(r"\b(\d{1,2}):(\d{2})(?::\d{2})?\s*(AM|PM|am|pm)?\b", s)
+    if not m:
+        return ""
+    hour = int(m.group(1))
+    minute = int(m.group(2))
+    ampm = (m.group(3) or "").upper()
+    if ampm == "PM" and hour < 12:
+        hour += 12
+    elif ampm == "AM" and hour == 12:
+        hour = 0
+    if hour < 0 or hour > 23 or minute < 0 or minute > 59:
+        return ""
+    return f"{hour:02d}:{minute:02d}"
+
+
+def _format_sleep_vn(minutes: int) -> str:
+    m = int(minutes or 0)
+    if m <= 0:
+        return "--"
+    h = m // 60
+    rem = m % 60
+    if h > 0 and rem > 0:
+        return f"{h} giờ {rem} phút"
+    if h > 0:
+        return f"{h} giờ"
+    return f"{rem} phút"
+
+
+def _normalize_date(val: Any) -> str:
+    if val is not None:
+        s = str(val).strip()
+        m = re.search(r"\b(\d{4}-\d{2}-\d{2})\b", s)
+        if m:
+            return m.group(1)
+        m2 = re.search(r"\b(\d{1,2})/(\d{1,2})/(\d{4})\b", s)
+        if m2:
+            d, mo, y = int(m2.group(1)), int(m2.group(2)), int(m2.group(3))
+            if 1 <= mo <= 12 and 1 <= d <= 31:
+                return f"{y:04d}-{mo:02d}-{d:02d}"
+    return _get_vn_today().isoformat()
+
+
+def _auto_tick_health_habits(conn, date_iso: str, merged_row: Dict[str, Any]) -> List[str]:
+    ticked: List[str] = []
+    try:
+        habits = conn.execute("SELECT id, name FROM habits").fetchall()
+    except Exception:
+        return ticked
+
+    steps = int(merged_row.get("steps") or 0)
+    wake_time = str(merged_row.get("wake_time") or "").strip()
+    bed_time = str(merged_row.get("bed_time") or "").strip()
+    water_ml = int(merged_row.get("water_ml") or 0)
+
+    for h in habits:
+        h_id = h["id"]
+        h_name = str(h["name"] or "")
+        n = h_name.lower()
+        should_tick = False
+
+        if any(k in n for k in ("step", "bước", "10.000", "10000")):
+            if steps >= 10000:
+                should_tick = True
+        elif ("wake" in n or "dậy" in n) and "6" in n:
+            if wake_time and len(wake_time) == 5 and wake_time <= "06:00":
+                should_tick = True
+        elif ("sleep" in n or "ngủ" in n) and "22" in n:
+            if bed_time and len(bed_time) == 5 and "18:00" <= bed_time <= "22:45":
+                should_tick = True
+        elif "water" in n or "nước" in n:
+            if water_ml >= 2000:
+                should_tick = True
+
+        if should_tick:
+            try:
+                existing_log = conn.execute(
+                    "SELECT 1 FROM habit_logs WHERE habit_id = ? AND date = ?",
+                    (h_id, date_iso),
+                ).fetchone()
+                if not existing_log:
+                    conn.execute(
+                        "INSERT OR IGNORE INTO habit_logs (habit_id, date, status) VALUES (?, ?, 1)",
+                        (h_id, date_iso),
+                    )
+                    ticked.append(h_name)
+            except Exception:
+                continue
+
+    return ticked
+
+
+def upsert_health_metrics(conn, payload: Dict[str, Any]) -> Tuple[Dict[str, Any], List[str]]:
+    date_iso = _normalize_date(payload.get("date"))
+
+    existing_row = conn.execute(
+        "SELECT * FROM health_metrics WHERE date = ?",
+        (date_iso,),
+    ).fetchone()
+    existing = dict(existing_row) if existing_row else {}
+
+    steps_in = _parse_int(payload.get("steps"))
+    sleep_min_in = _parse_int(payload.get("sleep_minutes"))
+    if sleep_min_in is None:
+        sleep_hrs_in = _parse_float(payload.get("sleep_hours"))
+        if sleep_hrs_in is not None:
+            sleep_min_in = int(round(sleep_hrs_in * 60.0))
+
+    bed_in = _parse_hhmm(payload.get("bed_time"))
+    wake_in = _parse_hhmm(payload.get("wake_time"))
+
+    rhr_in = _parse_int(payload.get("resting_hr") if payload.get("resting_hr") is not None else payload.get("heart_rate"))
+    ahr_in = _parse_int(payload.get("avg_hr"))
+    cal_in = _parse_float(payload.get("active_calories") if payload.get("active_calories") is not None else payload.get("calories"))
+    dist_in = _parse_float(payload.get("distance_km"))
+    wmin_in = _parse_int(payload.get("workout_minutes") if payload.get("workout_minutes") is not None else payload.get("active_minutes"))
+    water_in = _parse_int(payload.get("water_ml"))
+
+    source_in = str(payload.get("source") or "").strip()
+    source_val = source_in or str(existing.get("source") or "apple_health")
+
+    def _merge_int(new_val: Optional[int], old_val: Any) -> int:
+        old_i = int(old_val or 0)
+        if new_val is not None and (new_val > 0 or old_i == 0):
+            return max(0, new_val)
+        return max(0, old_i)
+
+    def _merge_float(new_val: Optional[float], old_val: Any) -> float:
+        old_f = float(old_val or 0.0)
+        if new_val is not None and (new_val > 0 or old_f == 0.0):
+            return round(max(0.0, new_val), 2)
+        return round(max(0.0, old_f), 2)
+
+    merged: Dict[str, Any] = {
+        "date": date_iso,
+        "steps": _merge_int(steps_in, existing.get("steps")),
+        "sleep_minutes": _merge_int(sleep_min_in, existing.get("sleep_minutes")),
+        "bed_time": bed_in or str(existing.get("bed_time") or ""),
+        "wake_time": wake_in or str(existing.get("wake_time") or ""),
+        "resting_hr": _merge_int(rhr_in, existing.get("resting_hr")),
+        "avg_hr": _merge_int(ahr_in, existing.get("avg_hr")),
+        "active_calories": _merge_float(cal_in, existing.get("active_calories")),
+        "distance_km": _merge_float(dist_in, existing.get("distance_km")),
+        "workout_minutes": _merge_int(wmin_in, existing.get("workout_minutes")),
+        "water_ml": _merge_int(water_in, existing.get("water_ml")),
+        "source": source_val,
+        "raw_json": json.dumps(payload, ensure_ascii=False)[:4000],
+    }
+
+    conn.execute(
+        """
+        INSERT INTO health_metrics (
+            date, steps, sleep_minutes, bed_time, wake_time,
+            resting_hr, avg_hr, active_calories, distance_km,
+            workout_minutes, water_ml, source, raw_json, updated_at
+        ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, CURRENT_TIMESTAMP)
+        ON CONFLICT(date) DO UPDATE SET
+            steps = excluded.steps,
+            sleep_minutes = excluded.sleep_minutes,
+            bed_time = excluded.bed_time,
+            wake_time = excluded.wake_time,
+            resting_hr = excluded.resting_hr,
+            avg_hr = excluded.avg_hr,
+            active_calories = excluded.active_calories,
+            distance_km = excluded.distance_km,
+            workout_minutes = excluded.workout_minutes,
+            water_ml = excluded.water_ml,
+            source = excluded.source,
+            raw_json = excluded.raw_json,
+            updated_at = CURRENT_TIMESTAMP
+        """,
+        (
+            merged["date"],
+            merged["steps"],
+            merged["sleep_minutes"],
+            merged["bed_time"],
+            merged["wake_time"],
+            merged["resting_hr"],
+            merged["avg_hr"],
+            merged["active_calories"],
+            merged["distance_km"],
+            merged["workout_minutes"],
+            merged["water_ml"],
+            merged["source"],
+            merged["raw_json"],
+        ),
+    )
+
+    ticked = _auto_tick_health_habits(conn, date_iso, merged)
+    merged["sleep_label"] = _format_sleep_vn(merged["sleep_minutes"])
+    return merged, ticked
+
+
+@router.post("/api/webhook/health")
+async def webhook_health(request: Request):
+    if not _verify_health_request(request):
+        raise HTTPException(status_code=401, detail="Invalid health webhook secret")
+
+    payload: Dict[str, Any] = {}
+    try:
+        body = await request.body()
+        if body:
+            parsed = json.loads(body.decode("utf-8"))
+            if isinstance(parsed, dict):
+                payload = parsed
+    except Exception:
+        payload = {}
+
+    if not payload:
+        payload = dict(request.query_params)
+        payload.pop("secret", None)
+
+    if not payload:
+        raise HTTPException(status_code=400, detail="Empty health payload")
+
+    conn = get_db_connection()
+    try:
+        merged, ticked = upsert_health_metrics(conn, payload)
+        conn.commit()
+    finally:
+        conn.close()
+
+    return {
+        "status": "ok",
+        "date": merged["date"],
+        "metrics": merged,
+        "auto_ticked_habits": ticked,
+    }
+
+
+@router.get("/api/health-metrics/summary")
+def get_health_summary(days: int = Query(7, ge=1, le=90)):
+    today_iso = _get_vn_today().isoformat()
+    conn = get_db_connection()
+    try:
+        rows = conn.execute(
+            """
+            SELECT date, steps, sleep_minutes, bed_time, wake_time,
+                   resting_hr, avg_hr, active_calories, distance_km,
+                   workout_minutes, water_ml, source, updated_at
+            FROM health_metrics
+            ORDER BY date DESC
+            LIMIT ?
+            """,
+            (days,),
+        ).fetchall()
+
+        history: List[Dict[str, Any]] = []
+        for r in rows:
+            d = dict(r)
+            d["sleep_label"] = _format_sleep_vn(int(d.get("sleep_minutes") or 0))
+            history.append(d)
+
+        today_row = next((h for h in history if h.get("date") == today_iso), None)
+        latest_row = history[0] if history else None
+
+        avg_src = history[:7]
+        def _avg_nonzero(key: str) -> int:
+            vals = [float(x.get(key) or 0) for x in avg_src if float(x.get(key) or 0) > 0]
+            return int(round(sum(vals) / len(vals))) if vals else 0
+
+        avg_7d = {
+            "steps": _avg_nonzero("steps"),
+            "sleep_minutes": _avg_nonzero("sleep_minutes"),
+            "sleep_label": _format_sleep_vn(_avg_nonzero("sleep_minutes")),
+            "resting_hr": _avg_nonzero("resting_hr"),
+            "active_calories": _avg_nonzero("active_calories"),
+        }
+
+        return {
+            "has_data": bool(history),
+            "today_date": today_iso,
+            "today": today_row,
+            "latest": latest_row,
+            "history": history,
+            "avg_7d": avg_7d,
+        }
+    finally:
+        conn.close()
+
+
+@router.get("/api/health-metrics/setup")
+def get_health_setup(request: Request):
+    secret = get_or_create_health_secret()
+    base = str(request.base_url).rstrip("/")
+    if "localhost" in base or "127.0.0.1" in base:
+        public_base = "https://surgust.io.vn"
+    else:
+        public_base = base
+    webhook_url = f"{public_base}/api/webhook/health?secret={secret}"
+    return {
+        "webhook_url": webhook_url,
+        "secret": secret,
+        "sample_payload": {
+            "date": _get_vn_today().isoformat(),
+            "steps": 8500,
+            "sleep_minutes": 440,
+            "resting_hr": 58,
+            "active_calories": 380,
+            "wake_time": "05:50",
+            "bed_time": "22:40",
+            "source": "mi_band_apple_health",
+        },
+        "guide": [
+            "1. Tren iPhone: mo Mi Fitness / Zepp Life (hoac Garmin Connect) -> Ho so -> Du lieu ben thu 3 -> bat dong bo sang Apple Health.",
+            "2. Mo app Apple Shortcuts (Phim tat) -> Tao Automation hang ngay (vd 22:30 va 07:00).",
+            "3. Dung hanh dong 'Find Health Samples' (Steps, Sleep, Resting Heart Rate, Active Energy) roi 'Get Contents of URL' (POST JSON) gui ve Webhook URL o tren.",
+        ],
+    }
+
+
+class ManualHealthPayload(BaseModel):
+    date: Optional[str] = None
+    steps: Optional[int] = None
+    sleep_minutes: Optional[int] = None
+    sleep_hours: Optional[float] = None
+    bed_time: Optional[str] = None
+    wake_time: Optional[str] = None
+    resting_hr: Optional[int] = None
+    active_calories: Optional[float] = None
+    distance_km: Optional[float] = None
+    workout_minutes: Optional[int] = None
+    water_ml: Optional[int] = None
+    source: Optional[str] = "manual"
+
+
+@router.post("/api/health-metrics/manual")
+def post_manual_health(payload: ManualHealthPayload):
+    conn = get_db_connection()
+    try:
+        merged, ticked = upsert_health_metrics(conn, payload.model_dump(exclude_none=True))
+        conn.commit()
+    finally:
+        conn.close()
+    return {"status": "ok", "metrics": merged, "auto_ticked_habits": ticked}
+
+
+def format_health_summary_for_telegram(conn) -> str:
+    today_iso = _get_vn_today().isoformat()
+    rows = conn.execute(
+        """
+        SELECT date, steps, sleep_minutes, bed_time, wake_time,
+               resting_hr, active_calories, distance_km, workout_minutes, source
+        FROM health_metrics
+        ORDER BY date DESC
+        LIMIT 7
+        """
+    ).fetchall()
+
+    if not rows:
+        return (
+            "⌚ Chưa có dữ liệu Health Sync nào.\n\n"
+            "Mở Dashboard web -> card Health Sync -> bấm Setup iPhone để lấy Webhook URL và nối Mi Band / Garmin qua Apple Health + Apple Shortcuts nhé."
+        )
+
+    history = [dict(r) for r in rows]
+    today_row = next((h for h in history if h.get("date") == today_iso), None)
+    target = today_row or history[0]
+
+    steps = int(target.get("steps") or 0)
+    pct = min(999, int(round(steps * 100 / 10000))) if steps > 0 else 0
+    sleep_txt = _format_sleep_vn(int(target.get("sleep_minutes") or 0))
+    rhr = int(target.get("resting_hr") or 0)
+    kcal = int(round(float(target.get("active_calories") or 0)))
+
+    def _avg(k: str) -> int:
+        vals = [float(x.get(k) or 0) for x in history if float(x.get(k) or 0) > 0]
+        return int(round(sum(vals) / len(vals))) if vals else 0
+
+    avg_steps = _avg("steps")
+    avg_sleep = _format_sleep_vn(_avg("sleep_minutes"))
+    label_day = "Hôm nay" if today_row else f"Gần nhất ({target.get('date')})"
+
+    lines = [
+        f"⌚ Sức khỏe ({label_day}):",
+        f"• Bước chân: {steps:,} / 10,000 ({pct}%)",
+        f"• Giấc ngủ: {sleep_txt}",
+        f"• Nhịp tim nghỉ: {rhr if rhr > 0 else '--'} bpm",
+        f"• Calo vận động: {kcal if kcal > 0 else '--'} kcal",
+    ]
+    if target.get("wake_time") or target.get("bed_time"):
+        lines.append(f"• Ngủ/Dậy: {target.get('bed_time') or '--'} -> {target.get('wake_time') or '--'}")
+    lines.append(f"\n📊 Trung bình 7 ngày: {avg_steps:,} bước/ngày • Ngủ {avg_sleep}")
+    return "\n".join(lines)

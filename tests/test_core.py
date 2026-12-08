@@ -232,6 +232,76 @@ class TestLifeHubCore(unittest.TestCase):
         self.assertNotIn("**", txt)
         conn.close()
 
+    def test_health_parsers(self):
+        from app.routers.health import _parse_float, _parse_int, _parse_hhmm, _format_sleep_vn
+
+        self.assertEqual(_parse_int("10,245 bước"), 10245)
+        self.assertEqual(_parse_float("420.5 kcal"), 420.5)
+        self.assertIsNone(_parse_int(""))
+        self.assertEqual(_parse_hhmm("05:48"), "05:48")
+        self.assertEqual(_parse_hhmm("2026-12-08 05:48:00"), "05:48")
+        self.assertEqual(_parse_hhmm("5:48 AM"), "05:48")
+        self.assertEqual(_parse_hhmm("10:30 PM"), "22:30")
+        self.assertEqual(_format_sleep_vn(450), "7 giờ 30 phút")
+        self.assertEqual(_format_sleep_vn(420), "7 giờ")
+        self.assertEqual(_format_sleep_vn(45), "45 phút")
+        self.assertEqual(_format_sleep_vn(0), "--")
+
+    def test_health_upsert_and_autotick(self):
+        from app.routers.health import upsert_health_metrics
+
+        conn = sqlite3.connect(":memory:")
+        conn.row_factory = sqlite3.Row
+        conn.executescript(
+            """
+            CREATE TABLE health_metrics (
+                id INTEGER PRIMARY KEY AUTOINCREMENT,
+                date TEXT NOT NULL UNIQUE,
+                steps INTEGER DEFAULT 0,
+                sleep_minutes INTEGER DEFAULT 0,
+                bed_time TEXT DEFAULT '',
+                wake_time TEXT DEFAULT '',
+                resting_hr INTEGER DEFAULT 0,
+                avg_hr INTEGER DEFAULT 0,
+                active_calories REAL DEFAULT 0,
+                distance_km REAL DEFAULT 0,
+                workout_minutes INTEGER DEFAULT 0,
+                water_ml INTEGER DEFAULT 0,
+                source TEXT DEFAULT 'apple_health',
+                raw_json TEXT DEFAULT '',
+                updated_at DATETIME DEFAULT CURRENT_TIMESTAMP
+            );
+            CREATE TABLE habits (id INTEGER PRIMARY KEY, name TEXT);
+            CREATE TABLE habit_logs (
+                id INTEGER PRIMARY KEY AUTOINCREMENT,
+                habit_id INTEGER,
+                date TEXT,
+                status INTEGER,
+                UNIQUE(habit_id, date)
+            );
+            INSERT INTO habits VALUES (1, 'wake up before 6am');
+            INSERT INTO habits VALUES (2, '10.000 steps');
+            """
+        )
+
+        # Morning sync: sleep & wake time
+        m1, ticked1 = upsert_health_metrics(
+            conn,
+            {"date": "2026-12-08", "sleep_minutes": 440, "wake_time": "05:45", "source": "mi_band"},
+        )
+        self.assertEqual(m1["sleep_minutes"], 440)
+        self.assertEqual(ticked1, ["wake up before 6am"])
+
+        # Evening partial sync: steps only -> preserves sleep_minutes=440
+        m2, ticked2 = upsert_health_metrics(
+            conn,
+            {"date": "2026-12-08", "steps": "10,500 bước", "active_calories": 410},
+        )
+        self.assertEqual(m2["sleep_minutes"], 440)
+        self.assertEqual(m2["steps"], 10500)
+        self.assertEqual(ticked2, ["10.000 steps"])
+        conn.close()
+
 
 if __name__ == "__main__":
     unittest.main()

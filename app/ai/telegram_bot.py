@@ -718,6 +718,21 @@ def _load_ai_context() -> Dict[str, Any]:
     except Exception:
         today_activity_logs = []
 
+    try:
+        c.execute(
+            """
+            SELECT date, steps, sleep_minutes, bed_time, wake_time, resting_hr, active_calories, distance_km, workout_minutes, source
+            FROM health_metrics
+            WHERE date = ?
+            LIMIT 1
+            """,
+            (today_str,),
+        )
+        hrow = c.fetchone()
+        health_today = dict(hrow) if hrow else None
+    except Exception:
+        health_today = None
+
     c.execute(
         """
         SELECT date, type, amount, category, description
@@ -833,6 +848,21 @@ def _load_ai_context() -> Dict[str, Any]:
     except Exception:
         today_activity_logs = []
 
+    try:
+        c.execute(
+            """
+            SELECT date, steps, sleep_minutes, bed_time, wake_time, resting_hr, active_calories, distance_km, workout_minutes, source
+            FROM health_metrics
+            WHERE date = ?
+            LIMIT 1
+            """,
+            (today_str,),
+        )
+        hrow = c.fetchone()
+        health_today = dict(hrow) if hrow else None
+    except Exception:
+        health_today = None
+
     c.execute(
         """
         SELECT date, type, amount, category, description
@@ -855,6 +885,7 @@ def _load_ai_context() -> Dict[str, Any]:
         "english_today": english_today,
         "today_location": today_location,
         "today_activity_logs": today_activity_logs,
+        "health_today": health_today,
         "today_calendar_events": today_calendar_events,
         "upcoming_calendar_14d": upcoming_calendar_14d,
         "upcoming_exams": upcoming_exams,
@@ -2134,6 +2165,7 @@ async def handle_telegram_update(update: Dict[str, Any]) -> bool:
             f"/journal - Tổng hợp cuối ngày & lưu thẳng vào tab Journal\n"
             f"/addstt <sai = đúng> - Dạy bot sửa từ nghe nhầm khi ghi âm\n"
             f"/lifescore - Chấm điểm Life Score tuần (0-100)\n"
+            f"/health - Xem sức khỏe (bước chân, giấc ngủ, nhịp tim)\n"
             f"/weekly - 7-day Weekly Digest\n"
             f"/hust - HUST K70 transcript, GPA/CPA & schedule\n"
             f"/importantmail - Important unread Gmail digest\n"
@@ -2243,6 +2275,15 @@ async def handle_telegram_update(update: Dict[str, Any]) -> bool:
         finally:
             conn.close()
         await send_telegram_message(chat_id, format_weekly_life_score_text(ls_data))
+        return False
+    if cmd in ("/health", "/suckhoe", "/steps"):
+        from app.routers.health import format_health_summary_for_telegram
+        conn = get_db_connection()
+        try:
+            health_msg = format_health_summary_for_telegram(conn)
+        finally:
+            conn.close()
+        await send_telegram_message(chat_id, health_msg)
         return False
     if cmd in ("/find", "/nearby"):
         q_arg = text[len(text.split()[0]):].strip() or "quán ăn gần tôi"

@@ -62,6 +62,7 @@ from app.routers.journal import router as journal_router
 from app.routers.finance_extras import router as finance_extras_router
 from app.routers.hust_academic import router as hust_academic_router
 from app.routers.location import router as location_router
+from app.routers.health import router as health_router
 
 app.include_router(budgets_router)
 app.include_router(backup_router)
@@ -72,6 +73,7 @@ app.include_router(journal_router)
 app.include_router(finance_extras_router)
 app.include_router(hust_academic_router)
 app.include_router(location_router)
+app.include_router(health_router)
 
 # Enable CORS for flexibility
 app.add_middleware(
@@ -166,7 +168,7 @@ async def pin_auth_middleware(request: Request, call_next):
     if not path.startswith("/api/"):
         return await call_next(request)
 
-    exempt_paths = {"/api/health", "/api/webhook/sepay", "/api/webhook/telegram", "/api/webhook/location", "/api/auth/status", "/api/auth/login", "/api/auth/logout"}
+    exempt_paths = {"/api/health", "/api/webhook/sepay", "/api/webhook/telegram", "/api/webhook/location", "/api/webhook/health", "/api/auth/status", "/api/auth/login", "/api/auth/logout"}
     if path in exempt_paths:
         return await call_next(request)
 
@@ -3856,6 +3858,7 @@ def export_sync_data():
         daily_activity_logs = _safe_fetch_all("daily_activity_logs")
         hust_profile = _safe_fetch_all("hust_profile")
         hust_courses = _safe_fetch_all("hust_courses")
+        health_metrics = _safe_fetch_all("health_metrics")
 
         # Clean up and exclude any stale tombstones for habits that are actively logged
         active_habit_log_uids = {f"{r['habit_name']}||{r['date']}" for r in habit_logs if r.get('habit_name') and r.get('date')}
@@ -3882,6 +3885,7 @@ def export_sync_data():
             "daily_activity_logs": daily_activity_logs,
             "hust_profile": hust_profile,
             "hust_courses": hust_courses,
+            "health_metrics": health_metrics,
         }
     finally:
         conn.close()
@@ -4358,6 +4362,35 @@ def import_sync_data(payload: dict):
                         "INSERT INTO daily_activity_logs (date, time, content, source) VALUES (?, ?, ?, ?)",
                         (al_d, al_t, al_c, str(al.get("source") or "sync")),
                     )
+
+        # 11b. Health Metrics
+        for hm in payload.get("health_metrics", []):
+            hm_d = str(hm.get("date") or "").strip()
+            if hm_d:
+                c.execute(
+                    """
+                    INSERT OR REPLACE INTO health_metrics (
+                        date, steps, sleep_minutes, bed_time, wake_time,
+                        resting_hr, avg_hr, active_calories, distance_km,
+                        workout_minutes, water_ml, source, raw_json, updated_at
+                    ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, CURRENT_TIMESTAMP)
+                    """,
+                    (
+                        hm_d,
+                        int(hm.get("steps") or 0),
+                        int(hm.get("sleep_minutes") or 0),
+                        str(hm.get("bed_time") or ""),
+                        str(hm.get("wake_time") or ""),
+                        int(hm.get("resting_hr") or 0),
+                        int(hm.get("avg_hr") or 0),
+                        float(hm.get("active_calories") or 0),
+                        float(hm.get("distance_km") or 0),
+                        int(hm.get("workout_minutes") or 0),
+                        int(hm.get("water_ml") or 0),
+                        str(hm.get("source") or "sync"),
+                        str(hm.get("raw_json") or ""),
+                    ),
+                )
 
         # 12. HUST Profile & Courses
         for hp in payload.get("hust_profile", []):
