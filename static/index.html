@@ -235,10 +235,6 @@
           <div class="flex items-center gap-2 min-w-0 flex-1">
             <h1 id="pageTitle" class="font-extrabold text-lg sm:text-xl tracking-tight text-[#3E5247] truncate">Overview</h1>
             <span id="pageSubtitle" class="text-xs text-[#6F7C6B] hidden md:inline">• All-in-one personal operating center</span>
-            <button type="button" onclick="switchLifeTab('routes')" id="mobileHeaderRoutesBtn" title="Routes" class="md:hidden inline-flex items-center gap-1 px-2.5 py-1 rounded-xl bg-[#F2E4DC] hover:bg-[#E2E5DE] text-[#3E5247] border border-[#BABDB2] text-xs font-bold cursor-pointer shrink-0">
-              <i data-lucide="map-pin" class="w-3.5 h-3.5"></i>
-              <span>Routes</span>
-            </button>
           </div>
 
           <!-- Dynamic Controls based on active tab -->
@@ -2415,39 +2411,46 @@
     </div>
   </div>
 
-  <!-- ================= MOBILE BOTTOM NAVIGATION (Apple iOS 26 Liquid Glass 6-Tab Track) ================= -->
-  <nav id="mobileBottomNav" role="tablist" aria-label="Main navigation" data-liquid-glass="" style="--lg-count: 6; --lg-index: 0;" class="app-bottom-nav lg-track lg-track--tabbar md:hidden fixed z-40 select-none">
-    <span id="bottomNavGlass" class="lg-glass lg-track__glass" aria-hidden="true"></span>
-    <span id="bottomNavPill" class="lg-track__select" aria-hidden="true"></span>
-    <button type="button" role="tab" data-lg-item="0" data-tab="dashboard" id="mobileNav_dashboard" aria-selected="true" aria-label="Overview" class="lg-track__item">
-      <span class="lg-nav__icon"><i data-lucide="layout-dashboard" class="w-5 h-5"></i></span>
-      <span class="lg-nav__label">Overview</span>
-    </button>
-    <button type="button" role="tab" data-lg-item="1" data-tab="finance" id="mobileNav_finance" aria-selected="false" aria-label="Finance" class="lg-track__item">
-      <span class="lg-nav__icon"><i data-lucide="wallet" class="w-5 h-5"></i></span>
-      <span class="lg-nav__label">Finance</span>
-    </button>
-    <button type="button" role="tab" data-lg-item="2" data-tab="subscriptions" id="mobileNav_subscriptions" aria-selected="false" aria-label="Subs" class="lg-track__item">
-      <span class="lg-nav__icon"><i data-lucide="repeat" class="w-5 h-5"></i></span>
-      <span class="lg-nav__label">Subs</span>
-    </button>
-    <button type="button" role="tab" data-lg-item="3" data-tab="todos" id="mobileNav_todos" aria-selected="false" aria-label="Planner" class="lg-track__item">
-      <span class="lg-nav__icon"><i data-lucide="check-square" class="w-5 h-5"></i></span>
-      <span class="lg-nav__label">Planner</span>
-    </button>
-    <button type="button" role="tab" data-lg-item="4" data-tab="study" id="mobileNav_study" aria-selected="false" aria-label="HUST" class="lg-track__item">
-      <span class="lg-nav__icon"><i data-lucide="graduation-cap" class="w-5 h-5"></i></span>
-      <span class="lg-nav__label">HUST</span>
-    </button>
-    <button type="button" role="tab" data-lg-item="5" data-tab="english" id="mobileNav_english" aria-selected="false" aria-label="English" class="lg-track__item">
-      <span class="lg-nav__icon"><i data-lucide="mic" class="w-5 h-5"></i></span>
-      <span class="lg-nav__label">English</span>
-    </button>
-    <button type="button" role="tab" data-lg-item="6" data-tab="journal" id="mobileNav_journal" aria-selected="false" aria-label="Journal" class="lg-track__item">
-      <span class="lg-nav__icon"><i data-lucide="book-open" class="w-5 h-5"></i></span>
-      <span class="lg-nav__label">Journal</span>
-    </button>
-    <span id="bottomNavLens" class="lg-glass lg-track__lens" data-lg-mirror-bare="" aria-hidden="true"></span>
+  <!-- ================= MOBILE BOTTOM NAVIGATION (Clean Flat Bar) ================= -->
+  <nav id="mobileBottomNav" role="tablist" aria-label="Main navigation" class="mobile-flat-nav md:hidden fixed bottom-0 inset-x-0 z-40 select-none bg-[#FFF9F6] border-t border-[#BABDB2] shadow-[0_-4px_16px_rgba(53,33,22,0.06)]">
+    <div class="mobile-flat-nav__scroll flex items-center gap-1 px-2 pt-1.5 overflow-x-auto no-scrollbar">
+      <button type="button" role="tab" onclick="switchLifeTab('dashboard')" data-tab="dashboard" id="mobileNav_dashboard" aria-selected="true" aria-label="Overview" class="mobile-flat-nav__item">
+        <i data-lucide="layout-dashboard" class="w-4 h-4"></i>
+        <span>Overview</span>
+      </button>
+      <button type="button" role="tab" onclick="switchLifeTab('finance')" data-tab="finance" id="mobileNav_finance" aria-selected="false" aria-label="Finance" class="mobile-flat-nav__item">
+        <i data-lucide="wallet" class="w-4 h-4"></i>
+        <span>Finance</span>
+      </button>
+      <button type="button" role="tab" onclick="switchLifeTab('subscriptions')" data-tab="subscriptions" id="mobileNav_subscriptions" aria-selected="false" aria-label="Subs" class="mobile-flat-nav__item">
+        <i data-lucide="repeat" class="w-4 h-4"></i>
+        <span>Subs</span>
+      </button>
+      <button type="button" role="tab" onclick="switchLifeTab('calendar')" data-tab="calendar" id="mobileNav_calendar" aria-selected="false" aria-label="Calendar" class="mobile-flat-nav__item">
+        <i data-lucide="calendar-days" class="w-4 h-4"></i>
+        <span>Calendar</span>
+      </button>
+      <button type="button" role="tab" onclick="switchLifeTab('todos')" data-tab="todos" id="mobileNav_todos" aria-selected="false" aria-label="Planner" class="mobile-flat-nav__item">
+        <i data-lucide="check-square" class="w-4 h-4"></i>
+        <span>Planner</span>
+      </button>
+      <button type="button" role="tab" onclick="switchLifeTab('routes')" data-tab="routes" id="mobileNav_routes" aria-selected="false" aria-label="Routes" class="mobile-flat-nav__item">
+        <i data-lucide="map-pin" class="w-4 h-4"></i>
+        <span>Routes</span>
+      </button>
+      <button type="button" role="tab" onclick="switchLifeTab('study')" data-tab="study" id="mobileNav_study" aria-selected="false" aria-label="HUST" class="mobile-flat-nav__item">
+        <i data-lucide="graduation-cap" class="w-4 h-4"></i>
+        <span>HUST</span>
+      </button>
+      <button type="button" role="tab" onclick="switchLifeTab('english')" data-tab="english" id="mobileNav_english" aria-selected="false" aria-label="English" class="mobile-flat-nav__item">
+        <i data-lucide="mic" class="w-4 h-4"></i>
+        <span>English</span>
+      </button>
+      <button type="button" role="tab" onclick="switchLifeTab('journal')" data-tab="journal" id="mobileNav_journal" aria-selected="false" aria-label="Journal" class="mobile-flat-nav__item">
+        <i data-lucide="book-open" class="w-4 h-4"></i>
+        <span>Journal</span>
+      </button>
+    </div>
   </nav>
 
   <!-- ================= PIN LOCK OVERLAY ================= -->
@@ -2600,7 +2603,6 @@
   <script src="/static/js/hust_academic.js?v=3.7.0"></script>
   <script src="/static/js/location_tracker.js?v=1.0.0"></script>
   <script src="/static/js/english_tracker.js?v=3.6.0"></script>
-  <script src="/static/js/liquid_glass_nav.js?v=3.6.0"></script>
   <script>
     if ('serviceWorker' in navigator) {
       window.addEventListener('load', () => {

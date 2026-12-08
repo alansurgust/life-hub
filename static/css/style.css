@@ -492,11 +492,49 @@ html, body {
   }
 }
 
+/* Clean Flat Mobile Bottom Navigation (replaces Liquid Glass) */
+.mobile-flat-nav {
+  padding-bottom: max(0.375rem, env(safe-area-inset-bottom));
+}
+
+.mobile-flat-nav__scroll {
+  -webkit-overflow-scrolling: touch;
+  scrollbar-width: none;
+}
+
+.mobile-flat-nav__scroll::-webkit-scrollbar {
+  display: none;
+}
+
+.mobile-flat-nav__item {
+  flex: 0 0 auto;
+  min-width: 58px;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 2px;
+  padding: 6px 8px;
+  border-radius: 12px;
+  color: #6F7C6B;
+  font-size: 10px;
+  font-weight: 700;
+  line-height: 1.1;
+  transition: background-color 140ms ease, color 140ms ease;
+  cursor: pointer;
+}
+
+.mobile-flat-nav__item[aria-selected="true"] {
+  background-color: #3E5247;
+  color: #FFF9F6;
+}
+
 @media (min-width: 768px) {
   #mainScrollArea {
     padding-bottom: 0 !important;
   }
   #mobileBottomNav,
+  .mobile-flat-nav,
   .app-bottom-nav,
   .app-bottom-nav.lg-track:not([data-lg-copy]) {
     display: none !important;
