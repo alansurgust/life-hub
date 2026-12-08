@@ -4381,7 +4381,7 @@ def import_sync_data(payload: dict):
                 """
                 SELECT id, steps, sleep_minutes, bed_time, wake_time, resting_hr, avg_hr,
                        active_calories, distance_km, workout_minutes, water_ml,
-                       hr_series, source, raw_json, updated_at
+                       hr_series, sleep_stages, source, raw_json, updated_at
                 FROM health_metrics WHERE date = ?
                 """,
                 (hm_d,),
@@ -4393,8 +4393,8 @@ def import_sync_data(payload: dict):
                     INSERT INTO health_metrics (
                         date, steps, sleep_minutes, bed_time, wake_time,
                         resting_hr, avg_hr, active_calories, distance_km,
-                        workout_minutes, water_ml, hr_series, source, raw_json, updated_at
-                    ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+                        workout_minutes, water_ml, hr_series, sleep_stages, source, raw_json, updated_at
+                    ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
                     """,
                     (
                         hm_d,
@@ -4409,6 +4409,7 @@ def import_sync_data(payload: dict):
                         int(hm.get("workout_minutes") or 0),
                         int(hm.get("water_ml") or 0),
                         str(hm.get("hr_series") or ""),
+                        str(hm.get("sleep_stages") or ""),
                         str(hm.get("source") or "sync"),
                         str(hm.get("raw_json") or ""),
                         rem_up or datetime.datetime.now().isoformat(),
@@ -4420,6 +4421,7 @@ def import_sync_data(payload: dict):
                 if rem_up and loc_up and rem_up < loc_up:
                     continue
                 merged_hr_series = str(hm.get("hr_series") or "") or str(existing_hm["hr_series"] or "")
+                merged_sleep_stages = str(hm.get("sleep_stages") or "") or str(existing_hm["sleep_stages"] or "")
                 merged_raw_json = str(hm.get("raw_json") or "") or str(existing_hm["raw_json"] or "")
                 merged_bed = str(hm.get("bed_time") or "") or str(existing_hm["bed_time"] or "")
                 merged_wake = str(hm.get("wake_time") or "") or str(existing_hm["wake_time"] or "")
@@ -4429,7 +4431,7 @@ def import_sync_data(payload: dict):
                     UPDATE health_metrics SET
                         steps = ?, sleep_minutes = ?, bed_time = ?, wake_time = ?,
                         resting_hr = ?, avg_hr = ?, active_calories = ?, distance_km = ?,
-                        workout_minutes = ?, water_ml = ?, hr_series = ?, source = ?, raw_json = ?, updated_at = ?
+                        workout_minutes = ?, water_ml = ?, hr_series = ?, sleep_stages = ?, source = ?, raw_json = ?, updated_at = ?
                     WHERE id = ?
                     """,
                     (
@@ -4444,6 +4446,7 @@ def import_sync_data(payload: dict):
                         max(int(existing_hm["workout_minutes"] or 0), int(hm.get("workout_minutes") or 0)),
                         max(int(existing_hm["water_ml"] or 0), int(hm.get("water_ml") or 0)),
                         merged_hr_series,
+                        merged_sleep_stages,
                         merged_source,
                         merged_raw_json,
                         rem_up or loc_up or datetime.datetime.now().isoformat(),

@@ -701,6 +701,7 @@ def init_db():
             workout_minutes INTEGER DEFAULT 0,
             water_ml INTEGER DEFAULT 0,
             hr_series TEXT DEFAULT '',
+            sleep_stages TEXT DEFAULT '',
             source TEXT DEFAULT 'apple_health',
             raw_json TEXT DEFAULT '',
             updated_at DATETIME DEFAULT CURRENT_TIMESTAMP
@@ -785,6 +786,8 @@ def init_db():
         hm_cols = [r[1] for r in cursor.execute("PRAGMA table_info(health_metrics)").fetchall()]
         if "hr_series" not in hm_cols:
             cursor.execute("ALTER TABLE health_metrics ADD COLUMN hr_series TEXT DEFAULT ''")
+        if "sleep_stages" not in hm_cols:
+            cursor.execute("ALTER TABLE health_metrics ADD COLUMN sleep_stages TEXT DEFAULT ''")
     except Exception:
         pass
 

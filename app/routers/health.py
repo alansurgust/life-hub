@@ -249,6 +249,202 @@ def _decode_hr_series(raw: Any) -> List[Dict[str, Any]]:
     return _parse_hr_series(raw)
 
 
+def _parse_sleep_stages(payload: Dict[str, Any]) -> Dict[str, int]:
+    """Extract {deep, light, rem, awake} in minutes if provided."""
+    raw = payload.get("sleep_stages")
+    out = {"deep": 0, "light": 0, "rem": 0, "awake": 0}
+    if isinstance(raw, str) and raw.strip():
+        try:
+            raw = json.loads(raw)
+        except Exception:
+            raw = None
+    if isinstance(raw, dict):
+        for k in ("deep", "light", "rem", "awake"):
+            v = _parse_int(raw.get(k) if raw.get(k) is not None else raw.get(f"{k}_min"))
+            if v and v > 0:
+                out[k] = v
+    for k in ("deep", "light", "rem", "awake"):
+        v = _parse_int(payload.get(f"{k}_min") if payload.get(f"{k}_min") is not None else payload.get(f"sleep_{k}"))
+        if v and v > 0:
+            out[k] = v
+    return out
+
+
+def _decode_sleep_stages(raw: Any) -> Dict[str, int]:
+    if not raw:
+        return {"deep": 0, "light": 0, "rem": 0, "awake": 0}
+    try:
+        parsed = json.loads(str(raw))
+        if isinstance(parsed, dict):
+            return {
+                "deep": int(parsed.get("deep") or 0),
+                "light": int(parsed.get("light") or 0),
+                "rem": int(parsed.get("rem") or 0),
+                "awake": int(parsed.get("awake") or 0),
+            }
+    except Exception:
+        pass
+    return {"deep": 0, "light": 0, "rem": 0, "awake": 0}
+
+
+def compute_daily_health_score(row: Dict[str, Any]) -> Dict[str, Any]:
+    """Compute 0-100 daily health score from Steps (35), Sleep (35), Calories (15), HR (15)."""
+    steps = int(row.get("steps") or 0)
+    sleep_m = int(row.get("sleep_minutes") or 0)
+    cal = float(row.get("active_calories") or 0.0)
+    hr = int(row.get("resting_hr") or row.get("avg_hr") or 0)
+
+    steps_pts = min(35, int(round((steps / 10000.0) * 35.0))) if steps > 0 else 0
+    sleep_pts = min(35, int(round((sleep_m / 450.0) * 35.0))) if sleep_m > 0 else 0
+    cal_pts = min(15, int(round((cal / 500.0) * 15.0))) if cal > 0 else 0
+    if 45 <= hr <= 85:
+        hr_pts = 15
+    elif hr > 0:
+        hr_pts = 10
+    else:
+        hr_pts = 0
+
+    total = steps_pts + sleep_pts + cal_pts + hr_pts
+    if total >= 85:
+        label = "Xuất sắc"
+    elif total >= 70:
+        label = "Tốt"
+    elif total >= 50:
+        label = "Khá"
+    else:
+        label = "Cần cải thiện"
+
+    return {
+        "total": total,
+        "label": label,
+        "breakdown": {
+            "steps": steps_pts,
+            "sleep": sleep_pts,
+            "calories": cal_pts,
+            "hr": hr_pts,
+        },
+    }
+
+
+def _hhmm_to_rel_hours(hhmm: str, is_bed: bool) -> Optional[float]:
+    if not hhmm or ":" not in hhmm:
+        return None
+    try:
+        hh, mm = hhmm.split(":", 1)
+        h = int(hh) + int(mm) / 60.0
+        if is_bed and h >= 12.0:
+            # 22:00 -> -2.0h relative to midnight; 01:00 -> +1.0h
+            return round(h - 24.0, 2)
+        return round(h, 2)
+    except Exception:
+        return None
+
+
+def _build_period_analytics(rows: List[Dict[str, Any]], anchor_iso: str) -> Dict[str, Any]:
+    by_date: Dict[str, Dict[str, Any]] = {str(r.get("date") or ""): r for r in rows if r.get("date")}
+    try:
+        anchor_d = datetime.date.fromisoformat(anchor_iso[:10])
+    except Exception:
+        anchor_d = _get_vn_today()
+
+    def _avg_nz(vals: List[float]) -> float:
+        nz = [v for v in vals if v > 0]
+        return round(sum(nz) / len(nz), 1) if nz else 0.0
+
+    def _delta(cur: float, prev: float) -> Optional[int]:
+        if cur > 0 and prev > 0:
+            return int(round(((cur - prev) / prev) * 100.0))
+        return None
+
+    def _series_for_metric(key: str) -> Dict[str, Any]:
+        # Week: 7 days ending at anchor_d; prev_week: 7 days before that
+        w_dates = [(anchor_d - datetime.timedelta(days=i)).isoformat() for i in range(6, -1, -1)]
+        pw_dates = [(anchor_d - datetime.timedelta(days=i)).isoformat() for i in range(13, 6, -1)]
+        w_vals = [float((by_date.get(d) or {}).get(key) or 0) for d in w_dates]
+        pw_vals = [float((by_date.get(d) or {}).get(key) or 0) for d in pw_dates]
+        w_avg = _avg_nz(w_vals)
+        pw_avg = _avg_nz(pw_vals)
+
+        # Month: 30 days ending at anchor_d
+        m_dates = [(anchor_d - datetime.timedelta(days=i)).isoformat() for i in range(29, -1, -1)]
+        pm_dates = [(anchor_d - datetime.timedelta(days=i)).isoformat() for i in range(59, 29, -1)]
+        m_vals = [float((by_date.get(d) or {}).get(key) or 0) for d in m_dates]
+        pm_vals = [float((by_date.get(d) or {}).get(key) or 0) for d in pm_dates]
+        m_avg = _avg_nz(m_vals)
+        pm_avg = _avg_nz(pm_vals)
+
+        # Year: 12 months ending at anchor_d's month
+        y_months: List[str] = []
+        y_labels: List[str] = []
+        cur_y, cur_m = anchor_d.year, anchor_d.month
+        for offset in range(11, -1, -1):
+            mo = cur_m - offset
+            yr = cur_y
+            while mo <= 0:
+                mo += 12
+                yr -= 1
+            ym = f"{yr:04d}-{mo:02d}"
+            y_months.append(ym)
+            y_labels.append(f"T{mo}")
+
+        y_vals: List[float] = []
+        for ym in y_months:
+            m_rows = [float(r.get(key) or 0) for dt, r in by_date.items() if dt.startswith(ym)]
+            y_vals.append(_avg_nz(m_rows))
+        y_avg = _avg_nz(y_vals)
+
+        return {
+            "week": {
+                "labels": [d[5:] for d in w_dates],
+                "dates": w_dates,
+                "values": w_vals,
+                "avg": w_avg,
+                "prev_avg": pw_avg,
+                "delta_pct": _delta(w_avg, pw_avg),
+            },
+            "month": {
+                "labels": [d[8:] for d in m_dates],
+                "dates": m_dates,
+                "values": m_vals,
+                "avg": m_avg,
+                "prev_avg": pm_avg,
+                "delta_pct": _delta(m_avg, pm_avg),
+            },
+            "year": {
+                "labels": y_labels,
+                "months": y_months,
+                "values": y_vals,
+                "avg": y_avg,
+                "prev_avg": 0.0,
+                "delta_pct": None,
+            },
+        }
+
+    # Sleep schedule (bed_time & wake_time) over last 14 available days
+    sched_rows = sorted(
+        [r for r in rows if (r.get("bed_time") or r.get("wake_time"))],
+        key=lambda x: str(x.get("date") or ""),
+    )[-14:]
+    sleep_schedule = [
+        {
+            "date": r.get("date"),
+            "label": str(r.get("date") or "")[5:],
+            "bed_time": r.get("bed_time") or "",
+            "wake_time": r.get("wake_time") or "",
+            "bed_rel": _hhmm_to_rel_hours(str(r.get("bed_time") or ""), True),
+            "wake_hour": _hhmm_to_rel_hours(str(r.get("wake_time") or ""), False),
+        }
+        for r in sched_rows
+    ]
+
+    return {
+        "steps": _series_for_metric("steps"),
+        "sleep_minutes": _series_for_metric("sleep_minutes"),
+        "active_calories": _series_for_metric("active_calories"),
+        "sleep_schedule": sleep_schedule,
+    }
+
+
 def _auto_tick_health_habits(conn, date_iso: str, merged_row: Dict[str, Any]) -> List[str]:
     ticked: List[str] = []
     try:
@@ -345,6 +541,13 @@ def upsert_health_metrics(conn, payload: Dict[str, Any]) -> Tuple[Dict[str, Any]
         hr_series_str = str(existing.get("hr_series") or "")
         hr_points_in = _decode_hr_series(hr_series_str)
 
+    stages_in = _parse_sleep_stages(payload)
+    if any(v > 0 for v in stages_in.values()):
+        sleep_stages_str = json.dumps(stages_in, ensure_ascii=False)
+    else:
+        sleep_stages_str = str(existing.get("sleep_stages") or "")
+        stages_in = _decode_sleep_stages(sleep_stages_str)
+
     source_in = str(payload.get("source") or "").strip()
     source_val = source_in or str(existing.get("source") or "apple_health")
 
@@ -373,6 +576,7 @@ def upsert_health_metrics(conn, payload: Dict[str, Any]) -> Tuple[Dict[str, Any]
         "workout_minutes": _merge_int(wmin_in, existing.get("workout_minutes")),
         "water_ml": _merge_int(water_in, existing.get("water_ml")),
         "hr_series": hr_series_str,
+        "sleep_stages": sleep_stages_str,
         "source": source_val,
         "raw_json": json.dumps(payload, ensure_ascii=False)[:4000],
     }
@@ -382,8 +586,8 @@ def upsert_health_metrics(conn, payload: Dict[str, Any]) -> Tuple[Dict[str, Any]
         INSERT INTO health_metrics (
             date, steps, sleep_minutes, bed_time, wake_time,
             resting_hr, avg_hr, active_calories, distance_km,
-            workout_minutes, water_ml, hr_series, source, raw_json, updated_at
-        ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, CURRENT_TIMESTAMP)
+            workout_minutes, water_ml, hr_series, sleep_stages, source, raw_json, updated_at
+        ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, CURRENT_TIMESTAMP)
         ON CONFLICT(date) DO UPDATE SET
             steps = excluded.steps,
             sleep_minutes = excluded.sleep_minutes,
@@ -396,6 +600,7 @@ def upsert_health_metrics(conn, payload: Dict[str, Any]) -> Tuple[Dict[str, Any]
             workout_minutes = excluded.workout_minutes,
             water_ml = excluded.water_ml,
             hr_series = excluded.hr_series,
+            sleep_stages = excluded.sleep_stages,
             source = excluded.source,
             raw_json = excluded.raw_json,
             updated_at = CURRENT_TIMESTAMP
@@ -413,6 +618,7 @@ def upsert_health_metrics(conn, payload: Dict[str, Any]) -> Tuple[Dict[str, Any]
             merged["workout_minutes"],
             merged["water_ml"],
             merged["hr_series"],
+            merged["sleep_stages"],
             merged["source"],
             merged["raw_json"],
         ),
@@ -421,6 +627,8 @@ def upsert_health_metrics(conn, payload: Dict[str, Any]) -> Tuple[Dict[str, Any]
     ticked = _auto_tick_health_habits(conn, date_iso, merged)
     merged["sleep_label"] = _format_sleep_vn(merged["sleep_minutes"])
     merged["hr_points"] = hr_points_in
+    merged["sleep_stages_obj"] = stages_in
+    merged["daily_score"] = compute_daily_health_score(merged)
     return merged, ticked
 
 
@@ -462,7 +670,7 @@ async def webhook_health(request: Request):
 
 
 @router.get("/api/health-metrics/summary")
-def get_health_summary(days: int = Query(7, ge=1, le=90)):
+def get_health_summary(days: int = Query(365, ge=1, le=730), anchor_date: Optional[str] = None):
     today_iso = _get_vn_today().isoformat()
     conn = get_db_connection()
     try:
@@ -470,7 +678,7 @@ def get_health_summary(days: int = Query(7, ge=1, le=90)):
             """
             SELECT date, steps, sleep_minutes, bed_time, wake_time,
                    resting_hr, avg_hr, active_calories, distance_km,
-                   workout_minutes, water_ml, hr_series, source, updated_at
+                   workout_minutes, water_ml, hr_series, sleep_stages, source, updated_at
             FROM health_metrics
             ORDER BY date DESC
             LIMIT ?
@@ -478,7 +686,7 @@ def get_health_summary(days: int = Query(7, ge=1, le=90)):
             (days,),
         ).fetchall()
 
-        history: List[Dict[str, Any]] = []
+        history_all: List[Dict[str, Any]] = []
         for r in rows:
             d = dict(r)
             d["sleep_label"] = _format_sleep_vn(int(d.get("sleep_minutes") or 0))
@@ -486,10 +694,15 @@ def get_health_summary(days: int = Query(7, ge=1, le=90)):
             d["hr_points"] = pts
             d["min_hr"] = min((p.get("min", p["bpm"]) for p in pts), default=0)
             d["max_hr"] = max((p.get("max", p["bpm"]) for p in pts), default=0)
-            history.append(d)
+            d["sleep_stages_obj"] = _decode_sleep_stages(d.get("sleep_stages"))
+            d["daily_score"] = compute_daily_health_score(d)
+            history_all.append(d)
 
-        today_row = next((h for h in history if h.get("date") == today_iso), None)
-        latest_row = history[0] if history else None
+        today_row = next((h for h in history_all if h.get("date") == today_iso), None)
+        latest_row = history_all[0] if history_all else None
+        anchor = anchor_date or (today_row["date"] if today_row else (latest_row["date"] if latest_row else today_iso))
+        analytics = _build_period_analytics(history_all, anchor)
+        history = history_all[:30]
 
         avg_src = history[:7]
         def _avg_nonzero(key: str) -> int:
@@ -511,6 +724,7 @@ def get_health_summary(days: int = Query(7, ge=1, le=90)):
             "latest": latest_row,
             "history": history,
             "avg_7d": avg_7d,
+            "analytics": analytics,
         }
     finally:
         conn.close()

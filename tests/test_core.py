@@ -288,6 +288,7 @@ class TestLifeHubCore(unittest.TestCase):
                 workout_minutes INTEGER DEFAULT 0,
                 water_ml INTEGER DEFAULT 0,
                 hr_series TEXT DEFAULT '',
+                sleep_stages TEXT DEFAULT '',
                 source TEXT DEFAULT 'apple_health',
                 raw_json TEXT DEFAULT '',
                 updated_at DATETIME DEFAULT CURRENT_TIMESTAMP
@@ -323,6 +324,16 @@ class TestLifeHubCore(unittest.TestCase):
         self.assertEqual(ticked2, ["10.000 steps (previous day)"])
         log_row = conn.execute("SELECT date FROM habit_logs WHERE habit_id = 2").fetchone()
         self.assertEqual(log_row["date"], "2026-12-08")
+
+        # Daily score & period analytics check
+        from app.routers.health import compute_daily_health_score, _build_period_analytics
+        sc = compute_daily_health_score({"steps": 10000, "sleep_minutes": 450, "active_calories": 500, "resting_hr": 62})
+        self.assertEqual(sc["total"], 100)
+        self.assertEqual(sc["label"], "Xuất sắc")
+        ana = _build_period_analytics([{"date": "2026-12-07", "steps": 7500, "sleep_minutes": 420, "active_calories": 400, "bed_time": "22:30", "wake_time": "05:30"}], "2026-12-07")
+        self.assertEqual(len(ana["steps"]["week"]["values"]), 7)
+        self.assertEqual(len(ana["steps"]["year"]["values"]), 12)
+        self.assertEqual(len(ana["sleep_schedule"]), 1)
         conn.close()
 
 
