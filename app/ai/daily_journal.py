@@ -149,6 +149,7 @@ async def synthesize_and_save_daily_journal(date_iso: Optional[str] = None) -> T
             logger.debug(f"[Journal Synthesis] AI fallback to deterministic: {e}")
 
     conn = get_db_connection()
+    diary_ticked: List[str] = []
     try:
         c = conn.cursor()
         c.execute(
@@ -165,6 +166,7 @@ async def synthesize_and_save_daily_journal(date_iso: Optional[str] = None) -> T
             """,
             (target_date, title, content, mood, gratitude, improvement),
         )
+        diary_ticked = auto_tick_diary_habit(conn, target_date)
         conn.commit()
         saved = dict(c.execute("SELECT * FROM journal_entries WHERE date = ?", (target_date,)).fetchone())
     finally:
@@ -182,11 +184,48 @@ async def synthesize_and_save_daily_journal(date_iso: Optional[str] = None) -> T
     except Exception:
         pass
 
+    tick_note = f"\n✅ Đã tự động tích habit: {', '.join(diary_ticked)}" if diary_ticked else ""
     tg_msg = (
         f"📓 Đã tổng hợp & lưu vào tab Journal ({target_date}):\n"
         f"• {title}\n\n"
         f"{content}\n\n"
         f"✨ Điểm tích cực: {gratitude}\n"
         f"🎯 Ngày mai: {improvement}"
+        f"{tick_note}"
     )
     return tg_msg, saved
+
+
+def auto_tick_diary_habit(conn, target_date: str) -> List[str]:
+    """Auto-tick any diary/journal habit (e.g. 'keep diary') for target_date."""
+    ticked: List[str] = []
+    try:
+        habits = conn.execute("SELECT id, name FROM habits").fetchall()
+    except Exception:
+        return ticked
+    for h in habits:
+        h_name = str(h["name"] or "")
+        n = h_name.lower()
+        if any(k in n for k in ("diary", "journal", "nhật ký")):
+            try:
+                exists = conn.execute(
+                    "SELECT 1 FROM habit_logs WHERE habit_id = ? AND date = ?",
+                    (h["id"], target_date),
+                ).fetchone()
+                if not exists:
+                    conn.execute(
+                        "DELETE FROM deleted_records WHERE table_name = 'habit_logs' AND record_uid LIKE ?",
+                        (f"%||{target_date}",),
+                    )
+                    conn.execute(
+                        "INSERT OR IGNORE INTO habit_logs (habit_id, date, status) VALUES (?, ?, 1)",
+                        (h["id"], target_date),
+                    )
+                    conn.execute(
+                        "UPDATE habits SET streak = streak + 1, best_streak = MAX(best_streak, streak + 1), updated_at = CURRENT_TIMESTAMP WHERE id = ?",
+                        (h["id"],),
+                    )
+                    ticked.append(h_name)
+            except Exception:
+                continue
+    return ticked

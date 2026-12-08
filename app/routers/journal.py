@@ -54,6 +54,11 @@ def save_journal(entry: JournalEntryCreate):
                 entry.improvement or "",
             ),
         )
+        try:
+            from app.ai.daily_journal import auto_tick_diary_habit
+            auto_tick_diary_habit(conn, entry.date)
+        except Exception:
+            pass
         conn.commit()
         c.execute("SELECT * FROM journal_entries WHERE date = ?", (entry.date,))
         saved = dict(c.fetchone())

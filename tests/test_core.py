@@ -293,7 +293,13 @@ class TestLifeHubCore(unittest.TestCase):
                 raw_json TEXT DEFAULT '',
                 updated_at DATETIME DEFAULT CURRENT_TIMESTAMP
             );
-            CREATE TABLE habits (id INTEGER PRIMARY KEY, name TEXT);
+            CREATE TABLE habits (
+                id INTEGER PRIMARY KEY,
+                name TEXT,
+                streak INTEGER DEFAULT 0,
+                best_streak INTEGER DEFAULT 0,
+                updated_at DATETIME DEFAULT CURRENT_TIMESTAMP
+            );
             CREATE TABLE habit_logs (
                 id INTEGER PRIMARY KEY AUTOINCREMENT,
                 habit_id INTEGER,
@@ -301,8 +307,14 @@ class TestLifeHubCore(unittest.TestCase):
                 status INTEGER,
                 UNIQUE(habit_id, date)
             );
-            INSERT INTO habits VALUES (1, 'wake up before 6am');
-            INSERT INTO habits VALUES (2, '10.000 steps (previous day)');
+            CREATE TABLE deleted_records (
+                id INTEGER PRIMARY KEY AUTOINCREMENT,
+                table_name TEXT,
+                record_uid TEXT
+            );
+            INSERT INTO habits (id, name) VALUES (1, 'wake up before 6am');
+            INSERT INTO habits (id, name) VALUES (2, '10.000 steps (previous day)');
+            INSERT INTO habits (id, name) VALUES (3, 'keep diary');
             """
         )
 
@@ -324,6 +336,10 @@ class TestLifeHubCore(unittest.TestCase):
         self.assertEqual(ticked2, ["10.000 steps (previous day)"])
         log_row = conn.execute("SELECT date FROM habit_logs WHERE habit_id = 2").fetchone()
         self.assertEqual(log_row["date"], "2026-12-08")
+
+        from app.ai.daily_journal import auto_tick_diary_habit
+        d_ticked = auto_tick_diary_habit(conn, "2026-12-08")
+        self.assertEqual(d_ticked, ["keep diary"])
 
         # Daily score & period analytics check
         from app.routers.health import compute_daily_health_score, _build_period_analytics

@@ -373,7 +373,7 @@ async def notify_new_expense_to_telegram(
 
 
 def build_habits_checkin_keyboard() -> Optional[Dict[str, Any]]:
-    """Build 1-tap inline check-in buttons for today's remaining habits."""
+    """Build interactive 1-tap toggle checklist buttons for today's habits."""
     today_str = _get_vn_today().isoformat()
     conn = get_db_connection()
     try:
@@ -385,14 +385,16 @@ def build_habits_checkin_keyboard() -> Optional[Dict[str, Any]]:
     finally:
         conn.close()
 
-    remaining = [h for h in habits if h["id"] not in done_ids]
-    if not remaining:
+    if not habits:
         return None
     rows = []
-    for i in range(0, len(remaining[:10]), 2):
-        chunk = remaining[i:i + 2]
+    for i in range(0, len(habits[:16]), 2):
+        chunk = habits[i:i + 2]
         rows.append([
-            {"text": f"✓ {str(h['name'])[:22]}", "callback_data": f"habdone:{h['id']}"}
+            {
+                "text": f"{'✅' if h['id'] in done_ids else '⬜'} {str(h['name'])[:22]}",
+                "callback_data": f"habtoggle:{h['id']}",
+            }
             for h in chunk
         ])
     return {"inline_keyboard": rows}
@@ -1732,27 +1734,45 @@ async def handle_telegram_update(update: Dict[str, Any]) -> bool:
             await answer_callback_query(cb_id, "Unauthorized")
             return False
 
-        if cb_data.startswith("habdone:"):
+        if cb_data.startswith("habdone:") or cb_data.startswith("habtoggle:"):
+            is_toggle = cb_data.startswith("habtoggle:")
             try:
                 hid = int(cb_data.split(":", 1)[1])
             except Exception:
                 await answer_callback_query(cb_id, "ID không hợp lệ")
                 return False
             today_str = _get_vn_today().isoformat()
+            h_name = ""
+            now_done = True
             conn = get_db_connection()
             try:
-                conn.execute("DELETE FROM deleted_records WHERE table_name = 'habit_logs' AND record_uid LIKE ?", (f"%||{today_str}",))
+                h_row = conn.execute("SELECT name FROM habits WHERE id = ?", (hid,)).fetchone()
+                h_name = str(h_row["name"]) if h_row else ""
                 c = conn.cursor()
-                c.execute("INSERT OR IGNORE INTO habit_logs (habit_id, date, status) VALUES (?, ?, 1)", (hid, today_str))
-                if c.rowcount > 0:
-                    c.execute("UPDATE habits SET streak = streak + 1, best_streak = MAX(best_streak, streak + 1), updated_at = CURRENT_TIMESTAMP WHERE id = ?", (hid,))
+                exists = c.execute(
+                    "SELECT 1 FROM habit_logs WHERE habit_id = ? AND date = ? AND status = 1",
+                    (hid, today_str),
+                ).fetchone()
+                if is_toggle and exists:
+                    c.execute("DELETE FROM habit_logs WHERE habit_id = ? AND date = ?", (hid, today_str))
+                    c.execute("UPDATE habits SET streak = MAX(0, streak - 1), updated_at = CURRENT_TIMESTAMP WHERE id = ?", (hid,))
+                    now_done = False
+                elif not exists:
+                    c.execute("DELETE FROM deleted_records WHERE table_name = 'habit_logs' AND record_uid LIKE ?", (f"%||{today_str}",))
+                    c.execute("INSERT OR IGNORE INTO habit_logs (habit_id, date, status) VALUES (?, ?, 1)", (hid, today_str))
+                    if c.rowcount > 0:
+                        c.execute("UPDATE habits SET streak = streak + 1, best_streak = MAX(best_streak, streak + 1), updated_at = CURRENT_TIMESTAMP WHERE id = ?", (hid,))
+                    now_done = True
                 conn.commit()
             finally:
                 conn.close()
-            await answer_callback_query(cb_id, "✓ Đã tick thói quen hôm nay!")
+            toast = f"✅ Đã tích: {h_name or 'habit'}" if now_done else f"⬜ Đã bỏ tích: {h_name or 'habit'}"
+            await answer_callback_query(cb_id, toast)
             if cb_msg_id:
                 kb = build_habits_checkin_keyboard() or {"inline_keyboard": []}
-                await edit_telegram_message(cb_chat_id, int(cb_msg_id), _build_habits_list(), reply_markup=kb)
+                orig_txt = str(cb_msg.get("text") or "").strip()
+                new_txt = _build_habits_list() if (not orig_txt or orig_txt.startswith("🔥")) else orig_txt
+                await edit_telegram_message(cb_chat_id, int(cb_msg_id), new_txt, reply_markup=kb)
             return True
 
         if cb_data.startswith("tododone:"):
@@ -2146,7 +2166,7 @@ async def handle_telegram_update(update: Dict[str, Any]) -> bool:
         await send_telegram_message(chat_id, await build_morning_briefing())
         return False
     if cmd == "/evening":
-        await send_telegram_message(chat_id, build_evening_summary())
+        await send_telegram_message(chat_id, build_evening_summary(), reply_markup=build_habits_checkin_keyboard())
         return False
     if cmd in ("/birthdays", "/birthday"):
         await send_telegram_message(chat_id, build_birthdays_list())
@@ -2637,8 +2657,9 @@ async def check_and_send_daily_briefings() -> int:
             finally:
                 conn_w.close()
     delivered = False
+    ev_markup = build_habits_checkin_keyboard() if target_key == "tg_last_evening_brief" else None
     for cid in allowed:
-        if await send_telegram_message(cid, text):
+        if await send_telegram_message(cid, text, reply_markup=ev_markup):
             delivered = True
 
     if delivered:
@@ -2961,8 +2982,9 @@ async def check_and_send_weekly_digest() -> int:
 
     text = build_weekly_digest()
     delivered = False
+    ev_markup = build_habits_checkin_keyboard() if target_key == "tg_last_evening_brief" else None
     for cid in allowed:
-        if await send_telegram_message(cid, text):
+        if await send_telegram_message(cid, text, reply_markup=ev_markup):
             delivered = True
     if delivered:
         conn = get_db_connection()
@@ -3023,8 +3045,9 @@ async def check_and_send_important_gmail(dry_run: bool = False) -> str | int:
 
     text = "📬 Email quan trọng mới:\n" + "\n".join(f"• {m.get('from')}\n  {m.get('subject')}" for _, m in new_msgs[:5])
     delivered = False
+    ev_markup = build_habits_checkin_keyboard() if target_key == "tg_last_evening_brief" else None
     for cid in allowed:
-        if await send_telegram_message(cid, text):
+        if await send_telegram_message(cid, text, reply_markup=ev_markup):
             delivered = True
     if delivered:
         for k, _ in new_msgs:

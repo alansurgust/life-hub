@@ -478,7 +478,8 @@ def _auto_tick_health_habits(conn, date_iso: str, merged_row: Dict[str, Any]) ->
 
         if should_tick:
             target_date = date_iso
-            if "previous" in n:
+            is_wake_habit = ("wake" in n or "dậy" in n) and "6" in n
+            if "previous" in n or is_wake_habit:
                 try:
                     d_obj = datetime.date.fromisoformat(date_iso)
                     if d_obj < _get_vn_today():
@@ -492,8 +493,16 @@ def _auto_tick_health_habits(conn, date_iso: str, merged_row: Dict[str, Any]) ->
                 ).fetchone()
                 if not existing_log:
                     conn.execute(
+                        "DELETE FROM deleted_records WHERE table_name = 'habit_logs' AND record_uid LIKE ?",
+                        (f"%||{target_date}",),
+                    )
+                    conn.execute(
                         "INSERT OR IGNORE INTO habit_logs (habit_id, date, status) VALUES (?, ?, 1)",
                         (h_id, target_date),
+                    )
+                    conn.execute(
+                        "UPDATE habits SET streak = streak + 1, best_streak = MAX(best_streak, streak + 1), updated_at = CURRENT_TIMESTAMP WHERE id = ?",
+                        (h_id,),
                     )
                     ticked.append(h_name)
             except Exception:
@@ -660,6 +669,20 @@ async def webhook_health(request: Request):
         conn.commit()
     finally:
         conn.close()
+
+    if ticked:
+        try:
+            from app.ai.telegram_bot import _get_allowed_chat_ids, send_telegram_message
+            cids = _get_allowed_chat_ids()
+            if cids:
+                msg = (
+                    f"⌚ Health Sync ({merged['date']}) đã tự động tích habit:\n"
+                    + "\n".join(f"✅ {name}" for name in ticked)
+                )
+                for cid in cids:
+                    await send_telegram_message(cid, msg)
+        except Exception:
+            pass
 
     return {
         "status": "ok",
