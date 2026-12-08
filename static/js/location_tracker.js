@@ -46,6 +46,18 @@
       .replace(/"/g, '&quot;');
   }
 
+  function formatDurationVi(totalMin) {
+    const total = Math.max(0, Math.round(Number(totalMin) || 0));
+    const days = Math.floor(total / 1440);
+    const hours = Math.floor((total % 1440) / 60);
+    const mins = total % 60;
+    const parts = [];
+    if (days > 0) parts.push(`${days} ngày`);
+    if (hours > 0) parts.push(`${hours} giờ`);
+    if (mins > 0 || parts.length === 0) parts.push(`${mins} phút`);
+    return parts.join(' ');
+  }
+
   async function renderRouteMap(data) {
     const container = document.getElementById('routesMapContainer');
     if (!container) return;
@@ -114,7 +126,7 @@
           fillColor: '#F59E0B',
           fillOpacity: 0.9,
         })
-          .bindPopup(`<b>${escapeHtml(st.place_name)}</b><br>${escapeHtml(st.start_time)} – ${escapeHtml(st.end_time)} (${st.duration_min} phút)`)
+          .bindPopup(`<b>${escapeHtml(st.place_name)}</b><br>${escapeHtml(st.start_time)} – ${escapeHtml(st.end_time)} (${formatDurationVi(st.duration_min)})`)
           .addTo(routeLayerGroup);
       });
 
@@ -164,7 +176,7 @@
                 <div class="flex items-center justify-between gap-2 p-2.5 rounded-xl bg-[#F2E4DC]/40 border border-[#BABDB2]/60">
                   <div>
                     <div class="font-bold text-[#352116]">${escapeHtml(st.place_name)}</div>
-                    <div class="text-[11px] text-[#6F7C6B]">${escapeHtml(st.start_time)} – ${escapeHtml(st.end_time)} (${st.duration_min} phút)</div>
+                    <div class="text-[11px] text-[#6F7C6B]">${escapeHtml(st.start_time)} – ${escapeHtml(st.end_time)} (${formatDurationVi(st.duration_min)})</div>
                   </div>
                   ${btnSave}
                 </div>

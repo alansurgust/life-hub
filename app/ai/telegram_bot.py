@@ -545,6 +545,20 @@ def _build_habits_list() -> str:
     return "\n".join(lines)
 
 
+def _format_duration_vi(total_min: int) -> str:
+    total = max(0, int(round(float(total_min or 0))))
+    days, rem = divmod(total, 1440)
+    hours, mins = divmod(rem, 60)
+    parts: List[str] = []
+    if days > 0:
+        parts.append(f"{days} ngày")
+    if hours > 0:
+        parts.append(f"{hours} giờ")
+    if mins > 0 or not parts:
+        parts.append(f"{mins} phút")
+    return " ".join(parts)
+
+
 def _build_route_summary(date_iso: Optional[str] = None) -> str:
     target_date = (date_iso or "").strip()[:10] or _get_vn_today().isoformat()
     conn = get_db_connection()
@@ -569,7 +583,7 @@ def _build_route_summary(date_iso: Optional[str] = None) -> str:
     if stops:
         lines.append("\nCác điểm dừng chính:")
         for st in stops[:10]:
-            lines.append(f"• {st['start_time']}–{st['end_time']} ({st['duration_min']}p): {st['place_name']}")
+            lines.append(f"• {st['start_time']}–{st['end_time']} ({_format_duration_vi(st['duration_min'])}): {st['place_name']}")
     return "\n".join(lines)
 
 
