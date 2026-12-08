@@ -281,15 +281,23 @@ def _auto_tick_health_habits(conn, date_iso: str, merged_row: Dict[str, Any]) ->
                 should_tick = True
 
         if should_tick:
+            target_date = date_iso
+            if "previous" in n:
+                try:
+                    d_obj = datetime.date.fromisoformat(date_iso)
+                    if d_obj < _get_vn_today():
+                        target_date = (d_obj + datetime.timedelta(days=1)).isoformat()
+                except Exception:
+                    target_date = date_iso
             try:
                 existing_log = conn.execute(
                     "SELECT 1 FROM habit_logs WHERE habit_id = ? AND date = ?",
-                    (h_id, date_iso),
+                    (h_id, target_date),
                 ).fetchone()
                 if not existing_log:
                     conn.execute(
                         "INSERT OR IGNORE INTO habit_logs (habit_id, date, status) VALUES (?, ?, 1)",
-                        (h_id, date_iso),
+                        (h_id, target_date),
                     )
                     ticked.append(h_name)
             except Exception:

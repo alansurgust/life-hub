@@ -301,26 +301,28 @@ class TestLifeHubCore(unittest.TestCase):
                 UNIQUE(habit_id, date)
             );
             INSERT INTO habits VALUES (1, 'wake up before 6am');
-            INSERT INTO habits VALUES (2, '10.000 steps');
+            INSERT INTO habits VALUES (2, '10.000 steps (previous day)');
             """
         )
 
         # Morning sync: sleep & wake time
         m1, ticked1 = upsert_health_metrics(
             conn,
-            {"date": "2026-12-08", "sleep_minutes": 440, "wake_time": "05:45", "source": "mi_band"},
+            {"date": "2026-12-07", "sleep_minutes": 440, "wake_time": "05:45", "source": "mi_band"},
         )
         self.assertEqual(m1["sleep_minutes"], 440)
         self.assertEqual(ticked1, ["wake up before 6am"])
 
-        # Evening partial sync: steps only -> preserves sleep_minutes=440
+        # Evening/next-day sync: steps >= 10k for previous day -> ticks today's checklist for (previous day)
         m2, ticked2 = upsert_health_metrics(
             conn,
-            {"date": "2026-12-08", "steps": "10,500 bước", "active_calories": 410},
+            {"date": "2026-12-07", "steps": "10,500 bước", "active_calories": 410},
         )
         self.assertEqual(m2["sleep_minutes"], 440)
         self.assertEqual(m2["steps"], 10500)
-        self.assertEqual(ticked2, ["10.000 steps"])
+        self.assertEqual(ticked2, ["10.000 steps (previous day)"])
+        log_row = conn.execute("SELECT date FROM habit_logs WHERE habit_id = 2").fetchone()
+        self.assertEqual(log_row["date"], "2026-12-08")
         conn.close()
 
 
