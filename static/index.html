@@ -1721,6 +1721,26 @@
     <section id="section-journal" class="space-y-6 hidden">
       <!-- VIEW: JOURNAL -->
       <div id="notebookJournalView" class="space-y-6">
+        <!-- Daily Activity Timeline + AI Synthesize Card -->
+        <div class="bg-[#FFF9F6] rounded-2xl border border-[#BABDB2] p-4 sm:p-5 shadow-xs space-y-3">
+          <div class="flex flex-wrap items-center justify-between gap-2">
+            <h3 class="text-sm font-extrabold text-[#352116] flex items-center gap-2">
+              <i data-lucide="clock" class="w-4 h-4 text-[#3E5247]"></i>
+              <span>Timeline hoạt động trong ngày</span>
+            </h3>
+            <button type="button" id="journalSynthesizeBtn" onclick="synthesizeJournalToday()" class="px-3.5 py-1.5 rounded-xl bg-[#3E5247] hover:bg-[#2F4037] text-[#FFF9F6] text-xs font-bold shadow-2xs transition cursor-pointer">
+              ✨ Tổng hợp AI vào Journal
+            </button>
+          </div>
+          <div id="journalTimelineList" class="max-h-44 overflow-y-auto pr-1">
+            <p class="text-xs text-[#9BA59D] py-2">Đang tải timeline...</p>
+          </div>
+          <div class="flex items-center gap-2 pt-1">
+            <input type="text" id="journalQuickLogInput" onkeydown="if(event.key==='Enter'){event.preventDefault();addJournalActivityLog();}" placeholder="Ghi nhanh mốc hoạt động (vd: Về đến nhà, Hoàn thành bài tập...)" class="flex-1 bg-[#FFF0E9] border border-[#BABDB2] rounded-xl px-3 py-2 text-xs text-[#352116] outline-none focus:bg-[#FFF9F6] focus:border-[#3E5247]" />
+            <button type="button" onclick="addJournalActivityLog()" class="px-3.5 py-2 rounded-xl bg-[#EEF1ED] hover:bg-[#E2E5DE] text-[#3E5247] border border-[#BABDB2] text-xs font-bold cursor-pointer shrink-0">+ Ghi mốc</button>
+          </div>
+        </div>
+
         <div class="grid grid-cols-1 lg:grid-cols-12 gap-6">
           <!-- Main Journal Card -->
           <div class="lg:col-span-8 bg-[#FFF9F6] rounded-2xl border border-[#BABDB2] p-5 sm:p-6 shadow-xs space-y-4">
@@ -2602,6 +2622,7 @@
   <script src="/static/js/calendar_budgets.js?v=3.7.0"></script>
   <script src="/static/js/hust_academic.js?v=3.7.0"></script>
   <script src="/static/js/location_tracker.js?v=1.0.1"></script>
+  <script src="/static/js/journal_timeline.js?v=1.0.0"></script>
   <script src="/static/js/english_tracker.js?v=3.6.0"></script>
   <script>
     if ('serviceWorker' in navigator) {

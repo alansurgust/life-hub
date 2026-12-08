@@ -2411,6 +2411,10 @@ async function loadJournal(date) {
   const saveStatus = document.getElementById('journalSaveStatus');
   if (saveStatus) saveStatus.textContent = '';
 
+  if (typeof window.loadJournalActivityLogs === 'function') {
+    window.loadJournalActivityLogs(lifeState.currentJournalDate);
+  }
+
   try {
     const res = await fetch(`/api/journal?date=${lifeState.currentJournalDate}`);
     const data = await res.json();

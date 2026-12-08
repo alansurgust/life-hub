@@ -1,8 +1,10 @@
 import datetime
 from typing import Optional
 
-from fastapi import APIRouter
+from fastapi import APIRouter, HTTPException, Query
+from pydantic import BaseModel
 
+from app.ai.daily_journal import add_daily_activity_log, synthesize_and_save_daily_journal
 from app.database import get_db_connection
 from app.models import JournalEntryCreate
 
@@ -87,3 +89,43 @@ def delete_journal(entry_id: int):
         "timestamp": datetime.datetime.now().isoformat(),
     })
     return {"success": True}
+
+
+class ActivityLogCreate(BaseModel):
+    content: str
+    date: Optional[str] = None
+    time: Optional[str] = None
+
+
+@router.get("/api/journal/activity-logs")
+def get_journal_activity_logs(date: Optional[str] = Query(None)):
+    d_str = (date or "").strip()[:10] or datetime.datetime.now(datetime.timezone(datetime.timedelta(hours=7))).date().isoformat()
+    conn = get_db_connection()
+    try:
+        rows = conn.execute(
+            "SELECT id, date, time, content, source FROM daily_activity_logs WHERE date = ? ORDER BY time ASC, id ASC",
+            (d_str,),
+        ).fetchall()
+        return {"date": d_str, "logs": [dict(r) for r in rows]}
+    finally:
+        conn.close()
+
+
+@router.post("/api/journal/activity-logs")
+def create_journal_activity_log(payload: ActivityLogCreate):
+    try:
+        log_item = add_daily_activity_log(
+            content=payload.content,
+            date_iso=payload.date,
+            time_hhmm=payload.time,
+            source="web",
+        )
+    except ValueError as ve:
+        raise HTTPException(status_code=400, detail=str(ve))
+    return {"status": "success", "log": log_item}
+
+
+@router.post("/api/journal/synthesize")
+async def synthesize_journal_endpoint(date: Optional[str] = Query(None)):
+    tg_msg, saved = await synthesize_and_save_daily_journal(date)
+    return {"status": "success", "entry": saved, "message": tg_msg}

@@ -858,6 +858,52 @@ def _load_ai_context() -> Dict[str, Any]:
 _CHAT_HISTORY: Dict[str, List[Tuple[str, str]]] = {}
 
 
+def _load_chat_history(chat_id: str, limit: int = 6) -> List[Tuple[str, str]]:
+    cid = str(chat_id)
+    if cid in _CHAT_HISTORY and _CHAT_HISTORY[cid]:
+        return _CHAT_HISTORY[cid][-limit:]
+    conn = get_db_connection()
+    try:
+        rows = conn.execute(
+            "SELECT user_text, bot_reply FROM telegram_chat_history WHERE chat_id = ? ORDER BY id DESC LIMIT ?",
+            (cid, limit),
+        ).fetchall()
+        hist = [(str(r["user_text"]), str(r["bot_reply"])) for r in reversed(rows)]
+        _CHAT_HISTORY[cid] = hist
+        return hist
+    except Exception:
+        return []
+    finally:
+        conn.close()
+
+
+def _append_chat_history(chat_id: str, user_text: str, bot_reply: str) -> None:
+    cid = str(chat_id)
+    u_short = (user_text or "").strip()[:400]
+    b_short = (bot_reply or "").strip()[:300]
+    hist = _load_chat_history(cid, limit=6)
+    hist.append((u_short, b_short))
+    if len(hist) > 6:
+        del hist[:-6]
+    _CHAT_HISTORY[cid] = hist
+    conn = get_db_connection()
+    try:
+        conn.execute(
+            "INSERT INTO telegram_chat_history (chat_id, user_text, bot_reply) VALUES (?, ?, ?)",
+            (cid, u_short, b_short),
+        )
+        conn.execute(
+            "DELETE FROM telegram_chat_history WHERE chat_id = ? AND id NOT IN ("
+            "SELECT id FROM telegram_chat_history WHERE chat_id = ? ORDER BY id DESC LIMIT 15)",
+            (cid, cid),
+        )
+        conn.commit()
+    except Exception:
+        pass
+    finally:
+        conn.close()
+
+
 def _execute_bot_actions(
     actions: List[Dict[str, Any]],
     created_expenses_out: Optional[List[Dict[str, Any]]] = None,
@@ -1126,7 +1172,7 @@ async def _handle_ai_message(chat_id: str, text: str) -> Tuple[str, bool, List[D
         "6. END-OF-DAY JOURNAL SYNTHESIS: Whenever the user asks to wrap up or save the day into their Journal (e.g. 'tổng hợp cuối ngày vào journal', 'viết nhật ký hôm nay'), emit `generate_daily_journal`.\n"
         "Use actions ONLY when the user asks to add/schedule/complete/log/remember something. Otherwise return actions: []."
     )
-    history = _CHAT_HISTORY.get(str(chat_id), [])[-4:]
+    history = _load_chat_history(str(chat_id), limit=4)
     history_str = "\n".join(f"User: {u}\nAssistant: {a}" for u, a in history) if history else "None"
     user_prompt = (
         f"Context:\n"
@@ -1222,10 +1268,7 @@ async def _handle_ai_message(chat_id: str, text: str) -> Tuple[str, bool, List[D
 
         if action_notes:
             reply = f"{reply}\n\n" + "\n".join(action_notes)
-        hist = _CHAT_HISTORY.setdefault(str(chat_id), [])
-        hist.append((text, reply[:300]))
-        if len(hist) > 6:
-            del hist[:-6]
+        _append_chat_history(str(chat_id), text, reply[:300])
         return reply, mutated, created_expenses, created_todos
     except Exception as e:
         logger.warning(f"[Telegram AI] Error: {e}")
@@ -1536,229 +1579,22 @@ async def _assess_telegram_english_voice(
                 pass
 
 
-_VOICE_CTX_CACHE: Dict[str, Any] = {"ts": 0.0, "whisper_prompt": "", "domain_terms": []}
-
-_WHISPER_HALLUCINATIONS = (
-    "hãy subscribe cho kênh",
-    "ghiền mì gõ",
-    "cảm ơn các bạn đã theo dõi",
-    "cảm ơn các bạn đã xem",
-    "đăng ký kênh",
-    "hẹn gặp lại các bạn trong những video",
+from app.ai.voice_stt import (
+    build_voice_context_bundle as _build_voice_context_bundle,
+    is_whisper_hallucination as _is_whisper_hallucination,
+    refine_voice_transcript,
+    transcribe_telegram_voice,
 )
 
 
-def _is_whisper_hallucination(text: str) -> bool:
-    low = re.sub(r"[.!?,]+", "", (text or "").strip().lower())
-    if not low:
-        return True
-    return any(h in low for h in _WHISPER_HALLUCINATIONS)
-
-
-def _build_voice_context_bundle() -> Tuple[str, List[str]]:
-    """Build dynamic domain vocabulary & concise Whisper prompt (cached 10 min)."""
-    now_ts = time.time()
-    if _VOICE_CTX_CACHE.get("whisper_prompt") and (now_ts - float(_VOICE_CTX_CACHE.get("ts") or 0)) < 600:
-        return str(_VOICE_CTX_CACHE["whisper_prompt"]), list(_VOICE_CTX_CACHE["domain_terms"])
-
-    core_terms = [
-        "Tiếng Việt", "Life Hub OS", "HUST", "Bách khoa Hà Nội", "Cơ điện tử",
-        "lịch thi", "Nghị định 179", "học bổng STEM", "Google Calendar",
-        "Google Maps", "OwnTracks", "SpeakUp", "Journal", "SePay", "Home", "Overnight",
-    ]
-    dynamic_terms: List[str] = []
-    conn = get_db_connection()
-    try:
-        for r in conn.execute("SELECT name FROM hust_courses WHERE status = 'in_progress'").fetchall():
-            if r["name"]:
-                dynamic_terms.append(str(r["name"]).strip())
-        for r in conn.execute("SELECT name FROM saved_places").fetchall():
-            if r["name"]:
-                dynamic_terms.append(str(r["name"]).strip())
-        for r in conn.execute("SELECT name FROM habits LIMIT 10").fetchall():
-            if r["name"]:
-                dynamic_terms.append(str(r["name"]).strip())
-        row_v = conn.execute("SELECT value FROM settings WHERE key = 'tg_voice_vocab'").fetchone()
-        if row_v and row_v["value"]:
-            raw_v = str(row_v["value"]).strip()
-            try:
-                parsed_v = json.loads(raw_v)
-                if isinstance(parsed_v, list):
-                    dynamic_terms.extend(str(x).strip() for x in parsed_v if str(x).strip())
-            except Exception:
-                dynamic_terms.extend(x.strip() for x in raw_v.split(",") if x.strip())
-    except Exception:
-        pass
-    finally:
-        conn.close()
-
-    seen = set()
-    all_terms: List[str] = []
-    for t in core_terms + dynamic_terms:
-        key = t.lower()
-        if t and key not in seen:
-            seen.add(key)
-            all_terms.append(t)
-
-    # Cap Whisper prompt <= 480 chars (~<200 tokens)
-    prompt_parts: List[str] = []
-    cur_len = 0
-    for t in all_terms:
-        add_len = len(t) + (2 if prompt_parts else 0)
-        if cur_len + add_len > 480:
-            break
-        prompt_parts.append(t)
-        cur_len += add_len
-    whisper_prompt = ", ".join(prompt_parts)
-
-    _VOICE_CTX_CACHE["ts"] = now_ts
-    _VOICE_CTX_CACHE["whisper_prompt"] = whisper_prompt
-    _VOICE_CTX_CACHE["domain_terms"] = all_terms
-    return whisper_prompt, all_terms
-
-
 async def _refine_voice_transcript(raw_text: str, chat_id: str = "") -> str:
-    """Context-aware post-correction for Vietnamese STT transcripts without altering intent."""
-    cleaned = (raw_text or "").strip()
-    if not cleaned:
-        return ""
-    openrouter_key = os.environ.get("OPENROUTER_API_KEY", "").strip()
-    if not openrouter_key:
-        return cleaned
-
-    try:
-        from app.ai.speaking_assessor import _call_openrouter_json
-
-        _, domain_terms = _build_voice_context_bundle()
-        history = _CHAT_HISTORY.get(str(chat_id), [])[-3:]
-        hist_str = "\n".join(f"User: {u}\nAssistant: {a}" for u, a in history) if history else "None"
-
-        sp = (
-            "Bạn là bộ hiệu đính chính tả Speech-to-Text tiếng Việt cho trợ lý cá nhân Life Hub OS (sinh viên Cơ điện tử HUST). "
-            "NHIỆM VỤ DUY NHẤT: Sửa lỗi nghe nhầm âm/dấu tiếng Việt, lỗi phiên âm từ tiếng Anh/tên riêng, và số/tiền đọc thành chữ.\n"
-            "Ví dụ sửa: 'lịch ti' -> 'lịch thi', 'gần tối' -> 'gần tôi', 'tông quan' -> 'tổng quan', "
-            "'ô tắc' -> 'OwnTracks', 'giơ nồ' -> 'Journal', 'gờ meo' -> 'Gmail', 'một bảy chín' -> '179', 'bốn lăm ca' -> '45k'.\n"
-            "QUY TẮC BẮT BUỘC:\n"
-            "- TUYỆT ĐỐI KHÔNG trả lời câu hỏi, KHÔNG thêm ý, KHÔNG đổi ý định người nói.\n"
-            "- Nếu câu gốc đã đúng nghĩa, giữ nguyên y hệt.\n"
-            "- Chỉ trả về JSON hợp lệ: {\"text\": \"...\"}."
-        )
-        up = (
-            f"Từ khóa ngữ cảnh cá nhân: {', '.join(domain_terms[:30])}\n"
-            f"Hội thoại gần nhất:\n{hist_str}\n\n"
-            f"Bản ghi thô từ Whisper: \"{cleaned}\""
-        )
-        res = await asyncio.to_thread(_call_openrouter_json, sp, up, openrouter_key)
-        refined = str((res or {}).get("text") or "").strip().strip('"')
-        if not refined:
-            return cleaned
-        if len(refined) > max(int(len(cleaned) * 2.2), len(cleaned) + 60):
-            return cleaned
-        return refined
-    except Exception as e:
-        logger.debug(f"[Telegram Voice] Refine fallback to raw: {e}")
-        return cleaned
+    hist = _load_chat_history(str(chat_id), limit=3) if chat_id else []
+    return await refine_voice_transcript(raw_text, recent_history=hist)
 
 
 async def _transcribe_telegram_voice(file_id: str, chat_id: str = "") -> Tuple[str, str]:
-    """Download Telegram voice/audio note, transcribe via Groq Whisper (large-v3), and refine by context."""
-    token = _get_bot_token()
-    if not token:
-        return "", "Thiếu TELEGRAM_BOT_TOKEN."
-
-    groq_key = os.environ.get("GROQ_API_KEY", "").strip()
-    if not groq_key:
-        conn = get_db_connection()
-        try:
-            row = conn.execute("SELECT value FROM settings WHERE key = 'groq_api_key'").fetchone()
-            if row and row["value"]:
-                groq_key = str(row["value"]).strip()
-        finally:
-            conn.close()
-    if not groq_key:
-        return "", "Chưa cấu hình GROQ_API_KEY để nhận dạng tin nhắn thoại."
-
-    try:
-        async with httpx.AsyncClient(timeout=30.0) as client:
-            meta_res = await client.get(f"https://api.telegram.org/bot{token}/getFile", params={"file_id": file_id})
-            if meta_res.status_code != 200:
-                return "", f"Không tải được metadata file thoại (HTTP {meta_res.status_code})."
-            file_path = (meta_res.json().get("result") or {}).get("file_path") or ""
-            if not file_path:
-                return "", "Không tìm thấy đường dẫn file thoại trên Telegram."
-
-            audio_res = await client.get(f"https://api.telegram.org/file/bot{token}/{file_path}")
-            if audio_res.status_code != 200 or not audio_res.content:
-                return "", f"Không tải được nội dung file thoại (HTTP {audio_res.status_code})."
-
-            if len(audio_res.content) > 25 * 1024 * 1024:
-                return "", "File thoại vượt quá giới hạn 25MB của Groq Whisper."
-
-            raw_ext = (os.path.splitext(file_path)[1] or ".ogg").lower()
-            allowed_exts = {".flac", ".mp3", ".mp4", ".mpeg", ".mpga", ".m4a", ".ogg", ".opus", ".wav", ".webm"}
-            ext = ".ogg" if raw_ext == ".oga" or raw_ext not in allowed_exts else raw_ext
-            mime_map = {
-                ".ogg": "audio/ogg",
-                ".opus": "audio/ogg",
-                ".mp3": "audio/mpeg",
-                ".mpga": "audio/mpeg",
-                ".mpeg": "audio/mpeg",
-                ".m4a": "audio/mp4",
-                ".mp4": "audio/mp4",
-                ".wav": "audio/wav",
-                ".webm": "audio/webm",
-                ".flac": "audio/flac",
-            }
-            mime = mime_map.get(ext, "audio/ogg")
-
-            whisper_prompt, _ = _build_voice_context_bundle()
-            last_status = 0
-            last_err = ""
-            transcript = ""
-            for w_model in ("whisper-large-v3", "whisper-large-v3-turbo"):
-                form_data = {
-                    "model": w_model,
-                    "language": "vi",
-                    "temperature": "0",
-                    "prompt": whisper_prompt,
-                    "response_format": "json",
-                }
-                whisper_res = await client.post(
-                    "https://api.groq.com/openai/v1/audio/transcriptions",
-                    headers={"Authorization": f"Bearer {groq_key}"},
-                    files={"file": (f"voice{ext}", audio_res.content, mime)},
-                    data=form_data,
-                )
-                if whisper_res.status_code == 400:
-                    # Retry once without optional prompt in case of strict parameter validation
-                    form_no_prompt = {"model": w_model, "language": "vi", "temperature": "0", "response_format": "json"}
-                    whisper_res = await client.post(
-                        "https://api.groq.com/openai/v1/audio/transcriptions",
-                        headers={"Authorization": f"Bearer {groq_key}"},
-                        files={"file": (f"voice{ext}", audio_res.content, mime)},
-                        data=form_no_prompt,
-                    )
-                last_status = whisper_res.status_code
-                if whisper_res.status_code == 200:
-                    transcript = str(whisper_res.json().get("text") or "").strip()
-                    break
-                try:
-                    err_body = whisper_res.json()
-                    last_err = str(((err_body.get("error") or {}).get("message")) or "").strip()
-                except Exception:
-                    last_err = whisper_res.text[:160].strip()
-                logger.warning(f"[Telegram Voice] Groq {w_model} HTTP {whisper_res.status_code}: {whisper_res.text[:250]}")
-
-            if last_status != 200:
-                detail = f": {last_err[:140]}" if last_err else ""
-                return "", f"Groq Whisper lỗi HTTP {last_status}{detail}"
-            if not transcript or _is_whisper_hallucination(transcript):
-                return "", "Không nghe rõ giọng nói (file thoại quá nhỏ hoặc nhiễu). Bạn thử nói lại gần mic hơn nhé."
-            refined = await _refine_voice_transcript(transcript, chat_id)
-            return refined, ""
-    except Exception as e:
-        logger.warning(f"[Telegram Voice] Transcribe error: {e}")
-        return "", f"Lỗi xử lý tin nhắn thoại: {e}"
+    hist = _load_chat_history(str(chat_id), limit=3) if chat_id else []
+    return await transcribe_telegram_voice(file_id, _get_bot_token(), recent_history=hist)
 
 
 async def _extract_receipt_from_photo(file_id: str) -> Tuple[Optional[Dict[str, Any]], str]:
@@ -2618,159 +2454,7 @@ def build_evening_summary() -> str:
     return "\n".join(lines)
 
 
-async def synthesize_and_save_daily_journal(date_iso: Optional[str] = None) -> Tuple[str, Dict[str, Any]]:
-    """Aggregate today's activity logs, completed tasks, habits, route, English & spending into journal_entries."""
-    today_vn = _get_vn_today()
-    target_date = (date_iso or "").strip()[:10] or today_vn.isoformat()
-    conn = get_db_connection()
-    try:
-        c = conn.cursor()
-        logs = [
-            dict(r)
-            for r in c.execute(
-                "SELECT time, content FROM daily_activity_logs WHERE date = ? ORDER BY time ASC, id ASC",
-                (target_date,),
-            ).fetchall()
-        ]
-        done_todos = [
-            dict(r)
-            for r in c.execute(
-                "SELECT title, category FROM todos WHERE status = 'completed' AND (substr(completed_at, 1, 10) = ? OR (completed_at IS NULL AND due_date = ?))",
-                (target_date, target_date),
-            ).fetchall()
-        ]
-        pending_todos = [
-            dict(r)
-            for r in c.execute(
-                "SELECT title, priority FROM todos WHERE status != 'completed' ORDER BY due_date ASC, id ASC LIMIT 8"
-            ).fetchall()
-        ]
-        total_habits = int(c.execute("SELECT COUNT(*) FROM habits").fetchone()[0] or 0)
-        done_habits = [
-            str(r["name"])
-            for r in c.execute(
-                "SELECT h.name FROM habits h JOIN habit_logs hl ON hl.habit_id = h.id WHERE hl.date = ? AND hl.status = 1",
-                (target_date,),
-            ).fetchall()
-        ]
-        eng_cnt = int(c.execute("SELECT COUNT(*) FROM english_sessions WHERE date = ?", (target_date,)).fetchone()[0] or 0)
-        exp_raw = float(c.execute("SELECT COALESCE(SUM(amount), 0) FROM transactions WHERE date = ? AND type = 'expense'", (target_date,)).fetchone()[0] or 0)
-        ref_amt = float(c.execute("SELECT COALESCE(SUM(amount), 0) FROM transactions WHERE date = ? AND type = 'income' AND category = 'Refund / Excluded'", (target_date,)).fetchone()[0] or 0)
-        net_exp = max(0.0, exp_raw - ref_amt)
-        inc_amt = float(c.execute("SELECT COALESCE(SUM(amount), 0) FROM transactions WHERE date = ? AND type = 'income' AND category != 'Refund / Excluded'", (target_date,)).fetchone()[0] or 0)
-
-        try:
-            from app.routers.location import compute_day_route_summary
-            loc_sum = compute_day_route_summary(conn, target_date)
-        except Exception:
-            loc_sum = {"total_km": 0.0, "stops": []}
-
-        existing_j = c.execute("SELECT title, content, mood, gratitude, improvement FROM journal_entries WHERE date = ?", (target_date,)).fetchone()
-    finally:
-        conn.close()
-
-    timeline_lines = [f"• {lg['time']}: {lg['content']}" for lg in logs]
-    done_lines = [f"• {t['title']}" for t in done_todos]
-    stops_txt = ", ".join(f"{s['place_name']} ({s['start_time']}–{s['end_time']})" for s in (loc_sum.get("stops") or [])[:5])
-
-    title = f"Nhật ký ngày {target_date[8:10]}/{target_date[5:7]}/{target_date[:4]}"
-    mood = "good"
-    parts: List[str] = []
-    if timeline_lines:
-        parts.append("Dòng thời gian trong ngày:\n" + "\n".join(timeline_lines))
-    if done_lines:
-        parts.append("Việc đã hoàn thành:\n" + "\n".join(done_lines))
-    parts.append(
-        "Tổng kết chỉ số:\n"
-        f"• Thói quen: {len(done_habits)}/{total_habits}" + (f" ({', '.join(done_habits)})" if done_habits else "") + "\n"
-        f"• Di chuyển: {float(loc_sum.get('total_km') or 0):.2f} km" + (f" • Điểm dừng: {stops_txt}" if stops_txt else "") + "\n"
-        f"• Luyện nói Tiếng Anh: {eng_cnt} buổi\n"
-        f"• Tài chính hôm nay: Chi {int(net_exp):,} VND | Thu {int(inc_amt):,} VND"
-    )
-    content = "\n\n".join(parts)
-    gratitude = f"Hoàn thành {len(done_todos)} việc và {len(done_habits)} thói quen trong ngày."
-    improvement = (
-        f"Còn {len(pending_todos)} việc chưa xong để ưu tiên cho ngày mai."
-        if pending_todos
-        else "Giữ vững nhịp độ hiện tại."
-    )
-
-    openrouter_key = os.environ.get("OPENROUTER_API_KEY", "").strip()
-    if openrouter_key:
-        try:
-            from app.ai.speaking_assessor import _call_openrouter_json
-            sp = (
-                "Bạn là trợ lý tổng hợp nhật ký cuối ngày cho Life Hub OS. "
-                "Dựa trên dữ liệu thực tế trong ngày (dòng thời gian hoạt động, việc đã làm, thói quen, di chuyển, chi tiêu), "
-                "hãy viết một trang nhật ký tiếng Việt ngắn gọn, tự nhiên, sâu sắc (KHÔNG dùng dấu ** hay *). "
-                "Trả về JSON: {\"title\": \"Tiêu đề ngắn gọn\", \"mood\": \"great|good|neutral|stressed|tired\", "
-                "\"content\": \"Đoạn tổng kết mạch lạc kèm các mốc giờ quan trọng\", "
-                "\"gratitude\": \"1 câu điều tích cực/biết ơn hôm nay\", "
-                "\"improvement\": \"1 câu điều cần cải thiện ngày mai\"}."
-            )
-            up = (
-                f"Ngày: {target_date}\n"
-                f"Nhật ký nhanh trong ngày: {logs}\n"
-                f"Việc đã xong: {done_todos}\n"
-                f"Việc còn tồn: {pending_todos}\n"
-                f"Thói quen: {len(done_habits)}/{total_habits} ({done_habits})\n"
-                f"Di chuyển: {loc_sum.get('total_km', 0)} km, Điểm dừng: {stops_txt}\n"
-                f"Tiếng Anh: {eng_cnt} buổi | Chi: {int(net_exp):,} VND, Thu: {int(inc_amt):,} VND\n"
-                f"Ghi chú cũ (nếu có): {dict(existing_j) if existing_j else 'None'}"
-            )
-            ai_res = await asyncio.to_thread(_call_openrouter_json, sp, up, openrouter_key)
-            if isinstance(ai_res, dict) and str(ai_res.get("content") or "").strip():
-                title = str(ai_res.get("title") or title).replace("**", "").strip()
-                m_val = str(ai_res.get("mood") or "good").strip().lower()
-                mood = m_val if m_val in ("great", "good", "neutral", "stressed", "tired") else "good"
-                content = str(ai_res.get("content") or content).replace("**", "").strip()
-                gratitude = str(ai_res.get("gratitude") or gratitude).replace("**", "").strip()
-                improvement = str(ai_res.get("improvement") or improvement).replace("**", "").strip()
-        except Exception as e:
-            logger.debug(f"[Journal Synthesis] AI fallback to deterministic: {e}")
-
-    conn = get_db_connection()
-    try:
-        c = conn.cursor()
-        c.execute(
-            """
-            INSERT INTO journal_entries (date, title, content, mood, gratitude, improvement, updated_at)
-            VALUES (?, ?, ?, ?, ?, ?, CURRENT_TIMESTAMP)
-            ON CONFLICT(date) DO UPDATE SET
-                title = excluded.title,
-                content = excluded.content,
-                mood = excluded.mood,
-                gratitude = excluded.gratitude,
-                improvement = excluded.improvement,
-                updated_at = CURRENT_TIMESTAMP
-            """,
-            (target_date, title, content, mood, gratitude, improvement),
-        )
-        conn.commit()
-        saved = dict(c.execute("SELECT * FROM journal_entries WHERE date = ?", (target_date,)).fetchone())
-    finally:
-        conn.close()
-
-    try:
-        from app.main import sync_manager
-        sync_manager.broadcast({
-            "event": "data_changed",
-            "tab": "journal",
-            "action": "save",
-            "date": target_date,
-            "timestamp": datetime.datetime.now().isoformat(),
-        })
-    except Exception:
-        pass
-
-    tg_msg = (
-        f"📓 Đã tổng hợp & lưu vào tab Journal ({target_date}):\n"
-        f"• {title}\n\n"
-        f"{content}\n\n"
-        f"✨ Điểm tích cực: {gratitude}\n"
-        f"🎯 Ngày mai: {improvement}"
-    )
-    return tg_msg, saved
+from app.ai.daily_journal import add_daily_activity_log, synthesize_and_save_daily_journal
 
 
 async def check_and_send_daily_briefings() -> int:

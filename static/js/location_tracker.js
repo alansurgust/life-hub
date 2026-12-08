@@ -169,6 +169,9 @@
         } else {
           stopsList.innerHTML = stops
             .map((st) => {
+              const btnLookup = st.is_named
+                ? ''
+                : `<button type="button" onclick="resolveStopAddress(this, ${st.lat}, ${st.lon})" class="text-[11px] font-semibold text-[#6F7C6B] hover:text-[#352116] cursor-pointer shrink-0">Tra địa chỉ</button>`;
               const btnSave = st.is_named
                 ? ''
                 : `<button type="button" onclick="savePlacePrompt(${st.lat}, ${st.lon})" class="text-[11px] font-bold text-[#3E5247] hover:underline cursor-pointer shrink-0">+ Đặt tên</button>`;
@@ -178,7 +181,7 @@
                     <div class="font-bold text-[#352116]">${escapeHtml(st.place_name)}</div>
                     <div class="text-[11px] text-[#6F7C6B]">${escapeHtml(st.start_time)} – ${escapeHtml(st.end_time)} (${formatDurationVi(st.duration_min)})</div>
                   </div>
-                  ${btnSave}
+                  <div class="flex items-center gap-2.5 shrink-0">${btnLookup}${btnSave}</div>
                 </div>
               `;
             })
@@ -269,6 +272,23 @@
     } catch (_) {
       inp.select();
       document.execCommand('copy');
+    }
+  };
+
+  window.resolveStopAddress = async function (btn, lat, lon) {
+    if (btn) btn.textContent = 'Đang tra...';
+    try {
+      const res = await fetch(`/api/location/reverse?lat=${encodeURIComponent(lat)}&lon=${encodeURIComponent(lon)}`);
+      if (!res.ok) return;
+      const data = await res.json();
+      const addr = data.address || `${lat.toFixed(4)}, ${lon.toFixed(4)}`;
+      if (btn && btn.parentElement && btn.parentElement.previousElementSibling) {
+        const titleEl = btn.parentElement.previousElementSibling.querySelector('.font-bold');
+        if (titleEl) titleEl.textContent = addr;
+        btn.remove();
+      }
+    } catch (e) {
+      if (btn) btn.textContent = 'Tra địa chỉ';
     }
   };
 

@@ -676,6 +676,16 @@ def init_db():
         )
         """, ()),
         ("CREATE INDEX IF NOT EXISTS idx_activity_logs_date ON daily_activity_logs(date, time)", ()),
+        ("""
+        CREATE TABLE IF NOT EXISTS telegram_chat_history (
+            id INTEGER PRIMARY KEY AUTOINCREMENT,
+            chat_id TEXT NOT NULL,
+            user_text TEXT NOT NULL,
+            bot_reply TEXT NOT NULL,
+            created_at DATETIME DEFAULT CURRENT_TIMESTAMP
+        )
+        """, ()),
+        ("CREATE INDEX IF NOT EXISTS idx_tg_hist_chat ON telegram_chat_history(chat_id, id)", ()),
     ]
 
     if hasattr(conn, "execute_batch"):

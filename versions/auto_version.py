@@ -82,6 +82,7 @@ def create_version(bump_type, title, request_text=""):
             rel_dir = os.path.relpath(root, PROJECT_DIR).replace('\\', '/')
             if rel_dir == 'versions' or rel_dir.startswith('versions/') or \
                rel_dir == 'update' or rel_dir.startswith('update/') or \
+               rel_dir == '.git_mirror' or rel_dir.startswith('.git_mirror/') or \
                '__pycache__' in rel_dir:
                 continue
 

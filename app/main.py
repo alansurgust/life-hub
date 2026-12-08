@@ -200,23 +200,37 @@ def auth_status(request: Request):
         "pin_source": source
     }
 
+def _check_pin_rate_limit(client_ip: str, window_sec: float = 300.0, max_attempts: int = 5) -> None:
+    now_ts = time.monotonic()
+    fails = [t for t in _PIN_FAIL_LOG.get(client_ip, []) if now_ts - t < window_sec]
+    _PIN_FAIL_LOG[client_ip] = fails
+    if len(fails) >= max_attempts:
+        raise HTTPException(status_code=429, detail="Quá nhiều lần nhập sai PIN. Vui lòng thử lại sau 5 phút.")
+
+
+def _record_pin_failure(client_ip: str, window_sec: float = 300.0) -> None:
+    now_ts = time.monotonic()
+    fails = [t for t in _PIN_FAIL_LOG.get(client_ip, []) if now_ts - t < window_sec]
+    fails.append(now_ts)
+    _PIN_FAIL_LOG[client_ip] = fails
+
+
+def _clear_pin_failures(client_ip: str) -> None:
+    _PIN_FAIL_LOG.pop(client_ip, None)
+
+
 @app.post("/api/auth/login")
 def auth_login(payload: PinLoginRequest, request: Request):
     client_ip = (request.client.host if request.client else "unknown") or "unknown"
-    now_ts = time.monotonic()
-    fails = [t for t in _PIN_FAIL_LOG.get(client_ip, []) if now_ts - t < 300.0]
-    _PIN_FAIL_LOG[client_ip] = fails
-    if len(fails) >= 5:
-        raise HTTPException(status_code=429, detail="Quá nhiều lần nhập sai PIN. Vui lòng thử lại sau 5 phút.")
+    _check_pin_rate_limit(client_ip)
 
     pin, _ = _get_configured_pin()
     if not pin:
         return {"status": "ok", "pin_enabled": False}
     if not _verify_pin(payload.pin, pin):
-        fails.append(now_ts)
-        _PIN_FAIL_LOG[client_ip] = fails
+        _record_pin_failure(client_ip)
         raise HTTPException(status_code=401, detail="Incorrect PIN")
-    _PIN_FAIL_LOG.pop(client_ip, None)
+    _clear_pin_failures(client_ip)
     resp = JSONResponse({"status": "ok", "authenticated": True})
     resp.set_cookie(
         key=PIN_COOKIE_NAME,
@@ -3830,6 +3844,19 @@ def export_sync_data():
         c.execute("SELECT * FROM debts")
         debts = [dict(r) for r in c.fetchall()]
 
+        def _safe_fetch_all(tbl: str) -> list:
+            try:
+                c.execute(f"SELECT * FROM {tbl}")
+                return [dict(r) for r in c.fetchall()]
+            except Exception:
+                return []
+
+        location_points = _safe_fetch_all("location_points")
+        saved_places = _safe_fetch_all("saved_places")
+        daily_activity_logs = _safe_fetch_all("daily_activity_logs")
+        hust_profile = _safe_fetch_all("hust_profile")
+        hust_courses = _safe_fetch_all("hust_courses")
+
         # Clean up and exclude any stale tombstones for habits that are actively logged
         active_habit_log_uids = {f"{r['habit_name']}||{r['date']}" for r in habit_logs if r.get('habit_name') and r.get('date')}
         all_del = [dict(r) for r in c.execute("SELECT table_name, record_uid, deleted_at FROM deleted_records").fetchall()]
@@ -3849,7 +3876,12 @@ def export_sync_data():
             "subscriptions": subscriptions,
             "category_budgets": category_budgets,
             "calendar_events": calendar_events,
-            "debts": debts
+            "debts": debts,
+            "location_points": location_points,
+            "saved_places": saved_places,
+            "daily_activity_logs": daily_activity_logs,
+            "hust_profile": hust_profile,
+            "hust_courses": hust_courses,
         }
     finally:
         conn.close()
@@ -4282,6 +4314,98 @@ def import_sync_data(payload: dict):
                     "ON CONFLICT(category) DO NOTHING",
                     (cat_name, limit_val, cb.get("updated_at") or datetime.datetime.now().isoformat()),
                 )
+
+        # 10. Saved Places & Location Points
+        for sp in payload.get("saved_places", []):
+            sp_name = str(sp.get("name") or "").strip()
+            if sp_name and sp.get("lat") is not None and sp.get("lon") is not None:
+                c.execute(
+                    "INSERT INTO saved_places (name, lat, lon, radius_m) VALUES (?, ?, ?, ?) "
+                    "ON CONFLICT(name) DO UPDATE SET lat = excluded.lat, lon = excluded.lon, radius_m = excluded.radius_m",
+                    (sp_name, float(sp["lat"]), float(sp["lon"]), int(sp.get("radius_m") or 150)),
+                )
+
+        for lp in payload.get("location_points", []):
+            if lp.get("tst") is not None and lp.get("lat") is not None and lp.get("lon") is not None:
+                c.execute(
+                    """
+                    INSERT OR IGNORE INTO location_points (
+                        tst, date, time, lat, lon, acc, alt, vel, batt, tid, device, trigger, place_name
+                    ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+                    """,
+                    (
+                        int(lp["tst"]), str(lp.get("date") or ""), str(lp.get("time") or ""),
+                        float(lp["lat"]), float(lp["lon"]),
+                        int(lp.get("acc") or 0), int(lp.get("alt") or 0), int(lp.get("vel") or 0),
+                        int(lp.get("batt") if lp.get("batt") is not None else -1),
+                        str(lp.get("tid") or ""), str(lp.get("device") or ""),
+                        str(lp.get("trigger") or ""), str(lp.get("place_name") or ""),
+                    ),
+                )
+
+        # 11. Daily Activity Logs
+        for al in payload.get("daily_activity_logs", []):
+            al_d = str(al.get("date") or "").strip()
+            al_t = str(al.get("time") or "").strip()
+            al_c = str(al.get("content") or "").strip()
+            if al_d and al_t and al_c:
+                exists = c.execute(
+                    "SELECT id FROM daily_activity_logs WHERE date = ? AND time = ? AND content = ?",
+                    (al_d, al_t, al_c),
+                ).fetchone()
+                if not exists:
+                    c.execute(
+                        "INSERT INTO daily_activity_logs (date, time, content, source) VALUES (?, ?, ?, ?)",
+                        (al_d, al_t, al_c, str(al.get("source") or "sync")),
+                    )
+
+        # 12. HUST Profile & Courses
+        for hp in payload.get("hust_profile", []):
+            c.execute(
+                """
+                INSERT INTO hust_profile (id, program_name, cohort, current_semester, selected_module, target_cpa, total_required_credits)
+                VALUES (1, ?, ?, ?, ?, ?, ?)
+                ON CONFLICT(id) DO UPDATE SET
+                    program_name = excluded.program_name, cohort = excluded.cohort,
+                    current_semester = excluded.current_semester, selected_module = excluded.selected_module,
+                    target_cpa = excluded.target_cpa, total_required_credits = excluded.total_required_credits
+                """,
+                (
+                    str(hp.get("program_name") or "Kỹ thuật Cơ điện tử 2025 (K70 - Cử nhân)"),
+                    str(hp.get("cohort") or "K70"),
+                    str(hp.get("current_semester") or "20261"),
+                    str(hp.get("selected_module") or "MOD1"),
+                    float(hp.get("target_cpa") or 3.20),
+                    int(hp.get("total_required_credits") or 132),
+                ),
+            )
+
+        for hc in payload.get("hust_courses", []):
+            hc_code = str(hc.get("code") or "").strip()
+            if not hc_code:
+                continue
+            c.execute(
+                """
+                INSERT INTO hust_courses (
+                    code, name, credits, module_group, module_tags, recommended_term, is_elective,
+                    status, semester, qt_score, exam_score, letter_grade, grade_point, class_code, schedule_info, notes
+                ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+                ON CONFLICT(code) DO UPDATE SET
+                    status = excluded.status, semester = excluded.semester,
+                    qt_score = excluded.qt_score, exam_score = excluded.exam_score,
+                    letter_grade = excluded.letter_grade, grade_point = excluded.grade_point,
+                    class_code = excluded.class_code, schedule_info = excluded.schedule_info, notes = excluded.notes
+                """,
+                (
+                    hc_code, str(hc.get("name") or hc_code), int(hc.get("credits") or 0),
+                    str(hc.get("module_group") or "CSCLN"), str(hc.get("module_tags") or ""),
+                    int(hc.get("recommended_term") or 1), int(hc.get("is_elective") or 0),
+                    str(hc.get("status") or "planned"), str(hc.get("semester") or ""),
+                    hc.get("qt_score"), hc.get("exam_score"),
+                    str(hc.get("letter_grade") or ""), hc.get("grade_point"),
+                    str(hc.get("class_code") or ""), str(hc.get("schedule_info") or ""), str(hc.get("notes") or ""),
+                ),
+            )
 
         migrate_categories_to_english(conn)
         ensure_opening_balance(conn)

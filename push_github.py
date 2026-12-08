@@ -1,7 +1,7 @@
 import os, shutil, subprocess, ctypes
 from ctypes import wintypes
 
-repo_dir = r"C:\Users\Admin\.gemini\antigravity\brain\1ee838d5-f2e5-4932-87e0-f5ff280cf260\scratch\life-hub-repo"
+repo_dir = r"D:\app\finance\.git_mirror"
 update_dir = r"D:\app\finance\update"
 git_exe = r"C:\Users\Admin\.gemini\tools\mingit\cmd\git.exe"
 
@@ -32,6 +32,10 @@ if not res:
 raw = ctypes.string_at(p_cred.contents.CredentialBlob, p_cred.contents.CredentialBlobSize)
 token = raw.decode('utf-16le', errors='ignore').strip() or raw.decode('utf-8', errors='ignore').strip()
 remote_url = f"https://alansurgust:{token}@github.com/alansurgust/life-hub.git"
+
+if not os.path.exists(os.path.join(repo_dir, ".git")):
+    os.makedirs(repo_dir, exist_ok=True)
+    subprocess.run([git_exe, "clone", "--branch", "main", remote_url, repo_dir], check=True)
 
 subprocess.run([git_exe, "-C", repo_dir, "config", "user.name", "alansurgust"], check=True)
 subprocess.run([git_exe, "-C", repo_dir, "config", "user.email", "nguyentuan23062306@gmail.com"], check=True)

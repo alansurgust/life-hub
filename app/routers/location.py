@@ -8,6 +8,7 @@ import secrets
 from typing import Any, Dict, List, Optional
 
 from fastapi import APIRouter, HTTPException, Query, Request
+import httpx
 from pydantic import BaseModel
 
 from app.database import get_db_connection
@@ -15,6 +16,7 @@ from app.database import get_db_connection
 logger = logging.getLogger("life_hub.location")
 router = APIRouter()
 VN_TZ = datetime.timezone(datetime.timedelta(hours=7))
+_REVERSE_GEO_CACHE: Dict[Tuple[float, float], str] = {}
 
 
 def _get_vn_today() -> datetime.date:
@@ -106,13 +108,13 @@ def _match_saved_place(lat: float, lon: float, places: List[Dict[str, Any]]) -> 
     return best_name
 
 
-def compute_day_route_summary(conn, date_iso: str) -> Dict[str, Any]:
-    rows = conn.execute(
-        "SELECT tst, date, time, lat, lon, acc, alt, vel, batt, tid, device, trigger, place_name "
-        "FROM location_points WHERE date = ? ORDER BY tst ASC, id ASC",
-        (date_iso,),
-    ).fetchall()
-    points = [dict(r) for r in rows]
+def _compute_day_from_points(
+    conn,
+    date_iso: str,
+    points: List[Dict[str, Any]],
+    places: List[Dict[str, Any]],
+    include_overnight: bool = True,
+) -> Dict[str, Any]:
     if not points:
         return {
             "date": date_iso,
@@ -126,7 +128,6 @@ def compute_day_route_summary(conn, date_iso: str) -> Dict[str, Any]:
             "points": [],
         }
 
-    places = _ensure_default_places(conn)
     total_m = 0.0
     max_vel = 0
     last_batt = None
@@ -155,6 +156,13 @@ def compute_day_route_summary(conn, date_iso: str) -> Dict[str, Any]:
             if dist_m < 15.0 and acc > 50:
                 continue
             if dt > 0 and (dist_m / dt) * 3.6 > 180.0:
+                continue
+            # Filter indoor stationary GPS drift (same saved place or <=120m with low speed)
+            same_saved = bool(prev_pt.get("place_name") and prev_pt.get("place_name") == pt.get("place_name"))
+            if same_saved:
+                prev_pt = pt
+                continue
+            if dist_m <= 120.0 and vel <= 4 and int(prev_pt.get("vel") or 0) <= 4:
                 continue
             total_m += dist_m
         prev_pt = pt
@@ -231,7 +239,7 @@ def compute_day_route_summary(conn, date_iso: str) -> Dict[str, Any]:
             merged.append(st)
 
     # Overnight stitching across midnight: connect early-morning stop with previous night's trailing points
-    if merged and merged[0]["start_time"] < "10:00":
+    if include_overnight and merged and merged[0]["start_time"] < "10:00":
         first_stop = merged[0]
         try:
             prev_date = (datetime.date.fromisoformat(date_iso) - datetime.timedelta(days=1)).isoformat()
@@ -303,6 +311,17 @@ def compute_day_route_summary(conn, date_iso: str) -> Dict[str, Any]:
             for p in points
         ],
     }
+
+
+def compute_day_route_summary(conn, date_iso: str) -> Dict[str, Any]:
+    rows = conn.execute(
+        "SELECT tst, date, time, lat, lon, acc, alt, vel, batt, tid, device, trigger, place_name "
+        "FROM location_points WHERE date = ? ORDER BY tst ASC, id ASC",
+        (date_iso,),
+    ).fetchall()
+    points = [dict(r) for r in rows]
+    places = _ensure_default_places(conn) if points else []
+    return _compute_day_from_points(conn, date_iso, points, places, include_overnight=True)
 
 
 class SavedPlaceCreate(BaseModel):
@@ -392,14 +411,20 @@ def get_location_stats(days: int = Query(14, ge=1, le=60)):
 
     conn = get_db_connection()
     try:
-        dates_rows = conn.execute(
-            "SELECT DISTINCT date FROM location_points WHERE date >= ? OR date LIKE ? ORDER BY date ASC",
+        places = _ensure_default_places(conn)
+        rows = conn.execute(
+            "SELECT tst, date, time, lat, lon, acc, alt, vel, batt, tid, device, trigger, place_name "
+            "FROM location_points WHERE date >= ? OR date LIKE ? ORDER BY date ASC, tst ASC, id ASC",
             (start_iso, f"{month_prefix}-%"),
         ).fetchall()
-        date_km: Dict[str, Dict[str, Any]] = {}
-        for r in dates_rows:
+        grouped: Dict[str, List[Dict[str, Any]]] = {}
+        for r in rows:
             d = str(r["date"])
-            s = compute_day_route_summary(conn, d)
+            grouped.setdefault(d, []).append(dict(r))
+
+        date_km: Dict[str, Dict[str, Any]] = {}
+        for d, pts in grouped.items():
+            s = _compute_day_from_points(conn, d, pts, places, include_overnight=False)
             date_km[d] = {"km": s["total_km"], "points": s["point_count"], "stops": len(s["stops"])}
 
         daily_list = []
@@ -451,14 +476,32 @@ def create_saved_place(payload: SavedPlaceCreate):
             """,
             (name, float(payload.lat), float(payload.lon), rad),
         )
-        # Tag matching points
-        pts = conn.execute("SELECT id, lat, lon FROM location_points").fetchall()
-        for pt in pts:
-            if _haversine_m(float(pt["lat"]), float(pt["lon"]), float(payload.lat), float(payload.lon)) <= rad:
-                conn.execute("UPDATE location_points SET place_name = ? WHERE id = ?", (name, pt["id"]))
-        conn.commit()
+        # Tag matching points via bounding box + batch update (eliminates N+1 queries)
+        p_lat = float(payload.lat)
+        p_lon = float(payload.lon)
+        d_lat = (rad / 111000.0) * 1.25
+        d_lon = d_lat / max(0.2, math.cos(math.radians(p_lat)))
+        pts = conn.execute(
+            "SELECT id, lat, lon FROM location_points WHERE lat BETWEEN ? AND ? AND lon BETWEEN ? AND ?",
+            (p_lat - d_lat, p_lat + d_lat, p_lon - d_lon, p_lon + d_lon),
+        ).fetchall()
+        batch_stmts = [
+            ("UPDATE location_points SET place_name = ? WHERE id = ?", (name, pt["id"]))
+            for pt in pts
+            if _haversine_m(float(pt["lat"]), float(pt["lon"]), p_lat, p_lon) <= rad
+        ]
+        if batch_stmts:
+            if hasattr(conn, "execute_batch"):
+                conn.execute_batch(batch_stmts)
+            else:
+                cur = conn.cursor()
+                for sql, params in batch_stmts:
+                    cur.execute(sql, params)
+                conn.commit()
+        else:
+            conn.commit()
         places = _ensure_default_places(conn)
-        return {"status": "success", "places": places}
+        return {"status": "success", "places": places, "tagged_points": len(batch_stmts)}
     finally:
         conn.close()
 
@@ -472,6 +515,38 @@ def delete_saved_place(place_id: int):
         return {"status": "success"}
     finally:
         conn.close()
+
+
+@router.get("/api/location/reverse")
+async def reverse_geocode_stop(lat: float = Query(...), lon: float = Query(...)):
+    key = (round(lat, 4), round(lon, 4))
+    if key in _REVERSE_GEO_CACHE:
+        return {"address": _REVERSE_GEO_CACHE[key], "cached": True}
+
+    addr_label = f"{lat:.4f}, {lon:.4f}"
+    try:
+        async with httpx.AsyncClient(
+            timeout=8.0,
+            headers={"User-Agent": "LifeHubOS/2.51 (personal route tracker)"},
+        ) as client:
+            r = await client.get(
+                "https://nominatim.openstreetmap.org/reverse",
+                params={"format": "json", "lat": lat, "lon": lon, "zoom": 17, "accept-language": "vi"},
+            )
+            if r.status_code == 200:
+                addr = r.json().get("address") or {}
+                parts = [
+                    addr.get("house_number") or "",
+                    addr.get("road") or addr.get("neighbourhood") or addr.get("quarter") or "",
+                    addr.get("suburb") or addr.get("city_district") or addr.get("town") or "",
+                ]
+                clean = ", ".join(p.strip() for p in parts if p and str(p).strip())
+                if clean:
+                    addr_label = clean
+    except Exception:
+        pass
+    _REVERSE_GEO_CACHE[key] = addr_label
+    return {"address": addr_label, "cached": False}
 
 
 @router.delete("/api/location/day")

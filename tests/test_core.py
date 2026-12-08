@@ -1,0 +1,137 @@
+import os
+import sqlite3
+import sys
+import unittest
+
+sys.path.insert(0, r"D:\app\finance")
+os.chdir(r"D:\app\finance")
+
+from fastapi import HTTPException
+
+from app.ai.places_search import is_place_search_query, parse_place_query
+from app.ai.telegram_bot import _format_duration_vi
+from app.ai.voice_stt import is_whisper_hallucination
+from app.config import get_setting, invalidate_setting_cache
+from app.main import _check_pin_rate_limit, _clear_pin_failures, _record_pin_failure
+from app.routers.backup import decrypt_payload, encrypt_payload
+from app.routers.location import _haversine_m, compute_day_route_summary
+
+
+class TestLifeHubCore(unittest.TestCase):
+    def test_config_env_precedence(self):
+        invalidate_setting_cache()
+        os.environ["__TEST_LIFEHUB_CFG__"] = "env_val"
+        try:
+            self.assertEqual(get_setting("__TEST_LIFEHUB_CFG__", "", "fallback"), "env_val")
+        finally:
+            os.environ.pop("__TEST_LIFEHUB_CFG__", None)
+        self.assertEqual(get_setting("__TEST_LIFEHUB_CFG__", "", "fallback"), "fallback")
+
+    def test_duration_formatting_vi(self):
+        self.assertEqual(_format_duration_vi(10), "10 phút")
+        self.assertEqual(_format_duration_vi(120), "2 giờ")
+        self.assertEqual(_format_duration_vi(204), "3 giờ 24 phút")
+        self.assertEqual(_format_duration_vi(582), "9 giờ 42 phút")
+        self.assertEqual(_format_duration_vi(1440), "1 ngày")
+        self.assertEqual(_format_duration_vi(1505), "1 ngày 1 giờ 5 phút")
+
+    def test_whisper_hallucination_filter(self):
+        self.assertTrue(is_whisper_hallucination("Hãy subscribe cho kênh Ghiền Mì Gõ."))
+        self.assertTrue(is_whisper_hallucination("   "))
+        self.assertFalse(is_whisper_hallucination("Kiểm tra lịch thi cho tôi"))
+
+    def test_place_search_parser(self):
+        self.assertTrue(is_place_search_query("Tìm quán ăn ở gần tôi"))
+        self.assertTrue(is_place_search_query("Gần Bách Khoa có quán cafe nào không?"))
+        self.assertFalse(is_place_search_query("Hôm nay tôi chi bao nhiêu tiền?"))
+
+        what1, near1 = parse_place_query("Tìm quán ăn ở gần tôi")
+        self.assertEqual(what1.lower(), "quán ăn")
+        self.assertEqual(near1, "")
+
+        what2, near2 = parse_place_query("Tìm quán bún chả gần Bách Khoa")
+        self.assertIn("bún chả", what2.lower())
+        self.assertEqual(near2, "Bách Khoa")
+
+    def test_backup_encryption_roundtrip_and_tamper(self):
+        secret = "test-secret-key"
+        raw = b'{"hello": "Life Hub OS"}'
+        blob = encrypt_payload(raw, secret)
+        self.assertEqual(decrypt_payload(blob, secret), raw)
+        tampered = blob[:-1] + bytes([blob[-1] ^ 0xFF])
+        with self.assertRaises(ValueError):
+            decrypt_payload(tampered, secret)
+
+    def test_pin_rate_limit(self):
+        ip = "127.0.0.99"
+        _clear_pin_failures(ip)
+        for _ in range(5):
+            _check_pin_rate_limit(ip)
+            _record_pin_failure(ip)
+        with self.assertRaises(HTTPException) as ctx:
+            _check_pin_rate_limit(ip)
+        self.assertEqual(ctx.exception.status_code, 429)
+        _clear_pin_failures(ip)
+
+    def test_location_jitter_and_overnight_stitching(self):
+        conn = sqlite3.connect(":memory:")
+        conn.row_factory = sqlite3.Row
+        conn.execute(
+            """
+            CREATE TABLE saved_places (
+                id INTEGER PRIMARY KEY AUTOINCREMENT,
+                name TEXT NOT NULL UNIQUE,
+                lat REAL NOT NULL,
+                lon REAL NOT NULL,
+                radius_m INTEGER DEFAULT 150
+            )
+            """
+        )
+        conn.execute(
+            """
+            CREATE TABLE location_points (
+                id INTEGER PRIMARY KEY AUTOINCREMENT,
+                tst INTEGER NOT NULL,
+                date TEXT NOT NULL,
+                time TEXT NOT NULL,
+                lat REAL NOT NULL,
+                lon REAL NOT NULL,
+                acc INTEGER DEFAULT 0,
+                alt INTEGER DEFAULT 0,
+                vel INTEGER DEFAULT 0,
+                batt INTEGER DEFAULT -1,
+                tid TEXT DEFAULT '',
+                device TEXT DEFAULT '',
+                trigger TEXT DEFAULT '',
+                place_name TEXT DEFAULT ''
+            )
+            """
+        )
+        conn.execute("INSERT INTO saved_places (name, lat, lon, radius_m) VALUES ('Home', 20.9951, 105.9453, 300)")
+        # Previous night at unfamiliar place -> Overnight
+        conn.execute(
+            "INSERT INTO location_points (tst, date, time, lat, lon, acc, vel, batt, place_name) "
+            "VALUES (1796655600, '2026-12-07', '23:00', 21.0500, 105.8000, 10, 0, 85, '')"
+        )
+        # Morning jitter at same unfamiliar place (<= 120m, vel=0 -> should filter km!)
+        conn.execute(
+            "INSERT INTO location_points (tst, date, time, lat, lon, acc, vel, batt, place_name) "
+            "VALUES (1796659200, '2026-12-08', '00:00', 21.0500, 105.8000, 10, 0, 84, '')"
+        )
+        conn.execute(
+            "INSERT INTO location_points (tst, date, time, lat, lon, acc, vel, batt, place_name) "
+            "VALUES (1796680800, '2026-12-08', '06:00', 21.0505, 105.8003, 10, 0, 80, '')"
+        )
+        conn.commit()
+
+        summary = compute_day_route_summary(conn, "2026-12-08")
+        self.assertEqual(summary["total_km"], 0.0)
+        self.assertEqual(len(summary["stops"]), 1)
+        self.assertTrue(summary["stops"][0]["place_name"].startswith("Overnight"))
+        self.assertIn("(07/12)", summary["stops"][0]["start_time"])
+        self.assertEqual(summary["stops"][0]["duration_min"], 420)
+        conn.close()
+
+
+if __name__ == "__main__":
+    unittest.main()
