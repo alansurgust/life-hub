@@ -1,4 +1,7 @@
+import ast
+import builtins
 import os
+import pathlib
 import sqlite3
 import sys
 import unittest
@@ -131,6 +134,61 @@ class TestLifeHubCore(unittest.TestCase):
         self.assertIn("(07/12)", summary["stops"][0]["start_time"])
         self.assertEqual(summary["stops"][0]["duration_min"], 420)
         conn.close()
+
+    def test_python311_annotation_imports(self):
+        """Ensure all eager type annotations in app/ are defined (Render uses Python 3.11)."""
+        builtin_names = set(dir(builtins))
+        app_root = pathlib.Path(r"D:\app\finance\app")
+        missing = []
+        for path in sorted(app_root.rglob("*.py")):
+            tree = ast.parse(path.read_text(encoding="utf-8"), filename=str(path))
+            if any(
+                isinstance(n, ast.ImportFrom)
+                and n.module == "__future__"
+                and any(a.name == "annotations" for a in n.names)
+                for n in tree.body
+            ):
+                continue
+            defined = set(builtin_names)
+            for node in tree.body:
+                if isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef, ast.ClassDef)):
+                    defined.add(node.name)
+                elif isinstance(node, ast.Import):
+                    for a in node.names:
+                        defined.add(a.asname or a.name.split(".")[0])
+                elif isinstance(node, ast.ImportFrom):
+                    for a in node.names:
+                        defined.add(a.asname or a.name)
+                elif isinstance(node, ast.Assign):
+                    for t in node.targets:
+                        if isinstance(t, ast.Name):
+                            defined.add(t.id)
+                elif isinstance(node, ast.AnnAssign) and isinstance(node.target, ast.Name):
+                    defined.add(node.target.id)
+
+            def check_ann(ann, lineno, p=path, d=defined):
+                if ann is None:
+                    return
+                for sub in ast.walk(ann):
+                    if isinstance(sub, ast.Name) and isinstance(sub.ctx, ast.Load) and sub.id not in d:
+                        missing.append(f"{p.name}:{lineno} -> {sub.id}")
+
+            for node in tree.body:
+                if isinstance(node, ast.AnnAssign):
+                    check_ann(node.annotation, node.lineno)
+                elif isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef)):
+                    for arg in node.args.posonlyargs + node.args.args + node.args.kwonlyargs:
+                        check_ann(arg.annotation, node.lineno)
+                    check_ann(node.returns, node.lineno)
+                elif isinstance(node, ast.ClassDef):
+                    for item in node.body:
+                        if isinstance(item, ast.AnnAssign):
+                            check_ann(item.annotation, item.lineno)
+                        elif isinstance(item, (ast.FunctionDef, ast.AsyncFunctionDef)):
+                            for arg in item.args.posonlyargs + item.args.args + item.args.kwonlyargs:
+                                check_ann(arg.annotation, item.lineno)
+                            check_ann(item.returns, item.lineno)
+        self.assertEqual(missing, [], f"Missing typing imports for Python 3.11: {missing}")
 
 
 if __name__ == "__main__":
