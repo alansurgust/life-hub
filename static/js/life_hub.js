@@ -14,12 +14,7 @@ if (typeof Chart !== 'undefined' && Chart.defaults) {
 function updateSlidingPills(activeTabKey) {
   if (!activeTabKey) activeTabKey = lifeState.currentTab || 'dashboard';
 
-  // A. Mobile Bottom Nav Pill (Handled by Apple iOS 26 Liquid Glass Engine)
-  if (window.liquidGlassNav && typeof window.liquidGlassNav.setTab === 'function') {
-    window.liquidGlassNav.setTab(activeTabKey);
-  }
-
-  // B. Desktop Sidebar Pill
+  // Desktop Sidebar Pill
   const sidebarNav = document.querySelector('#appSidebar nav');
   const sidebarPill = document.getElementById('sidebarNavPill');
   const activeDesktopBtn = document.getElementById(`navTab${activeTabKey.charAt(0).toUpperCase() + activeTabKey.slice(1)}`);
@@ -126,7 +121,7 @@ function triggerDopamineCheck(element, x, y) {
 function initRippleEffects() {
   document.addEventListener('pointerdown', (e) => {
     const target = e.target.closest('button, .tap-spring, [role="button"]');
-    if (!target || target.closest('.lg-track')) return;
+    if (!target) return;
 
     const rect = target.getBoundingClientRect();
     const circle = document.createElement('span');
