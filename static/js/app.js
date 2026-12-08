@@ -172,10 +172,12 @@ document.addEventListener('DOMContentLoaded', async () => {
   const unlocked = await checkPinAuth();
   if (unlocked) {
     window.__appPinUnlocked = true;
-    await loadCategories();
-    await loadSettings();
-    await refreshDashboard();
     window.dispatchEvent(new Event('app:unlocked'));
+    Promise.allSettled([
+      loadCategories(),
+      loadSettings(),
+      refreshDashboard()
+    ]);
   }
 });
 

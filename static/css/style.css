@@ -243,6 +243,20 @@ html, body {
   padding-right: env(safe-area-inset-right, 0px);
 }
 
+#appSidebar {
+  padding-top: env(safe-area-inset-top, 0px);
+  padding-bottom: env(safe-area-inset-bottom, 0px);
+}
+
+@media (display-mode: standalone) and (min-width: 769px) {
+  .app-top-header {
+    padding-top: max(env(safe-area-inset-top, 0px), 28px) !important;
+  }
+  #appSidebar {
+    padding-top: max(env(safe-area-inset-top, 0px), 28px) !important;
+  }
+}
+
 @media (max-width: 768px) {
   .app-top-header {
     /* Guaranteed generous clearance under iPhone status bar, clock, notch & Dynamic Island */

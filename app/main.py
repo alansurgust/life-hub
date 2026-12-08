@@ -1979,26 +1979,27 @@ async def sync_sepay_transactions(payload: Optional[SePaySyncRequest] = None):
     return await _fetch_sepay_from_api(limit=limit, account_number=acc_num)
 
 @app.post("/api/sync/refresh-latest")
-async def refresh_latest_data():
-    """Pulls latest state from GitHub Gist and fetches new SePay MB transactions (throttled 15s)."""
+async def refresh_latest_data(force_gist: bool = False):
+    """Pulls latest state from GitHub Gist (only when Turso is disabled or force_gist=true) and fetches new SePay MB transactions (throttled 15s)."""
     global _last_auto_sepay_refresh_ts
     gist_changes = 0
     sepay_inserted = 0
     sepay_updated = 0
     last_sync = ""
 
-    # 1. Always restore latest from GitHub Gist
-    try:
-        from app.cloud_persistence import load_data_from_gist
-        gist_data = await asyncio.to_thread(load_data_from_gist)
-        if gist_data:
-            res = import_sync_data(gist_data)
-            gist_changes = res.get("changes_count", 0)
-    except Exception as ex:
-        logger.debug(f"[RefreshLatest] Gist restore skipped: {ex}")
+    # 1. Turso is already the live cloud source of truth; skip heavy 2000-query Gist import on routine page loads
+    if force_gist or not is_turso_enabled():
+        try:
+            from app.cloud_persistence import load_data_from_gist
+            gist_data = await asyncio.to_thread(load_data_from_gist)
+            if gist_data:
+                res = await asyncio.to_thread(import_sync_data, gist_data)
+                gist_changes = res.get("changes_count", 0)
+        except Exception as ex:
+            logger.debug(f"[RefreshLatest] Gist restore skipped: {ex}")
 
     # 2. Pull latest transactions from SePay API (if configured, max once per 15s)
-    cfg = _get_sepay_config()
+    cfg = await asyncio.to_thread(_get_sepay_config)
     now_ts = time.monotonic()
     if cfg.get("api_token") and (now_ts - _last_auto_sepay_refresh_ts >= 15.0):
         _last_auto_sepay_refresh_ts = now_ts
