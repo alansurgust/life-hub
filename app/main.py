@@ -3859,6 +3859,7 @@ def export_sync_data():
         hust_profile = _safe_fetch_all("hust_profile")
         hust_courses = _safe_fetch_all("hust_courses")
         health_metrics = _safe_fetch_all("health_metrics")
+        user_rules = _safe_fetch_all("user_rules")
 
         # Clean up and exclude any stale tombstones for habits that are actively logged
         active_habit_log_uids = {f"{r['habit_name']}||{r['date']}" for r in habit_logs if r.get('habit_name') and r.get('date')}
@@ -3886,6 +3887,7 @@ def export_sync_data():
             "hust_profile": hust_profile,
             "hust_courses": hust_courses,
             "health_metrics": health_metrics,
+            "user_rules": user_rules,
         }
     finally:
         conn.close()
@@ -4044,17 +4046,18 @@ def import_sync_data(payload: dict):
             if ("todos", todo_uid) in del_records:
                 continue
 
-            c.execute("SELECT id, status, description, priority, category, pomodoro_est, pomodoro_done, updated_at, created_at FROM todos WHERE title = ? AND due_date = ?", (item.get("title"), item.get("due_date")))
+            c.execute("SELECT id, status, description, priority, category, pomodoro_est, pomodoro_done, recurrence, updated_at, created_at FROM todos WHERE title = ? AND due_date = ?", (item.get("title"), item.get("due_date")))
             row = c.fetchone()
             if not row:
                 c.execute("""
-                    INSERT INTO todos (title, description, due_date, priority, status, category, pomodoro_est, pomodoro_done, completed_at, updated_at, created_at)
-                    VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+                    INSERT INTO todos (title, description, due_date, priority, status, category, pomodoro_est, pomodoro_done, recurrence, completed_at, updated_at, created_at)
+                    VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
                 """, (
                     item.get("title"), item.get("description", ""), item.get("due_date"),
                     item.get("priority", "normal"), item.get("status", "pending"),
                     item.get("category", "Công việc"), item.get("pomodoro_est", 1),
-                    item.get("pomodoro_done", 0), item.get("completed_at"),
+                    item.get("pomodoro_done", 0), item.get("recurrence") or "none",
+                    item.get("completed_at"),
                     item.get("updated_at") or item.get("completed_at") or item.get("created_at") or datetime.datetime.now().isoformat(),
                     item.get("created_at") or datetime.datetime.now().isoformat()
                 ))
@@ -4076,14 +4079,16 @@ def import_sync_data(payload: dict):
                 remote_pri = item.get("priority", "normal")
                 remote_cat = item.get("category", "Công việc")
                 remote_pomo_done = item.get("pomodoro_done", 0)
+                remote_rec = item.get("recurrence") or "none"
                 if (remote_status != row["status"] or remote_desc != row["description"] or
                     remote_pri != row["priority"] or remote_cat != row["category"] or
-                    remote_pomo_done != row["pomodoro_done"]):
+                    remote_pomo_done != row["pomodoro_done"] or
+                    remote_rec != (row["recurrence"] or "none")):
                     c.execute("""
                         UPDATE todos
-                        SET status = ?, completed_at = ?, description = ?, priority = ?, category = ?, pomodoro_done = ?, updated_at = ?
+                        SET status = ?, completed_at = ?, description = ?, priority = ?, category = ?, pomodoro_done = ?, recurrence = ?, updated_at = ?
                         WHERE id = ?
-                    """, (remote_status, item.get("completed_at"), remote_desc, remote_pri, remote_cat, remote_pomo_done, rem_up or datetime.datetime.now().isoformat(), row["id"]))
+                    """, (remote_status, item.get("completed_at"), remote_desc, remote_pri, remote_cat, remote_pomo_done, remote_rec, rem_up or datetime.datetime.now().isoformat(), row["id"]))
                     changes_count += 1
 
         # Remote habit id -> name lookup map
@@ -4240,12 +4245,13 @@ def import_sync_data(payload: dict):
                 c.execute("""
                     INSERT INTO english_vocab (
                         id, word, phonetic, meaning, example, context,
-                        session_id, date_added, status, created_at, updated_at
-                    ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+                        session_id, date_added, status, next_review_date, review_interval, created_at, updated_at
+                    ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
                 """, (
                     ev_id, ev.get("word"), ev.get("phonetic", ""), ev.get("meaning", ""),
                     ev.get("example", ""), ev.get("context", ""), ev.get("session_id"),
                     ev.get("date_added"), ev.get("status", "new"),
+                    ev.get("next_review_date") or "", int(ev.get("review_interval") or 1),
                     ev.get("created_at") or datetime.datetime.now().isoformat(),
                     rem_up or datetime.datetime.now().isoformat()
                 ))
@@ -4256,12 +4262,14 @@ def import_sync_data(payload: dict):
                     c.execute("""
                         UPDATE english_vocab SET
                             word = ?, phonetic = ?, meaning = ?, example = ?, context = ?,
-                            session_id = ?, date_added = ?, status = ?, updated_at = ?
+                            session_id = ?, date_added = ?, status = ?, next_review_date = ?, review_interval = ?, updated_at = ?
                         WHERE id = ?
                     """, (
                         ev.get("word"), ev.get("phonetic", ""), ev.get("meaning", ""),
                         ev.get("example", ""), ev.get("context", ""), ev.get("session_id"),
-                        ev.get("date_added"), ev.get("status", "new"), rem_up, ev_id
+                        ev.get("date_added"), ev.get("status", "new"),
+                        ev.get("next_review_date") or "", int(ev.get("review_interval") or 1),
+                        rem_up, ev_id
                     ))
                     changes_count += 1
 
@@ -4363,17 +4371,29 @@ def import_sync_data(payload: dict):
                         (al_d, al_t, al_c, str(al.get("source") or "sync")),
                     )
 
-        # 11b. Health Metrics
+        # 11b. Health Metrics (merge safely by updated_at and preserve non-empty series/raw_json)
         for hm in payload.get("health_metrics", []):
             hm_d = str(hm.get("date") or "").strip()
-            if hm_d:
+            if not hm_d:
+                continue
+            existing_hm = c.execute(
+                """
+                SELECT id, steps, sleep_minutes, bed_time, wake_time, resting_hr, avg_hr,
+                       active_calories, distance_km, workout_minutes, water_ml,
+                       hr_series, source, raw_json, updated_at
+                FROM health_metrics WHERE date = ?
+                """,
+                (hm_d,),
+            ).fetchone()
+            rem_up = str(hm.get("updated_at") or "")
+            if not existing_hm:
                 c.execute(
                     """
-                    INSERT OR REPLACE INTO health_metrics (
+                    INSERT INTO health_metrics (
                         date, steps, sleep_minutes, bed_time, wake_time,
                         resting_hr, avg_hr, active_calories, distance_km,
                         workout_minutes, water_ml, hr_series, source, raw_json, updated_at
-                    ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, CURRENT_TIMESTAMP)
+                    ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
                     """,
                     (
                         hm_d,
@@ -4390,19 +4410,68 @@ def import_sync_data(payload: dict):
                         str(hm.get("hr_series") or ""),
                         str(hm.get("source") or "sync"),
                         str(hm.get("raw_json") or ""),
+                        rem_up or datetime.datetime.now().isoformat(),
                     ),
                 )
+                changes_count += 1
+            else:
+                loc_up = str(existing_hm["updated_at"] or "")
+                if rem_up and loc_up and rem_up < loc_up:
+                    continue
+                merged_hr_series = str(hm.get("hr_series") or "") or str(existing_hm["hr_series"] or "")
+                merged_raw_json = str(hm.get("raw_json") or "") or str(existing_hm["raw_json"] or "")
+                merged_bed = str(hm.get("bed_time") or "") or str(existing_hm["bed_time"] or "")
+                merged_wake = str(hm.get("wake_time") or "") or str(existing_hm["wake_time"] or "")
+                merged_source = str(hm.get("source") or "") or str(existing_hm["source"] or "sync")
+                c.execute(
+                    """
+                    UPDATE health_metrics SET
+                        steps = ?, sleep_minutes = ?, bed_time = ?, wake_time = ?,
+                        resting_hr = ?, avg_hr = ?, active_calories = ?, distance_km = ?,
+                        workout_minutes = ?, water_ml = ?, hr_series = ?, source = ?, raw_json = ?, updated_at = ?
+                    WHERE id = ?
+                    """,
+                    (
+                        max(int(existing_hm["steps"] or 0), int(hm.get("steps") or 0)),
+                        max(int(existing_hm["sleep_minutes"] or 0), int(hm.get("sleep_minutes") or 0)),
+                        merged_bed,
+                        merged_wake,
+                        int(hm.get("resting_hr") or 0) or int(existing_hm["resting_hr"] or 0),
+                        int(hm.get("avg_hr") or 0) or int(existing_hm["avg_hr"] or 0),
+                        max(float(existing_hm["active_calories"] or 0), float(hm.get("active_calories") or 0)),
+                        max(float(existing_hm["distance_km"] or 0), float(hm.get("distance_km") or 0)),
+                        max(int(existing_hm["workout_minutes"] or 0), int(hm.get("workout_minutes") or 0)),
+                        max(int(existing_hm["water_ml"] or 0), int(hm.get("water_ml") or 0)),
+                        merged_hr_series,
+                        merged_source,
+                        merged_raw_json,
+                        rem_up or loc_up or datetime.datetime.now().isoformat(),
+                        existing_hm["id"],
+                    ),
+                )
+                changes_count += 1
 
         # 12. HUST Profile & Courses
         for hp in payload.get("hust_profile", []):
             c.execute(
                 """
-                INSERT INTO hust_profile (id, program_name, cohort, current_semester, selected_module, target_cpa, total_required_credits)
-                VALUES (1, ?, ?, ?, ?, ?, ?)
+                INSERT INTO hust_profile (
+                    id, program_name, cohort, current_semester, selected_module, target_cpa, total_required_credits,
+                    student_name, student_id, class_name, school_name, student_email, admission_year, high_school, hometown
+                )
+                VALUES (1, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
                 ON CONFLICT(id) DO UPDATE SET
                     program_name = excluded.program_name, cohort = excluded.cohort,
                     current_semester = excluded.current_semester, selected_module = excluded.selected_module,
-                    target_cpa = excluded.target_cpa, total_required_credits = excluded.total_required_credits
+                    target_cpa = excluded.target_cpa, total_required_credits = excluded.total_required_credits,
+                    student_name = CASE WHEN excluded.student_name != '' THEN excluded.student_name ELSE hust_profile.student_name END,
+                    student_id = CASE WHEN excluded.student_id != '' THEN excluded.student_id ELSE hust_profile.student_id END,
+                    class_name = CASE WHEN excluded.class_name != '' THEN excluded.class_name ELSE hust_profile.class_name END,
+                    school_name = CASE WHEN excluded.school_name != '' THEN excluded.school_name ELSE hust_profile.school_name END,
+                    student_email = CASE WHEN excluded.student_email != '' THEN excluded.student_email ELSE hust_profile.student_email END,
+                    admission_year = CASE WHEN excluded.admission_year != '' THEN excluded.admission_year ELSE hust_profile.admission_year END,
+                    high_school = CASE WHEN excluded.high_school != '' THEN excluded.high_school ELSE hust_profile.high_school END,
+                    hometown = CASE WHEN excluded.hometown != '' THEN excluded.hometown ELSE hust_profile.hometown END
                 """,
                 (
                     str(hp.get("program_name") or "Kỹ thuật Cơ điện tử 2025 (K70 - Cử nhân)"),
@@ -4411,6 +4480,14 @@ def import_sync_data(payload: dict):
                     str(hp.get("selected_module") or "MOD1"),
                     float(hp.get("target_cpa") or 3.20),
                     int(hp.get("total_required_credits") or 132),
+                    str(hp.get("student_name") or ""),
+                    str(hp.get("student_id") or ""),
+                    str(hp.get("class_name") or ""),
+                    str(hp.get("school_name") or ""),
+                    str(hp.get("student_email") or ""),
+                    str(hp.get("admission_year") or ""),
+                    str(hp.get("high_school") or ""),
+                    str(hp.get("hometown") or ""),
                 ),
             )
 
@@ -4440,6 +4517,124 @@ def import_sync_data(payload: dict):
                     str(hc.get("class_code") or ""), str(hc.get("schedule_info") or ""), str(hc.get("notes") or ""),
                 ),
             )
+
+        # 13. User Rules (AI auto-categorization rules)
+        for ur in payload.get("user_rules", []):
+            pat = str(ur.get("pattern") or "").strip()
+            cat = str(ur.get("category") or "").strip()
+            if not pat or not cat:
+                continue
+            c.execute(
+                """
+                INSERT INTO user_rules (pattern, category, created_at)
+                VALUES (?, ?, ?)
+                ON CONFLICT(pattern) DO UPDATE SET category = excluded.category
+                """,
+                (pat, cat, ur.get("created_at") or datetime.datetime.now().isoformat()),
+            )
+
+        # 14. Calendar Events (Last-Write-Wins by id)
+        for ce in payload.get("calendar_events", []):
+            ce_id = str(ce.get("id") or "").strip()
+            ce_date = str(ce.get("date") or "").strip()
+            ce_title = str(ce.get("title") or "").strip()
+            if not ce_id or not ce_date or not ce_title or ("calendar_events", ce_id) in del_records:
+                continue
+            existing_ce = c.execute("SELECT id, updated_at FROM calendar_events WHERE id = ?", (ce_id,)).fetchone()
+            rem_up = str(ce.get("updated_at") or ce.get("created_at") or "")
+            if not existing_ce:
+                c.execute(
+                    """
+                    INSERT INTO calendar_events (
+                        id, google_event_id, date, start_time, end_time, all_day,
+                        title, location, description, synced_to_google, created_at, updated_at
+                    ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+                    """,
+                    (
+                        ce_id, str(ce.get("google_event_id") or ""), ce_date,
+                        str(ce.get("start_time") or ""), str(ce.get("end_time") or ""),
+                        int(ce.get("all_day") or 0), ce_title,
+                        str(ce.get("location") or ""), str(ce.get("description") or ""),
+                        int(ce.get("synced_to_google") or 0),
+                        ce.get("created_at") or datetime.datetime.now().isoformat(),
+                        rem_up or datetime.datetime.now().isoformat(),
+                    ),
+                )
+                changes_count += 1
+            else:
+                loc_up = str(existing_ce["updated_at"] or "")
+                if rem_up and loc_up and rem_up > loc_up:
+                    c.execute(
+                        """
+                        UPDATE calendar_events SET
+                            google_event_id = ?, date = ?, start_time = ?, end_time = ?, all_day = ?,
+                            title = ?, location = ?, description = ?, synced_to_google = ?, updated_at = ?
+                        WHERE id = ?
+                        """,
+                        (
+                            str(ce.get("google_event_id") or ""), ce_date,
+                            str(ce.get("start_time") or ""), str(ce.get("end_time") or ""),
+                            int(ce.get("all_day") or 0), ce_title,
+                            str(ce.get("location") or ""), str(ce.get("description") or ""),
+                            int(ce.get("synced_to_google") or 0), rem_up, ce_id,
+                        ),
+                    )
+                    changes_count += 1
+
+        # 15. Debts & Split Tracker (idempotent merge by person, amount, direction, created_at/note)
+        for db_item in payload.get("debts", []):
+            d_person = str(db_item.get("person") or "").strip()
+            d_amount = float(db_item.get("amount") or 0)
+            d_dir = str(db_item.get("direction") or "owed_to_me")
+            if d_dir not in ("owed_to_me", "i_owe"):
+                d_dir = "owed_to_me"
+            if not d_person or d_amount <= 0:
+                continue
+            d_note = str(db_item.get("note") or "")
+            d_due = str(db_item.get("due_date") or "")
+            d_created = str(db_item.get("created_at") or "")
+            d_uid = f"{d_person}||{d_amount}||{d_dir}||{d_created}"
+            if ("debts", d_uid) in del_records:
+                continue
+            if d_created:
+                existing_d = c.execute(
+                    "SELECT id, updated_at FROM debts WHERE person = ? AND amount = ? AND direction = ? AND COALESCE(created_at, '') = ?",
+                    (d_person, d_amount, d_dir, d_created),
+                ).fetchone()
+            else:
+                existing_d = c.execute(
+                    "SELECT id, updated_at FROM debts WHERE person = ? AND amount = ? AND direction = ? AND COALESCE(note, '') = ?",
+                    (d_person, d_amount, d_dir, d_note),
+                ).fetchone()
+            rem_up = str(db_item.get("updated_at") or d_created or "")
+            d_status = str(db_item.get("status") or "open")
+            if d_status not in ("open", "settled"):
+                d_status = "open"
+            if not existing_d:
+                c.execute(
+                    """
+                    INSERT INTO debts (person, amount, direction, note, due_date, status, settled_at, created_at, updated_at)
+                    VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)
+                    """,
+                    (
+                        d_person, d_amount, d_dir, d_note, d_due, d_status,
+                        db_item.get("settled_at"),
+                        d_created or datetime.datetime.now().isoformat(),
+                        rem_up or datetime.datetime.now().isoformat(),
+                    ),
+                )
+                changes_count += 1
+            else:
+                loc_up = str(existing_d["updated_at"] or "")
+                if rem_up and loc_up and rem_up > loc_up:
+                    c.execute(
+                        """
+                        UPDATE debts SET note = ?, due_date = ?, status = ?, settled_at = ?, updated_at = ?
+                        WHERE id = ?
+                        """,
+                        (d_note, d_due, d_status, db_item.get("settled_at"), rem_up, existing_d["id"]),
+                    )
+                    changes_count += 1
 
         migrate_categories_to_english(conn)
         ensure_opening_balance(conn)

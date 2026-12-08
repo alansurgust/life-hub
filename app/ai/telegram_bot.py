@@ -820,49 +820,6 @@ def _load_ai_context() -> Dict[str, Any]:
     except Exception:
         hust_courses_in_progress = []
 
-    try:
-        from app.routers.location import compute_day_route_summary
-        loc_sum = compute_day_route_summary(conn, today_str)
-        today_location = {
-            "total_km": loc_sum.get("total_km", 0.0),
-            "point_count": loc_sum.get("point_count", 0),
-            "stops": [
-                {
-                    "place_name": s.get("place_name"),
-                    "start_time": s.get("start_time"),
-                    "end_time": s.get("end_time"),
-                    "duration_min": s.get("duration_min"),
-                }
-                for s in (loc_sum.get("stops") or [])[:10]
-            ],
-        }
-    except Exception:
-        today_location = {"total_km": 0.0, "point_count": 0, "stops": []}
-
-    try:
-        c.execute(
-            "SELECT time, content FROM daily_activity_logs WHERE date = ? ORDER BY time ASC, id ASC LIMIT 40",
-            (today_str,),
-        )
-        today_activity_logs = [dict(r) for r in c.fetchall()]
-    except Exception:
-        today_activity_logs = []
-
-    try:
-        c.execute(
-            """
-            SELECT date, steps, sleep_minutes, bed_time, wake_time, resting_hr, active_calories, distance_km, workout_minutes, source
-            FROM health_metrics
-            WHERE date = ?
-            LIMIT 1
-            """,
-            (today_str,),
-        )
-        hrow = c.fetchone()
-        health_today = dict(hrow) if hrow else None
-    except Exception:
-        health_today = None
-
     c.execute(
         """
         SELECT date, type, amount, category, description
