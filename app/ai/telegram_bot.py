@@ -1522,8 +1522,132 @@ async def _assess_telegram_english_voice(
                 pass
 
 
-async def _transcribe_telegram_voice(file_id: str) -> Tuple[str, str]:
-    """Download Telegram voice/audio note and transcribe via Groq Whisper."""
+_VOICE_CTX_CACHE: Dict[str, Any] = {"ts": 0.0, "whisper_prompt": "", "domain_terms": []}
+
+_WHISPER_HALLUCINATIONS = (
+    "hãy subscribe cho kênh",
+    "ghiền mì gõ",
+    "cảm ơn các bạn đã theo dõi",
+    "cảm ơn các bạn đã xem",
+    "đăng ký kênh",
+    "hẹn gặp lại các bạn trong những video",
+)
+
+
+def _is_whisper_hallucination(text: str) -> bool:
+    low = re.sub(r"[.!?,]+", "", (text or "").strip().lower())
+    if not low:
+        return True
+    return any(h in low for h in _WHISPER_HALLUCINATIONS)
+
+
+def _build_voice_context_bundle() -> Tuple[str, List[str]]:
+    """Build dynamic domain vocabulary & concise Whisper prompt (cached 10 min)."""
+    now_ts = time.time()
+    if _VOICE_CTX_CACHE.get("whisper_prompt") and (now_ts - float(_VOICE_CTX_CACHE.get("ts") or 0)) < 600:
+        return str(_VOICE_CTX_CACHE["whisper_prompt"]), list(_VOICE_CTX_CACHE["domain_terms"])
+
+    core_terms = [
+        "Tiếng Việt", "Life Hub OS", "HUST", "Bách khoa Hà Nội", "Cơ điện tử",
+        "lịch thi", "Nghị định 179", "học bổng STEM", "Google Calendar",
+        "Google Maps", "OwnTracks", "SpeakUp", "Journal", "SePay", "Home", "Overnight",
+    ]
+    dynamic_terms: List[str] = []
+    conn = get_db_connection()
+    try:
+        for r in conn.execute("SELECT name FROM hust_courses WHERE status = 'in_progress'").fetchall():
+            if r["name"]:
+                dynamic_terms.append(str(r["name"]).strip())
+        for r in conn.execute("SELECT name FROM saved_places").fetchall():
+            if r["name"]:
+                dynamic_terms.append(str(r["name"]).strip())
+        for r in conn.execute("SELECT name FROM habits LIMIT 10").fetchall():
+            if r["name"]:
+                dynamic_terms.append(str(r["name"]).strip())
+        row_v = conn.execute("SELECT value FROM settings WHERE key = 'tg_voice_vocab'").fetchone()
+        if row_v and row_v["value"]:
+            raw_v = str(row_v["value"]).strip()
+            try:
+                parsed_v = json.loads(raw_v)
+                if isinstance(parsed_v, list):
+                    dynamic_terms.extend(str(x).strip() for x in parsed_v if str(x).strip())
+            except Exception:
+                dynamic_terms.extend(x.strip() for x in raw_v.split(",") if x.strip())
+    except Exception:
+        pass
+    finally:
+        conn.close()
+
+    seen = set()
+    all_terms: List[str] = []
+    for t in core_terms + dynamic_terms:
+        key = t.lower()
+        if t and key not in seen:
+            seen.add(key)
+            all_terms.append(t)
+
+    # Cap Whisper prompt <= 480 chars (~<200 tokens)
+    prompt_parts: List[str] = []
+    cur_len = 0
+    for t in all_terms:
+        add_len = len(t) + (2 if prompt_parts else 0)
+        if cur_len + add_len > 480:
+            break
+        prompt_parts.append(t)
+        cur_len += add_len
+    whisper_prompt = ", ".join(prompt_parts)
+
+    _VOICE_CTX_CACHE["ts"] = now_ts
+    _VOICE_CTX_CACHE["whisper_prompt"] = whisper_prompt
+    _VOICE_CTX_CACHE["domain_terms"] = all_terms
+    return whisper_prompt, all_terms
+
+
+async def _refine_voice_transcript(raw_text: str, chat_id: str = "") -> str:
+    """Context-aware post-correction for Vietnamese STT transcripts without altering intent."""
+    cleaned = (raw_text or "").strip()
+    if not cleaned:
+        return ""
+    openrouter_key = os.environ.get("OPENROUTER_API_KEY", "").strip()
+    if not openrouter_key:
+        return cleaned
+
+    try:
+        from app.ai.speaking_assessor import _call_openrouter_json
+
+        _, domain_terms = _build_voice_context_bundle()
+        history = _CHAT_HISTORY.get(str(chat_id), [])[-3:]
+        hist_str = "\n".join(f"User: {u}\nAssistant: {a}" for u, a in history) if history else "None"
+
+        sp = (
+            "Bạn là bộ hiệu đính chính tả Speech-to-Text tiếng Việt cho trợ lý cá nhân Life Hub OS (sinh viên Cơ điện tử HUST). "
+            "NHIỆM VỤ DUY NHẤT: Sửa lỗi nghe nhầm âm/dấu tiếng Việt, lỗi phiên âm từ tiếng Anh/tên riêng, và số/tiền đọc thành chữ.\n"
+            "Ví dụ sửa: 'lịch ti' -> 'lịch thi', 'gần tối' -> 'gần tôi', 'tông quan' -> 'tổng quan', "
+            "'ô tắc' -> 'OwnTracks', 'giơ nồ' -> 'Journal', 'gờ meo' -> 'Gmail', 'một bảy chín' -> '179', 'bốn lăm ca' -> '45k'.\n"
+            "QUY TẮC BẮT BUỘC:\n"
+            "- TUYỆT ĐỐI KHÔNG trả lời câu hỏi, KHÔNG thêm ý, KHÔNG đổi ý định người nói.\n"
+            "- Nếu câu gốc đã đúng nghĩa, giữ nguyên y hệt.\n"
+            "- Chỉ trả về JSON hợp lệ: {\"text\": \"...\"}."
+        )
+        up = (
+            f"Từ khóa ngữ cảnh cá nhân: {', '.join(domain_terms[:30])}\n"
+            f"Hội thoại gần nhất:\n{hist_str}\n\n"
+            f"Bản ghi thô từ Whisper: \"{cleaned}\""
+        )
+        res = await asyncio.to_thread(_call_openrouter_json, sp, up, openrouter_key)
+        refined = str((res or {}).get("text") or "").strip().strip('"')
+        if not refined:
+            return cleaned
+        if len(refined) > max(int(len(cleaned) * 2.2), len(cleaned) + 60):
+            return cleaned
+        return refined
+    except Exception as e:
+        logger.debug(f"[Telegram Voice] Refine fallback to raw: {e}")
+        return cleaned
+
+
+async def _transcribe_telegram_voice(file_id: str, chat_id: str = "") -> Tuple[str, str]:
+    """Download Telegram voice/audio note, transcribe via Groq Whisper (large-v3), and refine by context."""
     token = _get_bot_token()
     if not token:
         return "", "Thiếu TELEGRAM_BOT_TOKEN."
@@ -1573,14 +1697,16 @@ async def _transcribe_telegram_voice(file_id: str) -> Tuple[str, str]:
             }
             mime = mime_map.get(ext, "audio/ogg")
 
+            whisper_prompt, _ = _build_voice_context_bundle()
             last_status = 0
             last_err = ""
             transcript = ""
-            for w_model in ("whisper-large-v3-turbo", "whisper-large-v3"):
+            for w_model in ("whisper-large-v3", "whisper-large-v3-turbo"):
                 form_data = {
                     "model": w_model,
                     "language": "vi",
-                    "prompt": "Tiếng Việt, Life Hub OS, Google Calendar, Spotify, iCloud, Viettel, ElevenLabs",
+                    "temperature": "0",
+                    "prompt": whisper_prompt,
                     "response_format": "json",
                 }
                 whisper_res = await client.post(
@@ -1591,7 +1717,7 @@ async def _transcribe_telegram_voice(file_id: str) -> Tuple[str, str]:
                 )
                 if whisper_res.status_code == 400:
                     # Retry once without optional prompt in case of strict parameter validation
-                    form_no_prompt = {"model": w_model, "language": "vi", "response_format": "json"}
+                    form_no_prompt = {"model": w_model, "language": "vi", "temperature": "0", "response_format": "json"}
                     whisper_res = await client.post(
                         "https://api.groq.com/openai/v1/audio/transcriptions",
                         headers={"Authorization": f"Bearer {groq_key}"},
@@ -1612,9 +1738,10 @@ async def _transcribe_telegram_voice(file_id: str) -> Tuple[str, str]:
             if last_status != 200:
                 detail = f": {last_err[:140]}" if last_err else ""
                 return "", f"Groq Whisper lỗi HTTP {last_status}{detail}"
-            if not transcript:
-                return "", "Không nghe rõ nội dung trong tin nhắn thoại."
-            return transcript, ""
+            if not transcript or _is_whisper_hallucination(transcript):
+                return "", "Không nghe rõ giọng nói (file thoại quá nhỏ hoặc nhiễu). Bạn thử nói lại gần mic hơn nhé."
+            refined = await _refine_voice_transcript(transcript, chat_id)
+            return refined, ""
     except Exception as e:
         logger.warning(f"[Telegram Voice] Transcribe error: {e}")
         return "", f"Lỗi xử lý tin nhắn thoại: {e}"
@@ -2054,7 +2181,7 @@ async def handle_telegram_update(update: Dict[str, Any]) -> bool:
                 await send_telegram_message(chat_id, speak_reply, reply_markup=kb)
                 return speak_mutated
 
-            transcript, err = await _transcribe_telegram_voice(str(voice_obj["file_id"]))
+            transcript, err = await _transcribe_telegram_voice(str(voice_obj["file_id"]), str(chat_id))
             if err:
                 await send_telegram_message(chat_id, err)
                 return False
@@ -2140,7 +2267,8 @@ async def handle_telegram_update(update: Dict[str, Any]) -> bool:
     if cmd in ("/route", "/km", "/location"):
         await send_telegram_message(chat_id, _build_route_summary())
         return False
-    if cmd in ("179", "/179"):
+    cmd_clean = re.sub(r"[.,!?]+$", "", cmd)
+    if cmd_clean in ("179", "/179"):
         from app.ai.scholarship_179 import check_scholarship_179_status
         await send_telegram_message(chat_id, await check_scholarship_179_status())
         return False
