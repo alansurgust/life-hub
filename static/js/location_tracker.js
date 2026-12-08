@@ -245,8 +245,102 @@
       const data = await res.json();
       const inp = document.getElementById('routesWebhookUrlInput');
       if (inp && data.webhook_url) inp.value = data.webhook_url;
+      renderSavedPlaces(data.places || []);
     } catch (e) {
       console.error('loadRoutesSetup error:', e);
+    }
+  };
+
+  function renderSavedPlaces(places) {
+    const el = document.getElementById('routesSavedPlacesList');
+    if (!el) return;
+    if (!places.length) {
+      el.innerHTML = '<div class="text-xs text-[#6F7C6B]">Chưa có địa điểm nào được lưu.</div>';
+      return;
+    }
+    el.innerHTML = places
+      .map((p) => `
+        <div class="flex items-center justify-between gap-2 p-2.5 rounded-xl bg-[#F2E4DC]/40 border border-[#BABDB2]/60">
+          <div class="min-w-0">
+            <div class="font-bold text-[#352116] truncate">${escapeHtml(p.name)}</div>
+            <div class="text-[11px] text-[#6F7C6B]">${Number(p.lat).toFixed(4)}, ${Number(p.lon).toFixed(4)} • Bán kính ${p.radius_m || 150} m</div>
+          </div>
+          <div class="flex items-center gap-2 shrink-0">
+            <button type="button" onclick="editSavedPlaceRadius('${escapeHtml(p.name).replace(/'/g, "\\'")}', ${p.lat}, ${p.lon}, ${p.radius_m || 150})" class="text-[11px] font-semibold text-[#3E5247] hover:underline cursor-pointer">Sửa bán kính</button>
+            <button type="button" onclick="deleteSavedPlace(${p.id}, '${escapeHtml(p.name).replace(/'/g, "\\'")}')" class="text-[11px] font-semibold text-[#A04030] hover:underline cursor-pointer">Xóa</button>
+          </div>
+        </div>
+      `)
+      .join('');
+  }
+
+  window.loadRoutesPlaceTime = async function () {
+    const el = document.getElementById('routesPlaceTimeList');
+    if (!el) return;
+    try {
+      const res = await fetch('/api/location/place-time?days=7');
+      if (!res.ok) return;
+      const data = await res.json();
+      const items = data.breakdown || [];
+      if (!items.length) {
+        el.innerHTML = '<div class="text-xs text-[#6F7C6B]">Chưa đủ dữ liệu GPS 7 ngày qua.</div>';
+        return;
+      }
+      const maxMin = Math.max(1, ...items.map((x) => Number(x.minutes || 0)));
+      el.innerHTML = items
+        .slice(0, 8)
+        .map((it) => {
+          const pct = Math.min(100, Math.round((Number(it.minutes || 0) / maxMin) * 100));
+          return `
+            <div class="space-y-1">
+              <div class="flex items-center justify-between text-xs">
+                <span class="font-bold text-[#352116] truncate">${escapeHtml(it.place_name)}</span>
+                <span class="font-semibold text-[#3E5247] shrink-0">${formatDurationVi(it.minutes)}</span>
+              </div>
+              <div class="w-full h-1.5 rounded-full bg-[#F2E4DC] overflow-hidden">
+                <div class="h-full rounded-full bg-[#3E5247]" style="width:${pct}%"></div>
+              </div>
+            </div>
+          `;
+        })
+        .join('');
+    } catch (e) {
+      console.error('loadRoutesPlaceTime error:', e);
+    }
+  };
+
+  window.editSavedPlaceRadius = async function (name, lat, lon, curRad) {
+    const val = window.prompt(`Nhập bán kính mới (mét, 30-5000) cho "${name}":`, String(curRad || 150));
+    if (!val) return;
+    const rad = parseInt(val, 10);
+    if (!Number.isFinite(rad) || rad < 30 || rad > 5000) return;
+    try {
+      const res = await fetch('/api/location/places', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ name, lat, lon, radius_m: rad }),
+      });
+      if (res.ok) {
+        window.loadRoutesSetup();
+        window.loadRoutesDay(currentRouteDate);
+        window.loadRoutesPlaceTime();
+      }
+    } catch (e) {
+      console.error('editSavedPlaceRadius error:', e);
+    }
+  };
+
+  window.deleteSavedPlace = async function (id, name) {
+    if (!window.confirm(`Xóa địa điểm "${name}"?`)) return;
+    try {
+      const res = await fetch(`/api/location/places/${id}`, { method: 'DELETE' });
+      if (res.ok) {
+        window.loadRoutesSetup();
+        window.loadRoutesDay(currentRouteDate);
+        window.loadRoutesPlaceTime();
+      }
+    } catch (e) {
+      console.error('deleteSavedPlace error:', e);
     }
   };
 
@@ -327,9 +421,10 @@
     if (!currentRouteDate) currentRouteDate = getTodayIsoVN();
     if (!routesInitialized) {
       routesInitialized = true;
-      window.loadRoutesSetup();
     }
+    window.loadRoutesSetup();
     window.loadRoutesDay(currentRouteDate);
     window.loadRoutesStats();
+    window.loadRoutesPlaceTime();
   };
 })();

@@ -56,6 +56,15 @@ def bump_version(current, bump_type):
 def create_version(bump_type, title, request_text=""):
     latest = get_latest_version()
     new_v = bump_version(latest, bump_type)
+    # Guard against colliding version numbers if an earlier zip exists
+    existing_prefixes = set()
+    if os.path.exists(VERSIONS_DIR):
+        for fn in os.listdir(VERSIONS_DIR):
+            m = re.match(r'^v(\d+\.\d+\.\d+)', fn)
+            if m:
+                existing_prefixes.add(m.group(1))
+    while f"{new_v[0]}.{new_v[1]}.{new_v[2]}" in existing_prefixes:
+        new_v = (new_v[0], new_v[1], new_v[2] + 1)
     ver_str = f"{new_v[0]}.{new_v[1]}.{new_v[2]}"
     clean_title = sanitize_filename(title)
     zip_name = f"v{ver_str} ({clean_title}).zip" if clean_title else f"v{ver_str}.zip"

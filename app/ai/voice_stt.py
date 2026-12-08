@@ -93,6 +93,42 @@ def build_voice_context_bundle() -> Tuple[str, List[str]]:
     return whisper_prompt, all_terms
 
 
+def add_voice_vocab_entry(term_or_wrong: str, right_term: str = "") -> str:
+    """Persist a personal STT vocabulary or wrong->right correction rule in Turso settings."""
+    t1 = (term_or_wrong or "").strip()
+    t2 = (right_term or "").strip()
+    if not t1:
+        raise ValueError("Từ khóa không được để trống")
+    entry = f"{t1} -> {t2}" if t2 else t1
+
+    conn = get_db_connection()
+    try:
+        row = conn.execute("SELECT value FROM settings WHERE key = 'tg_voice_vocab'").fetchone()
+        items: List[str] = []
+        if row and row["value"]:
+            raw_v = str(row["value"]).strip()
+            try:
+                parsed = json.loads(raw_v)
+                if isinstance(parsed, list):
+                    items = [str(x).strip() for x in parsed if str(x).strip()]
+            except Exception:
+                items = [x.strip() for x in raw_v.split(",") if x.strip()]
+
+        if entry.lower() not in {x.lower() for x in items}:
+            items.append(entry)
+        conn.execute(
+            "INSERT INTO settings (key, value) VALUES ('tg_voice_vocab', ?) ON CONFLICT(key) DO UPDATE SET value = excluded.value",
+            (json.dumps(items, ensure_ascii=False),),
+        )
+        conn.commit()
+    finally:
+        conn.close()
+
+    _VOICE_CTX_CACHE["ts"] = 0.0
+    _VOICE_CTX_CACHE["whisper_prompt"] = ""
+    return entry
+
+
 async def refine_voice_transcript(raw_text: str, recent_history: Optional[List[Tuple[str, str]]] = None) -> str:
     """Context-aware post-correction for Vietnamese STT transcripts without altering intent."""
     cleaned = (raw_text or "").strip()
@@ -120,7 +156,7 @@ async def refine_voice_transcript(raw_text: str, recent_history: Optional[List[T
             "- Chỉ trả về JSON hợp lệ: {\"text\": \"...\"}."
         )
         up = (
-            f"Từ khóa ngữ cảnh cá nhân: {', '.join(domain_terms[:30])}\n"
+            f"Từ khóa & quy tắc sửa cá nhân: {', '.join(domain_terms[:40])}\n"
             f"Hội thoại gần nhất:\n{hist_str}\n\n"
             f"Bản ghi thô từ Whisper: \"{cleaned}\""
         )

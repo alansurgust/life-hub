@@ -1,5 +1,15 @@
-import os, shutil, subprocess, ctypes
+import os, shutil, subprocess, ctypes, sys
 from ctypes import wintypes
+
+# Pre-push Gate: block push if any unit test or Python 3.11 annotation check fails
+print("[Pre-push Gate] Running automated unittest suite...")
+gate_res = subprocess.run(
+    [sys.executable, "-m", "unittest", "discover", "-s", r"D:\app\finance\tests", "-v"],
+    cwd=r"D:\app\finance",
+)
+if gate_res.returncode != 0:
+    print("[BLOCKED] Pre-push Gate failed! Fix failing tests before pushing to GitHub.")
+    sys.exit(gate_res.returncode)
 
 repo_dir = r"D:\app\finance\.git_mirror"
 update_dir = r"D:\app\finance\update"

@@ -517,6 +517,39 @@ def delete_saved_place(place_id: int):
         conn.close()
 
 
+@router.get("/api/location/place-time")
+def get_location_place_time(days: int = Query(7, ge=1, le=30)):
+    today = _get_vn_today()
+    start_iso = (today - datetime.timedelta(days=days - 1)).isoformat()
+    conn = get_db_connection()
+    try:
+        places = _ensure_default_places(conn)
+        rows = conn.execute(
+            "SELECT tst, date, lat, lon, place_name FROM location_points WHERE date >= ? ORDER BY tst ASC, id ASC",
+            (start_iso,),
+        ).fetchall()
+        totals_sec: Dict[str, int] = {}
+        prev_r = None
+        for r in rows:
+            p_name = str(r["place_name"] or "").strip() or _match_saved_place(float(r["lat"]), float(r["lon"]), places)
+            label = p_name or "Di chuyển / Nơi khác"
+            if prev_r is not None:
+                dt = max(0, int(r["tst"]) - int(prev_r["tst"]))
+                if dt <= 12 * 3600:
+                    prev_label = prev_r["_label"]
+                    totals_sec[prev_label] = totals_sec.get(prev_label, 0) + dt
+            prev_r = {"tst": int(r["tst"]), "_label": label}
+
+        breakdown = sorted(
+            [{"place_name": k, "minutes": round(v / 60.0)} for k, v in totals_sec.items() if v >= 60],
+            key=lambda x: x["minutes"],
+            reverse=True,
+        )
+        return {"days": days, "start_date": start_iso, "breakdown": breakdown}
+    finally:
+        conn.close()
+
+
 @router.get("/api/location/reverse")
 async def reverse_geocode_stop(lat: float = Query(...), lon: float = Query(...)):
     key = (round(lat, 4), round(lon, 4))

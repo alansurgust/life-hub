@@ -569,3 +569,44 @@ def simulate_hust_cpa(payload: HustSimulatePayload):
         }
     finally:
         conn.close()
+
+
+@router.get("/api/hust/exam-countdown")
+def get_hust_exam_countdown():
+    vn_tz = datetime.timezone(datetime.timedelta(hours=7))
+    today = datetime.datetime.now(vn_tz).date()
+    today_iso = today.isoformat()
+    conn = get_db_connection()
+    try:
+        rows = conn.execute(
+            """
+            SELECT date, start_time, end_time, title, location, description
+            FROM calendar_events
+            WHERE date >= ? AND (title LIKE '%Thi CK%' OR title LIKE '%Lịch thi%' OR description LIKE '%Lịch thi%')
+            ORDER BY date ASC, start_time ASC
+            LIMIT 20
+            """,
+            (today_iso,),
+        ).fetchall()
+        exams = []
+        for r in rows:
+            d_str = str(r["date"] or "")[:10]
+            try:
+                days_until = (datetime.date.fromisoformat(d_str) - today).days
+            except Exception:
+                days_until = None
+            exams.append({
+                "date": d_str,
+                "start_time": str(r["start_time"] or ""),
+                "end_time": str(r["end_time"] or ""),
+                "title": str(r["title"] or ""),
+                "location": str(r["location"] or ""),
+                "days_until": days_until,
+            })
+        return {
+            "today": today_iso,
+            "next_exam": exams[0] if exams else None,
+            "exams": exams,
+        }
+    finally:
+        conn.close()

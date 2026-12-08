@@ -1,3 +1,4 @@
+import calendar
 import datetime
 import json
 import logging
@@ -188,5 +189,65 @@ async def check_and_send_budget_alerts(month_iso: Optional[str] = None) -> int:
             )
             conn.commit()
         return sent_count
+    finally:
+        conn.close()
+
+
+def compute_monthly_forecast(conn, month_iso: Optional[str] = None) -> Dict[str, Any]:
+    """Compute daily burn-rate, end-of-month projected expense, and >=80% budget warnings."""
+    today = _get_vn_today()
+    target_month = (month_iso or "").strip() or today.strftime("%Y-%m")
+    yr, mo = map(int, target_month.split("-"))
+    days_in_month = calendar.monthrange(yr, mo)[1]
+    if target_month == today.strftime("%Y-%m"):
+        days_elapsed = max(1, today.day)
+    else:
+        days_elapsed = days_in_month
+
+    c = conn.cursor()
+    raw_exp = float(
+        c.execute(
+            "SELECT COALESCE(SUM(amount), 0) FROM transactions WHERE month = ? AND type = 'expense'",
+            (target_month,),
+        ).fetchone()[0]
+        or 0
+    )
+    ref_amt = float(
+        c.execute(
+            "SELECT COALESCE(SUM(amount), 0) FROM transactions WHERE month = ? AND type = 'income' AND category = 'Refund / Excluded'",
+            (target_month,),
+        ).fetchone()[0]
+        or 0
+    )
+    net_spent = max(0.0, raw_exp - ref_amt)
+    daily_burn = net_spent / days_elapsed
+    projected_expense = round(daily_burn * days_in_month)
+
+    budgets = compute_budgets_for_month(conn, target_month)
+    set_budgets = [b for b in budgets if b["monthly_limit"] > 0]
+    total_budget = sum(b["monthly_limit"] for b in set_budgets)
+    warnings = [
+        {"category": b["category"], "pct": b["pct"], "spent": b["spent"], "limit": b["monthly_limit"], "status": b["status"]}
+        for b in set_budgets
+        if b["pct"] >= 80.0
+    ]
+    return {
+        "month": target_month,
+        "days_elapsed": days_elapsed,
+        "days_in_month": days_in_month,
+        "net_spent": round(net_spent),
+        "daily_burn_rate": round(daily_burn),
+        "projected_expense": projected_expense,
+        "total_budget": total_budget,
+        "projected_diff": (total_budget - projected_expense) if total_budget > 0 else None,
+        "warning_categories": warnings,
+    }
+
+
+@router.get("/api/budgets/forecast")
+def get_budget_forecast(month: Optional[str] = Query(None)):
+    conn = get_db_connection()
+    try:
+        return compute_monthly_forecast(conn, month)
     finally:
         conn.close()

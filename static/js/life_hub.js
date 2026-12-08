@@ -767,6 +767,7 @@ async function loadDashboard() {
     const data = await res.json();
     lifeState.dashboardData = data;
     renderDashboard(data);
+    if (typeof window.loadExamCountdown === 'function') window.loadExamCountdown();
 
     // Keep sidebar badges updated
     const sideTodo = document.getElementById('sidebarTodosBadge');

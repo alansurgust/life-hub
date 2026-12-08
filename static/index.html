@@ -511,6 +511,18 @@
                 </div>
               </div>
 
+              <!-- Card: HUST Exam Countdown (20261) -->
+              <div class="bg-[#FFF9F6] p-5 sm:p-6 rounded-2xl border border-[#BABDB2] shadow-2xs space-y-3">
+                <div class="flex items-center justify-between gap-2">
+                  <div class="flex items-center gap-2">
+                    <i data-lucide="graduation-cap" class="w-4 h-4 text-[#3E5247]"></i>
+                    <h3 class="font-bold text-[#352116] text-sm tracking-tight">HUST Exam Countdown (20261)</h3>
+                  </div>
+                  <span id="dashExamNextBadge" class="text-[11px] font-bold px-2.5 py-0.5 rounded-full bg-[#EEF1ED] text-[#3E5247]">Đang tải...</span>
+                </div>
+                <div id="dashExamCountdownList" class="grid grid-cols-1 sm:grid-cols-2 gap-2"></div>
+              </div>
+
               <!-- Card: Today's Habit Check-in -->
               <div class="bg-[#FFF9F6] p-5 sm:p-6 rounded-2xl border border-[#BABDB2] shadow-2xs">
                 <div class="flex items-center justify-between mb-4">
@@ -1292,6 +1304,18 @@
           <div class="bg-[#FFF9F6] p-5 rounded-2xl border border-[#BABDB2] shadow-2xs space-y-3">
             <h3 class="text-sm font-extrabold text-[#352116]">Thống kê 14 ngày gần nhất</h3>
             <div id="routesStatsList" class="space-y-2 text-xs text-[#6F7C6B]">Đang tải...</div>
+          </div>
+        </div>
+
+        <!-- 2-Column Details: Saved Places Manager | 7-Day Place-Time Breakdown -->
+        <div class="grid grid-cols-1 lg:grid-cols-2 gap-5">
+          <div class="bg-[#FFF9F6] p-5 rounded-2xl border border-[#BABDB2] shadow-2xs space-y-3">
+            <h3 class="text-sm font-extrabold text-[#352116]">Địa điểm đã lưu (Saved Places)</h3>
+            <div id="routesSavedPlacesList" class="space-y-2 text-xs text-[#6F7C6B]">Đang tải...</div>
+          </div>
+          <div class="bg-[#FFF9F6] p-5 rounded-2xl border border-[#BABDB2] shadow-2xs space-y-3">
+            <h3 class="text-sm font-extrabold text-[#352116]">Thời gian ở từng nơi (7 ngày qua)</h3>
+            <div id="routesPlaceTimeList" class="space-y-2 text-xs text-[#6F7C6B]">Đang tải...</div>
           </div>
         </div>
     </section>
@@ -2510,8 +2534,9 @@
   <script src="/static/js/life_hub.js?v=3.6.0"></script>
   <script src="/static/js/calendar_budgets.js?v=3.7.0"></script>
   <script src="/static/js/hust_academic.js?v=3.7.0"></script>
-  <script src="/static/js/location_tracker.js?v=1.0.1"></script>
+  <script src="/static/js/location_tracker.js?v=1.0.2"></script>
   <script src="/static/js/journal_timeline.js?v=1.0.0"></script>
+  <script src="/static/js/exam_countdown.js?v=1.0.0"></script>
   <script src="/static/js/english_tracker.js?v=3.6.0"></script>
   <script>
     if ('serviceWorker' in navigator) {

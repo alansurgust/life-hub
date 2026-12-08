@@ -628,6 +628,19 @@ def _build_finance_summary() -> str:
         f"- Expense: {int(exp):,} VND",
         f"- Net Balance: {int(net):,} VND",
     ]
+    try:
+        from app.routers.budgets import compute_monthly_forecast
+        c_fc = get_db_connection()
+        try:
+            fc = compute_monthly_forecast(c_fc, month_str)
+        finally:
+            c_fc.close()
+        lines.append(f"- Burn-rate: {fc['daily_burn_rate']:,} VND/ngày -> Dự báo tháng: {fc['projected_expense']:,} VND")
+        if fc.get("warning_categories"):
+            warns = ", ".join(f"{w['category']} ({w['pct']:.0f}%)" for w in fc["warning_categories"][:3])
+            lines.append(f"- ⚠️ Sắp chạm/vượt ngân sách: {warns}")
+    except Exception:
+        pass
     if top_cats:
         lines.append("\nTop Expenses:")
         for r in top_cats:
@@ -1081,6 +1094,14 @@ def _execute_bot_actions(
                 mutated = True
                 notes_out.append(f"📝 Đã ghi nhật ký lúc {log_time}: {content}")
 
+            elif atype == "add_voice_vocab":
+                w_term = str(act.get("wrong") or act.get("term") or "").strip()
+                r_term = str(act.get("right") or "").strip()
+                if w_term:
+                    from app.ai.voice_stt import add_voice_vocab_entry
+                    saved_entry = add_voice_vocab_entry(w_term, r_term)
+                    notes_out.append(f"🎙️ Đã học quy tắc STT mới: {saved_entry}")
+
         if mutated:
             conn.commit()
     finally:
@@ -1146,6 +1167,7 @@ async def _handle_ai_message(chat_id: str, text: str) -> Tuple[str, bool, List[D
         "- {\"type\": \"add_transaction\", \"tx_type\": \"expense|income\", \"amount\": 45000, \"category\": \"Beverage\", \"description\": \"...\", \"date\": \"YYYY-MM-DD\"}\n"
         "- {\"type\": \"save_memory\", \"title\": \"Short Title\", \"content\": \"Fact to remember about health/family/personal\", \"category\": \"Health|Family|Personal\"}\n"
         "- {\"type\": \"log_activity\", \"content\": \"Short timestamped log of what the user just did/said/went\", \"time\": \"HH:MM\"}\n"
+        "- {\"type\": \"add_voice_vocab\", \"wrong\": \"misheard phrase\", \"right\": \"intended term\"}\n"
         "- {\"type\": \"generate_daily_journal\"}\n"
         "- {\"type\": \"create_calendar_event\", \"title\": \"...\", \"start\": \"YYYY-MM-DDTHH:MM:SS+07:00\", \"end\": \"YYYY-MM-DDTHH:MM:SS+07:00\", \"location\": \"...\", \"description\": \"...\"}\n"
         "CRITICAL RESPONSE RULES:\n"
@@ -1276,6 +1298,7 @@ async def _handle_ai_message(chat_id: str, text: str) -> Tuple[str, bool, List[D
 
 
 _SPEAK_MODE: Dict[str, Dict[str, Any]] = {}
+_LAST_SPEAK_WORDS: Dict[str, List[Dict[str, str]]] = {}
 
 
 def _get_speak_mode(chat_id: str) -> Dict[str, Any]:
@@ -1322,12 +1345,12 @@ def _set_speak_mode(chat_id: str, active: bool, topic: str = "Daily English Conv
     return state
 
 
-def build_speak_stop_keyboard() -> Dict[str, Any]:
-    return {
-        "inline_keyboard": [
-            [{"text": "🛑 Kết thúc luyện nói", "callback_data": "speak:stop"}]
-        ]
-    }
+def build_speak_stop_keyboard(has_vocab: bool = False) -> Dict[str, Any]:
+    rows = []
+    if has_vocab:
+        rows.append([{"text": "➕ Lưu từ cần chỉnh phát âm vào Vocab", "callback_data": "speak:savevocab"}])
+    rows.append([{"text": "🛑 Kết thúc luyện nói", "callback_data": "speak:stop"}])
+    return {"inline_keyboard": rows}
 
 
 def _resolve_speaking_keys() -> Dict[str, str]:
@@ -1560,6 +1583,16 @@ async def _assess_telegram_english_voice(
         finally:
             conn.close()
 
+        unclear_items = []
+        for uw in (res.get("unclear_words") or [])[:5]:
+            if isinstance(uw, dict) and uw.get("word"):
+                unclear_items.append({
+                    "word": str(uw.get("word") or "").strip(),
+                    "ipa": str(uw.get("ipa") or "").strip(),
+                    "tip": str(uw.get("tip") or "").strip(),
+                })
+        _LAST_SPEAK_WORDS[str(chat_id)] = unclear_items
+
         state = _get_speak_mode(chat_id)
         if state.get("active"):
             _set_speak_mode(chat_id, True, topic, str(res.get("follow_up_question") or ""))
@@ -1785,6 +1818,45 @@ async def handle_telegram_update(update: Dict[str, Any]) -> bool:
                 conn.close()
             await answer_callback_query(cb_id, msg_ans)
             return True
+
+        if cb_data == "speak:savevocab":
+            words = _LAST_SPEAK_WORDS.get(str(cb_chat_id)) or []
+            if not words:
+                await answer_callback_query(cb_id, "Không còn từ mới nào từ lượt nói gần nhất")
+                return False
+            today_iso = _get_vn_today().isoformat()
+            tomorrow_iso = (_get_vn_today() + datetime.timedelta(days=1)).isoformat()
+            added_words: List[str] = []
+            conn = get_db_connection()
+            try:
+                existing = {
+                    str(r["word"]).strip().lower()
+                    for r in conn.execute("SELECT word FROM english_vocab").fetchall()
+                }
+                for idx, w in enumerate(words):
+                    word_txt = w["word"]
+                    if not word_txt or word_txt.lower() in existing:
+                        continue
+                    vid = f"spk-{int(time.time() * 1000)}-{idx}"
+                    conn.execute(
+                        """
+                        INSERT INTO english_vocab (id, word, phonetic, meaning, example, context, date_added, status, review_interval, next_review_date)
+                        VALUES (?, ?, ?, ?, '', 'SpeakUp Telegram', ?, 'new', 1, ?)
+                        """,
+                        (vid, word_txt, w.get("ipa", ""), w.get("tip", "Luyện phát âm SpeakUp"), today_iso, tomorrow_iso),
+                    )
+                    existing.add(word_txt.lower())
+                    added_words.append(word_txt)
+                conn.commit()
+            finally:
+                conn.close()
+            _LAST_SPEAK_WORDS.pop(str(cb_chat_id), None)
+            if added_words:
+                await answer_callback_query(cb_id, f"✓ Đã lưu {len(added_words)} từ vào Vocab!")
+                await send_telegram_message(cb_chat_id, f"📚 Đã thêm vào kho từ vựng (/vocab): {', '.join(added_words)}")
+            else:
+                await answer_callback_query(cb_id, "Các từ này đã có sẵn trong Vocab rồi!")
+            return bool(added_words)
 
         if cb_data == "speak:stop":
             _set_speak_mode(str(cb_chat_id), False)
@@ -2027,7 +2099,9 @@ async def handle_telegram_update(update: Dict[str, Any]) -> bool:
                 speak_reply, speak_mutated = await _assess_telegram_english_voice(
                     str(chat_id), voice_obj, topic=topic, question=question
                 )
-                kb = build_speak_stop_keyboard() if speak_state.get("active") else None
+                kb = build_speak_stop_keyboard(has_vocab=bool(_LAST_SPEAK_WORDS.get(str(chat_id)))) if speak_state.get("active") else (
+                    build_speak_stop_keyboard(has_vocab=True) if _LAST_SPEAK_WORDS.get(str(chat_id)) else None
+                )
                 await send_telegram_message(chat_id, speak_reply, reply_markup=kb)
                 return speak_mutated
 
@@ -2058,6 +2132,8 @@ async def handle_telegram_update(update: Dict[str, Any]) -> bool:
             f"179 - Kiểm tra tiến độ Học bổng STEM Chính phủ (NĐ 179 & HUST)\n"
             f"/log <nội dung> - Ghi nhanh mốc nhật ký trong ngày\n"
             f"/journal - Tổng hợp cuối ngày & lưu thẳng vào tab Journal\n"
+            f"/addstt <sai = đúng> - Dạy bot sửa từ nghe nhầm khi ghi âm\n"
+            f"/lifescore - Chấm điểm Life Score tuần (0-100)\n"
             f"/weekly - 7-day Weekly Digest\n"
             f"/hust - HUST K70 transcript, GPA/CPA & schedule\n"
             f"/importantmail - Important unread Gmail digest\n"
@@ -2143,6 +2219,31 @@ async def handle_telegram_update(update: Dict[str, Any]) -> bool:
         j_msg, _ = await synthesize_and_save_daily_journal()
         await send_telegram_message(chat_id, j_msg)
         return True
+    if cmd == "/addstt":
+        arg = text[len(text.split()[0]):].strip()
+        if not arg:
+            await send_telegram_message(chat_id, "Ví dụ: /addstt ô tắc = OwnTracks  hoặc  /addstt Giải tích II")
+            return False
+        from app.ai.voice_stt import add_voice_vocab_entry
+        if "=" in arg:
+            w_part, r_part = arg.split("=", 1)
+            entry = add_voice_vocab_entry(w_part, r_part)
+        elif "->" in arg:
+            w_part, r_part = arg.split("->", 1)
+            entry = add_voice_vocab_entry(w_part, r_part)
+        else:
+            entry = add_voice_vocab_entry(arg)
+        await send_telegram_message(chat_id, f"🎙️ Đã lưu quy tắc STT mới: {entry}")
+        return False
+    if cmd in ("/lifescore", "/score"):
+        from app.ai.life_score import compute_weekly_life_score, format_weekly_life_score_text
+        conn = get_db_connection()
+        try:
+            ls_data = compute_weekly_life_score(conn)
+        finally:
+            conn.close()
+        await send_telegram_message(chat_id, format_weekly_life_score_text(ls_data))
+        return False
     if cmd in ("/find", "/nearby"):
         q_arg = text[len(text.split()[0]):].strip() or "quán ăn gần tôi"
         from app.ai.places_search import search_and_format_places_for_telegram
@@ -2404,6 +2505,21 @@ async def build_morning_briefing() -> str:
             lines.append("\n🔔 Gói sắp gia hạn (7 ngày tới):")
             for name, amt, dl, d_str in soon_subs:
                 lines.append(f"• {name}: {amt:,}đ (còn {dl} ngày - {d_str})")
+
+        # Next HUST Exam Countdown
+        ex_row = conn.execute(
+            "SELECT date, start_time, title, location FROM calendar_events "
+            "WHERE date >= ? AND (title LIKE '%Thi CK%' OR title LIKE '%Lịch thi%') "
+            "ORDER BY date ASC, start_time ASC LIMIT 1",
+            (today_iso,),
+        ).fetchone()
+        if ex_row:
+            try:
+                ex_days = (datetime.date.fromisoformat(str(ex_row["date"])[:10]) - today_vn).days
+                loc_txt = f" @ {ex_row['location']}" if ex_row["location"] else ""
+                lines.append(f"\n📝 Môn thi gần nhất: {ex_row['title']} ({str(ex_row['date'])[:10]} {ex_row['start_time']}{loc_txt} — còn {ex_days} ngày)")
+            except Exception:
+                pass
     finally:
         conn.close()
 
@@ -2446,6 +2562,19 @@ def build_evening_summary() -> str:
         f"• Chi tiêu hôm nay: {int(exp_today):,} VND (Thu: {int(inc_today):,} VND • {tx_cnt} giao dịch)",
         f"• Thói quen: Đã tick {len(habits) - len(remaining_habits)}/{len(habits)}",
     ]
+    try:
+        from app.routers.budgets import compute_monthly_forecast
+        c_fc = get_db_connection()
+        try:
+            fc = compute_monthly_forecast(c_fc, today_vn.strftime("%Y-%m"))
+        finally:
+            c_fc.close()
+        lines.append(f"• Tốc độ chi tháng: {fc['daily_burn_rate']:,} VND/ngày (dự báo {fc['projected_expense']:,} VND)")
+        if fc.get("warning_categories"):
+            warns = ", ".join(f"{w['category']} ({w['pct']:.0f}%)" for w in fc["warning_categories"][:3])
+            lines.append(f"• ⚠️ Ngân sách >=80%: {warns}")
+    except Exception:
+        pass
     if remaining_habits:
         lines.append("  Chưa tick: " + ", ".join(remaining_habits[:6]))
     lines.append(
@@ -2489,6 +2618,26 @@ async def check_and_send_daily_briefings() -> int:
     else:
         j_msg, _ = await synthesize_and_save_daily_journal(today_iso)
         text = f"{build_evening_summary()}\n\n{j_msg}"
+        # Sunday evening: append Weekly Life Score once per ISO week
+        if now_vn.weekday() == 6:
+            iso_yr, iso_wk, _ = now_vn.date().isocalendar()
+            wk_key = f"{iso_yr}-W{iso_wk:02d}"
+            conn_w = get_db_connection()
+            try:
+                r_wk = conn_w.execute("SELECT value FROM settings WHERE key = 'tg_last_weekly_score'").fetchone()
+                if not (r_wk and str(r_wk["value"] or "").strip() == wk_key):
+                    from app.ai.life_score import compute_weekly_life_score, format_weekly_life_score_text
+                    ls_txt = format_weekly_life_score_text(compute_weekly_life_score(conn_w))
+                    text = f"{text}\n\n{ls_txt}"
+                    conn_w.execute(
+                        "INSERT INTO settings (key, value) VALUES ('tg_last_weekly_score', ?) ON CONFLICT(key) DO UPDATE SET value = excluded.value",
+                        (wk_key,),
+                    )
+                    conn_w.commit()
+            except Exception:
+                pass
+            finally:
+                conn_w.close()
     delivered = False
     for cid in allowed:
         if await send_telegram_message(cid, text):

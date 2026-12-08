@@ -11,12 +11,14 @@ os.chdir(r"D:\app\finance")
 
 from fastapi import HTTPException
 
+from app.ai.life_score import compute_weekly_life_score, format_weekly_life_score_text
 from app.ai.places_search import is_place_search_query, parse_place_query
 from app.ai.telegram_bot import _format_duration_vi
 from app.ai.voice_stt import is_whisper_hallucination
 from app.config import get_setting, invalidate_setting_cache
 from app.main import _check_pin_rate_limit, _clear_pin_failures, _record_pin_failure
 from app.routers.backup import decrypt_payload, encrypt_payload
+from app.routers.budgets import compute_monthly_forecast
 from app.routers.location import _haversine_m, compute_day_route_summary
 
 
@@ -189,6 +191,46 @@ class TestLifeHubCore(unittest.TestCase):
                                 check_ann(arg.annotation, item.lineno)
                             check_ann(item.returns, item.lineno)
         self.assertEqual(missing, [], f"Missing typing imports for Python 3.11: {missing}")
+
+    def test_monthly_forecast_and_weekly_life_score(self):
+        conn = sqlite3.connect(":memory:")
+        conn.row_factory = sqlite3.Row
+        conn.executescript(
+            """
+            CREATE TABLE transactions (id INTEGER PRIMARY KEY, date TEXT, month TEXT, type TEXT, amount REAL, category TEXT);
+            CREATE TABLE category_budgets (category TEXT PRIMARY KEY, monthly_limit REAL);
+            CREATE TABLE habits (id INTEGER PRIMARY KEY, name TEXT);
+            CREATE TABLE habit_logs (id INTEGER PRIMARY KEY, habit_id INTEGER, date TEXT, status INTEGER);
+            CREATE TABLE todos (id INTEGER PRIMARY KEY, status TEXT, completed_at TEXT, due_date TEXT);
+            CREATE TABLE english_sessions (id TEXT PRIMARY KEY, date TEXT);
+            CREATE TABLE english_vocab (id TEXT PRIMARY KEY, date_added TEXT);
+            CREATE TABLE journal_entries (id INTEGER PRIMARY KEY, date TEXT);
+            CREATE TABLE daily_activity_logs (id INTEGER PRIMARY KEY, date TEXT);
+            CREATE TABLE location_points (id INTEGER PRIMARY KEY, date TEXT);
+
+            INSERT INTO category_budgets VALUES ('Food', 1000000);
+            INSERT INTO transactions VALUES (1, '2026-12-08', '2026-12', 'expense', 850000, 'Food');
+            INSERT INTO habits VALUES (1, 'Exercise');
+            INSERT INTO habit_logs VALUES (1, 1, '2026-12-08', 1);
+            INSERT INTO todos VALUES (1, 'completed', '2026-12-08', '2026-12-08');
+            INSERT INTO english_sessions VALUES ('s1', '2026-12-08');
+            INSERT INTO journal_entries VALUES (1, '2026-12-08');
+            INSERT INTO location_points VALUES (1, '2026-12-08');
+            """
+        )
+        fc = compute_monthly_forecast(conn, "2026-12")
+        self.assertEqual(fc["net_spent"], 850000)
+        self.assertEqual(len(fc["warning_categories"]), 1)
+        self.assertEqual(fc["warning_categories"][0]["category"], "Food")
+
+        import datetime
+        ls = compute_weekly_life_score(conn, today_vn=datetime.date(2026, 12, 8))
+        self.assertGreater(ls["total_score"], 0.0)
+        self.assertLessEqual(ls["total_score"], 100.0)
+        txt = format_weekly_life_score_text(ls)
+        self.assertIn("Weekly Life Score", txt)
+        self.assertNotIn("**", txt)
+        conn.close()
 
 
 if __name__ == "__main__":
