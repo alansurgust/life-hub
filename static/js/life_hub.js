@@ -546,6 +546,8 @@ function switchLifeTab(tabName) {
       switchPlannerSubTab(lifeState.plannerSubTab || 'todos');
     } else if (tabName === 'routes') {
       if (typeof window.initRoutesTab === 'function') window.initRoutesTab();
+    } else if (tabName === 'health') {
+      if (typeof window.loadHealthSummary === 'function') window.loadHealthSummary();
     } else if (tabName === 'calendar') {
       loadCalendarMonth();
     } else if (tabName === 'journal') {
@@ -558,8 +560,8 @@ function switchLifeTab(tabName) {
   const currentTransitionId = ++tabSwitchTransitionId;
   lifeState.currentTab = tabName;
 
-  // 9 unified tabs
-  const tabs = ['dashboard', 'finance', 'subscriptions', 'calendar', 'todos', 'routes', 'study', 'english', 'journal'];
+  // 10 unified tabs
+  const tabs = ['dashboard', 'finance', 'subscriptions', 'calendar', 'todos', 'routes', 'health', 'study', 'english', 'journal'];
 
   // Immediately spring slide navigation indicator pill on both desktop & mobile
   updateSlidingPills(tabName);
@@ -598,6 +600,7 @@ function switchLifeTab(tabName) {
     calendar: { title: 'Calendar', sub: '' },
     todos: { title: 'Planner', sub: '' },
     routes: { title: 'Routes', sub: '' },
+    health: { title: 'Health', sub: '' },
     study: { title: 'HUST Academic', sub: '' },
     english: { title: 'English', sub: '' },
     journal: { title: 'Journal', sub: '' }
@@ -609,7 +612,7 @@ function switchLifeTab(tabName) {
   if (pSub) pSub.textContent = '';
 
   // Toggle Header action button groups
-  const ctrlGroups = ['Dashboard', 'Finance', 'Subscriptions', 'Calendar', 'Todos', 'Routes', 'Study', 'English', 'Journal'];
+  const ctrlGroups = ['Dashboard', 'Finance', 'Subscriptions', 'Calendar', 'Todos', 'Routes', 'Health', 'Study', 'English', 'Journal'];
   ctrlGroups.forEach(g => {
     const ctrl = document.getElementById(`header${g}Controls`);
     if (ctrl) {
@@ -632,6 +635,8 @@ function switchLifeTab(tabName) {
     switchPlannerSubTab(lifeState.plannerSubTab || 'todos');
   } else if (tabName === 'routes') {
     if (typeof window.initRoutesTab === 'function') window.initRoutesTab();
+  } else if (tabName === 'health') {
+    if (typeof window.loadHealthSummary === 'function') window.loadHealthSummary();
   } else if (tabName === 'study') {
     if (typeof loadHustAcademic === 'function') loadHustAcademic();
   } else if (tabName === 'english') {

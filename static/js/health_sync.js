@@ -182,6 +182,34 @@
         const avgHr = Number(avg.resting_hr || 0) > 0 ? `${avg.resting_hr} bpm` : '--';
         avgEl.textContent = `Trung bình 7 ngày: ${avgSteps} bước/ngày • Ngủ ${avgSleep} • HR ${avgHr}`;
       }
+
+      const tbody = document.getElementById('healthHistoryTableBody');
+      if (tbody) {
+        if (!_healthHistory.length) {
+          tbody.innerHTML = '<tr><td colspan="5" class="py-3 text-[#9BA59D]">Chưa có dữ liệu.</td></tr>';
+        } else {
+          tbody.innerHTML = _healthHistory
+            .map((h) => {
+              const s = Number(h.steps || 0) > 0 ? Number(h.steps).toLocaleString('vi-VN') : '--';
+              const sl = h.sleep_label && h.sleep_label !== '--' ? h.sleep_label : '--';
+              const hrMain = Number(h.resting_hr || h.avg_hr || 0);
+              const hrRange = (h.min_hr && h.max_hr) ? ` (${h.min_hr}–${h.max_hr})` : '';
+              const hrTxt = hrMain > 0 ? `${hrMain} bpm${hrRange}` : '--';
+              const cal = Math.round(Number(h.active_calories || 0));
+              const calTxt = cal > 0 ? `${cal.toLocaleString('vi-VN')} kcal` : '--';
+              return `
+                <tr class="hover:bg-[#FFF0E9]/60 cursor-pointer" onclick="const sel=document.getElementById('dashHealthDateSelect'); if(sel){sel.value='${h.date}'; renderSelectedHealthDay();}">
+                  <td class="py-2 pr-3 font-bold">${h.date || '--'}</td>
+                  <td class="py-2 pr-3">${s}</td>
+                  <td class="py-2 pr-3">${sl}</td>
+                  <td class="py-2 pr-3">${hrTxt}</td>
+                  <td class="py-2">${calTxt}</td>
+                </tr>
+              `;
+            })
+            .join('');
+        }
+      }
     } catch (e) {
       console.error('loadHealthSummary error:', e);
     }
