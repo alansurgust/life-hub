@@ -531,6 +531,7 @@
                     <h3 class="font-bold text-[#352116] text-sm tracking-tight">Health Sync (Mi Band / Garmin / Apple Health)</h3>
                   </div>
                   <div class="flex items-center gap-2">
+                    <select id="dashHealthDateSelect" onchange="renderSelectedHealthDay()" class="hidden text-[11px] font-bold px-2 py-1 rounded-lg bg-[#FFF0E9] border border-[#BABDB2] text-[#352116]"></select>
                     <span id="dashHealthSyncBadge" class="text-[11px] font-bold px-2.5 py-0.5 rounded-full bg-[#EEF1ED] text-[#3E5247]">Chưa đồng bộ</span>
                     <button type="button" onclick="toggleHealthSetupGuide()" class="text-[11px] font-bold px-2.5 py-1 rounded-lg bg-[#FFF0E9] border border-[#BABDB2] text-[#352116] hover:bg-[#F2E4DC] transition cursor-pointer">
                       Setup iPhone
@@ -557,6 +558,17 @@
                   <div class="p-3 rounded-xl bg-[#FFF0E9] border border-[#BABDB2]/70 space-y-1">
                     <div class="text-[11px] font-semibold text-[#6F7C6B]">Calo vận động</div>
                     <div id="dashHealthKcal" class="text-base font-extrabold text-[#352116]">--</div>
+                  </div>
+                </div>
+
+                <!-- Intraday Heart Rate Chart -->
+                <div id="dashHealthHrChartBox" class="hidden p-3.5 rounded-xl bg-[#FFF0E9]/60 border border-[#BABDB2]/70 space-y-2">
+                  <div class="flex flex-wrap items-center justify-between gap-2">
+                    <span class="text-xs font-bold text-[#352116]">Biểu đồ nhịp tim trong ngày</span>
+                    <span id="dashHealthHrRangeBadge" class="text-[11px] font-semibold text-[#6F7C6B]"></span>
+                  </div>
+                  <div class="h-40 w-full">
+                    <canvas id="dashHealthHrChart"></canvas>
                   </div>
                 </div>
 

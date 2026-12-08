@@ -4372,8 +4372,8 @@ def import_sync_data(payload: dict):
                     INSERT OR REPLACE INTO health_metrics (
                         date, steps, sleep_minutes, bed_time, wake_time,
                         resting_hr, avg_hr, active_calories, distance_km,
-                        workout_minutes, water_ml, source, raw_json, updated_at
-                    ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, CURRENT_TIMESTAMP)
+                        workout_minutes, water_ml, hr_series, source, raw_json, updated_at
+                    ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, CURRENT_TIMESTAMP)
                     """,
                     (
                         hm_d,
@@ -4387,6 +4387,7 @@ def import_sync_data(payload: dict):
                         float(hm.get("distance_km") or 0),
                         int(hm.get("workout_minutes") or 0),
                         int(hm.get("water_ml") or 0),
+                        str(hm.get("hr_series") or ""),
                         str(hm.get("source") or "sync"),
                         str(hm.get("raw_json") or ""),
                     ),

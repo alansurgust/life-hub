@@ -143,12 +143,76 @@ def _normalize_date(val: Any) -> str:
         m = re.search(r"\b(\d{4}-\d{2}-\d{2})\b", s)
         if m:
             return m.group(1)
-        m2 = re.search(r"\b(\d{1,2})/(\d{1,2})/(\d{4})\b", s)
+        m2 = re.search(r"\b(\d{1,2})/(\d{1,2})/(\d{2,4})\b", s)
         if m2:
             d, mo, y = int(m2.group(1)), int(m2.group(2)), int(m2.group(3))
+            if y < 100:
+                y += 2000
             if 1 <= mo <= 12 and 1 <= d <= 31:
                 return f"{y:04d}-{mo:02d}-{d:02d}"
     return _get_vn_today().isoformat()
+
+
+def _parse_hr_series(val: Any) -> List[Dict[str, Any]]:
+    """Parse intraday heart rate series from JSON list or newline-separated Apple Shortcuts text."""
+    points: List[Dict[str, Any]] = []
+    if val is None or val == "":
+        return points
+
+    items: List[Any] = []
+    if isinstance(val, list):
+        items = val
+    elif isinstance(val, str):
+        s = val.strip()
+        if not s:
+            return points
+        if s.startswith("["):
+            try:
+                parsed = json.loads(s)
+                if isinstance(parsed, list):
+                    items = parsed
+            except Exception:
+                items = []
+        if not items:
+            items = [line.strip() for line in re.split(r"[\r\n;]+", s) if line.strip()]
+    else:
+        return points
+
+    for idx, item in enumerate(items):
+        t_str = ""
+        bpm_val: Optional[int] = None
+        if isinstance(item, dict):
+            t_str = _parse_hhmm(item.get("t") or item.get("time") or item.get("date"))
+            bpm_val = _parse_int(item.get("bpm") if item.get("bpm") is not None else item.get("hr"))
+        elif isinstance(item, (int, float)):
+            bpm_val = int(round(float(item)))
+        elif isinstance(item, str):
+            line = item.strip()
+            t_str = _parse_hhmm(line)
+            # Strip HH:MM(:SS) before extracting bpm number
+            cleaned = re.sub(r"\b\d{1,2}:\d{2}(?::\d{2})?\s*(?:AM|PM|am|pm)?\b", " ", line)
+            bpm_val = _parse_int(cleaned)
+
+        if bpm_val is not None and 25 <= bpm_val <= 240:
+            if not t_str:
+                hour = min(23, idx)
+                t_str = f"{hour:02d}:00"
+            points.append({"t": t_str, "bpm": bpm_val})
+
+    points.sort(key=lambda p: p["t"])
+    return points
+
+
+def _decode_hr_series(raw: Any) -> List[Dict[str, Any]]:
+    if not raw:
+        return []
+    try:
+        parsed = json.loads(str(raw))
+        if isinstance(parsed, list):
+            return _parse_hr_series(parsed)
+    except Exception:
+        pass
+    return _parse_hr_series(raw)
 
 
 def _auto_tick_health_habits(conn, date_iso: str, merged_row: Dict[str, Any]) -> List[str]:
@@ -226,6 +290,17 @@ def upsert_health_metrics(conn, payload: Dict[str, Any]) -> Tuple[Dict[str, Any]
     wmin_in = _parse_int(payload.get("workout_minutes") if payload.get("workout_minutes") is not None else payload.get("active_minutes"))
     water_in = _parse_int(payload.get("water_ml"))
 
+    hr_points_in = _parse_hr_series(
+        payload.get("hr_series") if payload.get("hr_series") is not None else payload.get("heart_rate_series")
+    )
+    if hr_points_in:
+        hr_series_str = json.dumps(hr_points_in, ensure_ascii=False)
+        if ahr_in is None:
+            ahr_in = int(round(sum(p["bpm"] for p in hr_points_in) / len(hr_points_in)))
+    else:
+        hr_series_str = str(existing.get("hr_series") or "")
+        hr_points_in = _decode_hr_series(hr_series_str)
+
     source_in = str(payload.get("source") or "").strip()
     source_val = source_in or str(existing.get("source") or "apple_health")
 
@@ -253,6 +328,7 @@ def upsert_health_metrics(conn, payload: Dict[str, Any]) -> Tuple[Dict[str, Any]
         "distance_km": _merge_float(dist_in, existing.get("distance_km")),
         "workout_minutes": _merge_int(wmin_in, existing.get("workout_minutes")),
         "water_ml": _merge_int(water_in, existing.get("water_ml")),
+        "hr_series": hr_series_str,
         "source": source_val,
         "raw_json": json.dumps(payload, ensure_ascii=False)[:4000],
     }
@@ -262,8 +338,8 @@ def upsert_health_metrics(conn, payload: Dict[str, Any]) -> Tuple[Dict[str, Any]
         INSERT INTO health_metrics (
             date, steps, sleep_minutes, bed_time, wake_time,
             resting_hr, avg_hr, active_calories, distance_km,
-            workout_minutes, water_ml, source, raw_json, updated_at
-        ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, CURRENT_TIMESTAMP)
+            workout_minutes, water_ml, hr_series, source, raw_json, updated_at
+        ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, CURRENT_TIMESTAMP)
         ON CONFLICT(date) DO UPDATE SET
             steps = excluded.steps,
             sleep_minutes = excluded.sleep_minutes,
@@ -275,6 +351,7 @@ def upsert_health_metrics(conn, payload: Dict[str, Any]) -> Tuple[Dict[str, Any]
             distance_km = excluded.distance_km,
             workout_minutes = excluded.workout_minutes,
             water_ml = excluded.water_ml,
+            hr_series = excluded.hr_series,
             source = excluded.source,
             raw_json = excluded.raw_json,
             updated_at = CURRENT_TIMESTAMP
@@ -291,6 +368,7 @@ def upsert_health_metrics(conn, payload: Dict[str, Any]) -> Tuple[Dict[str, Any]
             merged["distance_km"],
             merged["workout_minutes"],
             merged["water_ml"],
+            merged["hr_series"],
             merged["source"],
             merged["raw_json"],
         ),
@@ -298,6 +376,7 @@ def upsert_health_metrics(conn, payload: Dict[str, Any]) -> Tuple[Dict[str, Any]
 
     ticked = _auto_tick_health_habits(conn, date_iso, merged)
     merged["sleep_label"] = _format_sleep_vn(merged["sleep_minutes"])
+    merged["hr_points"] = hr_points_in
     return merged, ticked
 
 
@@ -347,7 +426,7 @@ def get_health_summary(days: int = Query(7, ge=1, le=90)):
             """
             SELECT date, steps, sleep_minutes, bed_time, wake_time,
                    resting_hr, avg_hr, active_calories, distance_km,
-                   workout_minutes, water_ml, source, updated_at
+                   workout_minutes, water_ml, hr_series, source, updated_at
             FROM health_metrics
             ORDER BY date DESC
             LIMIT ?
@@ -359,6 +438,10 @@ def get_health_summary(days: int = Query(7, ge=1, le=90)):
         for r in rows:
             d = dict(r)
             d["sleep_label"] = _format_sleep_vn(int(d.get("sleep_minutes") or 0))
+            pts = _decode_hr_series(d.get("hr_series"))
+            d["hr_points"] = pts
+            d["min_hr"] = min((p["bpm"] for p in pts), default=0)
+            d["max_hr"] = max((p["bpm"] for p in pts), default=0)
             history.append(d)
 
         today_row = next((h for h in history if h.get("date") == today_iso), None)

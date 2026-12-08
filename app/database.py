@@ -700,6 +700,7 @@ def init_db():
             distance_km REAL DEFAULT 0,
             workout_minutes INTEGER DEFAULT 0,
             water_ml INTEGER DEFAULT 0,
+            hr_series TEXT DEFAULT '',
             source TEXT DEFAULT 'apple_health',
             raw_json TEXT DEFAULT '',
             updated_at DATETIME DEFAULT CURRENT_TIMESTAMP
@@ -777,6 +778,13 @@ def init_db():
         for col_name in ("student_name", "student_id", "class_name", "school_name", "student_email", "admission_year", "high_school", "hometown"):
             if col_name not in hp_cols:
                 cursor.execute(f"ALTER TABLE hust_profile ADD COLUMN {col_name} TEXT DEFAULT ''")
+    except Exception:
+        pass
+
+    try:
+        hm_cols = [r[1] for r in cursor.execute("PRAGMA table_info(health_metrics)").fetchall()]
+        if "hr_series" not in hm_cols:
+            cursor.execute("ALTER TABLE health_metrics ADD COLUMN hr_series TEXT DEFAULT ''")
     except Exception:
         pass
 

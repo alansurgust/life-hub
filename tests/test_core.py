@@ -233,7 +233,7 @@ class TestLifeHubCore(unittest.TestCase):
         conn.close()
 
     def test_health_parsers(self):
-        from app.routers.health import _parse_float, _parse_int, _parse_hhmm, _format_sleep_vn
+        from app.routers.health import _parse_float, _parse_int, _parse_hhmm, _format_sleep_vn, _normalize_date, _parse_hr_series
 
         self.assertEqual(_parse_int("10,245 bước"), 10245)
         self.assertEqual(_parse_float("420.5 kcal"), 420.5)
@@ -246,6 +246,10 @@ class TestLifeHubCore(unittest.TestCase):
         self.assertEqual(_format_sleep_vn(420), "7 giờ")
         self.assertEqual(_format_sleep_vn(45), "45 phút")
         self.assertEqual(_format_sleep_vn(0), "--")
+        self.assertEqual(_normalize_date("7/12/26, 12:00"), "2026-12-07")
+
+        pts = _parse_hr_series("08:30=74\n07:00=62\n14:15 95 bpm\n00:00=0")
+        self.assertEqual(pts, [{"t": "07:00", "bpm": 62}, {"t": "08:30", "bpm": 74}, {"t": "14:15", "bpm": 95}])
 
     def test_health_upsert_and_autotick(self):
         from app.routers.health import upsert_health_metrics
@@ -267,6 +271,7 @@ class TestLifeHubCore(unittest.TestCase):
                 distance_km REAL DEFAULT 0,
                 workout_minutes INTEGER DEFAULT 0,
                 water_ml INTEGER DEFAULT 0,
+                hr_series TEXT DEFAULT '',
                 source TEXT DEFAULT 'apple_health',
                 raw_json TEXT DEFAULT '',
                 updated_at DATETIME DEFAULT CURRENT_TIMESTAMP
