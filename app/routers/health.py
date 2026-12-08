@@ -181,9 +181,15 @@ def _parse_hr_series(val: Any) -> List[Dict[str, Any]]:
     for idx, item in enumerate(items):
         t_str = ""
         bpm_val: Optional[int] = None
+        min_val: Optional[int] = None
+        max_val: Optional[int] = None
         if isinstance(item, dict):
             t_str = _parse_hhmm(item.get("t") or item.get("time") or item.get("date"))
             bpm_val = _parse_int(item.get("bpm") if item.get("bpm") is not None else item.get("hr"))
+            min_val = _parse_int(item.get("min"))
+            max_val = _parse_int(item.get("max"))
+            if bpm_val is None and min_val is not None and max_val is not None:
+                bpm_val = int(round((min_val + max_val) / 2.0))
         elif isinstance(item, (int, float)):
             bpm_val = int(round(float(item)))
         elif isinstance(item, str):
@@ -197,40 +203,38 @@ def _parse_hr_series(val: Any) -> List[Dict[str, Any]]:
             if not t_str:
                 hour = min(23, idx)
                 t_str = f"{hour:02d}:00"
-            points.append({"t": t_str, "bpm": bpm_val})
+            lo = min_val if (min_val is not None and 25 <= min_val <= 240) else bpm_val
+            hi = max_val if (max_val is not None and 25 <= max_val <= 240) else bpm_val
+            points.append({"t": t_str, "min": min(lo, hi), "max": max(lo, hi), "bpm": bpm_val})
 
     points.sort(key=lambda p: p["t"])
     return points
 
 
 def _parse_hr_pairs(times_val: Any, values_val: Any) -> List[Dict[str, Any]]:
-    """Zip parallel newline-separated hr_times and hr_values (fast Shortcuts vector output) and bucket if dense."""
+    """Zip parallel hr_times & hr_values and aggregate per hour into {t, min, max, bpm}."""
     if not times_val or not values_val:
         return []
     t_lines = [x.strip() for x in re.split(r"[\r\n;]+", str(times_val)) if x.strip()]
     v_lines = [x.strip() for x in re.split(r"[\r\n;]+", str(values_val)) if x.strip()]
-    raw_pts: List[Dict[str, Any]] = []
+    buckets: Dict[str, List[int]] = {}
     for t_raw, v_raw in zip(t_lines, v_lines):
         t_str = _parse_hhmm(t_raw)
         bpm = _parse_int(v_raw)
         if t_str and bpm is not None and 25 <= bpm <= 240:
-            raw_pts.append({"t": t_str, "bpm": bpm})
-    if not raw_pts:
+            hh = t_str.split(":")[0]
+            buckets.setdefault(f"{hh}:00", []).append(bpm)
+    if not buckets:
         return []
-    raw_pts.sort(key=lambda p: p["t"])
-    # If dense (> 72 readings/day), average into 30-minute buckets for a clean intraday chart
-    if len(raw_pts) > 72:
-        buckets: Dict[str, List[int]] = {}
-        for p in raw_pts:
-            hh, mm = p["t"].split(":")
-            b_mm = "00" if int(mm) < 30 else "30"
-            key = f"{hh}:{b_mm}"
-            buckets.setdefault(key, []).append(p["bpm"])
-        return [
-            {"t": k, "bpm": int(round(sum(vals) / len(vals)))}
-            for k, vals in sorted(buckets.items())
-        ]
-    return raw_pts
+    return [
+        {
+            "t": k,
+            "min": min(vals),
+            "max": max(vals),
+            "bpm": int(round(sum(vals) / len(vals))),
+        }
+        for k, vals in sorted(buckets.items())
+    ]
 
 
 def _decode_hr_series(raw: Any) -> List[Dict[str, Any]]:
@@ -472,8 +476,8 @@ def get_health_summary(days: int = Query(7, ge=1, le=90)):
             d["sleep_label"] = _format_sleep_vn(int(d.get("sleep_minutes") or 0))
             pts = _decode_hr_series(d.get("hr_series"))
             d["hr_points"] = pts
-            d["min_hr"] = min((p["bpm"] for p in pts), default=0)
-            d["max_hr"] = max((p["bpm"] for p in pts), default=0)
+            d["min_hr"] = min((p.get("min", p["bpm"]) for p in pts), default=0)
+            d["max_hr"] = max((p.get("max", p["bpm"]) for p in pts), default=0)
             history.append(d)
 
         today_row = next((h for h in history if h.get("date") == today_iso), None)

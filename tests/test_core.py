@@ -249,10 +249,23 @@ class TestLifeHubCore(unittest.TestCase):
         self.assertEqual(_normalize_date("7/12/26, 12:00"), "2026-12-07")
 
         pts = _parse_hr_series("08:30=74\n07:00=62\n14:15 95 bpm\n00:00=0")
-        self.assertEqual(pts, [{"t": "07:00", "bpm": 62}, {"t": "08:30", "bpm": 74}, {"t": "14:15", "bpm": 95}])
+        self.assertEqual(
+            pts,
+            [
+                {"t": "07:00", "min": 62, "max": 62, "bpm": 62},
+                {"t": "08:30", "min": 74, "max": 74, "bpm": 74},
+                {"t": "14:15", "min": 95, "max": 95, "bpm": 95},
+            ],
+        )
 
-        pairs = _parse_hr_pairs("07:00\n08:15", "62\n78 bpm")
-        self.assertEqual(pairs, [{"t": "07:00", "bpm": 62}, {"t": "08:15", "bpm": 78}])
+        pairs = _parse_hr_pairs("07:05\n07:45\n08:15", "60\n80\n78 bpm")
+        self.assertEqual(
+            pairs,
+            [
+                {"t": "07:00", "min": 60, "max": 80, "bpm": 70},
+                {"t": "08:00", "min": 78, "max": 78, "bpm": 78},
+            ],
+        )
 
     def test_health_upsert_and_autotick(self):
         from app.routers.health import upsert_health_metrics

@@ -23,34 +23,35 @@
 
     boxEl.classList.remove('hidden');
     if (rangeEl) {
-      const minHr = target.min_hr || Math.min(...pts.map((p) => p.bpm));
-      const maxHr = target.max_hr || Math.max(...pts.map((p) => p.bpm));
+      const minHr = target.min_hr || Math.min(...pts.map((p) => p.min || p.bpm));
+      const maxHr = target.max_hr || Math.max(...pts.map((p) => p.max || p.bpm));
       const avgHr = target.avg_hr || Math.round(pts.reduce((a, b) => a + b.bpm, 0) / pts.length);
-      rangeEl.textContent = `Min ${minHr} • Avg ${avgHr} • Max ${maxHr} bpm (${pts.length} mốc)`;
+      rangeEl.textContent = `Min ${minHr} • Avg ${avgHr} • Max ${maxHr} bpm (${pts.length} giờ)`;
     }
 
     const labels = pts.map((p) => p.t);
-    const values = pts.map((p) => p.bpm);
+    const rangeData = pts.map((p) => [p.min != null ? p.min : p.bpm, p.max != null ? p.max : p.bpm]);
 
     if (_hrChartInstance) {
       _hrChartInstance.destroy();
     }
 
     _hrChartInstance = new Chart(canvas.getContext('2d'), {
-      type: 'line',
+      type: 'bar',
       data: {
         labels,
         datasets: [
           {
-            label: 'Nhịp tim (bpm)',
-            data: values,
+            label: 'Biên độ nhịp tim (bpm)',
+            data: rangeData,
+            backgroundColor: '#D05D0A',
             borderColor: '#D05D0A',
-            backgroundColor: 'rgba(208, 93, 10, 0.14)',
-            borderWidth: 2,
-            pointRadius: pts.length > 36 ? 0 : 2.5,
-            pointHoverRadius: 4,
-            tension: 0.32,
-            fill: true,
+            borderWidth: 0,
+            borderRadius: 6,
+            borderSkipped: false,
+            minBarLength: 5,
+            barPercentage: 0.45,
+            categoryPercentage: 0.85,
           },
         ],
       },
@@ -61,14 +62,22 @@
           legend: { display: false },
           tooltip: {
             callbacks: {
-              label: (ctx) => `${ctx.parsed.y} bpm`,
+              label: (ctx) => {
+                const p = pts[ctx.dataIndex];
+                if (!p) return '';
+                const lo = p.min != null ? p.min : p.bpm;
+                const hi = p.max != null ? p.max : p.bpm;
+                return lo === hi
+                  ? `${lo} bpm`
+                  : `${lo} – ${hi} bpm (TB: ${p.bpm} bpm)`;
+              },
             },
           },
         },
         scales: {
           x: {
             grid: { display: false },
-            ticks: { maxTicksLimit: 8, font: { size: 10 }, color: '#6F7C6B' },
+            ticks: { maxTicksLimit: 12, font: { size: 10 }, color: '#6F7C6B' },
           },
           y: {
             beginAtZero: false,
