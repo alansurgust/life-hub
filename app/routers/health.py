@@ -406,55 +406,52 @@ def _build_deterministic_doctor_review(row: Dict[str, Any], avg_7d: Optional[Dic
     avg_7d = avg_7d or {}
 
     if steps >= 10000:
-        steps_note = f"Excellent daily volume at {steps:,} steps (+{steps - 10000:,} above the 10,000-step benchmark), supporting strong cardiovascular endurance."
+        steps_note = f"{steps:,} steps — goal met (+{steps - 10000:,})."
     elif steps >= 7000:
-        steps_note = f"Solid baseline activity ({steps:,} / 10,000 steps). Adding a brisk 20-minute evening walk (~{10000 - steps:,} steps) will close the daily goal."
+        steps_note = f"{steps:,} / 10k steps — ~20m walk left."
     elif steps > 0:
-        steps_note = f"Light movement day at {steps:,} steps ({int(round(steps / 100))}% of 10k target). Try breaking up desk time with short 5-minute walks every 90 minutes."
+        steps_note = f"{steps:,} / 10k steps — move more tomorrow."
     else:
-        steps_note = "No step count recorded yet for this date."
+        steps_note = "No steps logged."
 
     sleep_txt = _format_sleep_en(sleep_m)
     if sleep_m >= 420:
-        sleep_note = f"Restorative duration of {sleep_txt}" + (f" ({bed} to {wake})" if bed and wake else "") + ", meeting the 7–8h cognitive recovery threshold."
+        sleep_note = f"{sleep_txt} sleep — optimal recovery."
     elif sleep_m > 0:
-        sleep_note = f"Short sleep duration at {sleep_txt}" + (f" ({bed} to {wake})" if bed and wake else "") + ". Aim for 7h+ tonight to protect memory consolidation and focus."
+        sleep_note = f"{sleep_txt} sleep — aim for 7h+ tonight."
     else:
-        sleep_note = "No sleep duration logged yet for this date."
+        sleep_note = "No sleep logged."
 
     if hr > 0:
-        hr_span = f" (hourly range {min_hr}–{max_hr} bpm)" if (min_hr and max_hr) else ""
+        hr_span = f" ({min_hr}–{max_hr} bpm)" if (min_hr and max_hr) else ""
         if 45 <= hr <= 80:
-            hr_note = f"Healthy average/resting heart rate of {hr} bpm{hr_span}, indicating good autonomic recovery."
+            hr_note = f"Avg {hr} bpm{hr_span} — normal recovery."
         else:
-            hr_note = f"Elevated average heart rate of {hr} bpm{hr_span}. Prioritize hydration, stress relief, and lighter recovery tomorrow."
+            hr_note = f"Avg {hr} bpm{hr_span} — prioritize rest & hydration."
     else:
-        hr_note = "No heart rate samples recorded yet for this date."
+        hr_note = "No HR data."
 
     if cal >= 700:
-        cal_note = f"Active burn reached {cal:,} kcal, exceeding your 700 kcal daily target (+{cal - 700:,} kcal)."
+        cal_note = f"{cal:,} kcal — 700 kcal target exceeded."
     elif cal >= 450:
-        cal_note = f"Good energy expenditure ({cal:,} / 700 kcal, {int(round(cal * 100 / 700))}%). One 25-minute moderate cardio session would complete the 700 kcal goal."
+        cal_note = f"{cal:,} / 700 kcal — ~25m cardio left."
     elif cal > 0:
-        cal_note = f"Low active burn ({cal:,} / 700 kcal). Consider scheduling structured movement tomorrow to hit your 700 kcal target."
+        cal_note = f"{cal:,} / 700 kcal — low active burn."
     else:
-        cal_note = "No active calories recorded yet for this date."
+        cal_note = "No calories logged."
 
     recs: List[str] = []
     if sleep_m > 0 and sleep_m < 420:
-        recs.append("Prioritize lights-out before 22:30 tonight to recover sleep debt toward 7h+.")
+        recs.append("Lights out before 22:30 for 7h+ sleep.")
     if steps > 0 and steps < 10000:
-        recs.append(f"Add ~{10000 - steps:,} steps via an afternoon/evening walk to hit 10,000 steps.")
+        recs.append(f"Add ~{10000 - steps:,} steps via an evening walk.")
     if cal > 0 and cal < 700:
-        recs.append(f"Burn ~{700 - cal:,} extra active kcal through Zone-2 cardio or sports.")
+        recs.append(f"Burn ~{700 - cal:,} kcal via light cardio.")
     if not recs:
-        recs.append("Maintain this balanced recovery and training load; stay hydrated (2L+ water).")
-        recs.append("Keep consistent bedtime/wake times to stabilize circadian rhythm.")
+        recs.append("Maintain current load & hydrate 2L+.")
+        recs.append("Keep consistent bedtime.")
 
-    overview = (
-        f"Daily Health Score: {score['total']}/100 ({score['label_en']}). "
-        f"Logged {steps:,} steps, {sleep_txt} of sleep, {cal:,} active kcal, and {hr if hr else '--'} bpm average HR."
-    )
+    overview = f"Score {score['total']}/100 ({score['label_en']}) · {steps:,} steps · {sleep_txt} · {cal:,} kcal · {hr if hr else '--'} bpm."
 
     return {
         "overview": overview,
@@ -462,7 +459,7 @@ def _build_deterministic_doctor_review(row: Dict[str, Any], avg_7d: Optional[Dic
         "sleep": sleep_note,
         "heart_rate": hr_note,
         "calories": cal_note,
-        "recommendations": recs[:3],
+        "recommendations": recs[:2],
         "generated_at": datetime.datetime.now(VN_TZ).strftime("%Y-%m-%d %H:%M"),
         "source": "clinical_engine",
     }
@@ -479,12 +476,13 @@ def generate_doctor_health_review(row: Dict[str, Any], avg_7d: Optional[Dict[str
         from app.ai.speaking_assessor import _call_openrouter_json
         score = compute_daily_health_score(row)
         sp = (
-            "You are a concise, evidence-based Sports & Preventive Medicine Doctor reviewing a university student's daily wearable metrics. "
-            "Write crisp, practical, encouraging clinical feedback in English (NO markdown ** asterisks). "
-            "Targets: Steps 10,000/day, Sleep 7h-8h (bedtime before 22:45), Active Calories 700 kcal/day, Healthy HR range. "
-            "Return ONLY valid JSON: {\"overview\": \"2-sentence overall assessment\", \"steps\": \"1-2 sentences\", "
-            "\"sleep\": \"1-2 sentences\", \"heart_rate\": \"1-2 sentences\", \"calories\": \"1-2 sentences\", "
-            "\"recommendations\": [\"actionable tip 1\", \"actionable tip 2\"]}."
+            "You are a minimalist Sports Doctor reviewing wearable metrics. "
+            "Write ultra-concise English feedback (NO markdown ** asterisks). "
+            "Targets: 10,000 steps, 7-8h sleep (bedtime <22:45), 700 kcal. "
+            "Return ONLY valid JSON: {\"overview\": \"1 crisp sentence max 18 words\", "
+            "\"steps\": \"max 10 words\", \"sleep\": \"max 10 words\", "
+            "\"heart_rate\": \"max 10 words\", \"calories\": \"max 10 words\", "
+            "\"recommendations\": [\"short tip 1\", \"short tip 2\"]}."
         )
         up = (
             f"Date: {row.get('date')}\n"

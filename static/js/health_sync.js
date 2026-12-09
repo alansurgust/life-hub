@@ -413,10 +413,10 @@
     const calEl = document.getElementById('healthDocCalories');
 
     if (!rev) {
-      if (ovEl) ovEl.textContent = 'No saved doctor review for this date yet. Click "Generate Review" to evaluate & save.';
+      if (ovEl) ovEl.textContent = 'Click Generate Review for today\'s summary.';
       if (updEl) updEl.textContent = '';
       if (recsEl) { recsEl.innerHTML = ''; recsEl.classList.add('hidden'); }
-      const ph = 'Click "Generate Review" above to view clinical feedback.';
+      const ph = 'No review yet.';
       if (sEl) sEl.textContent = ph;
       if (slEl) slEl.textContent = ph;
       if (hrEl) hrEl.textContent = ph;
@@ -650,7 +650,7 @@
 
     const bt = target.bed_time || '';
     const wt = target.wake_time || '';
-    if (sleepWinEl) sleepWinEl.textContent = (bt || wt) ? `Bedtime ${bt || '--'} → Wake ${wt || '--'}` : 'No bedtime/wake data';
+    if (sleepWinEl) sleepWinEl.textContent = (bt || wt) ? `${bt || '--'} → ${wt || '--'}` : '--';
 
     const TRACK_TOTAL = 720;
     const bedOff = parseTimeToNocturnalOffsetMin(bt);
@@ -675,11 +675,11 @@
       const st = target.sleep_stages_obj || {};
       const hasStages = (st.deep || 0) + (st.light || 0) + (st.rem || 0) > 0;
       if (hasStages) {
-        sleepStagesEl.textContent = `Stages: Deep ${st.deep || 0}m • Light ${st.light || 0}m • REM ${st.rem || 0}m • Awake ${st.awake || 0}m`;
-      } else if (sleepMins > 0) {
-        sleepStagesEl.textContent = 'Sleep stages: Mi Fitness syncs In Bed only to Apple Health.';
+        sleepStagesEl.textContent = `Deep ${st.deep || 0}m · Light ${st.light || 0}m · REM ${st.rem || 0}m`;
+        sleepStagesEl.classList.remove('hidden');
       } else {
         sleepStagesEl.textContent = '';
+        sleepStagesEl.classList.add('hidden');
       }
     }
 
