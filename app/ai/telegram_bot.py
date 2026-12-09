@@ -1028,14 +1028,15 @@ def _execute_bot_actions(
                 date_raw = str(act.get("date") or today_str).strip() or today_str
                 date_iso, month_iso, week_iso = parse_vietnamese_date(date_raw)
                 desc = str(act.get("description") or cat).strip()
+                created_at_vn = f"{date_iso} {datetime.datetime.now(VN_TZ).strftime('%H:%M:%S')}"
                 c.execute(
                     """
                     INSERT INTO transactions (
                         date, month, week, type, amount, category, description, raw_description,
-                        ai_confidence, is_manual_category, updated_at
-                    ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, 1.0, 1, CURRENT_TIMESTAMP)
+                        ai_confidence, is_manual_category, created_at, updated_at
+                    ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, 1.0, 1, ?, CURRENT_TIMESTAMP)
                     """,
-                    (date_iso, month_iso, week_iso, tx_type, amt, cat, desc, desc),
+                    (date_iso, month_iso, week_iso, tx_type, amt, cat, desc, desc, created_at_vn),
                 )
                 tx_id = c.lastrowid
                 mutated = True
@@ -1646,9 +1647,11 @@ async def _extract_receipt_from_photo(file_id: str) -> Tuple[Optional[Dict[str, 
             valid_cats = ", ".join(VALID_FINANCE_CATEGORIES.keys())
             today_iso = _get_vn_today().isoformat()
             prompt = (
-                f"Extract the transaction from this receipt/transfer screenshot. Today is {today_iso}. "
-                f"Valid categories: {valid_cats}. "
-                "Return ONLY valid JSON: {\"amount\": 45000, \"tx_type\": \"expense|income\", \"category\": \"Food\", \"description\": \"Short store/item name\", \"date\": \"YYYY-MM-DD\"}."
+                f"Check if this image is a genuine single purchase receipt or bank transfer confirmation slip. Today is {today_iso}. "
+                "If the image is a dashboard, chart, spending summary table, app screenshot, chat screenshot, document, or NOT a single transaction receipt/transfer slip, "
+                "return ONLY: {\"is_receipt\": false, \"reason\": \"short Vietnamese reason\"}. "
+                f"Otherwise, valid categories: {valid_cats}. "
+                "Return ONLY valid JSON: {\"is_receipt\": true, \"amount\": 45000, \"tx_type\": \"expense|income\", \"category\": \"Food\", \"description\": \"Short store/item name\", \"date\": \"YYYY-MM-DD\"}."
             )
 
             for model in ("google/gemini-2.5-flash-lite", "openai/gpt-4o-mini"):
@@ -1676,6 +1679,9 @@ async def _extract_receipt_from_photo(file_id: str) -> Tuple[Optional[Dict[str, 
                     raw = (((res.json().get("choices") or [{}])[0]).get("message") or {}).get("content") or "{}"
                     from app.ai.speaking_assessor import _parse_json_response
                     parsed = _parse_json_response(raw)
+                    if parsed.get("is_receipt") is False:
+                        reason = str(parsed.get("reason") or "Ảnh không phải hóa đơn/biên lai giao dịch").strip()
+                        return None, f"ℹ️ {reason} (không tự ghi giao dịch)."
                     raw_amt = parsed.get("amount")
                     try:
                         if isinstance(raw_amt, str):
@@ -1694,6 +1700,7 @@ async def _extract_receipt_from_photo(file_id: str) -> Tuple[Optional[Dict[str, 
         return None, f"Lỗi đọc ảnh hóa đơn: {e}"
 
 
+_PENDING_OCR_TX: Dict[str, Dict[str, Any]] = {}
 _SEEN_UPDATE_IDS: Dict[int, float] = {}
 
 
@@ -1733,6 +1740,53 @@ async def handle_telegram_update(update: Dict[str, Any]) -> bool:
         if allowed and str(cb_chat_id) not in allowed:
             await answer_callback_query(cb_id, "Unauthorized")
             return False
+
+        if cb_data.startswith("ocrsave:") or cb_data.startswith("ocrcancel:"):
+            pid = cb_data.split(":", 1)[1].strip()
+            item = _PENDING_OCR_TX.pop(pid, None)
+            if cb_data.startswith("ocrcancel:"):
+                await answer_callback_query(cb_id, "Đã bỏ qua hóa đơn")
+                if cb_msg_id:
+                    await edit_telegram_message(cb_chat_id, int(cb_msg_id), "❌ Đã bỏ qua ảnh hóa đơn này (không ghi vào chi tiêu).", reply_markup={"inline_keyboard": []})
+                return False
+            if not item:
+                await answer_callback_query(cb_id, "Phiên xác nhận đã hết hạn hoặc đã xử lý")
+                return False
+            date_iso = item["date_iso"]
+            created_at_vn = f"{date_iso} {datetime.datetime.now(VN_TZ).strftime('%H:%M:%S')}"
+            conn = get_db_connection()
+            try:
+                c = conn.cursor()
+                c.execute(
+                    """
+                    INSERT INTO transactions (
+                        date, month, week, type, amount, category, description, raw_description,
+                        ai_confidence, is_manual_category, created_at, updated_at
+                    ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, 0.9, 0, ?, CURRENT_TIMESTAMP)
+                    """,
+                    (
+                        date_iso, item["month_iso"], item["week_iso"], item["tx_type"],
+                        item["amt"], item["cat"], item["desc"], f"[OCR] {item['desc']}", created_at_vn,
+                    ),
+                )
+                tx_id = int(c.lastrowid)
+                conn.commit()
+            finally:
+                conn.close()
+            await answer_callback_query(cb_id, "✅ Đã lưu giao dịch!")
+            if cb_msg_id:
+                await edit_telegram_message(
+                    cb_chat_id,
+                    int(cb_msg_id),
+                    f"✅ Đã lưu giao dịch OCR (#{tx_id}):\n• {item['desc']} — {int(item['amt']):,} VND ({item['cat']}, {date_iso})",
+                    reply_markup={"inline_keyboard": []},
+                )
+            try:
+                from app.routers.budgets import check_and_send_budget_alerts
+                await check_and_send_budget_alerts(date_iso[:7] if len(date_iso) >= 7 else None)
+            except Exception:
+                pass
+            return True
 
         if cb_data.startswith("habdone:") or cb_data.startswith("habtoggle:"):
             is_toggle = cb_data.startswith("habtoggle:")
@@ -2051,24 +2105,33 @@ async def handle_telegram_update(update: Dict[str, Any]) -> bool:
                     tx_type = "expense"
                 date_iso, month_iso, week_iso = parse_vietnamese_date(str(parsed.get("date") or _get_vn_today().isoformat()))
                 desc = str(parsed.get("description") or cat).strip()
-                conn = get_db_connection()
-                try:
-                    c = conn.cursor()
-                    c.execute(
-                        """
-                        INSERT INTO transactions (
-                            date, month, week, type, amount, category, description, raw_description,
-                            ai_confidence, is_manual_category, updated_at
-                        ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, 0.9, 0, CURRENT_TIMESTAMP)
-                        """,
-                        (date_iso, month_iso, week_iso, tx_type, amt, cat, desc, f"[OCR] {desc}"),
-                    )
-                    tx_id = int(c.lastrowid)
-                    conn.commit()
-                finally:
-                    conn.close()
-                await notify_new_transaction_to_telegram(tx_id, tx_type, amt, desc, cat, date_iso)
-                return True
+                import secrets as _sec
+                pid = _sec.token_hex(6)
+                _PENDING_OCR_TX[pid] = {
+                    "date_iso": date_iso,
+                    "month_iso": month_iso,
+                    "week_iso": week_iso,
+                    "tx_type": tx_type,
+                    "amt": amt,
+                    "cat": cat,
+                    "desc": desc,
+                }
+                preview_txt = (
+                    f"🧾 Nhận diện hóa đơn (chờ bạn xác nhận):\n"
+                    f"• Số tiền: {int(amt):,} VND ({'Chi' if tx_type == 'expense' else 'Thu'})\n"
+                    f"• Danh mục: {cat}\n"
+                    f"• Nội dung: {desc}\n"
+                    f"• Ngày: {date_iso}\n\n"
+                    f"Bấm nút bên dưới để lưu hoặc bỏ qua:"
+                )
+                kb = {
+                    "inline_keyboard": [[
+                        {"text": "✅ Xác nhận lưu", "callback_data": f"ocrsave:{pid}"},
+                        {"text": "❌ Bỏ qua", "callback_data": f"ocrcancel:{pid}"},
+                    ]]
+                }
+                await send_telegram_message(chat_id, preview_txt, reply_markup=kb)
+                return False
 
         voice_obj = msg.get("voice") or msg.get("audio")
         loc_obj = msg.get("location")
