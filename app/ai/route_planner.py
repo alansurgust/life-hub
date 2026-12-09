@@ -133,10 +133,15 @@ def resolve_place_location(query_text: str) -> Optional[Dict[str, Any]]:
                 lbl = str(pt["place_name"] or "").strip() or f"Vị trí hiện tại ({float(pt['lat']):.4f}, {float(pt['lon']):.4f})"
                 return {"name": lbl, "lat": float(pt["lat"]), "lon": float(pt["lon"]), "source": "gps"}
 
+        if any(bn in q_low for bn in ("bắc ninh", "bac ninh", "hải sơn", "hai son", "võ cường", "vo cuong")):
+            for p in places:
+                if "bắc ninh" in str(p.get("name") or "").lower():
+                    return {"name": str(p["name"]), "lat": float(p["lat"]), "lon": float(p["lon"]), "source": "saved_place"}
+
         for p in places:
             p_name = str(p.get("name") or "")
             p_low = p_name.lower()
-            is_home_alias = ("home" in p_low or "nhà" in p_low) and q_low in ("nhà", "nha", "home", "nhà tôi", "nhà mình")
+            is_home_alias = (p_low == "home") and q_low in ("nhà", "nha", "home", "nhà tôi", "nhà mình")
             is_hust_alias = ("hust" in p_low or "bách khoa" in p_low) and any(
                 a in q_low for a in ("hust", "bách khoa", "bach khoa", "trường", "truong")
             )
