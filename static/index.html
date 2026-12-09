@@ -286,30 +286,6 @@
                 <i data-lucide="refresh-cw" class="w-3.5 h-3.5"></i>
                 <span class="hidden sm:inline">Sync SePay</span>
               </button>
-
-              <!-- Actions Menu Dropdown (Desktop only) -->
-              <div class="relative hidden md:block">
-                <button onclick="toggleActionMenu()" id="actionMenuBtn" title="Actions & Data" class="inline-flex items-center gap-1 sm:gap-1.5 text-xs font-semibold px-2.5 sm:px-3 py-1.5 sm:py-2 rounded-xl bg-[#FFF9F6] hover:bg-[#F2E4DC] text-[#352116] border border-[#BABDB2] shadow-2xs transition cursor-pointer">
-                  <i data-lucide="layers" class="w-3.5 h-3.5 text-[#6F7C6B]"></i>
-                  <span class="hidden md:inline">Actions</span>
-                  <i data-lucide="chevron-down" class="w-3 h-3 text-[#9BA59D]"></i>
-                </button>
-
-                <div id="actionMenuDropdown" class="hidden absolute right-0 mt-2 w-56 bg-[#FFF9F6] rounded-2xl shadow-xl border border-[#BABDB2] p-1.5 z-50 dropdown-enter text-xs">
-                  <button onclick="syncSePayNow(); toggleActionMenu();" class="w-full flex items-center gap-2.5 px-3 py-2 rounded-xl hover:bg-[#EEF1ED] text-[#352116] hover:text-[#3E5247] transition font-medium cursor-pointer">
-                    <i data-lucide="refresh-cw" class="w-4 h-4 text-[#6F7C6B]"></i>
-                    <span>Sync SePay Now</span>
-                  </button>
-                  <button onclick="triggerAICategorize(); toggleActionMenu();" class="w-full flex items-center gap-2.5 px-3 py-2 rounded-xl hover:bg-[#EEF1ED] text-[#352116] hover:text-[#3E5247] transition font-medium cursor-pointer">
-                    <i data-lucide="bot" class="w-4 h-4 text-[#6F7C6B]"></i>
-                    <span>AI Re-categorize All</span>
-                  </button>
-                  <button onclick="exportCSV(); toggleActionMenu();" class="w-full flex items-center gap-2.5 px-3 py-2 rounded-xl hover:bg-[#EEF1ED] text-[#352116] hover:text-[#3E5247] transition font-medium cursor-pointer">
-                    <i data-lucide="download" class="w-4 h-4 text-[#6F7C6B]"></i>
-                    <span>Export Excel / CSV</span>
-                  </button>
-                </div>
-              </div>
             </div>
 
             <!-- 2. Planner (Todos + Habits) Tab Controls (Desktop only) -->
@@ -339,11 +315,6 @@
                 <span>+ Log Session</span>
               </button>
             </div>
-
-            <button id="pwaInstallBtn" onclick="triggerPwaInstall()" class="hidden inline-flex items-center gap-1.5 text-xs font-bold px-3 py-1.5 rounded-xl bg-[#FCF0E3] text-[#D05D0A] border border-[#E7A366] hover:bg-[#F7DFC2] shadow-2xs transition cursor-pointer tap-spring" title="Install Life Hub App">
-              <i data-lucide="smartphone" class="w-3.5 h-3.5"></i>
-              <span class="hidden sm:inline">Install App</span>
-            </button>
 
             <!-- 4. Journal Tab Controls (Desktop only) -->
             <div id="headerJournalControls" class="hidden flex items-center gap-2">
@@ -1347,9 +1318,6 @@
             <button type="button" onclick="loadHealthSummary()" class="text-xs font-bold px-3 py-1.5 rounded-xl bg-[#EEF1ED] text-[#3E5247] hover:bg-[#E2E5DE] transition cursor-pointer">
               Refresh
             </button>
-            <button type="button" onclick="toggleHealthSetupGuide()" class="text-xs font-bold px-3 py-1.5 rounded-xl bg-[#FFF0E9] border border-[#BABDB2] text-[#352116] hover:bg-[#F2E4DC] transition cursor-pointer">
-              iPhone Setup
-            </button>
           </div>
         </div>
 
@@ -1386,22 +1354,6 @@
               <div id="healthScoreCal" class="font-extrabold text-[#352116] tabular-nums">--/15</div>
             </div>
           </div>
-        </div>
-
-        <div id="dashHealthSetupPanel" class="hidden p-4 rounded-xl bg-[#EEF1ED]/70 border border-[#BABDB2] space-y-2.5 text-xs text-[#352116]">
-          <div class="font-bold">Connect Mi Band / Garmin via Apple Health + Apple Shortcuts:</div>
-          <div class="flex flex-col sm:flex-row gap-2">
-            <input id="dashHealthWebhookUrl" type="text" readonly value="Loading Webhook URL..."
-                   class="flex-1 bg-[#FFF9F6] border border-[#BABDB2] rounded-lg px-2.5 py-1.5 text-[11px] font-mono text-[#352116]">
-            <button type="button" onclick="copyHealthWebhookUrl()" class="px-3 py-1.5 rounded-lg bg-[#3E5247] text-[#FFF9F6] font-bold text-[11px] hover:bg-[#2F4037] transition cursor-pointer shrink-0">
-              Copy URL
-            </button>
-          </div>
-          <ol class="list-decimal list-inside space-y-1 text-[11px] text-[#352116]/90">
-            <li>On iPhone: open <b>Mi Fitness / Zepp Life</b> (or <b>Garmin Connect</b>) → Profile → Third-party Data → enable sync to <b>Apple Health</b>.</li>
-            <li>Open the <b>Shortcuts</b> app → create a daily Automation (e.g. 08:00 AM to sync the full previous day).</li>
-            <li>Use <b>Find Health Samples</b> (Steps, Active Energy, Sleep, Heart Rate) → <b>Get Contents of URL</b> (Method: POST, Request Body: JSON) to send to the Webhook URL above.</li>
-          </ol>
         </div>
 
         <!-- Doctor's Daily Overview Card -->
