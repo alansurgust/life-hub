@@ -1,9 +1,12 @@
-// Health Sync 4-Card Analytics & Daily Score (Mi Band / Garmin / Apple Health)
+// Health Sync 4-Card Analytics (Mi Fitness Style W/M/Y), 700 kcal Goal & Saved AI Doctor Reviews
 (function () {
   let _setupLoaded = false;
   let _healthHistory = [];
+  let _allDaysLite = [];
   let _analytics = null;
   let _todayDate = '';
+  let _selectedDate = '';
+  let _caloriesGoal = 700;
   let _hrChartInstance = null;
   let _stepsChartInstance = null;
   let _sleepChartInstance = null;
@@ -14,6 +17,28 @@
     sleep: 'week',
     calories: 'week',
   };
+
+  const _offsets = {
+    steps: 0,
+    sleep: 0,
+    calories: 0,
+  };
+
+  const MONTHS_SHORT = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec'];
+  const DAYS_MON_FIRST = ['Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat', 'Sun'];
+
+  function parseIsoDate(iso) {
+    const parts = String(iso || '').split('-');
+    if (parts.length !== 3) return new Date();
+    return new Date(Number(parts[0]), Number(parts[1]) - 1, Number(parts[2]));
+  }
+
+  function toIsoDate(dt) {
+    const y = dt.getFullYear();
+    const m = String(dt.getMonth() + 1).padStart(2, '0');
+    const d = String(dt.getDate()).padStart(2, '0');
+    return `${y}-${m}-${d}`;
+  }
 
   function parseTimeToNocturnalOffsetMin(hhmm) {
     if (!hhmm || !hhmm.includes(':')) return null;
@@ -28,56 +53,104 @@
 
   function formatSleepHoursShort(mins) {
     const m = Math.round(Number(mins || 0));
-    if (m <= 0) return '0m';
+    if (m <= 0) return '0h';
     const h = Math.floor(m / 60);
     const rem = m % 60;
-    if (h === 0) return `${rem}m`;
     return rem > 0 ? `${h}h ${rem}m` : `${h}h`;
   }
 
   function resolveEnglishSleepLabel(row) {
     if (!row) return '--';
-    if (row.sleep_label_en && row.sleep_label_en !== '--') return row.sleep_label_en;
+    if (row.sleep_label_en) return row.sleep_label_en;
     const mins = Number(row.sleep_minutes || 0);
-    if (mins > 0) return formatSleepHoursShort(mins);
-    if (row.sleep_label && row.sleep_label !== '--') {
-      return String(row.sleep_label).replace(/(\d+)g/g, '$1h').replace(/(\d+)p/g, '$1m');
-    }
-    return '--';
+    return mins > 0 ? formatSleepHoursShort(mins) : '--';
   }
 
   function resolveEnglishScoreLabel(sc) {
     if (!sc) return '--';
     if (sc.label_en) return sc.label_en;
-    const map = {
-      'Xuất sắc': 'Excellent',
-      'Tốt': 'Good',
-      'Khá': 'Fair',
-      'Cần cải thiện': 'Needs Work',
-    };
+    const map = { 'Xuất sắc': 'Excellent', 'Tốt': 'Good', 'Khá': 'Fair', 'Cần cải thiện': 'Needs Work' };
     return map[sc.label] || sc.label || '--';
   }
 
-  function formatPeriodDelta(avgVal, prevAvgVal, unit, isSleep) {
-    const cur = isSleep ? formatSleepHoursShort(avgVal) : `${Math.round(avgVal).toLocaleString('en-US')}${unit}`;
-    if (!avgVal) return 'No data for this period';
-    if (prevAvgVal > 0) {
-      const pct = Math.round(((avgVal - prevAvgVal) / prevAvgVal) * 100);
-      const sign = pct > 0 ? '+' : '';
-      return `Avg: ${cur} (${sign}${pct}% vs prev)`;
+  function buildCalendarPeriodData(metricKey, period, offsetSteps) {
+    const byDate = {};
+    _allDaysLite.forEach((d) => {
+      if (d && d.date) byDate[d.date] = d;
+    });
+
+    const anchorIso = _selectedDate || _todayDate || (_healthHistory[0] && _healthHistory[0].date) || toIsoDate(new Date());
+    const anchor = parseIsoDate(anchorIso);
+    const fieldName = metricKey === 'sleep' ? 'sleep_minutes' : (metricKey === 'calories' ? 'active_calories' : 'steps');
+
+    const labels = [];
+    const values = [];
+    let periodLabel = '--';
+
+    if (period === 'week') {
+      const dow = anchor.getDay();
+      const diffToMon = dow === 0 ? -6 : 1 - dow;
+      const mon = new Date(anchor);
+      mon.setDate(anchor.getDate() + diffToMon + offsetSteps * 7);
+      const sun = new Date(mon);
+      sun.setDate(mon.getDate() + 6);
+
+      if (mon.getMonth() === sun.getMonth()) {
+        periodLabel = `${mon.getDate()}–${sun.getDate()} ${MONTHS_SHORT[sun.getMonth()]} ${sun.getFullYear()}`;
+      } else {
+        periodLabel = `${mon.getDate()} ${MONTHS_SHORT[mon.getMonth()]} – ${sun.getDate()} ${MONTHS_SHORT[sun.getMonth()]} ${sun.getFullYear()}`;
+      }
+
+      for (let i = 0; i < 7; i++) {
+        const cur = new Date(mon);
+        cur.setDate(mon.getDate() + i);
+        const iso = toIsoDate(cur);
+        labels.push(DAYS_MON_FIRST[i]);
+        values.push(Number((byDate[iso] && byDate[iso][fieldName]) || 0));
+      }
+    } else if (period === 'month') {
+      const targetMonth = new Date(anchor.getFullYear(), anchor.getMonth() + offsetSteps, 1);
+      const yr = targetMonth.getFullYear();
+      const mo = targetMonth.getMonth();
+      const daysInMo = new Date(yr, mo + 1, 0).getDate();
+      periodLabel = `${MONTHS_SHORT[mo]} ${yr}`;
+
+      for (let d = 1; d <= daysInMo; d++) {
+        const iso = `${yr}-${String(mo + 1).padStart(2, '0')}-${String(d).padStart(2, '0')}`;
+        labels.push(String(d));
+        values.push(Number((byDate[iso] && byDate[iso][fieldName]) || 0));
+      }
+    } else if (period === 'year') {
+      const yr = anchor.getFullYear() + offsetSteps;
+      periodLabel = `${yr}`;
+      for (let m = 0; m < 12; m++) {
+        const ym = `${yr}-${String(m + 1).padStart(2, '0')}`;
+        const mVals = _allDaysLite
+          .filter((r) => String(r.date || '').startsWith(ym))
+          .map((r) => Number(r[fieldName] || 0))
+          .filter((v) => v > 0);
+        const avgM = mVals.length ? (mVals.reduce((a, b) => a + b, 0) / mVals.length) : 0;
+        labels.push(MONTHS_SHORT[m]);
+        values.push(Math.round(avgM * 10) / 10);
+      }
     }
-    return `Avg: ${cur}`;
+
+    const nonZero = values.filter((v) => v > 0);
+    const total = values.reduce((a, b) => a + b, 0);
+    const avg = nonZero.length ? (total / nonZero.length) : 0;
+
+    return { labels, values, periodLabel, total, avg };
   }
 
-  function renderPeriodBarChart(canvasId, existingInst, seriesObj, colorHex, unitLabel, isSleep) {
+  function renderPeriodBarChart(canvasId, existingInst, periodData, colorHex, unitLabel, isSleep) {
     const canvas = document.getElementById(canvasId);
-    if (!canvas || typeof Chart === 'undefined' || !seriesObj) return existingInst;
+    if (!canvas || typeof Chart === 'undefined' || !periodData) return existingInst;
     if (existingInst) existingInst.destroy();
 
-    const labels = seriesObj.labels || [];
+    const labels = periodData.labels || [];
     const values = isSleep
-      ? (seriesObj.values || []).map((v) => Math.round((Number(v || 0) / 60) * 100) / 100)
-      : (seriesObj.values || []);
+      ? (periodData.values || []).map((v) => Math.round((Number(v || 0) / 60) * 100) / 100)
+      : (periodData.values || []);
 
     return new Chart(canvas.getContext('2d'), {
       type: 'bar',
@@ -86,10 +159,10 @@
         datasets: [
           {
             data: values,
-            backgroundColor: values.map((v) => (v > 0 ? colorHex : 'rgba(186, 189, 178, 0.28)')),
-            borderRadius: 6,
+            backgroundColor: values.map((v) => (v > 0 ? colorHex : 'rgba(186, 189, 178, 0.25)')),
+            borderRadius: { topLeft: 6, topRight: 6, bottomLeft: 0, bottomRight: 0 },
             borderSkipped: false,
-            maxBarThickness: 26,
+            maxBarThickness: labels.length > 15 ? 12 : 24,
           },
         ],
       },
@@ -102,10 +175,7 @@
             callbacks: {
               label: (ctx) => {
                 const raw = ctx.parsed.y || 0;
-                if (isSleep) {
-                  const mins = Math.round(raw * 60);
-                  return formatSleepHoursShort(mins);
-                }
+                if (isSleep) return formatSleepHoursShort(Math.round(raw * 60));
                 return `${Math.round(raw).toLocaleString('en-US')} ${unitLabel}`;
               },
             },
@@ -119,6 +189,7 @@
           y: {
             beginAtZero: true,
             grid: { color: 'rgba(186, 189, 178, 0.35)' },
+            border: { dash: [3, 3] },
             ticks: {
               font: { size: 10 },
               color: '#6F7C6B',
@@ -137,11 +208,14 @@
 
     const sched = (_analytics && Array.isArray(_analytics.sleep_schedule)) ? _analytics.sleep_schedule : [];
     const cmpEl = document.getElementById('healthSleepCompare');
-    if (cmpEl) {
-      cmpEl.textContent = sched.length
-        ? `Bedtime & Wake Time (${sched.length} days)`
-        : 'No sleep schedule data';
-    }
+    const lblEl = document.getElementById('healthSleepPeriodLabel');
+    const totEl = document.getElementById('healthSleepSummaryTotal');
+    const avgEl = document.getElementById('healthSleepSummaryAvg');
+
+    if (cmpEl) cmpEl.textContent = sched.length ? `Bedtime & wake-up across ${sched.length} days` : 'No schedule data yet';
+    if (lblEl) lblEl.textContent = sched.length ? `Last ${sched.length} nights` : 'Schedule';
+    if (totEl) totEl.textContent = `${sched.length} nights`;
+    if (avgEl) avgEl.textContent = sched.length ? `${sched[sched.length - 1].bed_time || '--'} → ${sched[sched.length - 1].wake_time || '--'}` : '--';
 
     const fmtRelHour = (val) => {
       if (val === null || val === undefined) return '--';
@@ -210,33 +284,52 @@
   }
 
   function renderPeriodChart(metric) {
-    if (!_analytics) return;
     const p = _periods[metric] || 'week';
+    const off = _offsets[metric] || 0;
 
-    if (metric === 'steps' && _analytics.steps) {
-      const sObj = _analytics.steps[p];
-      _stepsChartInstance = renderPeriodBarChart('healthStepsChart', _stepsChartInstance, sObj, '#3E5247', 'steps', false);
+    if (metric === 'steps') {
+      const pd = buildCalendarPeriodData('steps', p, off);
+      _stepsChartInstance = renderPeriodBarChart('healthStepsChart', _stepsChartInstance, pd, '#3E5247', 'steps', false);
+      const lbl = document.getElementById('healthStepsPeriodLabel');
+      const tot = document.getElementById('healthStepsSummaryTotal');
+      const avg = document.getElementById('healthStepsSummaryAvg');
       const cmp = document.getElementById('healthStepsCompare');
-      if (cmp && sObj) cmp.textContent = formatPeriodDelta(sObj.avg, sObj.prev_avg, ' steps', false);
+      if (lbl) lbl.textContent = pd.periodLabel;
+      if (tot) tot.textContent = p === 'year' ? `${Math.round(pd.avg).toLocaleString('en-US')} / mo avg` : `${Math.round(pd.total).toLocaleString('en-US')} steps`;
+      if (avg) avg.textContent = `${Math.round(pd.avg).toLocaleString('en-US')} steps/day`;
+      if (cmp) cmp.textContent = pd.avg > 0 ? `Avg: ${Math.round(pd.avg).toLocaleString('en-US')} steps` : 'No data in period';
     } else if (metric === 'sleep') {
       if (p === 'schedule') {
         renderSleepScheduleChart();
-      } else if (_analytics.sleep_minutes) {
-        const sObj = _analytics.sleep_minutes[p];
-        _sleepChartInstance = renderPeriodBarChart('healthSleepChart', _sleepChartInstance, sObj, '#3E5247', 'hrs', true);
+      } else {
+        const pd = buildCalendarPeriodData('sleep', p, off);
+        _sleepChartInstance = renderPeriodBarChart('healthSleepChart', _sleepChartInstance, pd, '#3E5247', 'hours', true);
+        const lbl = document.getElementById('healthSleepPeriodLabel');
+        const tot = document.getElementById('healthSleepSummaryTotal');
+        const avg = document.getElementById('healthSleepSummaryAvg');
         const cmp = document.getElementById('healthSleepCompare');
-        if (cmp && sObj) cmp.textContent = formatPeriodDelta(sObj.avg, sObj.prev_avg, '', true);
+        if (lbl) lbl.textContent = pd.periodLabel;
+        if (tot) tot.textContent = formatSleepHoursShort(pd.total);
+        if (avg) avg.textContent = `${formatSleepHoursShort(pd.avg)} / night`;
+        if (cmp) cmp.textContent = pd.avg > 0 ? `Avg: ${formatSleepHoursShort(pd.avg)}` : 'No data in period';
       }
-    } else if (metric === 'calories' && _analytics.active_calories) {
-      const sObj = _analytics.active_calories[p];
-      _calChartInstance = renderPeriodBarChart('healthCaloriesChart', _calChartInstance, sObj, '#D05D0A', 'kcal', false);
+    } else if (metric === 'calories') {
+      const pd = buildCalendarPeriodData('calories', p, off);
+      _calChartInstance = renderPeriodBarChart('healthCaloriesChart', _calChartInstance, pd, '#D05D0A', 'kcal', false);
+      const lbl = document.getElementById('healthCaloriesPeriodLabel');
+      const tot = document.getElementById('healthCaloriesSummaryTotal');
+      const avg = document.getElementById('healthCaloriesSummaryAvg');
       const cmp = document.getElementById('healthCaloriesCompare');
-      if (cmp && sObj) cmp.textContent = formatPeriodDelta(sObj.avg, sObj.prev_avg, ' kcal', false);
+      if (lbl) lbl.textContent = pd.periodLabel;
+      if (tot) tot.textContent = `${Math.round(pd.total).toLocaleString('en-US')} kcal`;
+      if (avg) avg.textContent = `${Math.round(pd.avg).toLocaleString('en-US')} kcal/day`;
+      if (cmp) cmp.textContent = pd.avg > 0 ? `Avg: ${Math.round(pd.avg).toLocaleString('en-US')} kcal` : 'No data in period';
     }
   }
 
   window.setHealthCardPeriod = function (metric, period) {
     _periods[metric] = period;
+    _offsets[metric] = 0;
     const activeBg = metric === 'calories' ? 'bg-[#D05D0A]' : 'bg-[#3E5247]';
     document.querySelectorAll(`.health-pbtn-${metric}`).forEach((btn) => {
       const isAct = btn.getAttribute('data-period') === period;
@@ -245,6 +338,74 @@
         : `health-pbtn-${metric} px-2.5 py-1 rounded-lg text-[#6F7C6B] hover:text-[#352116] cursor-pointer`;
     });
     renderPeriodChart(metric);
+  };
+
+  window.shiftHealthPeriod = function (metric, delta) {
+    _offsets[metric] = (_offsets[metric] || 0) + delta;
+    renderPeriodChart(metric);
+  };
+
+  function renderDoctorReview(target) {
+    const rev = target && target.ai_review_obj ? target.ai_review_obj : null;
+    const ovEl = document.getElementById('healthDoctorOverview');
+    const updEl = document.getElementById('healthDoctorUpdatedAt');
+    const recsEl = document.getElementById('healthDoctorRecs');
+    const sEl = document.getElementById('healthDocSteps');
+    const slEl = document.getElementById('healthDocSleep');
+    const hrEl = document.getElementById('healthDocHr');
+    const calEl = document.getElementById('healthDocCalories');
+
+    if (!rev) {
+      if (ovEl) ovEl.textContent = 'No saved doctor review for this date yet. Click "Generate Review" to evaluate & save.';
+      if (updEl) updEl.textContent = '';
+      if (recsEl) { recsEl.innerHTML = ''; recsEl.classList.add('hidden'); }
+      const ph = 'Click "Generate Review" above to view clinical feedback.';
+      if (sEl) sEl.textContent = ph;
+      if (slEl) slEl.textContent = ph;
+      if (hrEl) hrEl.textContent = ph;
+      if (calEl) calEl.textContent = ph;
+      return;
+    }
+
+    if (ovEl) ovEl.textContent = rev.overview || '';
+    if (updEl) updEl.textContent = rev.generated_at ? `• Saved ${rev.generated_at}` : '';
+    if (recsEl) {
+      const recs = Array.isArray(rev.recommendations) ? rev.recommendations : [];
+      if (recs.length) {
+        recsEl.innerHTML = recs.map((r) => `<li>${r}</li>`).join('');
+        recsEl.classList.remove('hidden');
+      } else {
+        recsEl.innerHTML = '';
+        recsEl.classList.add('hidden');
+      }
+    }
+    if (sEl) sEl.textContent = rev.steps || '--';
+    if (slEl) slEl.textContent = rev.sleep || '--';
+    if (hrEl) hrEl.textContent = rev.heart_rate || '--';
+    if (calEl) calEl.textContent = rev.calories || '--';
+  }
+
+  window.generateDoctorReviewForSelectedDay = async function () {
+    const btn = document.getElementById('healthDoctorBtn');
+    const dateArg = _selectedDate || (_healthHistory[0] && _healthHistory[0].date) || '';
+    if (!dateArg) return;
+    if (btn) { btn.disabled = true; btn.textContent = 'Analyzing...'; }
+    try {
+      const res = await fetch(`/api/health-metrics/doctor-review?date=${encodeURIComponent(dateArg)}`, { method: 'POST' });
+      if (!res.ok) throw new Error(`HTTP ${res.status}`);
+      const data = await res.json();
+      const idx = _healthHistory.findIndex((h) => h.date === dateArg);
+      if (idx >= 0 && data.review) {
+        _healthHistory[idx].ai_review_obj = data.review;
+        renderDoctorReview(_healthHistory[idx]);
+      }
+      if (typeof showToast === 'function') showToast(`Saved Doctor Review for ${dateArg}`, 'success');
+    } catch (e) {
+      console.error('generateDoctorReview error:', e);
+      if (typeof showToast === 'function') showToast('Could not generate doctor review', 'error');
+    } finally {
+      if (btn) { btn.disabled = false; btn.textContent = 'Generate Review'; }
+    }
   };
 
   function renderHrChart(target) {
@@ -262,7 +423,7 @@
         _hrChartInstance.destroy();
         _hrChartInstance = null;
       }
-      if (rangeEl) rangeEl.textContent = 'No detailed heart rate data';
+      if (rangeEl) rangeEl.textContent = 'No hourly heart rate data yet';
       if (pillEl) pillEl.textContent = '--';
       if (minEl) minEl.textContent = '--';
       if (maxEl) maxEl.textContent = '--';
@@ -366,6 +527,7 @@
     const stepsEl = document.getElementById('dashHealthSteps');
     if (!stepsEl) return;
 
+    _selectedDate = (target && target.date) ? target.date : _todayDate;
     const stepsPctEl = document.getElementById('dashHealthStepsPct');
     const barEl = document.getElementById('dashHealthStepsBar');
     const sleepEl = document.getElementById('dashHealthSleep');
@@ -382,6 +544,7 @@
     const badgeEl = document.getElementById('dashHealthSyncBadge');
 
     renderDailyScore(target);
+    renderDoctorReview(target);
 
     if (!target) {
       if (badgeEl) badgeEl.textContent = 'Not synced';
@@ -462,7 +625,7 @@
     if (hrEl) hrEl.textContent = rhr > 0 ? `${rhr} bpm` : '--';
 
     const kcal = Math.round(Number(target.active_calories || 0));
-    const kcalPct = Math.round((kcal / 500) * 100);
+    const kcalPct = Math.round((kcal / _caloriesGoal) * 100);
     if (kcalEl) kcalEl.textContent = kcal > 0 ? `${kcal.toLocaleString('en-US')} kcal` : '--';
     if (kcalPctEl) kcalPctEl.textContent = kcal > 0 ? `${kcalPct}%` : '--';
     if (kcalBarEl) kcalBarEl.style.width = `${Math.min(100, kcalPct)}%`;
@@ -476,7 +639,13 @@
     const sel = document.getElementById('dashHealthDateSelect');
     if (!sel || !_healthHistory.length) return;
     const chosen = _healthHistory.find((h) => h.date === sel.value) || _healthHistory[0];
+    _offsets.steps = 0;
+    _offsets.sleep = 0;
+    _offsets.calories = 0;
     renderDayTarget(chosen);
+    renderPeriodChart('steps');
+    renderPeriodChart('sleep');
+    renderPeriodChart('calories');
   };
 
   window.loadHealthSummary = async function () {
@@ -490,8 +659,10 @@
       const data = await res.json();
 
       _healthHistory = Array.isArray(data.history) ? data.history : [];
+      _allDaysLite = Array.isArray(data.all_days_lite) ? data.all_days_lite : _healthHistory;
       _analytics = data.analytics || null;
       _todayDate = data.today_date || '';
+      _caloriesGoal = Number(data.calories_goal || 700);
 
       if (selEl) {
         if (_healthHistory.length > 0) {
@@ -513,14 +684,14 @@
       const tbody = document.getElementById('healthHistoryTableBody');
       if (tbody) {
         if (!_healthHistory.length) {
-          tbody.innerHTML = '<tr><td colspan="6" class="py-3 text-[#9BA59D]">No data available.</td></tr>';
+          tbody.innerHTML = '<tr><td colspan="6" class="py-3 text-[#9BA59D]">No health data yet.</td></tr>';
         } else {
           tbody.innerHTML = _healthHistory
             .map((h) => {
               const s = Number(h.steps || 0) > 0 ? Number(h.steps).toLocaleString('en-US') : '--';
               const win = (h.bed_time || h.wake_time) ? ` (${h.bed_time || '--'}→${h.wake_time || '--'})` : '';
               const slLabel = resolveEnglishSleepLabel(h);
-              const sl = slLabel !== '--' ? `${slLabel}${win}` : '--';
+              const sl = (slLabel && slLabel !== '--') ? `${slLabel}${win}` : '--';
               const hrMain = Number(h.resting_hr || h.avg_hr || 0);
               const hrRange = (h.min_hr && h.max_hr) ? ` (${h.min_hr}–${h.max_hr})` : '';
               const hrTxt = hrMain > 0 ? `${hrMain} bpm${hrRange}` : '--';

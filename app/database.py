@@ -702,6 +702,7 @@ def init_db():
             water_ml INTEGER DEFAULT 0,
             hr_series TEXT DEFAULT '',
             sleep_stages TEXT DEFAULT '',
+            ai_review TEXT DEFAULT '',
             source TEXT DEFAULT 'apple_health',
             raw_json TEXT DEFAULT '',
             updated_at DATETIME DEFAULT CURRENT_TIMESTAMP
@@ -788,6 +789,8 @@ def init_db():
             cursor.execute("ALTER TABLE health_metrics ADD COLUMN hr_series TEXT DEFAULT ''")
         if "sleep_stages" not in hm_cols:
             cursor.execute("ALTER TABLE health_metrics ADD COLUMN sleep_stages TEXT DEFAULT ''")
+        if "ai_review" not in hm_cols:
+            cursor.execute("ALTER TABLE health_metrics ADD COLUMN ai_review TEXT DEFAULT ''")
     except Exception:
         pass
 

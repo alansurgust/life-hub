@@ -289,6 +289,7 @@ class TestLifeHubCore(unittest.TestCase):
                 water_ml INTEGER DEFAULT 0,
                 hr_series TEXT DEFAULT '',
                 sleep_stages TEXT DEFAULT '',
+                ai_review TEXT DEFAULT '',
                 source TEXT DEFAULT 'apple_health',
                 raw_json TEXT DEFAULT '',
                 updated_at DATETIME DEFAULT CURRENT_TIMESTAMP
@@ -341,11 +342,16 @@ class TestLifeHubCore(unittest.TestCase):
         d_ticked = auto_tick_diary_habit(conn, "2026-12-08")
         self.assertEqual(d_ticked, ["keep diary"])
 
-        # Daily score & period analytics check
-        from app.routers.health import compute_daily_health_score, _build_period_analytics
-        sc = compute_daily_health_score({"steps": 10000, "sleep_minutes": 450, "active_calories": 500, "resting_hr": 62})
+        # Daily score (700 kcal target) & Doctor Review check
+        from app.routers.health import compute_daily_health_score, _build_period_analytics, _build_deterministic_doctor_review
+        sc = compute_daily_health_score({"steps": 10000, "sleep_minutes": 450, "active_calories": 700, "resting_hr": 62})
         self.assertEqual(sc["total"], 100)
-        self.assertEqual(sc["label"], "Xuất sắc")
+        self.assertEqual(sc["label_en"], "Excellent")
+        sc_half = compute_daily_health_score({"steps": 0, "sleep_minutes": 0, "active_calories": 350, "resting_hr": 0})
+        self.assertEqual(sc_half["breakdown"]["calories"], 8)
+        rev = _build_deterministic_doctor_review({"date": "2026-12-08", "steps": 10406, "sleep_minutes": 390, "bed_time": "22:31", "wake_time": "05:01", "active_calories": 781, "avg_hr": 75})
+        self.assertTrue(rev["overview"] and rev["steps"] and rev["sleep"] and rev["heart_rate"] and rev["calories"])
+        self.assertGreater(len(rev["recommendations"]), 0)
         ana = _build_period_analytics([{"date": "2026-12-07", "steps": 7500, "sleep_minutes": 420, "active_calories": 400, "bed_time": "22:30", "wake_time": "05:30"}], "2026-12-07")
         self.assertEqual(len(ana["steps"]["week"]["values"]), 7)
         self.assertEqual(len(ana["steps"]["year"]["values"]), 12)

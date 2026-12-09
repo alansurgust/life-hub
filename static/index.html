@@ -1403,13 +1403,29 @@
             <li>Use <b>Find Health Samples</b> (Steps, Active Energy, Sleep, Heart Rate) → <b>Get Contents of URL</b> (Method: POST, Request Body: JSON) to send to the Webhook URL above.</li>
           </ol>
         </div>
+
+        <!-- Doctor's Daily Overview Card -->
+        <div id="healthDoctorOverviewCard" class="p-4 rounded-xl bg-[#EEF1ED]/60 border border-[#CFD5CE] space-y-2.5">
+          <div class="flex flex-wrap items-center justify-between gap-2">
+            <div class="flex items-center gap-2">
+              <i data-lucide="stethoscope" class="w-4 h-4 text-[#3E5247]"></i>
+              <span class="text-xs font-extrabold text-[#352116]">Doctor's Daily Review</span>
+              <span id="healthDoctorUpdatedAt" class="text-[10px] font-semibold text-[#6F7C6B]"></span>
+            </div>
+            <button type="button" id="healthDoctorBtn" onclick="generateDoctorReviewForSelectedDay()" class="text-[11px] font-bold px-3 py-1 rounded-lg bg-[#3E5247] text-[#FFF9F6] hover:bg-[#2F4037] transition cursor-pointer">
+              Generate Review
+            </button>
+          </div>
+          <p id="healthDoctorOverview" class="text-xs text-[#352116] leading-relaxed">Select a day or click Generate Review to save today's clinical evaluation.</p>
+          <ul id="healthDoctorRecs" class="list-disc list-inside text-[11px] text-[#3E5247] space-y-0.5 hidden"></ul>
+        </div>
       </div>
 
       <!-- 4 INDEPENDENT DEDICATED HEALTH CARDS -->
       <div class="grid grid-cols-1 lg:grid-cols-2 gap-5">
 
         <!-- CARD 1: STEPS -->
-        <div id="healthCardSteps" class="bg-[#FFF9F6] p-5 rounded-2xl border border-[#BABDB2] shadow-2xs flex flex-col justify-between gap-4">
+        <div id="healthCardSteps" class="bg-[#FFF9F6] p-5 rounded-2xl border border-[#BABDB2] shadow-2xs flex flex-col justify-between gap-3.5">
           <div class="flex flex-wrap items-center justify-between gap-2">
             <div class="flex items-center gap-2">
               <div class="w-8 h-8 rounded-xl bg-[#EEF1ED] text-[#3E5247] flex items-center justify-center">
@@ -1421,9 +1437,9 @@
               </div>
             </div>
             <div class="inline-flex items-center gap-1 p-0.5 rounded-xl bg-[#FFF0E9] border border-[#BABDB2]/70 text-[11px] font-bold">
-              <button type="button" data-period="week" onclick="setHealthCardPeriod('steps','week')" class="health-pbtn-steps px-2.5 py-1 rounded-lg bg-[#3E5247] text-[#FFF9F6] cursor-pointer">Week</button>
-              <button type="button" data-period="month" onclick="setHealthCardPeriod('steps','month')" class="health-pbtn-steps px-2.5 py-1 rounded-lg text-[#6F7C6B] hover:text-[#352116] cursor-pointer">Month</button>
-              <button type="button" data-period="year" onclick="setHealthCardPeriod('steps','year')" class="health-pbtn-steps px-2.5 py-1 rounded-lg text-[#6F7C6B] hover:text-[#352116] cursor-pointer">Year</button>
+              <button type="button" data-period="week" onclick="setHealthCardPeriod('steps','week')" class="health-pbtn-steps px-2.5 py-1 rounded-lg bg-[#3E5247] text-[#FFF9F6] cursor-pointer">W</button>
+              <button type="button" data-period="month" onclick="setHealthCardPeriod('steps','month')" class="health-pbtn-steps px-2.5 py-1 rounded-lg text-[#6F7C6B] hover:text-[#352116] cursor-pointer">M</button>
+              <button type="button" data-period="year" onclick="setHealthCardPeriod('steps','year')" class="health-pbtn-steps px-2.5 py-1 rounded-lg text-[#6F7C6B] hover:text-[#352116] cursor-pointer">Y</button>
             </div>
           </div>
 
@@ -1439,13 +1455,35 @@
             <div id="dashHealthStepsBar" class="h-full bg-[#3E5247] rounded-full transition-all duration-300" style="width: 0%"></div>
           </div>
 
-          <div class="h-44 w-full pt-1">
+          <div class="flex items-center justify-between text-[11px] font-bold text-[#6F7C6B]">
+            <button type="button" onclick="shiftHealthPeriod('steps', -1)" class="px-2 py-0.5 rounded-lg hover:bg-[#FFF0E9] text-[#352116] cursor-pointer">‹</button>
+            <span id="healthStepsPeriodLabel">--</span>
+            <button type="button" onclick="shiftHealthPeriod('steps', 1)" class="px-2 py-0.5 rounded-lg hover:bg-[#FFF0E9] text-[#352116] cursor-pointer">›</button>
+          </div>
+
+          <div class="h-44 w-full">
             <canvas id="healthStepsChart"></canvas>
+          </div>
+
+          <div class="grid grid-cols-2 gap-2.5 p-3 rounded-xl bg-[#FFF0E9]/80 border border-[#BABDB2]/60 text-xs">
+            <div>
+              <div class="text-[10px] text-[#6F7C6B] font-semibold">Total</div>
+              <div id="healthStepsSummaryTotal" class="font-extrabold text-[#352116] tabular-nums">--</div>
+            </div>
+            <div>
+              <div class="text-[10px] text-[#6F7C6B] font-semibold">Average</div>
+              <div id="healthStepsSummaryAvg" class="font-extrabold text-[#3E5247] tabular-nums">--</div>
+            </div>
+          </div>
+
+          <div class="p-2.5 rounded-xl bg-[#EEF1ED]/60 border border-[#CFD5CE]/80 text-[11px] text-[#352116] flex items-start gap-2">
+            <i data-lucide="stethoscope" class="w-3.5 h-3.5 text-[#3E5247] shrink-0 mt-0.5"></i>
+            <span id="healthDocSteps" class="leading-snug text-[#352116]/90">Doctor's note will appear after review.</span>
           </div>
         </div>
 
         <!-- CARD 2: SLEEP -->
-        <div id="healthCardSleep" class="bg-[#FFF9F6] p-5 rounded-2xl border border-[#BABDB2] shadow-2xs flex flex-col justify-between gap-4">
+        <div id="healthCardSleep" class="bg-[#FFF9F6] p-5 rounded-2xl border border-[#BABDB2] shadow-2xs flex flex-col justify-between gap-3.5">
           <div class="flex flex-wrap items-center justify-between gap-2">
             <div class="flex items-center gap-2">
               <div class="w-8 h-8 rounded-xl bg-[#EEF1ED] text-[#3E5247] flex items-center justify-center">
@@ -1457,9 +1495,9 @@
               </div>
             </div>
             <div class="inline-flex items-center gap-1 p-0.5 rounded-xl bg-[#FFF0E9] border border-[#BABDB2]/70 text-[11px] font-bold">
-              <button type="button" data-period="week" onclick="setHealthCardPeriod('sleep','week')" class="health-pbtn-sleep px-2 py-1 rounded-lg bg-[#3E5247] text-[#FFF9F6] cursor-pointer">Week</button>
-              <button type="button" data-period="month" onclick="setHealthCardPeriod('sleep','month')" class="health-pbtn-sleep px-2 py-1 rounded-lg text-[#6F7C6B] hover:text-[#352116] cursor-pointer">Month</button>
-              <button type="button" data-period="year" onclick="setHealthCardPeriod('sleep','year')" class="health-pbtn-sleep px-2 py-1 rounded-lg text-[#6F7C6B] hover:text-[#352116] cursor-pointer">Year</button>
+              <button type="button" data-period="week" onclick="setHealthCardPeriod('sleep','week')" class="health-pbtn-sleep px-2 py-1 rounded-lg bg-[#3E5247] text-[#FFF9F6] cursor-pointer">W</button>
+              <button type="button" data-period="month" onclick="setHealthCardPeriod('sleep','month')" class="health-pbtn-sleep px-2 py-1 rounded-lg text-[#6F7C6B] hover:text-[#352116] cursor-pointer">M</button>
+              <button type="button" data-period="year" onclick="setHealthCardPeriod('sleep','year')" class="health-pbtn-sleep px-2 py-1 rounded-lg text-[#6F7C6B] hover:text-[#352116] cursor-pointer">Y</button>
               <button type="button" data-period="schedule" onclick="setHealthCardPeriod('sleep','schedule')" class="health-pbtn-sleep px-2 py-1 rounded-lg text-[#6F7C6B] hover:text-[#352116] cursor-pointer">Schedule</button>
             </div>
           </div>
@@ -1472,8 +1510,7 @@
             <span id="dashHealthSleepBadge" class="text-xs font-bold px-2.5 py-0.5 rounded-full bg-[#EEF1ED] text-[#3E5247] tabular-nums">--</span>
           </div>
 
-          <!-- Nocturnal Track + Sleep Stages -->
-          <div class="space-y-1.5">
+          <div class="space-y-1">
             <div id="dashHealthSleepTrack" class="relative w-full h-2.5 rounded-full bg-[#BABDB2]/35 overflow-hidden">
               <div id="dashHealthSleepSpan" class="absolute top-0 bottom-0 rounded-full bg-[#3E5247] transition-all duration-300" style="left: 0%; width: 0%"></div>
               <div id="dashHealthSleepBedDot" class="hidden absolute top-1/2 -translate-y-1/2 w-2.5 h-2.5 rounded-full bg-[#D05D0A] ring-1 ring-[#FFF0E9]" style="left: 0%"></div>
@@ -1485,13 +1522,35 @@
             <div id="healthSleepStagesBox" class="text-[11px] text-[#6F7C6B]"></div>
           </div>
 
-          <div class="h-44 w-full pt-1">
+          <div class="flex items-center justify-between text-[11px] font-bold text-[#6F7C6B]">
+            <button type="button" onclick="shiftHealthPeriod('sleep', -1)" class="px-2 py-0.5 rounded-lg hover:bg-[#FFF0E9] text-[#352116] cursor-pointer">‹</button>
+            <span id="healthSleepPeriodLabel">--</span>
+            <button type="button" onclick="shiftHealthPeriod('sleep', 1)" class="px-2 py-0.5 rounded-lg hover:bg-[#FFF0E9] text-[#352116] cursor-pointer">›</button>
+          </div>
+
+          <div class="h-44 w-full">
             <canvas id="healthSleepChart"></canvas>
+          </div>
+
+          <div class="grid grid-cols-2 gap-2.5 p-3 rounded-xl bg-[#FFF0E9]/80 border border-[#BABDB2]/60 text-xs">
+            <div>
+              <div class="text-[10px] text-[#6F7C6B] font-semibold">Total</div>
+              <div id="healthSleepSummaryTotal" class="font-extrabold text-[#352116] tabular-nums">--</div>
+            </div>
+            <div>
+              <div class="text-[10px] text-[#6F7C6B] font-semibold">Average</div>
+              <div id="healthSleepSummaryAvg" class="font-extrabold text-[#3E5247] tabular-nums">--</div>
+            </div>
+          </div>
+
+          <div class="p-2.5 rounded-xl bg-[#EEF1ED]/60 border border-[#CFD5CE]/80 text-[11px] text-[#352116] flex items-start gap-2">
+            <i data-lucide="stethoscope" class="w-3.5 h-3.5 text-[#3E5247] shrink-0 mt-0.5"></i>
+            <span id="healthDocSleep" class="leading-snug text-[#352116]/90">Doctor's note will appear after review.</span>
           </div>
         </div>
 
         <!-- CARD 3: HEART RATE -->
-        <div id="healthCardHr" class="bg-[#FFF9F6] p-5 rounded-2xl border border-[#BABDB2] shadow-2xs flex flex-col justify-between gap-4">
+        <div id="healthCardHr" class="bg-[#FFF9F6] p-5 rounded-2xl border border-[#BABDB2] shadow-2xs flex flex-col justify-between gap-3.5">
           <div class="flex flex-wrap items-center justify-between gap-2">
             <div class="flex items-center gap-2">
               <div class="w-8 h-8 rounded-xl bg-[#FCF0E3] text-[#D05D0A] flex items-center justify-center">
@@ -1523,10 +1582,15 @@
           <div id="dashHealthHrChartBox" class="h-52 w-full">
             <canvas id="dashHealthHrChart"></canvas>
           </div>
+
+          <div class="p-2.5 rounded-xl bg-[#EEF1ED]/60 border border-[#CFD5CE]/80 text-[11px] text-[#352116] flex items-start gap-2">
+            <i data-lucide="stethoscope" class="w-3.5 h-3.5 text-[#3E5247] shrink-0 mt-0.5"></i>
+            <span id="healthDocHr" class="leading-snug text-[#352116]/90">Doctor's note will appear after review.</span>
+          </div>
         </div>
 
         <!-- CARD 4: ACTIVE CALORIES -->
-        <div id="healthCardCalories" class="bg-[#FFF9F6] p-5 rounded-2xl border border-[#BABDB2] shadow-2xs flex flex-col justify-between gap-4">
+        <div id="healthCardCalories" class="bg-[#FFF9F6] p-5 rounded-2xl border border-[#BABDB2] shadow-2xs flex flex-col justify-between gap-3.5">
           <div class="flex flex-wrap items-center justify-between gap-2">
             <div class="flex items-center gap-2">
               <div class="w-8 h-8 rounded-xl bg-[#FCF0E3] text-[#D05D0A] flex items-center justify-center">
@@ -1538,16 +1602,16 @@
               </div>
             </div>
             <div class="inline-flex items-center gap-1 p-0.5 rounded-xl bg-[#FFF0E9] border border-[#BABDB2]/70 text-[11px] font-bold">
-              <button type="button" data-period="week" onclick="setHealthCardPeriod('calories','week')" class="health-pbtn-calories px-2.5 py-1 rounded-lg bg-[#D05D0A] text-[#FFF9F6] cursor-pointer">Week</button>
-              <button type="button" data-period="month" onclick="setHealthCardPeriod('calories','month')" class="health-pbtn-calories px-2.5 py-1 rounded-lg text-[#6F7C6B] hover:text-[#352116] cursor-pointer">Month</button>
-              <button type="button" data-period="year" onclick="setHealthCardPeriod('calories','year')" class="health-pbtn-calories px-2.5 py-1 rounded-lg text-[#6F7C6B] hover:text-[#352116] cursor-pointer">Year</button>
+              <button type="button" data-period="week" onclick="setHealthCardPeriod('calories','week')" class="health-pbtn-calories px-2.5 py-1 rounded-lg bg-[#D05D0A] text-[#FFF9F6] cursor-pointer">W</button>
+              <button type="button" data-period="month" onclick="setHealthCardPeriod('calories','month')" class="health-pbtn-calories px-2.5 py-1 rounded-lg text-[#6F7C6B] hover:text-[#352116] cursor-pointer">M</button>
+              <button type="button" data-period="year" onclick="setHealthCardPeriod('calories','year')" class="health-pbtn-calories px-2.5 py-1 rounded-lg text-[#6F7C6B] hover:text-[#352116] cursor-pointer">Y</button>
             </div>
           </div>
 
           <div class="flex items-end justify-between gap-3">
             <div class="flex items-baseline gap-1.5">
               <span id="dashHealthKcal" class="text-3xl font-extrabold text-[#352116] tabular-nums">--</span>
-              <span class="text-xs font-semibold text-[#6F7C6B]">/ 500 kcal</span>
+              <span class="text-xs font-semibold text-[#6F7C6B]">/ 700 kcal</span>
             </div>
             <span id="dashHealthKcalPct" class="text-xs font-bold px-2.5 py-0.5 rounded-full bg-[#FCF0E3] text-[#D05D0A] tabular-nums">--</span>
           </div>
@@ -1556,8 +1620,30 @@
             <div id="dashHealthKcalBar" class="h-full bg-[#D05D0A] rounded-full transition-all duration-300" style="width: 0%"></div>
           </div>
 
-          <div class="h-44 w-full pt-1">
+          <div class="flex items-center justify-between text-[11px] font-bold text-[#6F7C6B]">
+            <button type="button" onclick="shiftHealthPeriod('calories', -1)" class="px-2 py-0.5 rounded-lg hover:bg-[#FFF0E9] text-[#352116] cursor-pointer">‹</button>
+            <span id="healthCaloriesPeriodLabel">--</span>
+            <button type="button" onclick="shiftHealthPeriod('calories', 1)" class="px-2 py-0.5 rounded-lg hover:bg-[#FFF0E9] text-[#352116] cursor-pointer">›</button>
+          </div>
+
+          <div class="h-44 w-full">
             <canvas id="healthCaloriesChart"></canvas>
+          </div>
+
+          <div class="grid grid-cols-2 gap-2.5 p-3 rounded-xl bg-[#FFF0E9]/80 border border-[#BABDB2]/60 text-xs">
+            <div>
+              <div class="text-[10px] text-[#6F7C6B] font-semibold">Total</div>
+              <div id="healthCaloriesSummaryTotal" class="font-extrabold text-[#352116] tabular-nums">--</div>
+            </div>
+            <div>
+              <div class="text-[10px] text-[#6F7C6B] font-semibold">Average</div>
+              <div id="healthCaloriesSummaryAvg" class="font-extrabold text-[#D05D0A] tabular-nums">--</div>
+            </div>
+          </div>
+
+          <div class="p-2.5 rounded-xl bg-[#EEF1ED]/60 border border-[#CFD5CE]/80 text-[11px] text-[#352116] flex items-start gap-2">
+            <i data-lucide="stethoscope" class="w-3.5 h-3.5 text-[#3E5247] shrink-0 mt-0.5"></i>
+            <span id="healthDocCalories" class="leading-snug text-[#352116]/90">Doctor's note will appear after review.</span>
           </div>
         </div>
 
@@ -2807,7 +2893,7 @@
   <script src="/static/js/location_tracker.js?v=1.0.2"></script>
   <script src="/static/js/journal_timeline.js?v=1.0.0"></script>
   <script src="/static/js/exam_countdown.js?v=1.0.0"></script>
-  <script src="/static/js/health_sync.js?v=2.1.0"></script>
+  <script src="/static/js/health_sync.js?v=2.2.0"></script>
   <script src="/static/js/english_tracker.js?v=3.6.0"></script>
   <script>
     if ('serviceWorker' in navigator) {

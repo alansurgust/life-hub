@@ -1,3 +1,4 @@
+import asyncio
 import datetime
 import hmac
 import json
@@ -318,8 +319,146 @@ def _decode_sleep_stages(raw: Any) -> Dict[str, int]:
     return {"deep": 0, "light": 0, "rem": 0, "awake": 0}
 
 
+CALORIES_GOAL = 700.0
+
+
+def _decode_ai_review(raw: Any) -> Optional[Dict[str, Any]]:
+    if not raw:
+        return None
+    try:
+        parsed = json.loads(str(raw))
+        if isinstance(parsed, dict) and (parsed.get("overview") or parsed.get("steps")):
+            return parsed
+    except Exception:
+        pass
+    return None
+
+
+def _build_deterministic_doctor_review(row: Dict[str, Any], avg_7d: Optional[Dict[str, Any]] = None) -> Dict[str, Any]:
+    steps = int(row.get("steps") or 0)
+    sleep_m = int(row.get("sleep_minutes") or 0)
+    bed = str(row.get("bed_time") or "")
+    wake = str(row.get("wake_time") or "")
+    cal = round(float(row.get("active_calories") or 0.0))
+    hr = int(row.get("resting_hr") or row.get("avg_hr") or 0)
+    min_hr = int(row.get("min_hr") or 0)
+    max_hr = int(row.get("max_hr") or 0)
+    score = compute_daily_health_score(row)
+    avg_7d = avg_7d or {}
+
+    if steps >= 10000:
+        steps_note = f"Excellent daily volume at {steps:,} steps (+{steps - 10000:,} above the 10,000-step benchmark), supporting strong cardiovascular endurance."
+    elif steps >= 7000:
+        steps_note = f"Solid baseline activity ({steps:,} / 10,000 steps). Adding a brisk 20-minute evening walk (~{10000 - steps:,} steps) will close the daily goal."
+    elif steps > 0:
+        steps_note = f"Light movement day at {steps:,} steps ({int(round(steps / 100))}% of 10k target). Try breaking up desk time with short 5-minute walks every 90 minutes."
+    else:
+        steps_note = "No step count recorded yet for this date."
+
+    sleep_txt = _format_sleep_en(sleep_m)
+    if sleep_m >= 420:
+        sleep_note = f"Restorative duration of {sleep_txt}" + (f" ({bed} to {wake})" if bed and wake else "") + ", meeting the 7–8h cognitive recovery threshold."
+    elif sleep_m > 0:
+        sleep_note = f"Short sleep duration at {sleep_txt}" + (f" ({bed} to {wake})" if bed and wake else "") + ". Aim for 7h+ tonight to protect memory consolidation and focus."
+    else:
+        sleep_note = "No sleep duration logged yet for this date."
+
+    if hr > 0:
+        hr_span = f" (hourly range {min_hr}–{max_hr} bpm)" if (min_hr and max_hr) else ""
+        if 45 <= hr <= 80:
+            hr_note = f"Healthy average/resting heart rate of {hr} bpm{hr_span}, indicating good autonomic recovery."
+        else:
+            hr_note = f"Elevated average heart rate of {hr} bpm{hr_span}. Prioritize hydration, stress relief, and lighter recovery tomorrow."
+    else:
+        hr_note = "No heart rate samples recorded yet for this date."
+
+    if cal >= 700:
+        cal_note = f"Active burn reached {cal:,} kcal, exceeding your 700 kcal daily target (+{cal - 700:,} kcal)."
+    elif cal >= 450:
+        cal_note = f"Good energy expenditure ({cal:,} / 700 kcal, {int(round(cal * 100 / 700))}%). One 25-minute moderate cardio session would complete the 700 kcal goal."
+    elif cal > 0:
+        cal_note = f"Low active burn ({cal:,} / 700 kcal). Consider scheduling structured movement tomorrow to hit your 700 kcal target."
+    else:
+        cal_note = "No active calories recorded yet for this date."
+
+    recs: List[str] = []
+    if sleep_m > 0 and sleep_m < 420:
+        recs.append("Prioritize lights-out before 22:30 tonight to recover sleep debt toward 7h+.")
+    if steps > 0 and steps < 10000:
+        recs.append(f"Add ~{10000 - steps:,} steps via an afternoon/evening walk to hit 10,000 steps.")
+    if cal > 0 and cal < 700:
+        recs.append(f"Burn ~{700 - cal:,} extra active kcal through Zone-2 cardio or sports.")
+    if not recs:
+        recs.append("Maintain this balanced recovery and training load; stay hydrated (2L+ water).")
+        recs.append("Keep consistent bedtime/wake times to stabilize circadian rhythm.")
+
+    overview = (
+        f"Daily Health Score: {score['total']}/100 ({score['label_en']}). "
+        f"Logged {steps:,} steps, {sleep_txt} of sleep, {cal:,} active kcal, and {hr if hr else '--'} bpm average HR."
+    )
+
+    return {
+        "overview": overview,
+        "steps": steps_note,
+        "sleep": sleep_note,
+        "heart_rate": hr_note,
+        "calories": cal_note,
+        "recommendations": recs[:3],
+        "generated_at": datetime.datetime.now(VN_TZ).strftime("%Y-%m-%d %H:%M"),
+        "source": "clinical_engine",
+    }
+
+
+def generate_doctor_health_review(row: Dict[str, Any], avg_7d: Optional[Dict[str, Any]] = None) -> Dict[str, Any]:
+    """Generate clinical English review per metric + daily overview using OpenRouter (with deterministic fallback)."""
+    fallback = _build_deterministic_doctor_review(row, avg_7d)
+    try:
+        from app.config import get_setting
+        openrouter_key = get_setting("OPENROUTER_API_KEY", "openrouter_api_key")
+        if not openrouter_key:
+            return fallback
+        from app.ai.speaking_assessor import _call_openrouter_json
+        score = compute_daily_health_score(row)
+        sp = (
+            "You are a concise, evidence-based Sports & Preventive Medicine Doctor reviewing a university student's daily wearable metrics. "
+            "Write crisp, practical, encouraging clinical feedback in English (NO markdown ** asterisks). "
+            "Targets: Steps 10,000/day, Sleep 7h-8h (bedtime before 22:45), Active Calories 700 kcal/day, Healthy HR range. "
+            "Return ONLY valid JSON: {\"overview\": \"2-sentence overall assessment\", \"steps\": \"1-2 sentences\", "
+            "\"sleep\": \"1-2 sentences\", \"heart_rate\": \"1-2 sentences\", \"calories\": \"1-2 sentences\", "
+            "\"recommendations\": [\"actionable tip 1\", \"actionable tip 2\"]}."
+        )
+        up = (
+            f"Date: {row.get('date')}\n"
+            f"Daily Score: {score['total']}/100 ({score['label_en']})\n"
+            f"Steps: {row.get('steps', 0)} / 10,000\n"
+            f"Sleep: {_format_sleep_en(int(row.get('sleep_minutes') or 0))} (Bedtime: {row.get('bed_time') or '--'}, Wake: {row.get('wake_time') or '--'})\n"
+            f"Heart Rate: Avg/Rest {row.get('resting_hr') or row.get('avg_hr') or 0} bpm (Min: {row.get('min_hr') or '--'}, Max: {row.get('max_hr') or '--'})\n"
+            f"Active Calories: {round(float(row.get('active_calories') or 0))} / 700 kcal\n"
+            f"7-day averages: {avg_7d or {}}"
+        )
+        res = _call_openrouter_json(sp, up, openrouter_key)
+        if isinstance(res, dict) and str(res.get("overview") or "").strip():
+            return {
+                "overview": str(res.get("overview") or fallback["overview"]).replace("**", "").strip(),
+                "steps": str(res.get("steps") or fallback["steps"]).replace("**", "").strip(),
+                "sleep": str(res.get("sleep") or fallback["sleep"]).replace("**", "").strip(),
+                "heart_rate": str(res.get("heart_rate") or fallback["heart_rate"]).replace("**", "").strip(),
+                "calories": str(res.get("calories") or fallback["calories"]).replace("**", "").strip(),
+                "recommendations": [
+                    str(x).replace("**", "").strip()
+                    for x in (res.get("recommendations") or fallback["recommendations"])[:3]
+                    if str(x).strip()
+                ] or fallback["recommendations"],
+                "generated_at": datetime.datetime.now(VN_TZ).strftime("%Y-%m-%d %H:%M"),
+                "source": "ai_doctor",
+            }
+    except Exception as e:
+        logger.debug(f"[Health Doctor] OpenRouter fallback: {e}")
+    return fallback
+
+
 def compute_daily_health_score(row: Dict[str, Any]) -> Dict[str, Any]:
-    """Compute 0-100 daily health score from Steps (35), Sleep (35), Calories (15), HR (15)."""
+    """Compute 0-100 daily health score from Steps (35), Sleep (35), Calories vs 700 (15), HR (15)."""
     steps = int(row.get("steps") or 0)
     sleep_m = int(row.get("sleep_minutes") or 0)
     cal = float(row.get("active_calories") or 0.0)
@@ -327,7 +466,7 @@ def compute_daily_health_score(row: Dict[str, Any]) -> Dict[str, Any]:
 
     steps_pts = min(35, int(round((steps / 10000.0) * 35.0))) if steps > 0 else 0
     sleep_pts = min(35, int(round((sleep_m / 450.0) * 35.0))) if sleep_m > 0 else 0
-    cal_pts = min(15, int(round((cal / 500.0) * 15.0))) if cal > 0 else 0
+    cal_pts = min(15, int(round((cal / CALORIES_GOAL) * 15.0))) if cal > 0 else 0
     if 45 <= hr <= 85:
         hr_pts = 15
     elif hr > 0:
@@ -676,7 +815,10 @@ def upsert_health_metrics(conn, payload: Dict[str, Any]) -> Tuple[Dict[str, Any]
     merged["sleep_label"] = _format_sleep_vn(merged["sleep_minutes"])
     merged["sleep_label_en"] = _format_sleep_en(merged["sleep_minutes"])
     merged["hr_points"] = hr_points_in
+    merged["min_hr"] = min((p.get("min", p["bpm"]) for p in hr_points_in), default=0)
+    merged["max_hr"] = max((p.get("max", p["bpm"]) for p in hr_points_in), default=0)
     merged["sleep_stages_obj"] = stages_in
+    merged["ai_review_obj"] = _decode_ai_review(existing.get("ai_review"))
     merged["daily_score"] = compute_daily_health_score(merged)
     return merged, ticked
 
@@ -710,6 +852,20 @@ async def webhook_health(request: Request):
     finally:
         conn.close()
 
+    # Auto-generate & persist daily doctor review when health metrics arrive
+    try:
+        rev = await asyncio.to_thread(generate_doctor_health_review, merged, None)
+        rev_json = json.dumps(rev, ensure_ascii=False)
+        conn_r = get_db_connection()
+        try:
+            conn_r.execute("UPDATE health_metrics SET ai_review = ? WHERE date = ?", (rev_json, merged["date"]))
+            conn_r.commit()
+        finally:
+            conn_r.close()
+        merged["ai_review_obj"] = rev
+    except Exception as ex:
+        logger.debug(f"[Health Webhook] Doctor review skipped: {ex}")
+
     if ticked:
         try:
             from app.ai.telegram_bot import _get_allowed_chat_ids, send_telegram_message
@@ -741,7 +897,7 @@ def get_health_summary(days: int = Query(365, ge=1, le=730), anchor_date: Option
             """
             SELECT date, steps, sleep_minutes, bed_time, wake_time,
                    resting_hr, avg_hr, active_calories, distance_km,
-                   workout_minutes, water_ml, hr_series, sleep_stages, source, updated_at
+                   workout_minutes, water_ml, hr_series, sleep_stages, ai_review, source, updated_at
             FROM health_metrics
             ORDER BY date DESC
             LIMIT ?
@@ -760,8 +916,22 @@ def get_health_summary(days: int = Query(365, ge=1, le=730), anchor_date: Option
             d["min_hr"] = min((p.get("min", p["bpm"]) for p in pts), default=0)
             d["max_hr"] = max((p.get("max", p["bpm"]) for p in pts), default=0)
             d["sleep_stages_obj"] = _decode_sleep_stages(d.get("sleep_stages"))
+            d["ai_review_obj"] = _decode_ai_review(d.get("ai_review"))
             d["daily_score"] = compute_daily_health_score(d)
             history_all.append(d)
+
+        all_days_lite = [
+            {
+                "date": h.get("date"),
+                "steps": int(h.get("steps") or 0),
+                "sleep_minutes": int(h.get("sleep_minutes") or 0),
+                "active_calories": float(h.get("active_calories") or 0.0),
+                "distance_km": float(h.get("distance_km") or 0.0),
+                "bed_time": h.get("bed_time") or "",
+                "wake_time": h.get("wake_time") or "",
+            }
+            for h in history_all
+        ]
 
         today_row = next((h for h in history_all if h.get("date") == today_iso), None)
         latest_row = history_all[0] if history_all else None
@@ -790,11 +960,55 @@ def get_health_summary(days: int = Query(365, ge=1, le=730), anchor_date: Option
             "today": today_row,
             "latest": latest_row,
             "history": history,
+            "all_days_lite": all_days_lite,
             "avg_7d": avg_7d,
             "analytics": analytics,
+            "calories_goal": int(CALORIES_GOAL),
         }
     finally:
         conn.close()
+
+
+@router.post("/api/health-metrics/doctor-review")
+async def post_doctor_review(date: Optional[str] = Query(None)):
+    conn = get_db_connection()
+    try:
+        if date:
+            row = conn.execute("SELECT * FROM health_metrics WHERE date = ?", (date[:10],)).fetchone()
+        else:
+            row = conn.execute("SELECT * FROM health_metrics ORDER BY date DESC LIMIT 1").fetchone()
+        if not row:
+            raise HTTPException(status_code=404, detail="No health data found for this date")
+        d = dict(row)
+        pts = _decode_hr_series(d.get("hr_series"))
+        d["min_hr"] = min((p.get("min", p["bpm"]) for p in pts), default=0)
+        d["max_hr"] = max((p.get("max", p["bpm"]) for p in pts), default=0)
+
+        recent = conn.execute(
+            "SELECT steps, sleep_minutes, resting_hr, avg_hr, active_calories FROM health_metrics ORDER BY date DESC LIMIT 7"
+        ).fetchall()
+        def _avg_r(k: str) -> int:
+            vals = [float(x[k] or 0) for x in recent if float(x[k] or 0) > 0]
+            return int(round(sum(vals) / len(vals))) if vals else 0
+        avg_7d = {
+            "steps": _avg_r("steps"),
+            "sleep_minutes": _avg_r("sleep_minutes"),
+            "resting_hr": _avg_r("resting_hr") or _avg_r("avg_hr"),
+            "active_calories": _avg_r("active_calories"),
+        }
+    finally:
+        conn.close()
+
+    rev = await asyncio.to_thread(generate_doctor_health_review, d, avg_7d)
+    rev_json = json.dumps(rev, ensure_ascii=False)
+    conn2 = get_db_connection()
+    try:
+        conn2.execute("UPDATE health_metrics SET ai_review = ? WHERE date = ?", (rev_json, d["date"]))
+        conn2.commit()
+    finally:
+        conn2.close()
+
+    return {"status": "ok", "date": d["date"], "review": rev}
 
 
 @router.get("/api/health-metrics/setup")
