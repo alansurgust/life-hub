@@ -1180,21 +1180,21 @@
     <!-- ================= SECTION 2C: HEALTH (4 Dedicated Cards + Daily Score) ================= -->
     <section id="section-health" class="space-y-5 hidden">
       <!-- Top Bar + Daily Health Score -->
-      <div class="bg-[#FFF9F6] p-4 sm:p-5 rounded-2xl border border-[#BABDB2] shadow-2xs space-y-4">
+      <div class="bg-[#FFF9F6] p-5 sm:p-6 rounded-2xl border border-[#BABDB2] shadow-2xs space-y-5">
         <div class="flex flex-wrap items-center justify-between gap-3">
-          <div class="flex items-center gap-2.5">
-            <div class="w-9 h-9 rounded-xl bg-[#FCF0E3] border border-[#E7A366]/60 flex items-center justify-center text-[#D05D0A]">
-              <i data-lucide="heart-pulse" class="w-4 h-4"></i>
+          <div class="flex items-center gap-3">
+            <div class="w-11 h-11 rounded-2xl bg-[#FCF0E3] border border-[#E7A366]/60 flex items-center justify-center text-[#D05D0A]">
+              <i data-lucide="heart-pulse" class="w-5 h-5"></i>
             </div>
             <div>
-              <h3 class="font-extrabold text-[#352116] text-sm sm:text-base tracking-tight">Health &amp; Activity</h3>
-              <p class="text-[11px] text-[#6F7C6B]">Mi Band / Garmin / Apple Health</p>
+              <h3 class="font-extrabold text-[#352116] text-base sm:text-lg tracking-tight">Health &amp; Activity</h3>
+              <p class="text-xs text-[#6F7C6B]">Mi Band / Garmin / Apple Health</p>
             </div>
           </div>
-          <div class="flex flex-wrap items-center gap-2">
-            <select id="dashHealthDateSelect" onchange="renderSelectedHealthDay()" class="hidden text-xs font-bold px-3 py-1.5 rounded-xl bg-[#FFF0E9] border border-[#BABDB2] text-[#352116] cursor-pointer"></select>
-            <button type="button" id="healthDoctorBtn" onclick="generateDoctorReviewForSelectedDay()" class="text-xs font-bold px-3 py-1.5 rounded-xl bg-[#3E5247] text-[#FFF9F6] hover:bg-[#2F4037] transition cursor-pointer inline-flex items-center gap-1.5">
-              <i data-lucide="stethoscope" class="w-3.5 h-3.5"></i>
+          <div class="flex flex-wrap items-center gap-2.5">
+            <select id="dashHealthDateSelect" onchange="renderSelectedHealthDay()" class="hidden text-xs sm:text-sm font-bold px-3.5 py-2 rounded-xl bg-[#FFF0E9] border border-[#BABDB2] text-[#352116] cursor-pointer"></select>
+            <button type="button" id="healthDoctorBtn" onclick="generateDoctorReviewForSelectedDay()" class="text-xs sm:text-sm font-bold px-3.5 py-2 rounded-xl bg-[#3E5247] text-[#FFF9F6] hover:bg-[#2F4037] transition cursor-pointer inline-flex items-center gap-1.5">
+              <i data-lucide="stethoscope" class="w-4 h-4"></i>
               <span>Generate Review</span>
             </button>
             <span id="dashHealthSyncBadge" class="hidden text-[11px] font-bold px-2.5 py-1 rounded-full bg-[#EEF1ED] text-[#3E5247]">Not synced</span>
@@ -1202,36 +1202,36 @@
         </div>
 
         <!-- Daily Health Score Strip -->
-        <div class="p-3 rounded-xl bg-[#FFF0E9]/70 flex flex-col md:flex-row md:items-center justify-between gap-3">
-          <div class="flex items-center gap-3">
-            <div class="w-11 h-11 rounded-2xl bg-[#3E5247] text-[#FFF9F6] flex flex-col items-center justify-center shrink-0">
-              <span id="healthScoreTotal" class="text-base font-extrabold leading-none tabular-nums">--</span>
-              <span class="text-[9px] opacity-80">/ 100</span>
+        <div class="p-4 sm:p-5 rounded-2xl bg-[#FFF0E9]/75 flex flex-col md:flex-row md:items-center justify-between gap-4">
+          <div class="flex items-center gap-4">
+            <div class="w-16 h-16 rounded-2xl bg-[#3E5247] text-[#FFF9F6] flex flex-col items-center justify-center shrink-0">
+              <span id="healthScoreTotal" class="text-2xl font-black leading-none tabular-nums">--</span>
+              <span class="text-[11px] opacity-80 mt-0.5">/ 100</span>
             </div>
             <div>
-              <div class="flex items-center gap-2">
-                <span class="text-xs font-extrabold text-[#352116]">Health Score</span>
-                <span id="healthScoreLabel" class="text-[10px] font-bold px-2 py-0.5 rounded-full bg-[#EEF1ED] text-[#3E5247]">--</span>
+              <div class="flex items-center gap-2.5">
+                <span class="text-base sm:text-lg font-extrabold text-[#352116]">Health Score</span>
+                <span id="healthScoreLabel" class="text-xs font-bold px-3 py-1 rounded-full bg-[#EEF1ED] text-[#3E5247]">--</span>
               </div>
               <div id="healthScoreSub" class="hidden"></div>
             </div>
           </div>
-          <div class="grid grid-cols-4 gap-2 sm:gap-3 text-[11px] shrink-0">
-            <div class="px-2.5 py-1 rounded-lg bg-[#FFF9F6]/80 text-center">
-              <div class="text-[#6F7C6B] text-[10px]">Steps</div>
-              <div id="healthScoreSteps" class="font-extrabold text-[#352116] tabular-nums">--/35</div>
+          <div class="grid grid-cols-4 gap-2.5 sm:gap-3 shrink-0">
+            <div class="px-3.5 sm:px-4 py-2.5 rounded-xl bg-[#FFF9F6]/85 text-center">
+              <div class="text-[#6F7C6B] text-xs font-medium">Steps</div>
+              <div id="healthScoreSteps" class="text-base sm:text-lg font-extrabold text-[#352116] tabular-nums mt-0.5">--/35</div>
             </div>
-            <div class="px-2.5 py-1 rounded-lg bg-[#FFF9F6]/80 text-center">
-              <div class="text-[#6F7C6B] text-[10px]">Sleep</div>
-              <div id="healthScoreSleep" class="font-extrabold text-[#352116] tabular-nums">--/35</div>
+            <div class="px-3.5 sm:px-4 py-2.5 rounded-xl bg-[#FFF9F6]/85 text-center">
+              <div class="text-[#6F7C6B] text-xs font-medium">Sleep</div>
+              <div id="healthScoreSleep" class="text-base sm:text-lg font-extrabold text-[#352116] tabular-nums mt-0.5">--/35</div>
             </div>
-            <div class="px-2.5 py-1 rounded-lg bg-[#FFF9F6]/80 text-center">
-              <div class="text-[#6F7C6B] text-[10px]">HR</div>
-              <div id="healthScoreHr" class="font-extrabold text-[#352116] tabular-nums">--/15</div>
+            <div class="px-3.5 sm:px-4 py-2.5 rounded-xl bg-[#FFF9F6]/85 text-center">
+              <div class="text-[#6F7C6B] text-xs font-medium">HR</div>
+              <div id="healthScoreHr" class="text-base sm:text-lg font-extrabold text-[#352116] tabular-nums mt-0.5">--/15</div>
             </div>
-            <div class="px-2.5 py-1 rounded-lg bg-[#FFF9F6]/80 text-center">
-              <div class="text-[#6F7C6B] text-[10px]">Calories</div>
-              <div id="healthScoreCal" class="font-extrabold text-[#352116] tabular-nums">--/15</div>
+            <div class="px-3.5 sm:px-4 py-2.5 rounded-xl bg-[#FFF9F6]/85 text-center">
+              <div class="text-[#6F7C6B] text-xs font-medium">Calories</div>
+              <div id="healthScoreCal" class="text-base sm:text-lg font-extrabold text-[#352116] tabular-nums mt-0.5">--/15</div>
             </div>
           </div>
         </div>
