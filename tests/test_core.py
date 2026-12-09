@@ -607,6 +607,137 @@ class TestLifeHubCore(unittest.TestCase):
         self.assertNotEqual(dest_item["eta_time"], "15:00")
         conn.close()
 
+    def test_ai_context_academic_and_free_hours(self):
+        import datetime
+        from unittest.mock import patch
+        from app.ai import telegram_bot
+
+        # 1. Test _compute_weekly_free_hours directly
+        events = [
+            {"date": "2026-12-10", "start_time": "08:00", "end_time": "10:00", "title": "Math"},
+            {"date": "2026-12-10", "start_time": "09:30", "end_time": "11:00", "title": "Overlap"},
+            {"date": "2026-12-11", "start_time": "06:00", "end_time": "08:00", "title": "Early"},
+        ]
+        free_res = telegram_bot._compute_weekly_free_hours(
+            events, "2026-12-10", days=7, wake_hour=7, sleep_hour=23
+        )
+        self.assertEqual(free_res["days"], 7)
+        self.assertEqual(len(free_res["daily"]), 7)
+        day0 = free_res["daily"][0]
+        self.assertEqual(day0["date"], "2026-12-10")
+        self.assertEqual(day0["busy_hours"], 3.0)
+        self.assertEqual(day0["free_hours"], 13.0)
+        self.assertEqual(day0["free_slots"], ["07:00-08:00", "11:00-23:00"])
+        day1 = free_res["daily"][1]
+        self.assertEqual(day1["busy_hours"], 1.0)
+        self.assertEqual(day1["free_hours"], 15.0)
+        self.assertEqual(free_res["total_free_hours"], round(13.0 + 15.0 + 5 * 16.0, 2))
+
+        # 2. Test _load_ai_context with in-memory DB
+        raw_conn = sqlite3.connect(":memory:")
+        raw_conn.row_factory = sqlite3.Row
+        raw_conn.executescript(
+            """
+            CREATE TABLE todos (id INTEGER PRIMARY KEY, title TEXT, due_date TEXT, priority TEXT, category TEXT, status TEXT, completed_at TEXT);
+            CREATE TABLE habits (id INTEGER PRIMARY KEY, name TEXT);
+            CREATE TABLE habit_logs (id INTEGER PRIMARY KEY, habit_id INTEGER, date TEXT, status INTEGER);
+            CREATE TABLE notes (id INTEGER PRIMARY KEY, title TEXT, content TEXT, category TEXT, is_pinned INTEGER DEFAULT 0, updated_at TEXT);
+            CREATE TABLE hust_profile (id INTEGER PRIMARY KEY, student_name TEXT, student_id TEXT, class_name TEXT, cohort TEXT, program_name TEXT, school_name TEXT, student_email TEXT, admission_year TEXT, high_school TEXT, hometown TEXT, current_semester TEXT, selected_module TEXT, target_cpa REAL, total_required_credits INTEGER);
+            CREATE TABLE hust_courses (id INTEGER PRIMARY KEY, code TEXT UNIQUE, name TEXT, credits INTEGER, module_group TEXT, module_tags TEXT DEFAULT '', recommended_term INTEGER DEFAULT 1, is_elective INTEGER DEFAULT 0, status TEXT, semester TEXT, qt_score REAL, exam_score REAL, letter_grade TEXT, grade_point REAL, class_code TEXT DEFAULT '', schedule_info TEXT DEFAULT '', notes TEXT DEFAULT '');
+            CREATE TABLE hust_exams (id INTEGER PRIMARY KEY, course_code TEXT, course_name TEXT, exam_type TEXT, date TEXT, start_time TEXT, end_time TEXT, location TEXT, topics TEXT, notes TEXT);
+            CREATE TABLE daily_activity_logs (id INTEGER PRIMARY KEY, date TEXT, time TEXT, content TEXT);
+            CREATE TABLE health_metrics (id INTEGER PRIMARY KEY, date TEXT, steps INTEGER, sleep_minutes INTEGER, bed_time TEXT, wake_time TEXT, resting_hr INTEGER, active_calories INTEGER, distance_km REAL, workout_minutes INTEGER, source TEXT);
+            CREATE TABLE transactions (id INTEGER PRIMARY KEY AUTOINCREMENT, date TEXT, month TEXT, week TEXT, type TEXT, amount REAL, category TEXT, description TEXT);
+            CREATE TABLE english_sessions (id INTEGER PRIMARY KEY, date TEXT);
+            CREATE TABLE calendar_events (id INTEGER PRIMARY KEY, date TEXT, start_time TEXT, end_time TEXT, title TEXT, location TEXT, description TEXT);
+            CREATE TABLE subscriptions (id INTEGER PRIMARY KEY AUTOINCREMENT, name TEXT, amount REAL, billing_cycle TEXT, start_date TEXT, end_date TEXT, category TEXT, status TEXT, notes TEXT);
+            CREATE TABLE location_points (id INTEGER PRIMARY KEY, tst INTEGER, date TEXT, time TEXT, lat REAL, lon REAL, vel INTEGER DEFAULT 0, place_name TEXT DEFAULT '');
+            CREATE TABLE saved_places (id INTEGER PRIMARY KEY, name TEXT, lat REAL, lon REAL, radius_m INTEGER DEFAULT 150);
+            CREATE TABLE category_budgets (id INTEGER PRIMARY KEY, category TEXT, monthly_limit REAL);
+            """
+        )
+
+        today = datetime.date(2026, 12, 9)
+        today_str = today.isoformat()
+        month_str = "2026-12"
+        tomorrow_str = "2026-12-10"
+
+        raw_conn.execute(
+            "INSERT INTO hust_profile (id, student_name, cohort, program_name, current_semester, selected_module, target_cpa, total_required_credits) VALUES (1, 'Test', 'K70', 'Mechatronics', '20261', 'MOD1', 3.2, 132)"
+        )
+        # 1 completed course (3 cr, C = 2.0) and 1 in-progress course (3 cr)
+        raw_conn.execute(
+            "INSERT INTO hust_courses (code, name, credits, module_group, status, semester, letter_grade, grade_point) VALUES ('MI1111', 'Giai tich 1', 3, 'DC', 'completed', '20251', 'C', 2.0)"
+        )
+        raw_conn.execute(
+            "INSERT INTO hust_courses (code, name, credits, module_group, status, semester) VALUES ('MI1121', 'Giai tich 2', 3, 'DC', 'in_progress', '20261')"
+        )
+        # 18 transactions in month_str (17 expense + 1 refund)
+        for i in range(17):
+            raw_conn.execute(
+                "INSERT INTO transactions (date, month, week, type, amount, category, description) VALUES (?, ?, ?, 'expense', ?, 'Food', ?)",
+                (today_str, month_str, "2026-W50", 10000.0, f"Meal {i}"),
+            )
+        raw_conn.execute(
+            "INSERT INTO transactions (date, month, week, type, amount, category, description) VALUES (?, ?, ?, 'income', ?, 'Refund / Excluded', 'Refund meal')",
+            (today_str, month_str, "2026-W50", 10000.0),
+        )
+        # Subscriptions: Monthly 100k, Quarterly 300k (=100k/mo), Yearly 1.2M (=100k/mo), Paused 500k (excluded)
+        raw_conn.executemany(
+            "INSERT INTO subscriptions (name, amount, billing_cycle, start_date, end_date, category, status, notes) VALUES (?, ?, ?, ?, ?, ?, ?, '')",
+            [
+                ("Sub M", 100000, "Monthly", "2026-01-01", "2026-12-31", "Bills", "Active"),
+                ("Sub Q", 300000, "Quarterly", "2026-01-01", "2026-12-31", "Bills", "active"),
+                ("Sub Y", 1200000, "Yearly", "2026-01-01", "2026-12-31", "Bills", "Active"),
+                ("Sub Paused", 500000, "Monthly", "2026-01-01", "2026-12-31", "Bills", "Paused"),
+            ],
+        )
+        raw_conn.execute(
+            "INSERT INTO calendar_events (date, start_time, end_time, title, location, description) VALUES (?, '08:00', '10:00', 'Class', 'D3', '')",
+            (tomorrow_str,),
+        )
+        raw_conn.commit()
+
+        class _NoCloseConn:
+            def __init__(self, inner):
+                self._inner = inner
+
+            def __getattr__(self, name):
+                return getattr(self._inner, name)
+
+            def close(self):
+                pass
+
+        with (
+            patch.object(telegram_bot, "get_db_connection", return_value=_NoCloseConn(raw_conn)),
+            patch.object(telegram_bot, "_get_vn_today", return_value=today),
+            patch("app.routers.hust_academic.ensure_hust_seeded"),
+            patch.object(telegram_bot, "_build_finance_summary", return_value="Mock summary"),
+        ):
+            ctx = telegram_bot._load_ai_context()
+
+        raw_conn.close()
+
+        self.assertIn("hust_academic", ctx)
+        ha = ctx["hust_academic"]
+        self.assertEqual(ha["cpa"], 2.0)
+        self.assertEqual(ha["earned_credits"], 3)
+        self.assertEqual(ha["in_progress_credits"], 3)
+        self.assertEqual(ha["max_possible_cpa_this_term"], 3.0)
+        self.assertEqual(len(ha["completed_courses"]), 1)
+        self.assertEqual(len(ha["retake_suggestions"]), 1)
+
+        self.assertEqual(len(ctx["month_transactions"]), 18)
+        self.assertEqual(len(ctx["recent_transactions"]), 15)
+        self.assertTrue(any(tx.get("is_refund") == 1 for tx in ctx["month_transactions"]))
+
+        self.assertEqual(ctx["active_subscriptions_monthly_total"], 300000)
+        self.assertEqual(len(ctx["active_subscriptions"]), 3)
+
+        self.assertIn("weekly_free_hours", ctx)
+        self.assertEqual(ctx["weekly_free_hours"]["daily"][0]["date"], tomorrow_str)
+        self.assertEqual(ctx["weekly_free_hours"]["daily"][0]["free_hours"], 14.0)
+
 
 if __name__ == "__main__":
     unittest.main()

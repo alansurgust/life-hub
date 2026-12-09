@@ -164,19 +164,30 @@ async def send_telegram_message(
     payload: Dict[str, Any] = {"chat_id": chat_id, "text": msg}
     if reply_markup:
         payload["reply_markup"] = reply_markup
-    try:
-        async with httpx.AsyncClient(timeout=15.0) as client:
-            res = await client.post(
-                f"https://api.telegram.org/bot{token}/sendMessage",
-                json=payload,
-            )
-            if res.status_code != 200:
+    for attempt in range(2):
+        try:
+            async with httpx.AsyncClient(timeout=15.0) as client:
+                res = await client.post(
+                    f"https://api.telegram.org/bot{token}/sendMessage",
+                    json=payload,
+                )
+                if res.status_code == 200:
+                    return True
                 logger.warning(f"[Telegram] sendMessage HTTP {res.status_code}: {res.text[:200]}")
+                if res.status_code >= 500 and attempt == 0:
+                    await asyncio.sleep(1.5)
+                    continue
                 return False
-            return True
-    except Exception as e:
-        logger.warning(f"[Telegram] sendMessage error: {e}")
-        return False
+        except (httpx.TimeoutException, httpx.RequestError) as e:
+            logger.warning(f"[Telegram] sendMessage transient error (attempt {attempt + 1}): {e}")
+            if attempt == 0:
+                await asyncio.sleep(1.5)
+                continue
+            return False
+        except Exception as e:
+            logger.warning(f"[Telegram] sendMessage error: {e}")
+            return False
+    return False
 
 
 async def answer_callback_query(callback_query_id: str, text: str = "") -> None:
@@ -650,6 +661,102 @@ def _build_finance_summary() -> str:
     return "\n".join(lines)
 
 
+def _parse_hhmm_minutes(hhmm: Any) -> Optional[int]:
+    s = str(hhmm or "").strip()
+    if len(s) < 4 or ":" not in s:
+        return None
+    try:
+        parts = s[:5].split(":")
+        h = int(parts[0])
+        m = int(parts[1])
+        if 0 <= h <= 24 and 0 <= m < 60:
+            return h * 60 + m
+    except Exception:
+        return None
+    return None
+
+
+def _fmt_minutes_hhmm(mins: int) -> str:
+    return f"{mins // 60:02d}:{mins % 60:02d}"
+
+
+def _compute_weekly_free_hours(
+    events: List[Dict[str, Any]],
+    start_date_str: str,
+    days: int = 7,
+    wake_hour: int = 7,
+    sleep_hour: int = 23,
+) -> Dict[str, Any]:
+    """Compute daily free slots and total free hours across a multi-day window."""
+    wake_min = max(0, min(24, int(wake_hour))) * 60
+    sleep_min = max(wake_min, min(24, int(sleep_hour)) * 60)
+    try:
+        start_dt = datetime.date.fromisoformat(str(start_date_str)[:10])
+    except Exception:
+        start_dt = _get_vn_today() + datetime.timedelta(days=1)
+
+    events_by_date: Dict[str, List[Tuple[int, int]]] = {}
+    for ev in events or []:
+        d_str = str(ev.get("date") or "")[:10]
+        s_min = _parse_hhmm_minutes(ev.get("start_time"))
+        e_min = _parse_hhmm_minutes(ev.get("end_time"))
+        if not d_str or s_min is None or e_min is None:
+            continue
+        s_clamped = max(wake_min, min(sleep_min, s_min))
+        e_clamped = max(wake_min, min(sleep_min, e_min))
+        if e_clamped > s_clamped:
+            events_by_date.setdefault(d_str, []).append((s_clamped, e_clamped))
+
+    weekday_names = ["Mon", "Tue", "Wed", "Thu", "Fri", "Sat", "Sun"]
+    daily: List[Dict[str, Any]] = []
+    total_free_hours = 0.0
+
+    for offset in range(max(1, int(days))):
+        cur_dt = start_dt + datetime.timedelta(days=offset)
+        d_str = cur_dt.isoformat()
+        intervals = sorted(events_by_date.get(d_str, []), key=lambda x: (x[0], x[1]))
+        merged: List[Tuple[int, int]] = []
+        for s_m, e_m in intervals:
+            if merged and s_m <= merged[-1][1]:
+                merged[-1] = (merged[-1][0], max(merged[-1][1], e_m))
+            else:
+                merged.append((s_m, e_m))
+
+        free_slots: List[str] = []
+        cursor_m = wake_min
+        free_mins = 0
+        busy_mins = 0
+        for s_m, e_m in merged:
+            busy_mins += e_m - s_m
+            if s_m > cursor_m:
+                free_mins += s_m - cursor_m
+                free_slots.append(f"{_fmt_minutes_hhmm(cursor_m)}-{_fmt_minutes_hhmm(s_m)}")
+            cursor_m = max(cursor_m, e_m)
+        if cursor_m < sleep_min:
+            free_mins += sleep_min - cursor_m
+            free_slots.append(f"{_fmt_minutes_hhmm(cursor_m)}-{_fmt_minutes_hhmm(sleep_min)}")
+
+        day_free_h = round(free_mins / 60.0, 2)
+        day_busy_h = round(busy_mins / 60.0, 2)
+        total_free_hours += day_free_h
+        daily.append({
+            "date": d_str,
+            "weekday": weekday_names[cur_dt.weekday()],
+            "busy_hours": day_busy_h,
+            "free_hours": day_free_h,
+            "free_slots": free_slots,
+        })
+
+    return {
+        "start_date": start_dt.isoformat(),
+        "days": max(1, int(days)),
+        "wake_hour": wake_hour,
+        "sleep_hour": sleep_hour,
+        "total_free_hours": round(total_free_hours, 2),
+        "daily": daily,
+    }
+
+
 def _load_ai_context() -> Dict[str, Any]:
     today = _get_vn_today()
     today_str = today.isoformat()
@@ -806,12 +913,20 @@ def _load_ai_context() -> Dict[str, Any]:
 
     try:
         c.execute(
-            "SELECT date, start_time, end_time, title, location FROM calendar_events WHERE date >= ? AND date <= ? ORDER BY date ASC, start_time ASC LIMIT 25",
+            "SELECT date, start_time, end_time, title, location FROM calendar_events WHERE date >= ? AND date <= ? ORDER BY date ASC, start_time ASC LIMIT 100",
             (tomorrow_str, next_14d_str),
         )
         upcoming_calendar_14d = [dict(r) for r in c.fetchall()]
     except Exception:
         upcoming_calendar_14d = []
+
+    weekly_free_hours = _compute_weekly_free_hours(
+        upcoming_calendar_14d,
+        tomorrow_str,
+        days=7,
+        wake_hour=7,
+        sleep_hour=23,
+    )
 
     try:
         c.execute(
@@ -871,16 +986,93 @@ def _load_ai_context() -> Dict[str, Any]:
     except Exception:
         hust_courses_in_progress = []
 
+    try:
+        from app.routers.hust_academic import compute_hust_summary
+        hust_sum = compute_hust_summary(conn)
+        hm = hust_sum.get("metrics") or {}
+        cpa_val = float(hm.get("cpa") or 0.0)
+        earned_cr = int(hm.get("earned_credits") or 0)
+        in_prog_cr = int(hm.get("in_progress_credits") or 0)
+        denom = earned_cr + in_prog_cr
+        max_cpa_term = round((cpa_val * earned_cr + 4.0 * in_prog_cr) / denom, 2) if denom > 0 else cpa_val
+        completed_courses = [
+            {
+                "code": cr.get("code"),
+                "name": cr.get("name"),
+                "credits": cr.get("credits"),
+                "letter_grade": cr.get("letter_grade"),
+                "grade_point": cr.get("grade_point"),
+                "semester": cr.get("semester"),
+            }
+            for cr in (hust_sum.get("courses") or [])
+            if cr.get("status") == "completed" and cr.get("grade_point") is not None
+        ]
+        hust_academic = {
+            "cpa": cpa_val,
+            "earned_credits": earned_cr,
+            "in_progress_credits": in_prog_cr,
+            "remaining_credits": int(hm.get("remaining_credits") or 0),
+            "total_required_credits": int(hm.get("total_required_credits") or 132),
+            "warning_level": hm.get("warning_level") or "Mức 0",
+            "max_possible_cpa_this_term": max_cpa_term,
+            "retake_suggestions": hust_sum.get("retake_suggestions") or [],
+            "completed_courses": completed_courses,
+        }
+    except Exception:
+        hust_academic = {
+            "cpa": 0.0,
+            "earned_credits": 0,
+            "in_progress_credits": 0,
+            "remaining_credits": 0,
+            "total_required_credits": 132,
+            "warning_level": "Mức 0",
+            "max_possible_cpa_this_term": 0.0,
+            "retake_suggestions": [],
+            "completed_courses": [],
+        }
+
     c.execute(
         """
-        SELECT date, type, amount, category, description
+        SELECT date, type, amount, category, description,
+               CASE WHEN category = 'Refund / Excluded' THEN 1 ELSE 0 END AS is_refund
         FROM transactions
         WHERE month = ?
-        ORDER BY date DESC, id DESC LIMIT 15
+        ORDER BY date DESC, id DESC
         """,
         (month_str,),
     )
-    recent_transactions = [dict(r) for r in c.fetchall()]
+    month_transactions = [dict(r) for r in c.fetchall()]
+    recent_transactions = month_transactions[:15]
+
+    active_subscriptions: List[Dict[str, Any]] = []
+    active_subscriptions_monthly_total = 0
+    try:
+        c.execute(
+            """
+            SELECT name, amount, billing_cycle, category, start_date, end_date, notes
+            FROM subscriptions
+            WHERE LOWER(status) = 'active'
+            ORDER BY amount DESC, id ASC
+            """
+        )
+        monthly_sub_sum = 0.0
+        for r in c.fetchall():
+            sub_item = dict(r)
+            active_subscriptions.append(sub_item)
+            amt = float(sub_item.get("amount") or 0)
+            cyc = str(sub_item.get("billing_cycle") or "monthly").strip().lower()
+            if cyc == "yearly":
+                monthly_sub_sum += amt / 12.0
+            elif cyc == "quarterly":
+                monthly_sub_sum += amt / 3.0
+            elif cyc == "weekly":
+                monthly_sub_sum += amt * 4.33
+            else:
+                monthly_sub_sum += amt
+        active_subscriptions_monthly_total = int(round(monthly_sub_sum))
+    except Exception:
+        active_subscriptions = []
+        active_subscriptions_monthly_total = 0
 
     c.execute(
         """
@@ -962,14 +1154,19 @@ def _load_ai_context() -> Dict[str, Any]:
         "health_today": health_today,
         "today_calendar_events": today_calendar_events,
         "upcoming_calendar_14d": upcoming_calendar_14d,
+        "weekly_free_hours": weekly_free_hours,
         "upcoming_exams": upcoming_exams,
         "hust_exams": hust_exams,
         "hust_courses_in_progress": hust_courses_in_progress,
+        "hust_academic": hust_academic,
         "today_expense": today_expense,
         "today_income": today_income,
         "today_expense_by_category": today_expense_by_category,
         "today_transactions": today_transactions,
+        "month_transactions": month_transactions,
         "recent_transactions": recent_transactions,
+        "active_subscriptions": active_subscriptions,
+        "active_subscriptions_monthly_total": active_subscriptions_monthly_total,
         "daily_expense_by_date": daily_expense_by_date,
         "finance_stats_precomputed": finance_stats_precomputed,
         "finance_summary": _build_finance_summary(),
@@ -1433,6 +1630,11 @@ async def _handle_ai_message(chat_id: str, text: str) -> Tuple[str, bool, List[D
         "9. EXAM ANNOUNCEMENTS (thông báo lịch thi / sắp thi / có bài thi / thi giữa kì / thi cuối kì): Whenever the user informs you about an upcoming exam or test in Vietnamese text (e.g. 'Thứ 5 tuần sau 9h thi giữa kì Giải tích 3, ôn chương 1-3'), ALWAYS emit an `add_exam` action with: course_name, course_code (match from HUST In-Progress Courses if applicable), exam_type ('midterm' for giữa kì, 'final' for cuối kì, 'quiz' for kiểm tra/15p/1 tiết), exact resolved date (YYYY-MM-DD relative to today), start_time/end_time (HH:MM), location, and topics (detailed summary of the knowledge scope/chapters mentioned). Confirm the parsed exam details clearly in plain text.\n"
         "10. TRAVEL TIME / ETA QUERIES (dự kiến thời gian / mấy giờ về đến nhà / bao lâu nữa tới): ALWAYS use `Current VN Time` and `Live GPS & ETA to Saved Places` (`live_eta`). State the current time, remaining distance (km), estimated travel minutes, and exact arrival time (`eta_time`). NEVER output the current time as the arrival time when the user is still on the way!\n"
         "11. SHORT CONFUSION / FOLLOW-UP MESSAGES ('?', '??', 'hả', 'sao cơ', 'sai rồi'): NEVER dump an unrelated Daily Overview/Review! Look strictly at the previous assistant message in Recent Conversation, identify what was unclear or wrong, and directly clarify or correct that specific point.\n"
+        "12. HUST ACADEMIC MATH & GPA/RETAKE QUERIES: NEVER ask the user for their CPA, earned credits, in-progress credits, grade scale, or C/D courses. Always use `HUST Academic Summary` (`hust_academic`: `cpa`, `earned_credits`, `in_progress_credits`, `remaining_credits`, `total_required_credits`, `warning_level`, `max_possible_cpa_this_term`, `retake_suggestions`, `completed_courses`) directly from context.\n"
+        "13. CONCISE SUPERLATIVES: When asked for superlatives such as 'nhất', 'ngắn nhất', 'dài nhất', 'cao nhất', 'thấp nhất', 'sớm nhất', 'muộn nhất', or top 1-2, return ONLY the top 1-2 winners with exact numbers/details. NEVER dump the entire list (e.g., never dump all 7 exams when asked for the earliest or shortest-prep exam).\n"
+        "14. IMPOSSIBLE GOAL REJECTION: Before saving any note, todo, or goal (`save_memory`, `add_todo`) involving a CPA target or monthly budget/spending limit, verify feasibility against `hust_academic.max_possible_cpa_this_term` (for CPA target this term) and `finance_stats_precomputed.month_expense` / `active_subscriptions_monthly_total` (for monthly budget). If the goal is mathematically impossible (e.g. target CPA > `max_possible_cpa_this_term`, or monthly budget < already-spent `month_expense` or < `active_subscriptions_monthly_total`), REFUSE to save it (do NOT emit `save_memory` or `add_todo`) and explain clearly using the exact numbers.\n"
+        "15. CUSTOM TRANSACTION FILTERING: When the user asks for custom monthly expense sums excluding specific items or categories (e.g., excluding transfers, refunds `is_refund == 1`, or tuition/học phí), iterate over `Month Transactions` (`month_transactions`) directly and compute the exact filtered sum.\n"
+        "16. WEEKLY STUDY SCHEDULE & FREE HOURS: When asked for a weekly study schedule, free time slots, or total free hours, use `Upcoming Calendar (next 14d)` (`upcoming_calendar_14d`) and `Weekly Free Hours` (`weekly_free_hours`) directly.\n"
         "Use actions ONLY when the user asks to add/schedule/complete/log/remember something. Otherwise return actions: []."
     )
     history = _load_chat_history(str(chat_id), limit=4)
@@ -1451,9 +1653,11 @@ async def _handle_ai_message(chat_id: str, text: str) -> Tuple[str, bool, List[D
         f"- Today's Activity Logs ({len(ctx['today_activity_logs'])}): {ctx['today_activity_logs']}\n"
         f"- Today's Calendar Events (Turso): {ctx['today_calendar_events']}\n"
         f"- Upcoming Calendar (next 14d, Turso): {ctx['upcoming_calendar_14d']}\n"
+        f"- Weekly Free Hours (next 7d, 07:00-23:00): {ctx['weekly_free_hours']}\n"
         f"- Upcoming Exams (Turso Calendar): {ctx['upcoming_exams']}\n"
         f"- HUST Upcoming Exams (hust_exams - Telegram/Manual): {ctx['hust_exams']}\n"
         f"- HUST In-Progress Courses (20261): {ctx['hust_courses_in_progress']}\n"
+        f"- HUST Academic Summary (CPA, Max CPA, Retake Suggestions, Completed Courses): {ctx['hust_academic']}\n"
         f"- Student Profile (HUST): {ctx['hust_profile']}\n"
         f"- Personal/Health/Family Notes: {ctx['notes']}\n"
         f"- Google Calendar (live 7d): {cal_events_ctx}\n"
@@ -1461,7 +1665,8 @@ async def _handle_ai_message(chat_id: str, text: str) -> Tuple[str, bool, List[D
         f"- Today ({ctx['today']}): Income={int(ctx['today_income']):,} VND, Net Expense={int(ctx['today_expense']):,} VND\n"
         f"- Today's Spending Summary by Category: {ctx['today_expense_by_category']}\n"
         f"- Today's Transactions ({len(ctx['today_transactions'])} - for detail lookup ONLY; do not dump in daily review): {ctx['today_transactions']}\n"
-        f"- Recent Month Transactions (latest 15): {ctx['recent_transactions']}\n"
+        f"- Month Transactions ({ctx['month']}, {len(ctx['month_transactions'])} - full list for custom filtering): {ctx['month_transactions']}\n"
+        f"- Active Subscriptions (monthly_total={int(ctx['active_subscriptions_monthly_total']):,} VND): {ctx['active_subscriptions']}\n"
         f"- Daily Expense Breakdown ({ctx['month']}): {ctx['daily_expense_by_date']}\n"
         f"- Pre-computed Finance Stats ({ctx['month']}): {ctx['finance_stats_precomputed']}\n"
         f"- {ctx['finance_summary']}\n"
