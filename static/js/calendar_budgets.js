@@ -255,7 +255,6 @@ function renderUnifiedCalendar() {
           <div onclick="selectCalendarDay('${dateIso}')"${holidayTitle} class="min-h-[92px] rounded-xl border p-1.5 cursor-pointer transition flex flex-col gap-1 ${borderCls}">
             <div class="flex items-center justify-between">
               <span class="text-xs font-extrabold ${isToday ? 'px-1.5 py-0.5 rounded-md bg-[#D05D0A] text-white' : (isHoliday ? 'text-[#203329]' : 'text-[#352116]')}">${d}</span>
-              ${dayEvents.length ? `<span class="text-[10px] ${isHoliday ? 'text-[#2F4037]' : 'text-[#6F7C6B]'} font-bold">${dayEvents.length}</span>` : ''}
             </div>
             <div class="space-y-0.5 overflow-hidden">${chips}${more}</div>
           </div>
