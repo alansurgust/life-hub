@@ -827,6 +827,34 @@ def _load_ai_context() -> Dict[str, Any]:
 
     try:
         c.execute(
+            """
+            SELECT id, course_code, course_name, exam_type, date, start_time, end_time, location, topics, notes
+            FROM hust_exams
+            WHERE date = '' OR date >= ?
+            ORDER BY CASE WHEN date = '' THEN 1 ELSE 0 END, date ASC, start_time ASC
+            """,
+            (today_str,),
+        )
+        hust_exams = []
+        for r in c.fetchall():
+            hx = dict(r)
+            d_val = str(hx.get("date") or "").strip()[:10]
+            if len(d_val) == 10:
+                try:
+                    hx["days_until"] = (datetime.date.fromisoformat(d_val) - today).days
+                except Exception:
+                    hx["days_until"] = None
+            else:
+                hx["days_until"] = None
+            hx["exam_type_label"] = {"midterm": "Giữa kì", "final": "Cuối kì", "quiz": "Kiểm tra"}.get(
+                str(hx.get("exam_type") or "midterm").lower(), "Giữa kì"
+            )
+            hust_exams.append(hx)
+    except Exception:
+        hust_exams = []
+
+    try:
+        c.execute(
             "SELECT code, name, class_code, schedule_info, notes FROM hust_courses WHERE status = 'in_progress' ORDER BY code ASC"
         )
         hust_courses_in_progress = [dict(r) for r in c.fetchall()]
@@ -921,6 +949,7 @@ def _load_ai_context() -> Dict[str, Any]:
         "today_calendar_events": today_calendar_events,
         "upcoming_calendar_14d": upcoming_calendar_14d,
         "upcoming_exams": upcoming_exams,
+        "hust_exams": hust_exams,
         "hust_courses_in_progress": hust_courses_in_progress,
         "today_expense": today_expense,
         "today_income": today_income,
@@ -1199,6 +1228,101 @@ def _execute_bot_actions(
                     saved_entry = add_voice_vocab_entry(w_term, r_term)
                     notes_out.append(f"🎙️ Đã học quy tắc STT mới: {saved_entry}")
 
+            elif atype == "add_exam":
+                course_name = str(act.get("course_name") or "").strip()
+                if not course_name:
+                    continue
+                course_code = str(act.get("course_code") or "").strip().upper()
+                raw_type = str(act.get("exam_type") or "midterm").strip().lower()
+                if any(k in raw_type for k in ("cuối", "cuoi", "final", "ck")):
+                    exam_type = "final"
+                    type_label = "Cuối kì"
+                elif any(k in raw_type for k in ("kiểm tra", "kiem tra", "quiz", "kt", "test")):
+                    exam_type = "quiz"
+                    type_label = "Kiểm tra"
+                else:
+                    exam_type = "midterm"
+                    type_label = "Giữa kì"
+
+                date_raw = str(act.get("date") or "").strip()
+                date_str = ""
+                if date_raw:
+                    if re.match(r"^\d{4}-\d{2}-\d{2}$", date_raw[:10]):
+                        date_str = date_raw[:10]
+                    else:
+                        d_iso, _, _ = parse_vietnamese_date(date_raw)
+                        date_str = d_iso
+                start_time = str(act.get("start_time") or "").strip()[:5]
+                end_time = str(act.get("end_time") or "").strip()[:5]
+                location = str(act.get("location") or "").strip()
+                topics = str(act.get("topics") or "").strip()
+                notes_val = str(act.get("notes") or "").strip()
+
+                existing_ex = c.execute(
+                    "SELECT id FROM hust_exams WHERE LOWER(course_name) = LOWER(?) AND exam_type = ? AND date = ?",
+                    (course_name, exam_type, date_str),
+                ).fetchone()
+                if existing_ex:
+                    c.execute(
+                        """
+                        UPDATE hust_exams
+                        SET course_code = CASE WHEN ? != '' THEN ? ELSE course_code END,
+                            start_time = CASE WHEN ? != '' THEN ? ELSE start_time END,
+                            end_time = CASE WHEN ? != '' THEN ? ELSE end_time END,
+                            location = CASE WHEN ? != '' THEN ? ELSE location END,
+                            topics = CASE WHEN ? != '' THEN ? ELSE topics END,
+                            notes = CASE WHEN ? != '' THEN ? ELSE notes END,
+                            updated_at = CURRENT_TIMESTAMP
+                        WHERE id = ?
+                        """,
+                        (
+                            course_code, course_code,
+                            start_time, start_time,
+                            end_time, end_time,
+                            location, location,
+                            topics, topics,
+                            notes_val, notes_val,
+                            existing_ex["id"],
+                        ),
+                    )
+                else:
+                    c.execute(
+                        """
+                        INSERT INTO hust_exams (
+                            course_code, course_name, exam_type, date, start_time, end_time,
+                            location, topics, notes, source
+                        ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, 'telegram')
+                        """,
+                        (course_code, course_name, exam_type, date_str, start_time, end_time, location, topics, notes_val),
+                    )
+
+                if len(date_str) == 10:
+                    try:
+                        datetime.date.fromisoformat(date_str)
+                        cal_title = f"Thi {type_label}: {course_name}" + (f" ({course_code})" if course_code else "")
+                        ex_cal = c.execute(
+                            "SELECT id FROM calendar_events WHERE date = ? AND title = ?",
+                            (date_str, cal_title),
+                        ).fetchone()
+                        if not ex_cal:
+                            cal_desc = f"Lịch thi {type_label}" + (f". Kiến thức: {topics}" if topics else "")
+                            c.execute(
+                                """
+                                INSERT INTO calendar_events (title, description, date, start_time, end_time, location, category, color, is_all_day, reminder_minutes)
+                                VALUES (?, ?, ?, ?, ?, ?, 'Study', '#B34E06', ?, 30)
+                                """,
+                                (cal_title, cal_desc, date_str, start_time or "08:00", end_time or start_time or "09:30", location, 0 if start_time else 1),
+                            )
+                    except Exception:
+                        pass
+
+                mutated = True
+                date_disp = f"{date_str[8:10]}/{date_str[5:7]}/{date_str[:4]}" if len(date_str) == 10 else "Chưa rõ ngày"
+                time_disp = f" {start_time}" + (f"-{end_time}" if end_time else "") if start_time else ""
+                loc_disp = f" • Phòng {location}" if location else ""
+                topic_disp = f" • Kiến thức: {topics}" if topics else ""
+                notes_out.append(f"📝 Đã lưu lịch thi {type_label}: {course_name} ({date_disp}{time_disp}){loc_disp}{topic_disp}")
+
         if mutated:
             conn.commit()
     finally:
@@ -1266,6 +1390,7 @@ async def _handle_ai_message(chat_id: str, text: str) -> Tuple[str, bool, List[D
         "- {\"type\": \"log_activity\", \"content\": \"Short Vietnamese timestamped log of a real-life activity/update the user explicitly reported\", \"time\": \"HH:MM\"}\n"
         "- {\"type\": \"add_voice_vocab\", \"wrong\": \"misheard phrase\", \"right\": \"intended term\"}\n"
         "- {\"type\": \"generate_daily_journal\"}\n"
+        "- {\"type\": \"add_exam\", \"course_name\": \"Tên môn học\", \"course_code\": \"Mã HP nếu có\", \"exam_type\": \"midterm|final|quiz\", \"date\": \"YYYY-MM-DD (để trống nếu chưa rõ)\", \"start_time\": \"HH:MM (để trống nếu chưa rõ)\", \"end_time\": \"HH:MM (tùy chọn)\", \"location\": \"Phòng thi nếu có\", \"topics\": \"Nội dung kiến thức / chương / phần cần ôn\"}\n"
         "- {\"type\": \"create_calendar_event\", \"title\": \"...\", \"start\": \"YYYY-MM-DDTHH:MM:SS+07:00\", \"end\": \"YYYY-MM-DDTHH:MM:SS+07:00\", \"location\": \"...\", \"description\": \"...\"}\n"
         "CRITICAL RESPONSE RULES:\n"
         "1. NO EMPTY PROMISES / NO STALLING: You only get ONE turn per user message. NEVER say 'Em sẽ kiểm tra lại ngay ạ', 'Để em xem lại', or apologize without answering. Answer completely right now using the provided context. Only state data is missing if it truly does not exist in the context.\n"
@@ -1291,6 +1416,7 @@ async def _handle_ai_message(chat_id: str, text: str) -> Tuple[str, bool, List[D
         "6. FINANCE MATH & DAILY BREAKDOWN RULES: NEVER stall (e.g. 'Để mình kiểm tra lại...'). ALWAYS use `Daily Expense Breakdown` (`daily_expense_by_date`) and `Pre-computed Finance Stats` (`finance_stats_precomputed`: `net_balance`, `month_expense`, `active_days`, `avg_daily_all`, `top_2_spike_days`, `avg_daily_excluding_top2`) for all monthly/daily spending, average, and forecast answers. Strictly check `predicted_expense > net_balance`: if true, you MUST conclude NOT enough (không đủ) and state the exact deficit (`predicted_expense - net_balance`).\n"
         "7. HABIT ACCURACY: Check `Habits Done Today` vs `Habits Pending (Unchecked) Today` (`done_today` boolean) strictly; NEVER claim an unchecked habit is done or vice versa.\n"
         "8. END-OF-DAY JOURNAL SYNTHESIS: Whenever the user asks to wrap up or save the day into their Journal (e.g. 'tổng hợp cuối ngày vào journal', 'viết nhật ký hôm nay'), emit `generate_daily_journal`.\n"
+        "9. EXAM ANNOUNCEMENTS (thông báo lịch thi / sắp thi / có bài thi / thi giữa kì / thi cuối kì): Whenever the user informs you about an upcoming exam or test in Vietnamese text (e.g. 'Thứ 5 tuần sau 9h thi giữa kì Giải tích 3, ôn chương 1-3'), ALWAYS emit an `add_exam` action with: course_name, course_code (match from HUST In-Progress Courses if applicable), exam_type ('midterm' for giữa kì, 'final' for cuối kì, 'quiz' for kiểm tra/15p/1 tiết), exact resolved date (YYYY-MM-DD relative to today), start_time/end_time (HH:MM), location, and topics (detailed summary of the knowledge scope/chapters mentioned). Confirm the parsed exam details clearly in plain text.\n"
         "Use actions ONLY when the user asks to add/schedule/complete/log/remember something. Otherwise return actions: []."
     )
     history = _load_chat_history(str(chat_id), limit=4)
@@ -1308,6 +1434,7 @@ async def _handle_ai_message(chat_id: str, text: str) -> Tuple[str, bool, List[D
         f"- Today's Calendar Events (Turso): {ctx['today_calendar_events']}\n"
         f"- Upcoming Calendar (next 14d, Turso): {ctx['upcoming_calendar_14d']}\n"
         f"- Upcoming Exams (Turso Calendar): {ctx['upcoming_exams']}\n"
+        f"- HUST Upcoming Exams (hust_exams - Telegram/Manual): {ctx['hust_exams']}\n"
         f"- HUST In-Progress Courses (20261): {ctx['hust_courses_in_progress']}\n"
         f"- Personal/Health/Family Notes: {ctx['notes']}\n"
         f"- Google Calendar (live 7d): {cal_events_ctx}\n"

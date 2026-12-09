@@ -1,5 +1,5 @@
 import datetime
-from typing import Dict, List, Optional
+from typing import Any, Dict, List, Optional
 
 from fastapi import APIRouter, HTTPException
 from pydantic import BaseModel
@@ -372,6 +372,7 @@ def compute_hust_summary(conn) -> Dict:
         "retake_suggestions": retake_suggestions,
         "regulations_summary": REGULATIONS_SUMMARY,
         "courses": courses,
+        "upcoming_exams": _load_upcoming_hust_exams(conn),
     }
 
 
@@ -608,5 +609,165 @@ def get_hust_exam_countdown():
             "next_exam": exams[0] if exams else None,
             "exams": exams,
         }
+    finally:
+        conn.close()
+
+
+_EXAM_TYPE_LABELS = {
+    "midterm": "Giữa kì",
+    "final": "Cuối kì",
+    "quiz": "Kiểm tra",
+}
+
+
+def _normalize_exam_type(raw: str) -> str:
+    low = (raw or "").strip().lower()
+    if any(k in low for k in ("cuối", "cuoi", "final", "ck")):
+        return "final"
+    if any(k in low for k in ("kiểm tra", "kiem tra", "quiz", "kt", "test", "15p", "1 tiết")):
+        return "quiz"
+    return "midterm"
+
+
+def _exam_type_label(exam_type: str) -> str:
+    return _EXAM_TYPE_LABELS.get(_normalize_exam_type(exam_type), "Giữa kì")
+
+
+def _load_upcoming_hust_exams(conn) -> List[Dict[str, Any]]:
+    vn_tz = datetime.timezone(datetime.timedelta(hours=7))
+    today = datetime.datetime.now(vn_tz).date()
+    today_iso = today.isoformat()
+    try:
+        rows = conn.execute(
+            """
+            SELECT * FROM hust_exams
+            WHERE date = '' OR date >= ?
+            ORDER BY CASE WHEN date = '' THEN 1 ELSE 0 END, date ASC, start_time ASC, id DESC
+            """,
+            (today_iso,),
+        ).fetchall()
+    except Exception:
+        return []
+
+    out: List[Dict[str, Any]] = []
+    for r in rows:
+        item = dict(r)
+        d_str = str(item.get("date") or "").strip()[:10]
+        days_until = None
+        if len(d_str) == 10:
+            try:
+                days_until = (datetime.date.fromisoformat(d_str) - today).days
+            except Exception:
+                days_until = None
+        etype = _normalize_exam_type(str(item.get("exam_type") or "midterm"))
+        item["exam_type"] = etype
+        item["exam_type_label"] = _exam_type_label(etype)
+        item["days_until"] = days_until
+        out.append(item)
+    return out
+
+
+class HustExamCreate(BaseModel):
+    course_name: str
+    course_code: str = ""
+    exam_type: str = "midterm"
+    date: str = ""
+    start_time: str = ""
+    end_time: str = ""
+    location: str = ""
+    topics: str = ""
+    notes: str = ""
+    source: str = "manual"
+
+
+class HustExamUpdate(BaseModel):
+    course_name: Optional[str] = None
+    course_code: Optional[str] = None
+    exam_type: Optional[str] = None
+    date: Optional[str] = None
+    start_time: Optional[str] = None
+    end_time: Optional[str] = None
+    location: Optional[str] = None
+    topics: Optional[str] = None
+    notes: Optional[str] = None
+
+
+@router.get("/api/hust/exams")
+def list_hust_exams():
+    vn_tz = datetime.timezone(datetime.timedelta(hours=7))
+    today_iso = datetime.datetime.now(vn_tz).date().isoformat()
+    conn = get_db_connection()
+    try:
+        return {"today": today_iso, "exams": _load_upcoming_hust_exams(conn)}
+    finally:
+        conn.close()
+
+
+@router.post("/api/hust/exams")
+def create_hust_exam(payload: HustExamCreate):
+    course_name = (payload.course_name or "").strip()
+    if not course_name:
+        raise HTTPException(status_code=400, detail="Course name is required")
+    course_code = (payload.course_code or "").strip().upper()
+    etype = _normalize_exam_type(payload.exam_type)
+    date_str = (payload.date or "").strip()[:10]
+    start_time = (payload.start_time or "").strip()[:5]
+    end_time = (payload.end_time or "").strip()[:5]
+    location = (payload.location or "").strip()
+    topics = (payload.topics or "").strip()
+    notes = (payload.notes or "").strip()
+    source = (payload.source or "manual").strip() or "manual"
+
+    conn = get_db_connection()
+    try:
+        cur = conn.cursor()
+        cur.execute(
+            """
+            INSERT INTO hust_exams (
+                course_code, course_name, exam_type, date, start_time, end_time,
+                location, topics, notes, source
+            ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+            """,
+            (course_code, course_name, etype, date_str, start_time, end_time, location, topics, notes, source),
+        )
+        new_id = cur.lastrowid
+
+        if len(date_str) == 10:
+            try:
+                datetime.date.fromisoformat(date_str)
+                cal_title = f"Thi {_exam_type_label(etype)}: {course_name}"
+                if course_code:
+                    cal_title += f" ({course_code})"
+                existing_cal = cur.execute(
+                    "SELECT id FROM calendar_events WHERE date = ? AND title = ?",
+                    (date_str, cal_title),
+                ).fetchone()
+                if not existing_cal:
+                    cal_desc = f"Lịch thi {_exam_type_label(etype)}"
+                    if topics:
+                        cal_desc += f". Kiến thức: {topics}"
+                    cur.execute(
+                        """
+                        INSERT INTO calendar_events (title, description, date, start_time, end_time, location, category, color, is_all_day, reminder_minutes)
+                        VALUES (?, ?, ?, ?, ?, ?, 'Study', '#B34E06', ?, 30)
+                        """,
+                        (cal_title, cal_desc, date_str, start_time or "08:00", end_time or start_time or "09:30", location, 0 if start_time else 1),
+                    )
+            except Exception:
+                pass
+
+        conn.commit()
+        return {"status": "success", "id": new_id, "exams": _load_upcoming_hust_exams(conn)}
+    finally:
+        conn.close()
+
+
+@router.delete("/api/hust/exams/{exam_id}")
+def delete_hust_exam(exam_id: int):
+    conn = get_db_connection()
+    try:
+        conn.execute("DELETE FROM hust_exams WHERE id = ?", (exam_id,))
+        conn.commit()
+        return {"status": "success", "exams": _load_upcoming_hust_exams(conn)}
     finally:
         conn.close()

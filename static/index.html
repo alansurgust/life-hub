@@ -1999,6 +1999,62 @@
       <!-- KPI Cards -->
       <div id="hustKpiGrid" class="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-3"></div>
 
+      <!-- Upcoming Exams Card -->
+      <div class="bg-[#FFF9F6] border border-[#BABDB2] rounded-3xl p-5 space-y-3 shadow-xs">
+        <div class="flex flex-wrap items-center justify-between gap-2">
+          <div>
+            <h3 class="text-sm font-extrabold text-[#352116] flex items-center gap-2">📝 Lịch thi sắp tới</h3>
+            <p class="text-[11px] text-[#6F7C6B]">Nhắn lịch thi qua Telegram (tên môn, giữa/cuối kì, thời gian, nội dung ôn) để AI tự phân tích &amp; lưu vào đây</p>
+          </div>
+          <button type="button" onclick="toggleHustExamForm()" class="px-3 py-1.5 rounded-xl bg-[#352116] text-[#FFF9F6] text-xs font-bold hover:opacity-90 cursor-pointer">+ Thêm lịch thi</button>
+        </div>
+
+        <form id="hustExamForm" onsubmit="submitHustExamForm(event)" class="hidden bg-[#FFF0E9] border border-[#BABDB2] rounded-2xl p-3.5 space-y-2.5 text-xs">
+          <div class="grid grid-cols-1 sm:grid-cols-3 gap-2">
+            <div>
+              <label class="block font-bold text-[#6F7C6B] mb-1">Môn thi *</label>
+              <input id="hustExamCourse" type="text" required placeholder="VD: Giải tích 3" class="w-full rounded-xl px-2.5 py-1.5 border border-[#BABDB2] bg-[#FFF9F6] font-semibold">
+            </div>
+            <div>
+              <label class="block font-bold text-[#6F7C6B] mb-1">Mã HP (nếu có)</label>
+              <input id="hustExamCode" type="text" placeholder="VD: MI1131" class="w-full rounded-xl px-2.5 py-1.5 border border-[#BABDB2] bg-[#FFF9F6] font-semibold uppercase">
+            </div>
+            <div>
+              <label class="block font-bold text-[#6F7C6B] mb-1">Loại thi</label>
+              <select id="hustExamType" class="w-full rounded-xl px-2.5 py-1.5 border border-[#BABDB2] bg-[#FFF9F6] font-bold">
+                <option value="midterm">Giữa kì</option>
+                <option value="final">Cuối kì</option>
+                <option value="quiz">Kiểm tra</option>
+              </select>
+            </div>
+          </div>
+          <div class="grid grid-cols-1 sm:grid-cols-3 gap-2">
+            <div>
+              <label class="block font-bold text-[#6F7C6B] mb-1">Ngày thi</label>
+              <input id="hustExamDate" type="date" class="w-full rounded-xl px-2.5 py-1.5 border border-[#BABDB2] bg-[#FFF9F6] font-semibold">
+            </div>
+            <div>
+              <label class="block font-bold text-[#6F7C6B] mb-1">Giờ thi</label>
+              <input id="hustExamTime" type="time" class="w-full rounded-xl px-2.5 py-1.5 border border-[#BABDB2] bg-[#FFF9F6] font-semibold">
+            </div>
+            <div>
+              <label class="block font-bold text-[#6F7C6B] mb-1">Phòng / Địa điểm</label>
+              <input id="hustExamLocation" type="text" placeholder="VD: D9-301" class="w-full rounded-xl px-2.5 py-1.5 border border-[#BABDB2] bg-[#FFF9F6] font-semibold">
+            </div>
+          </div>
+          <div>
+            <label class="block font-bold text-[#6F7C6B] mb-1">Nội dung kiến thức cần ôn</label>
+            <textarea id="hustExamTopics" rows="2" placeholder="VD: Chương 1-3, chuỗi số, chuỗi lũy thừa, tích phân bội..." class="w-full rounded-xl px-2.5 py-1.5 border border-[#BABDB2] bg-[#FFF9F6] font-medium"></textarea>
+          </div>
+          <div class="flex justify-end gap-2">
+            <button type="button" onclick="toggleHustExamForm(false)" class="px-3 py-1.5 rounded-xl bg-[#F2E4DC] text-[#352116] font-bold cursor-pointer">Hủy</button>
+            <button type="submit" class="px-4 py-1.5 rounded-xl bg-[#3E5247] text-[#FFF9F6] font-bold cursor-pointer">Lưu lịch thi</button>
+          </div>
+        </form>
+
+        <div id="hustUpcomingExams" class="space-y-2.5"></div>
+      </div>
+
       <!-- Target CPA & Simulator -->
       <div class="grid grid-cols-1 lg:grid-cols-12 gap-5">
         <div class="lg:col-span-5 bg-[#FFF9F6] border border-[#BABDB2] rounded-3xl p-5 space-y-3 shadow-xs">
@@ -2049,17 +2105,20 @@
         <div id="hustBlockProgress" class="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-3"></div>
       </div>
 
-      <!-- Full Course Table -->
+      <!-- Card 1: Regular Curriculum Courses (Grouped by Block) -->
       <div class="bg-[#FFF9F6] border border-[#BABDB2] rounded-3xl p-5 space-y-3 shadow-xs">
         <div class="flex flex-wrap items-center justify-between gap-2">
-          <div class="flex flex-wrap gap-1.5">
-            <button data-hust-filter="all" onclick="setHustCourseFilter('all')" class="px-3 py-1.5 rounded-xl text-xs font-bold bg-[#352116] text-[#FFF9F6] cursor-pointer">Tất cả</button>
-            <button data-hust-filter="in_progress" onclick="setHustCourseFilter('in_progress')" class="px-3 py-1.5 rounded-xl text-xs font-bold bg-[#F2E4DC] text-[#352116] cursor-pointer">Đang học</button>
-            <button data-hust-filter="completed" onclick="setHustCourseFilter('completed')" class="px-3 py-1.5 rounded-xl text-xs font-bold bg-[#F2E4DC] text-[#352116] cursor-pointer">Đã xong</button>
-            <button data-hust-filter="planned" onclick="setHustCourseFilter('planned')" class="px-3 py-1.5 rounded-xl text-xs font-bold bg-[#F2E4DC] text-[#352116] cursor-pointer">Dự kiến</button>
-            <button data-hust-filter="MOD" onclick="setHustCourseFilter('MOD')" class="px-3 py-1.5 rounded-xl text-xs font-bold bg-[#F2E4DC] text-[#352116] cursor-pointer">Mô đun đã chọn</button>
+          <div>
+            <h3 class="text-sm font-extrabold text-[#352116]">📚 Các học phần chương trình chuẩn (chia theo nhóm)</h3>
+            <p class="text-[11px] text-[#6F7C6B]">Phân nhóm theo khối kiến thức chuẩn K70 Cơ điện tử</p>
           </div>
-          <input id="hustCourseSearch" oninput="renderHustCoursesTable()" type="text" placeholder="Tìm mã HP hoặc tên môn..." class="rounded-xl px-3 py-1.5 text-xs border border-[#BABDB2] bg-[#FFF0E9] w-full sm:w-56">
+          <input id="hustCourseSearch" oninput="renderHustCoursesTable(); renderHustModulesTable();" type="text" placeholder="Tìm mã HP hoặc tên môn..." class="rounded-xl px-3 py-1.5 text-xs border border-[#BABDB2] bg-[#FFF0E9] w-full sm:w-56">
+        </div>
+        <div class="flex flex-wrap gap-1.5">
+          <button data-hust-filter="all" onclick="setHustCourseFilter('all')" class="px-3 py-1.5 rounded-xl text-xs font-bold bg-[#352116] text-[#FFF9F6] cursor-pointer">Tất cả</button>
+          <button data-hust-filter="in_progress" onclick="setHustCourseFilter('in_progress')" class="px-3 py-1.5 rounded-xl text-xs font-bold bg-[#F2E4DC] text-[#352116] cursor-pointer">Đang học</button>
+          <button data-hust-filter="completed" onclick="setHustCourseFilter('completed')" class="px-3 py-1.5 rounded-xl text-xs font-bold bg-[#F2E4DC] text-[#352116] cursor-pointer">Đã xong</button>
+          <button data-hust-filter="planned" onclick="setHustCourseFilter('planned')" class="px-3 py-1.5 rounded-xl text-xs font-bold bg-[#F2E4DC] text-[#352116] cursor-pointer">Dự kiến</button>
         </div>
         <div class="overflow-x-auto">
           <table class="w-full text-left border-collapse">
@@ -2068,7 +2127,6 @@
                 <th class="py-2 px-2">Mã HP</th>
                 <th class="py-2 px-2">Tên học phần</th>
                 <th class="py-2 px-2 text-center">TC</th>
-                <th class="py-2 px-2">Khối</th>
                 <th class="py-2 px-2 text-center">Kỳ</th>
                 <th class="py-2 px-2 text-center">QT</th>
                 <th class="py-2 px-2 text-center">Thi</th>
@@ -2078,6 +2136,52 @@
               </tr>
             </thead>
             <tbody id="hustCoursesTableBody"></tbody>
+          </table>
+        </div>
+      </div>
+
+      <!-- Card 2: Elective Modules (4 Modules with Checkboxes) -->
+      <div class="bg-[#FFF9F6] border border-[#BABDB2] rounded-3xl p-5 space-y-3 shadow-xs">
+        <div class="flex flex-wrap items-center justify-between gap-2">
+          <div>
+            <h3 class="text-sm font-extrabold text-[#352116]">🧩 Các học phần Mô đun tự chọn (4 Mô đun)</h3>
+            <p class="text-[11px] text-[#6F7C6B]">Tích chọn các mô đun muốn hiển thị để so sánh và theo dõi</p>
+          </div>
+        </div>
+        <div class="flex flex-wrap gap-2">
+          <label class="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl bg-[#FFF0E9] border border-[#BABDB2] text-xs font-bold text-[#352116] cursor-pointer select-none">
+            <input type="checkbox" data-hust-mod="MOD1" checked onchange="toggleHustModuleVisibility()" class="accent-[#352116] rounded cursor-pointer">
+            <span>MOD1: Hệ thống SX tự động</span>
+          </label>
+          <label class="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl bg-[#FFF0E9] border border-[#BABDB2] text-xs font-bold text-[#352116] cursor-pointer select-none">
+            <input type="checkbox" data-hust-mod="MOD2" checked onchange="toggleHustModuleVisibility()" class="accent-[#352116] rounded cursor-pointer">
+            <span>MOD2: Thiết bị tự động</span>
+          </label>
+          <label class="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl bg-[#FFF0E9] border border-[#BABDB2] text-xs font-bold text-[#352116] cursor-pointer select-none">
+            <input type="checkbox" data-hust-mod="MOD3" checked onchange="toggleHustModuleVisibility()" class="accent-[#352116] rounded cursor-pointer">
+            <span>MOD3: Robot</span>
+          </label>
+          <label class="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl bg-[#FFF0E9] border border-[#BABDB2] text-xs font-bold text-[#352116] cursor-pointer select-none">
+            <input type="checkbox" data-hust-mod="MOD4" checked onchange="toggleHustModuleVisibility()" class="accent-[#352116] rounded cursor-pointer">
+            <span>MOD4: HTCĐT thông minh</span>
+          </label>
+        </div>
+        <div class="overflow-x-auto">
+          <table class="w-full text-left border-collapse">
+            <thead>
+              <tr class="border-b border-[#BABDB2] text-[11px] font-bold text-[#6F7C6B] uppercase">
+                <th class="py-2 px-2">Mã HP</th>
+                <th class="py-2 px-2">Tên học phần</th>
+                <th class="py-2 px-2 text-center">TC</th>
+                <th class="py-2 px-2 text-center">Kỳ</th>
+                <th class="py-2 px-2 text-center">QT</th>
+                <th class="py-2 px-2 text-center">Thi</th>
+                <th class="py-2 px-2 text-center">Chữ</th>
+                <th class="py-2 px-2 text-center">Trạng thái</th>
+                <th class="py-2 px-2 text-right">Thao tác</th>
+              </tr>
+            </thead>
+            <tbody id="hustModulesTableBody"></tbody>
           </table>
         </div>
       </div>
@@ -2889,7 +2993,7 @@
   <script src="/static/js/app.js?v=3.7.0"></script>
   <script src="/static/js/life_hub.js?v=3.8.0"></script>
   <script src="/static/js/calendar_budgets.js?v=3.7.0"></script>
-  <script src="/static/js/hust_academic.js?v=3.7.0"></script>
+  <script src="/static/js/hust_academic.js?v=3.8.0"></script>
   <script src="/static/js/location_tracker.js?v=1.0.2"></script>
   <script src="/static/js/journal_timeline.js?v=1.0.0"></script>
   <script src="/static/js/exam_countdown.js?v=1.0.0"></script>

@@ -635,6 +635,24 @@ def init_db():
         )
         """, ()),
         ("""
+        CREATE TABLE IF NOT EXISTS hust_exams (
+            id INTEGER PRIMARY KEY AUTOINCREMENT,
+            course_code TEXT DEFAULT '',
+            course_name TEXT NOT NULL,
+            exam_type TEXT DEFAULT 'midterm',
+            date TEXT DEFAULT '',
+            start_time TEXT DEFAULT '',
+            end_time TEXT DEFAULT '',
+            location TEXT DEFAULT '',
+            topics TEXT DEFAULT '',
+            notes TEXT DEFAULT '',
+            source TEXT DEFAULT 'telegram',
+            created_at DATETIME DEFAULT CURRENT_TIMESTAMP,
+            updated_at DATETIME DEFAULT CURRENT_TIMESTAMP
+        )
+        """, ()),
+        ("CREATE INDEX IF NOT EXISTS idx_hust_exams_date ON hust_exams(date)", ()),
+        ("""
         CREATE TABLE IF NOT EXISTS location_points (
             id INTEGER PRIMARY KEY AUTOINCREMENT,
             tst INTEGER NOT NULL,

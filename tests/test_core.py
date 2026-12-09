@@ -366,6 +366,87 @@ class TestLifeHubCore(unittest.TestCase):
         self.assertTrue(is_garbage_activity_log("User asked for today's route. Logged GPS data."))
         self.assertFalse(is_garbage_activity_log("Đang đi ăn trưa cùng bạn"))
 
+    def test_hust_exams_table_and_telegram_add_exam(self):
+        import tempfile
+        from unittest.mock import patch
+        from app.ai import telegram_bot
+        from app.routers.hust_academic import _load_upcoming_hust_exams
+
+        with tempfile.TemporaryDirectory() as tmpdir:
+            db_path = os.path.join(tmpdir, "test_exams.db")
+
+            def _make_conn():
+                c = sqlite3.connect(db_path)
+                c.row_factory = sqlite3.Row
+                return c
+
+            c_init = _make_conn()
+            c_init.executescript(
+                """
+                CREATE TABLE hust_exams (
+                    id INTEGER PRIMARY KEY AUTOINCREMENT,
+                    course_code TEXT DEFAULT '',
+                    course_name TEXT NOT NULL,
+                    exam_type TEXT DEFAULT 'midterm',
+                    date TEXT DEFAULT '',
+                    start_time TEXT DEFAULT '',
+                    end_time TEXT DEFAULT '',
+                    location TEXT DEFAULT '',
+                    topics TEXT DEFAULT '',
+                    notes TEXT DEFAULT '',
+                    source TEXT DEFAULT 'telegram',
+                    created_at DATETIME DEFAULT CURRENT_TIMESTAMP,
+                    updated_at DATETIME DEFAULT CURRENT_TIMESTAMP
+                );
+                CREATE TABLE calendar_events (
+                    id INTEGER PRIMARY KEY AUTOINCREMENT,
+                    title TEXT NOT NULL,
+                    description TEXT DEFAULT '',
+                    date TEXT NOT NULL,
+                    start_time TEXT DEFAULT '',
+                    end_time TEXT DEFAULT '',
+                    location TEXT DEFAULT '',
+                    category TEXT DEFAULT 'Personal',
+                    color TEXT DEFAULT '#6F7C6B',
+                    is_all_day INTEGER DEFAULT 0,
+                    reminder_minutes INTEGER DEFAULT 30
+                );
+                """
+            )
+            c_init.commit()
+            c_init.close()
+
+            with patch.object(telegram_bot, "get_db_connection", side_effect=_make_conn):
+                mutated, notes = telegram_bot._execute_bot_actions([
+                    {
+                        "type": "add_exam",
+                        "course_name": "Giải tích 3",
+                        "course_code": "MI1131",
+                        "exam_type": "midterm",
+                        "date": "2027-01-15",
+                        "start_time": "09:00",
+                        "location": "D9-301",
+                        "topics": "Chương 1-3: Chuỗi số, chuỗi lũy thừa, tích phân bội",
+                    }
+                ])
+                self.assertTrue(mutated)
+                self.assertTrue(any("Giữa kì" in n and "Giải tích 3" in n for n in notes))
+
+            c_chk = _make_conn()
+            exams = _load_upcoming_hust_exams(c_chk)
+            self.assertEqual(len(exams), 1)
+            self.assertEqual(exams[0]["exam_type"], "midterm")
+            self.assertEqual(exams[0]["exam_type_label"], "Giữa kì")
+            self.assertEqual(exams[0]["course_code"], "MI1131")
+            self.assertIn("Chuỗi số", exams[0]["topics"])
+            self.assertIsNotNone(exams[0]["days_until"])
+
+            cal_row = c_chk.execute("SELECT title, location FROM calendar_events").fetchone()
+            self.assertIsNotNone(cal_row)
+            self.assertIn("Thi Giữa kì: Giải tích 3", cal_row["title"])
+            self.assertEqual(cal_row["location"], "D9-301")
+            c_chk.close()
+
 
 if __name__ == "__main__":
     unittest.main()

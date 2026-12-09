@@ -2,6 +2,37 @@
 let hustData = null;
 let hustCourseFilter = 'all';
 
+const HUST_BLOCK_ORDER = ['LLCT', 'TKHCB', 'CSCLN', 'KTBT', 'TT_DATN', 'GDQP', 'GDTC'];
+const HUST_BLOCK_LABELS = {
+  LLCT: 'Lý luận chính trị & Pháp luật',
+  TKHCB: 'Toán và Khoa học cơ bản',
+  CSCLN: 'Cơ sở cốt lõi ngành',
+  KTBT: 'Kiến thức bổ trợ',
+  TT_DATN: 'Thực tập & Đồ án tốt nghiệp',
+  GDQP: 'Giáo dục Quốc phòng - An ninh (GDQP-AN)',
+  GDTC: 'Giáo dục Thể chất (GDTC)',
+};
+
+const HUST_MODULE_ORDER = ['MOD1', 'MOD2', 'MOD3', 'MOD4'];
+const HUST_MODULE_LABELS = {
+  MOD1: 'Mô đun 1: Hệ thống sản xuất tự động',
+  MOD2: 'Mô đun 2: Thiết bị tự động',
+  MOD3: 'Mô đun 3: Robot',
+  MOD4: 'Mô đun 4: Hệ thống cơ điện tử thông minh',
+};
+
+function getHustVisibleModules() {
+  try {
+    const raw = localStorage.getItem('hust_visible_modules');
+    if (raw) {
+      const arr = JSON.parse(raw);
+      if (Array.isArray(arr)) return arr;
+    }
+  } catch (e) {}
+  return [...HUST_MODULE_ORDER];
+}
+let hustVisibleModules = getHustVisibleModules();
+
 function escHust(str) {
   return String(str ?? '')
     .replace(/&/g, '&amp;')
@@ -194,8 +225,128 @@ function renderHustAcademic() {
     `).join('');
   }
 
-  // 5. Courses Table
+  // 5. Upcoming Exams, Regular Courses (Grouped) & Modules (Checkboxes)
+  renderHustUpcomingExams();
   renderHustCoursesTable();
+  renderHustModulesTable();
+}
+
+function formatHustExamDate(isoDate) {
+  if (!isoDate || isoDate.length < 10) return 'Chưa rõ ngày';
+  const parts = isoDate.slice(0, 10).split('-');
+  if (parts.length !== 3) return isoDate;
+  return `${parts[2]}/${parts[1]}/${parts[0]}`;
+}
+
+function renderHustUpcomingExams() {
+  const wrap = document.getElementById('hustUpcomingExams');
+  if (!wrap || !hustData) return;
+  const exams = hustData.upcoming_exams || [];
+  if (!exams.length) {
+    wrap.innerHTML = `
+      <div class="bg-[#FFF0E9]/60 border border-dashed border-[#BABDB2] rounded-2xl p-6 text-center space-y-1">
+        <div class="text-sm font-extrabold text-[#352116]">Chưa có lịch thi</div>
+        <div class="text-xs text-[#6F7C6B]">Khi có lịch thi giữa kì hoặc cuối kì, hãy nhắn qua Telegram (hoặc bấm "+ Thêm lịch thi") để AI tự phân tích môn thi, thời gian và nội dung kiến thức.</div>
+      </div>
+    `;
+    return;
+  }
+
+  wrap.innerHTML = exams.map(ex => {
+    const typeLabel = ex.exam_type_label || (ex.exam_type === 'final' ? 'Cuối kì' : ex.exam_type === 'quiz' ? 'Kiểm tra' : 'Giữa kì');
+    const typeCls = ex.exam_type === 'final'
+      ? 'bg-[#FCF0E3] text-[#B34E06] border-[#E7A366]'
+      : ex.exam_type === 'quiz'
+        ? 'bg-[#EEF1ED] text-[#3E5247] border-[#BABDB2]'
+        : 'bg-[#F2E4DC] text-[#352116] border-[#BABDB2]';
+
+    let countdownBadge = '<span class="px-2 py-0.5 rounded-full text-[11px] font-bold bg-[#F2E4DC] text-[#6F7C6B]">Chưa rõ ngày</span>';
+    if (typeof ex.days_until === 'number') {
+      if (ex.days_until === 0) countdownBadge = '<span class="px-2 py-0.5 rounded-full text-[11px] font-extrabold bg-[#B34E06] text-[#FFF9F6]">Hôm nay</span>';
+      else if (ex.days_until === 1) countdownBadge = '<span class="px-2 py-0.5 rounded-full text-[11px] font-extrabold bg-[#E7A366] text-[#352116]">Ngày mai</span>';
+      else if (ex.days_until > 1) countdownBadge = `<span class="px-2 py-0.5 rounded-full text-[11px] font-bold bg-[#E2E8E0] text-[#3E5247]">Còn ${ex.days_until} ngày</span>`;
+    }
+
+    const timeText = ex.start_time ? `${ex.start_time}${ex.end_time ? ' – ' + ex.end_time : ''}` : 'Chưa rõ giờ';
+    return `
+      <div class="bg-[#FFF0E9]/70 border border-[#BABDB2] rounded-2xl p-3.5 space-y-2">
+        <div class="flex flex-wrap items-start justify-between gap-2">
+          <div class="space-y-1">
+            <div class="flex flex-wrap items-center gap-1.5">
+              <span class="px-2.5 py-0.5 rounded-full text-[11px] font-extrabold border ${typeCls}">${escHust(typeLabel)}</span>
+              ${ex.course_code ? `<span class="px-2 py-0.5 rounded-full text-[11px] font-bold bg-[#352116] text-[#FFF9F6]">${escHust(ex.course_code)}</span>` : ''}
+              ${countdownBadge}
+            </div>
+            <div class="text-sm font-extrabold text-[#352116]">${escHust(ex.course_name)}</div>
+          </div>
+          <button type="button" onclick="deleteHustExam(${ex.id})" class="px-2.5 py-1 rounded-lg bg-[#FFF9F6] border border-[#BABDB2] text-[11px] font-bold text-[#B34E06] hover:bg-[#FCF0E3] cursor-pointer">Xóa</button>
+        </div>
+        <div class="flex flex-wrap items-center gap-x-4 gap-y-1 text-xs text-[#352116]">
+          <span>📅 <b>${escHust(formatHustExamDate(ex.date))}</b> • ⏰ <b>${escHust(timeText)}</b></span>
+          ${ex.location ? `<span>📍 Phòng: <b>${escHust(ex.location)}</b></span>` : ''}
+        </div>
+        ${ex.topics ? `
+          <div class="bg-[#FFF9F6] border border-[#BABDB2]/70 rounded-xl px-3 py-2 text-xs text-[#352116] leading-relaxed">
+            <span class="font-extrabold text-[#3E5247]">📖 Nội dung kiến thức:</span> ${escHust(ex.topics)}
+          </div>
+        ` : ''}
+      </div>
+    `;
+  }).join('');
+}
+
+function toggleHustExamForm(forceState) {
+  const form = document.getElementById('hustExamForm');
+  if (!form) return;
+  if (typeof forceState === 'boolean') {
+    form.classList.toggle('hidden', !forceState);
+  } else {
+    form.classList.toggle('hidden');
+  }
+}
+
+async function submitHustExamForm(e) {
+  e.preventDefault();
+  const payload = {
+    course_name: document.getElementById('hustExamCourse')?.value.trim() || '',
+    course_code: document.getElementById('hustExamCode')?.value.trim().toUpperCase() || '',
+    exam_type: document.getElementById('hustExamType')?.value || 'midterm',
+    date: document.getElementById('hustExamDate')?.value || '',
+    start_time: document.getElementById('hustExamTime')?.value || '',
+    location: document.getElementById('hustExamLocation')?.value.trim() || '',
+    topics: document.getElementById('hustExamTopics')?.value.trim() || '',
+    source: 'manual',
+  };
+  if (!payload.course_name) return;
+  try {
+    const res = await fetch('/api/hust/exams', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify(payload),
+    });
+    if (!res.ok) throw new Error('Save exam failed');
+    const data = await res.json();
+    hustData.upcoming_exams = data.exams || [];
+    document.getElementById('hustExamForm')?.reset();
+    toggleHustExamForm(false);
+    renderHustUpcomingExams();
+    if (typeof showToast === 'function') showToast('Đã lưu lịch thi mới', 'success');
+  } catch (err) {
+    if (typeof showToast === 'function') showToast('Lỗi khi lưu lịch thi', 'error');
+  }
+}
+
+async function deleteHustExam(examId) {
+  try {
+    const res = await fetch(`/api/hust/exams/${examId}`, { method: 'DELETE' });
+    if (!res.ok) throw new Error('Delete exam failed');
+    const data = await res.json();
+    hustData.upcoming_exams = data.exams || [];
+    renderHustUpcomingExams();
+    if (typeof showToast === 'function') showToast('Đã xóa lịch thi', 'success');
+  } catch (err) {
+    if (typeof showToast === 'function') showToast('Lỗi khi xóa lịch thi', 'error');
+  }
 }
 
 function setHustCourseFilter(filterVal) {
@@ -207,36 +358,20 @@ function setHustCourseFilter(filterVal) {
       : 'px-3 py-1.5 rounded-xl text-xs font-bold bg-[#F2E4DC] text-[#352116] hover:opacity-80 cursor-pointer';
   });
   renderHustCoursesTable();
+  renderHustModulesTable();
 }
 
-function renderHustCoursesTable() {
-  const tbody = document.getElementById('hustCoursesTableBody');
-  if (!tbody || !hustData) return;
-  const q = (document.getElementById('hustCourseSearch')?.value || '').trim().toLowerCase();
-  const selMod = (hustData.profile?.selected_module || 'MOD1').toUpperCase();
-
-  let list = hustData.courses || [];
-  if (hustCourseFilter === 'completed' || hustCourseFilter === 'in_progress' || hustCourseFilter === 'planned') {
-    list = list.filter(c => c.status === hustCourseFilter);
-  } else if (hustCourseFilter === 'MOD') {
-    list = list.filter(c => c.module_group === 'MOD' && (c.module_tags || '').split(',').includes(selMod));
-  }
-  if (q) {
-    list = list.filter(c => (c.code || '').toLowerCase().includes(q) || (c.name || '').toLowerCase().includes(q));
-  }
-
+function renderHustCourseRowHtml(c) {
   const statusBadge = (s) => {
     if (s === 'completed') return '<span class="px-2 py-0.5 rounded-full text-[10px] font-bold bg-[#E2E8E0] text-[#3E5247]">Đã xong</span>';
     if (s === 'in_progress') return '<span class="px-2 py-0.5 rounded-full text-[10px] font-bold bg-[#FCF0E3] text-[#B34E06]">Đang học</span>';
     return '<span class="px-2 py-0.5 rounded-full text-[10px] font-bold bg-[#F2E4DC] text-[#6F7C6B]">Dự kiến</span>';
   };
-
-  tbody.innerHTML = list.map(c => `
+  return `
     <tr class="border-b border-[#BABDB2]/40 hover:bg-[#F2E4DC]/30 text-xs">
       <td class="py-2 px-2 font-bold text-[#352116] whitespace-nowrap">${escHust(c.code)}</td>
       <td class="py-2 px-2 font-semibold text-[#352116]">${escHust(c.name)}</td>
       <td class="py-2 px-2 text-center font-bold">${c.credits}</td>
-      <td class="py-2 px-2 text-[11px] text-[#6F7C6B]">${escHust(c.module_group)}${c.module_tags ? ' (' + escHust(c.module_tags) + ')' : ''}</td>
       <td class="py-2 px-2 text-center">${c.semester ? escHust(c.semester) : 'Kỳ ' + (c.recommended_term || '-')}</td>
       <td class="py-2 px-2 text-center">${c.qt_score !== null && c.qt_score !== undefined ? c.qt_score : '-'}</td>
       <td class="py-2 px-2 text-center">${c.exam_score !== null && c.exam_score !== undefined ? c.exam_score : '-'}</td>
@@ -246,7 +381,121 @@ function renderHustCoursesTable() {
         <button onclick="openEditHustCourse(${c.id})" class="px-2 py-1 rounded-lg bg-[#F2E4DC] hover:bg-[#E2E5DE] text-[#352116] font-bold text-[11px] cursor-pointer">Sửa</button>
       </td>
     </tr>
-  `).join('') || '<tr><td colspan="10" class="py-4 text-center text-xs text-[#6F7C6B]">Không có học phần nào khớp bộ lọc.</td></tr>';
+  `;
+}
+
+function filterHustCourseItem(c, q) {
+  if (hustCourseFilter === 'completed' || hustCourseFilter === 'in_progress' || hustCourseFilter === 'planned') {
+    if (c.status !== hustCourseFilter) return false;
+  }
+  if (q) {
+    const code = (c.code || '').toLowerCase();
+    const name = (c.name || '').toLowerCase();
+    if (!code.includes(q) && !name.includes(q)) return false;
+  }
+  return true;
+}
+
+function renderHustCoursesTable() {
+  const tbody = document.getElementById('hustCoursesTableBody');
+  if (!tbody || !hustData) return;
+  const q = (document.getElementById('hustCourseSearch')?.value || '').trim().toLowerCase();
+
+  const regularCourses = (hustData.courses || []).filter(
+    c => c.module_group !== 'MOD' && filterHustCourseItem(c, q)
+  );
+
+  const grouped = {};
+  regularCourses.forEach(c => {
+    const grp = c.module_group || 'OTHER';
+    if (!grouped[grp]) grouped[grp] = [];
+    grouped[grp].push(c);
+  });
+
+  const orderedKeys = [
+    ...HUST_BLOCK_ORDER.filter(k => grouped[k]?.length),
+    ...Object.keys(grouped).filter(k => !HUST_BLOCK_ORDER.includes(k)),
+  ];
+
+  if (!orderedKeys.length) {
+    tbody.innerHTML = '<tr><td colspan="9" class="py-4 text-center text-xs text-[#6F7C6B]">Không có học phần nào khớp bộ lọc.</td></tr>';
+    return;
+  }
+
+  tbody.innerHTML = orderedKeys.map(grpKey => {
+    const items = grouped[grpKey];
+    const label = HUST_BLOCK_LABELS[grpKey] || grpKey;
+    const totalTc = items.reduce((acc, item) => acc + Number(item.credits || 0), 0);
+    const doneTc = items.filter(item => item.status === 'completed').reduce((acc, item) => acc + Number(item.credits || 0), 0);
+    const headerRow = `
+      <tr class="bg-[#F2E4DC]/70 border-y border-[#BABDB2]/70">
+        <td colspan="9" class="py-2 px-2.5 text-xs font-extrabold text-[#352116]">
+          <div class="flex items-center justify-between gap-2">
+            <span>📂 ${escHust(label)} <span class="font-semibold text-[#6F7C6B]">(${items.length} học phần)</span></span>
+            <span class="text-[11px] font-bold text-[#3E5247]">${doneTc}/${totalTc} TC</span>
+          </div>
+        </td>
+      </tr>
+    `;
+    return headerRow + items.map(renderHustCourseRowHtml).join('');
+  }).join('');
+}
+
+function toggleHustModuleVisibility() {
+  const checked = [];
+  document.querySelectorAll('[data-hust-mod]').forEach(cb => {
+    if (cb.checked) checked.push(cb.getAttribute('data-hust-mod'));
+  });
+  hustVisibleModules = checked;
+  try {
+    localStorage.setItem('hust_visible_modules', JSON.stringify(checked));
+  } catch (e) {}
+  renderHustModulesTable();
+}
+
+function renderHustModulesTable() {
+  const tbody = document.getElementById('hustModulesTableBody');
+  if (!tbody || !hustData) return;
+
+  // Sync checkbox UI state with hustVisibleModules
+  document.querySelectorAll('[data-hust-mod]').forEach(cb => {
+    const modKey = cb.getAttribute('data-hust-mod');
+    cb.checked = hustVisibleModules.includes(modKey);
+  });
+
+  if (!hustVisibleModules.length) {
+    tbody.innerHTML = '<tr><td colspan="9" class="py-5 text-center text-xs text-[#6F7C6B]">Tích chọn ít nhất 1 mô đun ở trên để hiển thị danh sách học phần.</td></tr>';
+    return;
+  }
+
+  const q = (document.getElementById('hustCourseSearch')?.value || '').trim().toLowerCase();
+  const modCourses = (hustData.courses || []).filter(
+    c => c.module_group === 'MOD' && filterHustCourseItem(c, q)
+  );
+
+  const htmlParts = [];
+  HUST_MODULE_ORDER.forEach(modKey => {
+    if (!hustVisibleModules.includes(modKey)) return;
+    const items = modCourses.filter(c =>
+      (c.module_tags || '').split(',').map(s => s.trim().toUpperCase()).includes(modKey)
+    );
+    if (!items.length) return;
+    const totalTc = items.reduce((acc, item) => acc + Number(item.credits || 0), 0);
+    const doneTc = items.filter(item => item.status === 'completed').reduce((acc, item) => acc + Number(item.credits || 0), 0);
+    htmlParts.push(`
+      <tr class="bg-[#EEF1ED] border-y border-[#BABDB2]/70">
+        <td colspan="9" class="py-2 px-2.5 text-xs font-extrabold text-[#3E5247]">
+          <div class="flex items-center justify-between gap-2">
+            <span>🧩 ${escHust(HUST_MODULE_LABELS[modKey] || modKey)} <span class="font-semibold text-[#6F7C6B]">(${items.length} học phần)</span></span>
+            <span class="text-[11px] font-bold text-[#3E5247]">${doneTc}/${totalTc} TC</span>
+          </div>
+        </td>
+      </tr>
+    `);
+    htmlParts.push(items.map(renderHustCourseRowHtml).join(''));
+  });
+
+  tbody.innerHTML = htmlParts.join('') || '<tr><td colspan="9" class="py-4 text-center text-xs text-[#6F7C6B]">Không có học phần mô đun nào khớp bộ lọc.</td></tr>';
 }
 
 async function saveHustProfile() {

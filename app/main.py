@@ -3859,6 +3859,7 @@ def export_sync_data():
         daily_activity_logs = _safe_fetch_all("daily_activity_logs")
         hust_profile = _safe_fetch_all("hust_profile")
         hust_courses = _safe_fetch_all("hust_courses")
+        hust_exams = _safe_fetch_all("hust_exams")
         health_metrics = _safe_fetch_all("health_metrics")
         user_rules = _safe_fetch_all("user_rules")
 
@@ -3887,6 +3888,7 @@ def export_sync_data():
             "daily_activity_logs": daily_activity_logs,
             "hust_profile": hust_profile,
             "hust_courses": hust_courses,
+            "hust_exams": hust_exams,
             "health_metrics": health_metrics,
             "user_rules": user_rules,
         }
@@ -4524,6 +4526,41 @@ def import_sync_data(payload: dict):
                     str(hc.get("class_code") or ""), str(hc.get("schedule_info") or ""), str(hc.get("notes") or ""),
                 ),
             )
+
+        for he in payload.get("hust_exams", []):
+            he_name = str(he.get("course_name") or "").strip()
+            if not he_name:
+                continue
+            he_type = str(he.get("exam_type") or "midterm").strip()
+            he_date = str(he.get("date") or "").strip()
+            he_start = str(he.get("start_time") or "").strip()
+            existing_he = c.execute(
+                "SELECT id FROM hust_exams WHERE LOWER(course_name) = LOWER(?) AND exam_type = ? AND date = ? AND start_time = ?",
+                (he_name, he_type, he_date, he_start),
+            ).fetchone()
+            if existing_he:
+                continue
+            c.execute(
+                """
+                INSERT INTO hust_exams (
+                    course_code, course_name, exam_type, date, start_time, end_time,
+                    location, topics, notes, source
+                ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+                """,
+                (
+                    str(he.get("course_code") or ""),
+                    he_name,
+                    he_type,
+                    he_date,
+                    he_start,
+                    str(he.get("end_time") or ""),
+                    str(he.get("location") or ""),
+                    str(he.get("topics") or ""),
+                    str(he.get("notes") or ""),
+                    str(he.get("source") or "manual"),
+                ),
+            )
+            changes_count += 1
 
         # 13. User Rules (AI auto-categorization rules)
         for ur in payload.get("user_rules", []):
