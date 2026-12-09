@@ -476,6 +476,68 @@ class TestLifeHubCore(unittest.TestCase):
             self.assertEqual(cal_row["location"], "D9-301")
             c_chk.close()
 
+    def test_subscription_renewal_history_and_sepay_match(self):
+        from app.routers.subscriptions import find_subscription_renewal_candidates, confirm_subscription_renewal
+
+        conn = sqlite3.connect(":memory:")
+        conn.row_factory = sqlite3.Row
+        conn.executescript(
+            """
+            CREATE TABLE subscriptions (
+                id INTEGER PRIMARY KEY AUTOINCREMENT,
+                name TEXT NOT NULL,
+                amount REAL NOT NULL,
+                billing_cycle TEXT NOT NULL DEFAULT 'monthly',
+                start_date TEXT NOT NULL,
+                end_date TEXT NOT NULL,
+                category TEXT DEFAULT 'Bills & Utilities',
+                status TEXT DEFAULT 'active',
+                notes TEXT DEFAULT '',
+                created_at DATETIME DEFAULT CURRENT_TIMESTAMP,
+                updated_at DATETIME DEFAULT CURRENT_TIMESTAMP
+            );
+            CREATE TABLE subscription_renewals (
+                id INTEGER PRIMARY KEY AUTOINCREMENT,
+                subscription_id INTEGER NOT NULL,
+                renewed_date TEXT NOT NULL,
+                amount REAL NOT NULL,
+                tx_id INTEGER,
+                note TEXT DEFAULT '',
+                source TEXT DEFAULT 'manual',
+                created_at DATETIME DEFAULT CURRENT_TIMESTAMP
+            );
+            INSERT INTO subscriptions (id, name, amount, billing_cycle, start_date, end_date, status)
+            VALUES (1, 'ElevenLabs Starter', 175000, 'monthly', '2026-11-09', '2026-12-09', 'active');
+            """
+        )
+
+        cands = find_subscription_renewal_candidates(
+            conn,
+            [
+                {"id": 101, "type": "expense", "amount": 182000, "date": "2026-12-09", "description": "ELEVENLABS.IO CARD 1234", "raw_description": "MB ELEVENLABS.IO"},
+                {"id": 102, "type": "expense", "amount": 35000, "date": "2026-12-09", "description": "HIGHLANDS COFFEE", "raw_description": ""},
+            ],
+        )
+        self.assertEqual(len(cands), 1)
+        self.assertEqual(cands[0]["subscription_id"], 1)
+        self.assertEqual(cands[0]["tx_amount"], 182000.0)
+        self.assertEqual(cands[0]["new_end_date"], "2027-01-09")
+
+        res = confirm_subscription_renewal(
+            conn, 1, renewed_date="2026-12-09", amount=182000, tx_id=101, note="ELEVENLABS.IO", source="sepay_confirmed"
+        )
+        conn.commit()
+        self.assertTrue(res["price_changed"])
+        self.assertEqual(res["new_amount"], 182000.0)
+        sub_row = conn.execute("SELECT amount, start_date, end_date FROM subscriptions WHERE id = 1").fetchone()
+        self.assertEqual(float(sub_row["amount"]), 182000.0)
+        self.assertEqual(sub_row["end_date"], "2027-01-09")
+        ren_row = conn.execute("SELECT renewed_date, amount, source FROM subscription_renewals WHERE subscription_id = 1").fetchone()
+        self.assertEqual(ren_row["renewed_date"], "2026-12-09")
+        self.assertEqual(float(ren_row["amount"]), 182000.0)
+        self.assertEqual(ren_row["source"], "sepay_confirmed")
+        conn.close()
+
 
 if __name__ == "__main__":
     unittest.main()

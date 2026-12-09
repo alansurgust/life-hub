@@ -1941,7 +1941,50 @@ async def _extract_receipt_from_photo(file_id: str) -> Tuple[Optional[Dict[str, 
 
 
 _PENDING_OCR_TX: Dict[str, Dict[str, Any]] = {}
+_PENDING_SUB_RENEWALS: Dict[str, Dict[str, Any]] = {}
 _SEEN_UPDATE_IDS: Dict[int, float] = {}
+
+
+async def notify_subscription_renewal_candidate(cand: Dict[str, Any]) -> None:
+    """Send an interactive Telegram confirmation message when an MB/SePay expense matches a subscription renewal."""
+    import uuid
+    token = uuid.uuid4().hex[:10]
+    _PENDING_SUB_RENEWALS[token] = dict(cand)
+    if len(_PENDING_SUB_RENEWALS) > 50:
+        oldest_key = next(iter(_PENDING_SUB_RENEWALS))
+        _PENDING_SUB_RENEWALS.pop(oldest_key, None)
+
+    sub_name = str(cand.get("subscription_name") or "Gói đăng ký")
+    old_amt = float(cand.get("old_amount") or 0)
+    tx_amt = float(cand.get("tx_amount") or 0)
+    tx_date = str(cand.get("tx_date") or "")
+    due_date = str(cand.get("due_date") or "")
+    new_end = str(cand.get("new_end_date") or "")
+    tx_desc = str(cand.get("tx_description") or "")
+
+    price_line = f"• Số tiền thu MB: {int(round(tx_amt)):,} VND"
+    if abs(tx_amt - old_amt) >= 1.0:
+        price_line += f" (giá cũ {int(round(old_amt)):,} VND -> tự cập nhật giá mới)"
+
+    msg_txt = (
+        f"🔔 Phát hiện giao dịch MB khớp ngày gia hạn:\n"
+        f"• Gói: {sub_name}\n"
+        f"{price_line}\n"
+        f"• Ngày giao dịch: {tx_date} (hạn: {due_date})\n"
+        f"• Nội dung MB: {tx_desc}\n"
+        f"• Chu kỳ mới dự kiến: {tx_date} → {new_end}\n\n"
+        f"Xác nhận đây là giao dịch gia hạn gói này?"
+    )
+    markup = {
+        "inline_keyboard": [
+            [
+                {"text": "✅ Xác nhận gia hạn", "callback_data": f"sub_ren_ok_{token}"},
+                {"text": "❌ Không phải", "callback_data": f"sub_ren_no_{token}"},
+            ]
+        ]
+    }
+    for cid in _get_allowed_chat_ids():
+        await send_telegram_message(cid, msg_txt, reply_markup=markup)
 
 
 def _is_duplicate_update(update_id: Any) -> bool:
@@ -1980,6 +2023,49 @@ async def handle_telegram_update(update: Dict[str, Any]) -> bool:
         if allowed and str(cb_chat_id) not in allowed:
             await answer_callback_query(cb_id, "Unauthorized")
             return False
+
+        if cb_data.startswith("sub_ren_ok_") or cb_data.startswith("sub_ren_no_"):
+            is_ok = cb_data.startswith("sub_ren_ok_")
+            token = cb_data.split("_", 3)[3].strip() if cb_data.count("_") >= 3 else ""
+            cand = _PENDING_SUB_RENEWALS.pop(token, None)
+            if not is_ok:
+                await answer_callback_query(cb_id, "Đã bỏ qua")
+                if cb_msg_id:
+                    await edit_telegram_message(cb_chat_id, int(cb_msg_id), "❌ Đã bỏ qua (không phải gia hạn gói đăng ký).", reply_markup={"inline_keyboard": []})
+                return False
+            if not cand:
+                await answer_callback_query(cb_id, "Phiên xác nhận đã hết hạn hoặc đã xử lý")
+                return False
+            from app.routers.subscriptions import confirm_subscription_renewal
+            conn = get_db_connection()
+            try:
+                res = confirm_subscription_renewal(
+                    conn,
+                    int(cand["subscription_id"]),
+                    renewed_date=str(cand.get("tx_date") or ""),
+                    amount=float(cand.get("tx_amount") or 0),
+                    tx_id=cand.get("tx_id"),
+                    note=str(cand.get("tx_description") or "")[:120],
+                    source="sepay_confirmed",
+                )
+                conn.commit()
+            finally:
+                conn.close()
+            try:
+                from app.main import sync_manager
+                sync_manager.broadcast({"event": "data_changed", "tab": "subscriptions", "action": "renew", "id": res["id"]})
+            except Exception:
+                pass
+            await answer_callback_query(cb_id, "✅ Đã xác nhận gia hạn!")
+            if cb_msg_id:
+                price_note = f" (cập nhật giá mới từ {int(round(res['old_amount'])):,} -> {int(round(res['new_amount'])):,} VND)" if res.get("price_changed") else ""
+                await edit_telegram_message(
+                    cb_chat_id,
+                    int(cb_msg_id),
+                    f"✅ Đã xác nhận gia hạn {res['name']}:\n• Ngày: {res['start_date']} → {res['end_date']}\n• Số tiền: {int(round(res['new_amount'])):,} VND{price_note}",
+                    reply_markup={"inline_keyboard": []},
+                )
+            return True
 
         if cb_data.startswith("ocrsave:") or cb_data.startswith("ocrcancel:"):
             pid = cb_data.split(":", 1)[1].strip()

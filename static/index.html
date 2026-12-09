@@ -2573,6 +2573,36 @@
     </div>
   </div>
 
+  <!-- Renew Subscription Modal (with Date & New Amount) -->
+  <div id="subRenewModal" class="hidden fixed inset-0 z-50 bg-black/40 backdrop-blur-xs flex items-center justify-center p-4">
+    <div class="bg-[#FFF9F6] border border-[#BABDB2] rounded-2xl w-full max-w-sm p-5 sm:p-6 shadow-2xl space-y-4">
+      <div class="flex items-center justify-between">
+        <h3 id="subRenewTitle" class="text-base font-extrabold text-[#352116]">Renew Subscription</h3>
+        <button type="button" onclick="closeRenewSubscriptionModal()" class="text-[#6F7C6B] hover:text-[#352116] cursor-pointer"><i data-lucide="x" class="w-4 h-4"></i></button>
+      </div>
+      <form onsubmit="submitRenewSubscription(event)" class="space-y-3 text-xs">
+        <input type="hidden" id="subRenewIdInput">
+        <div>
+          <label class="block font-bold text-[#6F7C6B] mb-1">Renewal Date</label>
+          <input type="date" id="subRenewDateInput" required class="w-full px-3 py-2 rounded-xl bg-[#FFF0E9] border border-[#BABDB2] text-[#352116] font-semibold outline-none">
+        </div>
+        <div>
+          <label class="block font-bold text-[#6F7C6B] mb-1">Amount Paid (VND)</label>
+          <input type="number" id="subRenewAmountInput" required min="0" step="1" class="w-full px-3 py-2 rounded-xl bg-[#FFF0E9] border border-[#BABDB2] text-[#352116] font-bold outline-none">
+          <p class="text-[10px] text-[#6F7C6B] mt-1">Nếu số tiền khác giá cũ, gói sẽ tự cập nhật theo giá mới này.</p>
+        </div>
+        <div>
+          <label class="block font-bold text-[#6F7C6B] mb-1">Note (optional)</label>
+          <input type="text" id="subRenewNoteInput" placeholder="VD: Thu qua MB Bank..." class="w-full px-3 py-2 rounded-xl bg-[#FFF0E9] border border-[#BABDB2] text-[#352116] outline-none">
+        </div>
+        <div class="flex justify-end gap-2 pt-2">
+          <button type="button" onclick="closeRenewSubscriptionModal()" class="px-4 py-2 rounded-xl bg-[#F2E4DC] text-[#352116] font-bold cursor-pointer">Cancel</button>
+          <button type="submit" class="px-4 py-2 rounded-xl bg-[#3E5247] hover:bg-[#2F4037] text-[#FFF9F6] font-bold cursor-pointer">Confirm Renewal</button>
+        </div>
+      </form>
+    </div>
+  </div>
+
   <!-- ================= MOBILE BOTTOM NAVIGATION (Clean Flat Bar) ================= -->
   <nav id="mobileBottomNav" role="tablist" aria-label="Main navigation" class="mobile-flat-nav md:hidden fixed bottom-0 inset-x-0 z-40 select-none bg-[#FFF9F6] border-t border-[#BABDB2] shadow-[0_-4px_16px_rgba(53,33,22,0.06)]">
     <div class="mobile-flat-nav__scroll flex items-center gap-1 px-2 pt-1.5 overflow-x-auto no-scrollbar">
@@ -2764,7 +2794,7 @@
 
   <!-- Application Logic -->
   <script src="/static/js/app.js?v=3.8.0"></script>
-  <script src="/static/js/life_hub.js?v=3.8.0"></script>
+  <script src="/static/js/life_hub.js?v=3.9.0"></script>
   <script src="/static/js/calendar_budgets.js?v=3.7.0"></script>
   <script src="/static/js/hust_academic.js?v=3.9.0"></script>
   <script src="/static/js/location_tracker.js?v=1.0.2"></script>

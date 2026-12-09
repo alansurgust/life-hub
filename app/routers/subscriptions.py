@@ -1,7 +1,7 @@
 import calendar
 import datetime
 import re
-from typing import Any, Dict, List
+from typing import Any, Dict, List, Optional
 
 from fastapi import APIRouter, HTTPException
 from pydantic import BaseModel
@@ -25,6 +25,13 @@ class SubscriptionPayload(BaseModel):
     category: str = "Bills & Utilities"
     status: str = "active"
     notes: str = ""
+
+
+class SubscriptionRenewPayload(BaseModel):
+    renewed_date: Optional[str] = None
+    amount: Optional[float] = None
+    note: str = ""
+    tx_id: Optional[int] = None
 
 
 def _advance_cycle_date(start_dt: datetime.date, cycle: str) -> datetime.date:
@@ -52,6 +59,169 @@ def _sub_tokens(name: str) -> List[str]:
     stop = {"pro", "plan", "acc", "account", "starter", "premium", "student", "domain", "days", "monthly", "yearly"}
     tokens = re.findall(r"[a-z0-9]{3,}", (name or "").lower())
     return [t for t in tokens if t not in stop and not t.isdigit()]
+
+
+def _sub_match_keywords(name: str, notes: str = "") -> List[str]:
+    base = _sub_tokens(name)
+    text_low = f"{name or ''} {notes or ''}".lower()
+    aliases = {
+        "eleven": ["eleven", "elevenlabs"],
+        "icloud": ["icloud", "apple"],
+        "spotify": ["spotify"],
+        "google": ["google", "youtube", "gsuite"],
+        "viettel": ["viettel", "3mxh"],
+        "inet": ["inet", "surgust"],
+        "surgust": ["surgust", "inet"],
+    }
+    extra: List[str] = []
+    for key, kws in aliases.items():
+        if key in text_low:
+            extra.extend(kws)
+    seen = set()
+    out: List[str] = []
+    for k in base + extra:
+        if k not in seen:
+            seen.add(k)
+            out.append(k)
+    return out
+
+
+def confirm_subscription_renewal(
+    conn,
+    sub_id: int,
+    renewed_date: str,
+    amount: Optional[float] = None,
+    tx_id: Optional[int] = None,
+    note: str = "",
+    source: str = "manual",
+) -> Dict[str, Any]:
+    """Record a renewal in subscription_renewals, advance cycle dates, and update price if changed."""
+    c = conn.cursor()
+    row = c.execute("SELECT * FROM subscriptions WHERE id = ?", (int(sub_id),)).fetchone()
+    if not row:
+        raise ValueError("Subscription not found")
+    sub = dict(row)
+
+    date_iso = (renewed_date or "").strip()[:10] or _get_vn_today().isoformat()
+    try:
+        r_dt = datetime.date.fromisoformat(date_iso)
+    except Exception:
+        r_dt = _get_vn_today()
+        date_iso = r_dt.isoformat()
+
+    old_amount = float(sub.get("amount") or 0)
+    paid_amount = float(amount) if (amount is not None and float(amount) > 0) else old_amount
+    new_end_iso = _advance_cycle_date(r_dt, sub.get("billing_cycle") or "monthly").isoformat()
+
+    c.execute(
+        """
+        INSERT INTO subscription_renewals (subscription_id, renewed_date, amount, tx_id, note, source)
+        VALUES (?, ?, ?, ?, ?, ?)
+        """,
+        (int(sub_id), date_iso, paid_amount, tx_id, (note or "").strip(), (source or "manual").strip()),
+    )
+    renewal_id = c.lastrowid
+
+    c.execute(
+        """
+        UPDATE subscriptions
+        SET start_date = ?, end_date = ?, amount = ?, status = 'active', updated_at = CURRENT_TIMESTAMP
+        WHERE id = ?
+        """,
+        (date_iso, new_end_iso, paid_amount, int(sub_id)),
+    )
+    return {
+        "id": int(sub_id),
+        "renewal_id": int(renewal_id) if renewal_id else None,
+        "name": sub["name"],
+        "old_amount": old_amount,
+        "new_amount": paid_amount,
+        "price_changed": abs(paid_amount - old_amount) >= 1.0,
+        "start_date": date_iso,
+        "end_date": new_end_iso,
+    }
+
+
+def find_subscription_renewal_candidates(conn, inserted_txs: List[Dict[str, Any]]) -> List[Dict[str, Any]]:
+    """Detect MB/SePay expense transactions near a subscription's renewal date with matching keywords/amount."""
+    if not inserted_txs:
+        return []
+    c = conn.cursor()
+    subs = [dict(r) for r in c.execute("SELECT * FROM subscriptions WHERE status = 'active'").fetchall()]
+    if not subs:
+        return []
+
+    candidates: List[Dict[str, Any]] = []
+    seen_sub_ids = set()
+
+    for tx in inserted_txs:
+        tx_type = (tx.get("type") or tx.get("tx_type") or "").lower()
+        if tx_type != "expense":
+            continue
+        tx_amt = float(tx.get("amount") or 0)
+        if tx_amt <= 0:
+            continue
+        tx_date_str = str(tx.get("date") or "")[:10]
+        try:
+            tx_dt = datetime.date.fromisoformat(tx_date_str)
+        except Exception:
+            continue
+        tx_desc_raw = f"{tx.get('description') or ''} {tx.get('raw_description') or ''}".strip()
+        tx_desc_low = tx_desc_raw.lower()
+
+        for sub in subs:
+            sid = int(sub["id"])
+            if sid in seen_sub_ids:
+                continue
+            if str(sub.get("start_date") or "")[:10] == tx_date_str:
+                continue
+            sub_amt = float(sub.get("amount") or 0)
+            if sub_amt <= 0:
+                continue
+            try:
+                sub_end_dt = datetime.date.fromisoformat(str(sub.get("end_date") or "")[:10])
+            except Exception:
+                continue
+
+            days_diff = abs((tx_dt - sub_end_dt).days)
+            if days_diff > 3:
+                continue
+
+            keywords = _sub_match_keywords(sub.get("name") or "", sub.get("notes") or "")
+            token_hit = any(kw in tx_desc_low for kw in keywords)
+            amt_diff = abs(tx_amt - sub_amt)
+            amt_close = amt_diff <= max(5000.0, sub_amt * 0.15)
+
+            if not (token_hit or (days_diff <= 1 and amt_close)):
+                continue
+
+            try:
+                already_logged = c.execute(
+                    "SELECT id FROM subscription_renewals WHERE subscription_id = ? AND renewed_date = ?",
+                    (sid, tx_date_str),
+                ).fetchone()
+                if already_logged:
+                    continue
+            except Exception:
+                pass
+
+            new_end_iso = _advance_cycle_date(tx_dt, sub.get("billing_cycle") or "monthly").isoformat()
+            seen_sub_ids.add(sid)
+            candidates.append({
+                "subscription_id": sid,
+                "subscription_name": sub["name"],
+                "old_amount": sub_amt,
+                "tx_amount": tx_amt,
+                "tx_date": tx_date_str,
+                "due_date": sub_end_dt.isoformat(),
+                "tx_description": str(tx.get("description") or tx_desc_raw)[:140],
+                "tx_id": tx.get("id"),
+                "billing_cycle": sub.get("billing_cycle") or "monthly",
+                "new_end_date": new_end_iso,
+            })
+            break
+
+    return candidates
 
 
 def auto_match_and_renew_subscriptions(conn, inserted_txs: List[Dict[str, Any]]) -> List[Dict[str, Any]]:
@@ -129,6 +299,18 @@ def get_subscriptions():
     c = conn.cursor()
     c.execute("SELECT * FROM subscriptions ORDER BY end_date ASC, id DESC")
     items = [dict(r) for r in c.fetchall()]
+    renewals_by_sub: Dict[int, List[Dict[str, Any]]] = {}
+    try:
+        ren_rows = c.execute(
+            "SELECT id, subscription_id, renewed_date, amount, tx_id, note, source FROM subscription_renewals ORDER BY renewed_date DESC, id DESC"
+        ).fetchall()
+        for rr in ren_rows:
+            rd = dict(rr)
+            renewals_by_sub.setdefault(int(rd["subscription_id"]), []).append(rd)
+    except Exception:
+        pass
+    for item in items:
+        item["renewals"] = renewals_by_sub.get(int(item["id"]), [])
     conn.close()
 
     today = _get_vn_today()
@@ -239,8 +421,46 @@ def delete_subscription(sub_id: int):
         uid = f"{row['name']}||{row['start_date']}"
         c.execute("INSERT OR REPLACE INTO deleted_records (table_name, record_uid) VALUES ('subscriptions', ?)", (uid,))
         c.execute("DELETE FROM subscriptions WHERE id = ?", (sub_id,))
+        try:
+            c.execute("DELETE FROM subscription_renewals WHERE subscription_id = ?", (sub_id,))
+        except Exception:
+            pass
     conn.commit()
     conn.close()
     from app.main import sync_manager
     sync_manager.broadcast({"event": "data_changed", "tab": "subscriptions", "action": "delete", "id": sub_id, "timestamp": datetime.datetime.now().isoformat()})
+    return {"status": "success"}
+
+
+@router.post("/api/subscriptions/{sub_id}/renew")
+def renew_subscription_endpoint(sub_id: int, payload: SubscriptionRenewPayload):
+    conn = get_db_connection()
+    try:
+        result = confirm_subscription_renewal(
+            conn,
+            sub_id,
+            renewed_date=payload.renewed_date or _get_vn_today().isoformat(),
+            amount=payload.amount,
+            tx_id=payload.tx_id,
+            note=payload.note,
+            source="manual",
+        )
+        conn.commit()
+    except ValueError:
+        conn.close()
+        raise HTTPException(status_code=404, detail="Subscription not found")
+    conn.close()
+    from app.main import sync_manager
+    sync_manager.broadcast({"event": "data_changed", "tab": "subscriptions", "action": "renew", "id": sub_id, "timestamp": datetime.datetime.now().isoformat()})
+    return {"status": "success", "renewal": result}
+
+
+@router.delete("/api/subscriptions/renewals/{renewal_id}")
+def delete_subscription_renewal(renewal_id: int):
+    conn = get_db_connection()
+    conn.execute("DELETE FROM subscription_renewals WHERE id = ?", (renewal_id,))
+    conn.commit()
+    conn.close()
+    from app.main import sync_manager
+    sync_manager.broadcast({"event": "data_changed", "tab": "subscriptions", "action": "delete_renewal", "id": renewal_id, "timestamp": datetime.datetime.now().isoformat()})
     return {"status": "success"}

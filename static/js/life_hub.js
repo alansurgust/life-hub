@@ -3977,6 +3977,25 @@ function renderSubscriptions() {
       badgeClass = 'bg-[#FCF0E3] text-[#9E4405] border-[#E7A366]';
     }
 
+    const renewals = Array.isArray(s.renewals) ? s.renewals : [];
+    const historyHtml = renewals.length
+      ? `<div class="space-y-1 max-h-24 overflow-y-auto pr-0.5">
+          ${renewals.map(r => `
+            <div class="flex items-center justify-between text-[11px] px-2 py-1 rounded-lg bg-[#FFF0E9]/70 text-[#352116]">
+              <div class="flex items-center gap-1.5 min-w-0">
+                <span class="font-semibold tabular-nums">${_formatSubDate(r.renewed_date)}</span>
+                ${r.source === 'sepay_confirmed' ? '<span class="px-1.5 py-0.2 rounded bg-[#EEF1ED] text-[#3E5247] text-[9px] font-bold">MB</span>' : ''}
+                ${r.note ? `<span class="text-[#6F7C6B] truncate max-w-[120px]" title="${escapeHtml(r.note)}">${escapeHtml(r.note)}</span>` : ''}
+              </div>
+              <div class="flex items-center gap-1.5 shrink-0">
+                <span class="font-bold tabular-nums">${formatVND(r.amount)}</span>
+                <button type="button" onclick="deleteSubscriptionRenewal(${r.id})" class="text-[#9BA59D] hover:text-[#D05D0A] font-bold cursor-pointer px-1" title="Delete renewal record">&times;</button>
+              </div>
+            </div>
+          `).join('')}
+        </div>`
+      : `<div class="text-[10px] text-[#9BA59D]">No renewal history yet</div>`;
+
     return `
       <div class="bg-[#FFF9F6] rounded-2xl border border-[#BABDB2] p-4 sm:p-5 shadow-2xs space-y-3">
         <div class="flex items-start justify-between gap-2">
@@ -4004,8 +4023,13 @@ function renderSubscriptions() {
           </div>
         </div>
 
+        <div class="pt-1.5 border-t border-[#BABDB2]/40 space-y-1">
+          <div class="text-[10px] font-bold text-[#6F7C6B] uppercase tracking-wider">Renewal History (${renewals.length})</div>
+          ${historyHtml}
+        </div>
+
         <div class="flex items-center justify-end gap-1.5 pt-1 border-t border-[#BABDB2]/50">
-          <button type="button" onclick="renewSubscription(${s.id})" class="px-2.5 py-1 rounded-lg bg-[#EEF1ED] hover:bg-[#3E5247] hover:text-[#FFF9F6] text-[#3E5247] text-[11px] font-bold transition cursor-pointer" title="Renew for next cycle">↻ Renew</button>
+          <button type="button" onclick="openRenewSubscriptionModal(${s.id})" class="px-2.5 py-1 rounded-lg bg-[#EEF1ED] hover:bg-[#3E5247] hover:text-[#FFF9F6] text-[#3E5247] text-[11px] font-bold transition cursor-pointer" title="Renew for next cycle">↻ Renew</button>
           <button type="button" onclick="openSubscriptionModal(${s.id})" class="px-2.5 py-1 rounded-lg bg-[#FFF0E9] hover:bg-[#F2E4DC] text-[#352116] text-[11px] font-bold transition cursor-pointer">Edit</button>
           <button type="button" onclick="deleteSubscription(${s.id})" class="px-2.5 py-1 rounded-lg text-[#6F7C6B] hover:text-[#D05D0A] hover:bg-[#FCEEED] text-[11px] font-bold transition cursor-pointer">Delete</button>
         </div>
@@ -4082,32 +4106,66 @@ async function saveSubscription(event) {
   }
 }
 
-async function renewSubscription(id) {
+function openRenewSubscriptionModal(id) {
   const s = subState.items.find(x => x.id === id);
   if (!s) return;
-  const newStart = s.end_date || new Date().toISOString().slice(0, 10);
-  const newEnd = _addCycleToDate(newStart, s.billing_cycle || 'monthly');
+  const modal = document.getElementById('subRenewModal');
+  if (!modal) {
+    renewSubscription(id);
+    return;
+  }
+  document.getElementById('subRenewIdInput').value = s.id;
+  document.getElementById('subRenewTitle').textContent = `Renew: ${s.name}`;
+  document.getElementById('subRenewDateInput').value = s.end_date || new Date().toISOString().slice(0, 10);
+  document.getElementById('subRenewAmountInput').value = s.amount || 0;
+  document.getElementById('subRenewNoteInput').value = '';
+  modal.classList.remove('hidden');
+  if (window.lucide) lucide.createIcons({ root: modal });
+}
+
+function closeRenewSubscriptionModal() {
+  document.getElementById('subRenewModal')?.classList.add('hidden');
+}
+
+async function submitRenewSubscription(event) {
+  event.preventDefault();
+  const id = document.getElementById('subRenewIdInput')?.value;
+  if (!id) return;
+  const payload = {
+    renewed_date: document.getElementById('subRenewDateInput')?.value,
+    amount: Number(document.getElementById('subRenewAmountInput')?.value || 0),
+    note: (document.getElementById('subRenewNoteInput')?.value || '').trim(),
+  };
   try {
-    const res = await fetch(`/api/subscriptions/${id}`, {
-      method: 'PUT',
+    const res = await fetch(`/api/subscriptions/${id}/renew`, {
+      method: 'POST',
       headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({
-        name: s.name,
-        amount: s.amount,
-        billing_cycle: s.billing_cycle,
-        start_date: newStart,
-        end_date: newEnd,
-        category: s.category || 'Bills & Utilities',
-        status: 'active',
-        notes: s.notes || '',
-      }),
+      body: JSON.stringify(payload),
     });
     if (!res.ok) throw new Error('Failed to renew subscription');
-    showToast(`Renewed "${s.name}" until ${_formatSubDate(newEnd)}`, 'success');
+    const data = await res.json();
+    closeRenewSubscriptionModal();
+    const r = data.renewal || {};
+    showToast(`Renewed "${r.name || 'Plan'}" until ${_formatSubDate(r.end_date)}`, 'success');
     await loadSubscriptions();
   } catch (err) {
     showToast(err.message, 'error');
   }
+}
+
+async function deleteSubscriptionRenewal(renewalId) {
+  try {
+    const res = await fetch(`/api/subscriptions/renewals/${renewalId}`, { method: 'DELETE' });
+    if (!res.ok) throw new Error('Failed to delete renewal record');
+    showToast('Renewal record deleted', 'success');
+    await loadSubscriptions();
+  } catch (err) {
+    showToast(err.message, 'error');
+  }
+}
+
+async function renewSubscription(id) {
+  openRenewSubscriptionModal(id);
 }
 
 async function deleteSubscription(id) {

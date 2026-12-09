@@ -554,6 +554,19 @@ def init_db():
         )
         """, ()),
         ("""
+        CREATE TABLE IF NOT EXISTS subscription_renewals (
+            id INTEGER PRIMARY KEY AUTOINCREMENT,
+            subscription_id INTEGER NOT NULL,
+            renewed_date TEXT NOT NULL,
+            amount REAL NOT NULL,
+            tx_id INTEGER,
+            note TEXT DEFAULT '',
+            source TEXT DEFAULT 'manual',
+            created_at DATETIME DEFAULT CURRENT_TIMESTAMP
+        )
+        """, ()),
+        ("CREATE INDEX IF NOT EXISTS idx_sub_renewals_sub ON subscription_renewals(subscription_id, renewed_date DESC)", ()),
+        ("""
         CREATE TABLE IF NOT EXISTS category_budgets (
             category TEXT PRIMARY KEY,
             monthly_limit REAL NOT NULL,

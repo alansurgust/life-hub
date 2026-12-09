@@ -1831,17 +1831,19 @@ async def ingest_sepay_transactions(items: list[dict], source: str = "sepay") ->
                 inserted_expenses.append({
                     "id": int(c.lastrowid),
                     "tx_type": tx_type,
+                    "type": tx_type,
                     "amount": float(tx["amount"]),
                     "description": tx["description"],
+                    "raw_description": tx["raw_description"],
                     "category": cat,
                     "date": tx["date"],
                 })
             inserted += 1
         try:
-            from app.routers.subscriptions import auto_match_and_renew_subscriptions
-            renewed_subs = auto_match_and_renew_subscriptions(conn, categorized)
+            from app.routers.subscriptions import find_subscription_renewal_candidates
+            renewed_subs = find_subscription_renewal_candidates(conn, inserted_expenses)
         except Exception as sub_ex:
-            logger.debug(f"[SePay -> SubAutoRenew] Error: {sub_ex}")
+            logger.debug(f"[SePay -> SubCandidate] Error: {sub_ex}")
 
     if inserted > 0 or updated_times > 0:
         conn.commit()
@@ -1849,15 +1851,9 @@ async def ingest_sepay_transactions(items: list[dict], source: str = "sepay") ->
 
     if renewed_subs:
         try:
-            from app.ai.telegram_bot import _get_allowed_chat_ids, send_telegram_message
+            from app.ai.telegram_bot import notify_subscription_renewal_candidate
             for rsub in renewed_subs:
-                msg_txt = (
-                    f"🔄 Tự động gia hạn gói đăng ký từ SePay:\n"
-                    f"• Gói: {rsub['name']}\n"
-                    f"• Chu kỳ mới: {rsub['start_date']} -> {rsub['end_date']}"
-                )
-                for cid in _get_allowed_chat_ids():
-                    await send_telegram_message(cid, msg_txt)
+                await notify_subscription_renewal_candidate(rsub)
         except Exception as tg_sub_ex:
             logger.debug(f"[SePay -> SubNotify] Error: {tg_sub_ex}")
 
@@ -3860,6 +3856,7 @@ def export_sync_data():
         hust_profile = _safe_fetch_all("hust_profile")
         hust_courses = _safe_fetch_all("hust_courses")
         hust_exams = _safe_fetch_all("hust_exams")
+        subscription_renewals = _safe_fetch_all("subscription_renewals")
         health_metrics = _safe_fetch_all("health_metrics")
         user_rules = _safe_fetch_all("user_rules")
 
@@ -3889,6 +3886,7 @@ def export_sync_data():
             "hust_profile": hust_profile,
             "hust_courses": hust_courses,
             "hust_exams": hust_exams,
+            "subscription_renewals": subscription_renewals,
             "health_metrics": health_metrics,
             "user_rules": user_rules,
         }
@@ -4319,6 +4317,34 @@ def import_sync_data(payload: dict):
                         ),
                     )
                     changes_count += 1
+
+        for sr in payload.get("subscription_renewals", []):
+            sr_sub_id = sr.get("subscription_id")
+            sr_date = str(sr.get("renewed_date") or "").strip()
+            sr_amt = float(sr.get("amount") or 0)
+            if not sr_sub_id or not sr_date or sr_amt <= 0:
+                continue
+            existing_sr = c.execute(
+                "SELECT id FROM subscription_renewals WHERE subscription_id = ? AND renewed_date = ? AND ABS(amount - ?) < 1.0",
+                (int(sr_sub_id), sr_date, sr_amt),
+            ).fetchone()
+            if existing_sr:
+                continue
+            c.execute(
+                """
+                INSERT INTO subscription_renewals (subscription_id, renewed_date, amount, tx_id, note, source)
+                VALUES (?, ?, ?, ?, ?, ?)
+                """,
+                (
+                    int(sr_sub_id),
+                    sr_date,
+                    sr_amt,
+                    sr.get("tx_id"),
+                    str(sr.get("note") or ""),
+                    str(sr.get("source") or "manual"),
+                ),
+            )
+            changes_count += 1
 
         for cb in payload.get("category_budgets", []):
             cat_name = str(cb.get("category") or "").strip()
