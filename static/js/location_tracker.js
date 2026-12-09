@@ -23,16 +23,28 @@
         const link = document.createElement('link');
         link.id = 'leaflet-css';
         link.rel = 'stylesheet';
-        link.href = 'https://unpkg.com/leaflet@1.9.4/dist/leaflet.css';
+        link.href = '/static/vendor/leaflet/leaflet.css';
+        link.onerror = () => {
+          link.href = 'https://unpkg.com/leaflet@1.9.4/dist/leaflet.css';
+        };
         document.head.appendChild(link);
       }
       const script = document.createElement('script');
-      script.src = 'https://unpkg.com/leaflet@1.9.4/dist/leaflet.js';
+      script.src = '/static/vendor/leaflet/leaflet.js';
       script.onload = () => {
         leafletLoaded = true;
         resolve(window.L);
       };
-      script.onerror = (e) => reject(e);
+      script.onerror = () => {
+        const cdnScript = document.createElement('script');
+        cdnScript.src = 'https://unpkg.com/leaflet@1.9.4/dist/leaflet.js';
+        cdnScript.onload = () => {
+          leafletLoaded = true;
+          resolve(window.L);
+        };
+        cdnScript.onerror = (e) => reject(e);
+        document.head.appendChild(cdnScript);
+      };
       document.head.appendChild(script);
     });
     return leafletLoadingPromise;

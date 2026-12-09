@@ -897,6 +897,227 @@ class TestLifeHubCore(unittest.TestCase):
             self.assertEqual(float(sess_row["total_duration_min"]), 36.0)
         conn.close()
 
+    def test_commute_cache_weighted_eta_and_forgot_alight(self):
+        import datetime
+        from unittest.mock import patch
+        from app.routers import commute
+
+        commute._ROUTE_TRAFFIC_CACHE.clear()
+        calls = {"n": 0}
+
+        class _FakeResp:
+            status_code = 200
+            def json(self):
+                return {"routes": [{"distance": 9500.0, "duration": 1500.0}]}
+
+        class _FakeClient:
+            def __init__(self, *a, **kw): pass
+            def __enter__(self): return self
+            def __exit__(self, *a): return False
+            def get(self, *a, **kw):
+                calls["n"] += 1
+                return _FakeResp()
+
+        with patch.object(commute.httpx, "Client", _FakeClient):
+            r1 = commute.query_route_traffic(21.0045, 105.8431, 20.9951, 105.9453, mode="bus")
+            r2 = commute.query_route_traffic(21.00451, 105.84312, 20.99511, 105.94531, mode="bus")
+        self.assertEqual(calls["n"], 1)
+        self.assertEqual(r1["distance_m"], r2["distance_m"])
+
+        # Weighted time-of-day + weekday/weekend ETA & forgot-alight detection
+        conn = sqlite3.connect(":memory:")
+        conn.row_factory = sqlite3.Row
+        conn.executescript(
+            """
+            CREATE TABLE settings (key TEXT PRIMARY KEY, value TEXT);
+            CREATE TABLE saved_places (id INTEGER PRIMARY KEY AUTOINCREMENT, name TEXT NOT NULL UNIQUE, lat REAL NOT NULL, lon REAL NOT NULL, radius_m INTEGER DEFAULT 150);
+            CREATE TABLE location_points (id INTEGER PRIMARY KEY AUTOINCREMENT, tst INTEGER NOT NULL, date TEXT NOT NULL, time TEXT NOT NULL, lat REAL NOT NULL, lon REAL NOT NULL, acc INTEGER DEFAULT 0, vel INTEGER DEFAULT 0, place_name TEXT DEFAULT '');
+            CREATE TABLE commute_sessions (
+                id INTEGER PRIMARY KEY AUTOINCREMENT, date TEXT NOT NULL, direction TEXT NOT NULL, status TEXT NOT NULL DEFAULT 'on_bus',
+                board_time TEXT DEFAULT '', board_tst INTEGER DEFAULT 0, board_lat REAL DEFAULT 0, board_lon REAL DEFAULT 0, board_place TEXT DEFAULT '',
+                alight_time TEXT DEFAULT '', alight_tst INTEGER DEFAULT 0, alight_lat REAL DEFAULT 0, alight_lon REAL DEFAULT 0, alight_place TEXT DEFAULT '',
+                arrive_time TEXT DEFAULT '', arrive_tst INTEGER DEFAULT 0, arrive_lat REAL DEFAULT 0, arrive_lon REAL DEFAULT 0, arrive_place TEXT DEFAULT '',
+                bus_duration_min REAL DEFAULT 0, bus_distance_km REAL DEFAULT 0, bus_avg_speed_kmh REAL DEFAULT 0, jam_minutes REAL DEFAULT 0,
+                traffic_level TEXT DEFAULT 'unknown', traffic_delay_min REAL DEFAULT 0, traffic_summary TEXT DEFAULT '',
+                walk_duration_min REAL DEFAULT 0, walk_distance_m REAL DEFAULT 0, walk_avg_speed_kmh REAL DEFAULT 0, total_duration_min REAL DEFAULT 0,
+                day_of_week INTEGER DEFAULT 0, hour_slot TEXT DEFAULT '', sample_count INTEGER DEFAULT 0, notes TEXT DEFAULT '',
+                created_at DATETIME DEFAULT CURRENT_TIMESTAMP, updated_at DATETIME DEFAULT CURRENT_TIMESTAMP
+            );
+            CREATE TABLE commute_samples (
+                id INTEGER PRIMARY KEY AUTOINCREMENT, session_id INTEGER NOT NULL, phase TEXT NOT NULL DEFAULT 'on_bus',
+                tst INTEGER NOT NULL, time TEXT DEFAULT '', lat REAL NOT NULL, lon REAL NOT NULL, vel_kmh REAL DEFAULT 0, acc INTEGER DEFAULT 0,
+                dist_to_dest_m REAL DEFAULT 0, traffic_level TEXT DEFAULT 'clear', traffic_delay_min REAL DEFAULT 0, map_eta_min REAL DEFAULT 0,
+                road_name TEXT DEFAULT '', created_at DATETIME DEFAULT CURRENT_TIMESTAMP
+            );
+            CREATE TABLE commute_stops (
+                id INTEGER PRIMARY KEY AUTOINCREMENT, direction TEXT NOT NULL, stop_type TEXT NOT NULL, name TEXT DEFAULT '',
+                lat REAL NOT NULL, lon REAL NOT NULL, sample_count INTEGER DEFAULT 1, avg_walk_m REAL DEFAULT 0, avg_walk_min REAL DEFAULT 0,
+                updated_at DATETIME DEFAULT CURRENT_TIMESTAMP, UNIQUE(direction, stop_type)
+            );
+            INSERT INTO saved_places (name, lat, lon, radius_m) VALUES ('Đại học Bách khoa Hà Nội (HUST)', 21.0045, 105.8431, 350);
+            INSERT INTO saved_places (name, lat, lon, radius_m) VALUES ('Home', 20.9951, 105.9453, 300);
+            INSERT INTO commute_stops (direction, stop_type, lat, lon, sample_count, avg_walk_m, avg_walk_min) VALUES ('hust_to_home', 'alight', 20.9951, 105.9366, 3, 900, 11);
+            """
+        )
+        # Seed 2 weekday 17:00 trips (~40m bus) and 1 weekend 09:00 trip (~20m bus)
+        for dow, hr, bmin in [(2, "17:00", 40.0), (2, "17:00", 42.0), (6, "09:00", 20.0)]:
+            conn.execute(
+                "INSERT INTO commute_sessions (date, direction, status, bus_duration_min, total_duration_min, day_of_week, hour_slot) VALUES ('2026-12-08', 'hust_to_home', 'completed', ?, ?, ?, ?)",
+                (bmin, bmin + 11.0, dow, hr),
+            )
+        vn_tz = datetime.timezone(datetime.timedelta(hours=7))
+        t_wed = datetime.datetime(2026, 12, 9, 17, 15, tzinfo=vn_tz)  # Wednesday 17:15
+        conn.execute("INSERT INTO location_points (tst, date, time, lat, lon, vel, place_name) VALUES (?, '2026-12-09', '17:00', 21.0045, 105.8431, 0, 'Đại học Bách khoa Hà Nội (HUST)')", (int(t_wed.timestamp()),))
+        conn.commit()
+
+        eta_idle = commute.compute_commute_eta(conn, target_direction="hust_to_home", now_vn=t_wed)
+        self.assertEqual(eta_idle["matched_slot_trips"], 2)
+        self.assertEqual(eta_idle["eta_confidence"], "medium")
+        self.assertGreater(eta_idle["bus_eta_min"], 35.0)
+
+        # Now start active on_bus session & simulate 2 walking-speed points near learned stop (>= 120s apart)
+        with patch.object(commute, "query_route_traffic", return_value={"distance_m": 9000.0, "duration_min": 25.0, "traffic_delay_min": 0.0, "traffic_level": "clear", "provider": "osrm"}):
+            st = commute.start_bus_trip(conn, now_vn=t_wed, direction_override="hust_to_home")
+            self.assertTrue(st["ok"])
+            t_w1 = t_wed + datetime.timedelta(minutes=20)
+            commute.process_location_point_for_commute(conn, {"tst": int(t_w1.timestamp()), "time": "17:35", "lat": 20.9951, "lon": 105.9368, "acc": 6, "vel": 5}, now_vn=t_w1)
+            t_w2 = t_w1 + datetime.timedelta(minutes=3)
+            res_w2 = commute.process_location_point_for_commute(conn, {"tst": int(t_w2.timestamp()), "time": "17:38", "lat": 20.9951, "lon": 105.9390, "acc": 6, "vel": 5}, now_vn=t_w2)
+            self.assertTrue(res_w2.get("suggest_alight"))
+        conn.close()
+
+    def test_location_compaction_old_stationary_points(self):
+        import datetime
+        from unittest.mock import patch
+        from app.routers import location
+
+        conn = sqlite3.connect(":memory:")
+        conn.row_factory = sqlite3.Row
+        conn.executescript(
+            """
+            CREATE TABLE location_points (
+                id INTEGER PRIMARY KEY AUTOINCREMENT,
+                tst INTEGER NOT NULL,
+                date TEXT NOT NULL,
+                time TEXT NOT NULL,
+                lat REAL NOT NULL,
+                lon REAL NOT NULL,
+                vel INTEGER DEFAULT 0,
+                place_name TEXT DEFAULT ''
+            );
+            """
+        )
+        # 40 days old: 5 stationary points at Home + 1 moved point, plus 1 recent point (2 days old)
+        for i, (lat, lon, vel) in enumerate([
+            (20.99510, 105.94530, 0),
+            (20.99511, 105.94531, 0),
+            (20.99512, 105.94531, 0),
+            (21.00100, 105.94000, 25),
+            (20.99510, 105.94530, 0),
+        ]):
+            conn.execute(
+                "INSERT INTO location_points (tst, date, time, lat, lon, vel, place_name) VALUES (?, '2026-10-20', '10:00', ?, ?, ?, 'Home')",
+                (1760000000 + i * 60, lat, lon, vel),
+            )
+        conn.execute(
+            "INSERT INTO location_points (tst, date, time, lat, lon, vel, place_name) VALUES (1796600000, '2026-12-07', '10:00', 20.9951, 105.9453, 0, 'Home')"
+        )
+        conn.commit()
+
+        with patch.object(location, "_get_vn_today", return_value=datetime.date(2026, 12, 9)):
+            res = location.compact_old_location_points(conn, retention_days=30, min_dist_m=20.0)
+        self.assertEqual(res["compacted_dates"], 1)
+        self.assertEqual(res["deleted_points"], 2)
+        rem_old = conn.execute("SELECT COUNT(*) FROM location_points WHERE date = '2026-10-20'").fetchone()[0]
+        self.assertEqual(rem_old, 3)
+        rem_new = conn.execute("SELECT COUNT(*) FROM location_points WHERE date = '2026-12-07'").fetchone()[0]
+        self.assertEqual(rem_new, 1)
+        conn.close()
+
+    def test_telegram_and_owntracks_commute_webhook_e2e(self):
+        import asyncio
+        from unittest.mock import AsyncMock, patch
+        from fastapi.testclient import TestClient
+        from app.main import app
+        from app.ai import telegram_bot
+        from app.routers import commute
+
+        conn = sqlite3.connect(":memory:", check_same_thread=False)
+        conn.row_factory = sqlite3.Row
+        conn.executescript(
+            """
+            CREATE TABLE settings (key TEXT PRIMARY KEY, value TEXT);
+            CREATE TABLE saved_places (id INTEGER PRIMARY KEY AUTOINCREMENT, name TEXT NOT NULL UNIQUE, lat REAL NOT NULL, lon REAL NOT NULL, radius_m INTEGER DEFAULT 150);
+            CREATE TABLE location_points (id INTEGER PRIMARY KEY AUTOINCREMENT, tst INTEGER NOT NULL, date TEXT NOT NULL, time TEXT NOT NULL, lat REAL NOT NULL, lon REAL NOT NULL, acc INTEGER DEFAULT 0, alt INTEGER DEFAULT 0, vel INTEGER DEFAULT 0, batt INTEGER DEFAULT -1, tid TEXT DEFAULT '', device TEXT DEFAULT '', trigger TEXT DEFAULT '', place_name TEXT DEFAULT '', UNIQUE(tst, lat, lon));
+            CREATE TABLE commute_sessions (
+                id INTEGER PRIMARY KEY AUTOINCREMENT, date TEXT NOT NULL, direction TEXT NOT NULL, status TEXT NOT NULL DEFAULT 'on_bus',
+                board_time TEXT DEFAULT '', board_tst INTEGER DEFAULT 0, board_lat REAL DEFAULT 0, board_lon REAL DEFAULT 0, board_place TEXT DEFAULT '',
+                alight_time TEXT DEFAULT '', alight_tst INTEGER DEFAULT 0, alight_lat REAL DEFAULT 0, alight_lon REAL DEFAULT 0, alight_place TEXT DEFAULT '',
+                arrive_time TEXT DEFAULT '', arrive_tst INTEGER DEFAULT 0, arrive_lat REAL DEFAULT 0, arrive_lon REAL DEFAULT 0, arrive_place TEXT DEFAULT '',
+                bus_duration_min REAL DEFAULT 0, bus_distance_km REAL DEFAULT 0, bus_avg_speed_kmh REAL DEFAULT 0, jam_minutes REAL DEFAULT 0,
+                traffic_level TEXT DEFAULT 'unknown', traffic_delay_min REAL DEFAULT 0, traffic_summary TEXT DEFAULT '',
+                walk_duration_min REAL DEFAULT 0, walk_distance_m REAL DEFAULT 0, walk_avg_speed_kmh REAL DEFAULT 0, total_duration_min REAL DEFAULT 0,
+                day_of_week INTEGER DEFAULT 0, hour_slot TEXT DEFAULT '', sample_count INTEGER DEFAULT 0, notes TEXT DEFAULT '',
+                created_at DATETIME DEFAULT CURRENT_TIMESTAMP, updated_at DATETIME DEFAULT CURRENT_TIMESTAMP
+            );
+            CREATE TABLE commute_samples (
+                id INTEGER PRIMARY KEY AUTOINCREMENT, session_id INTEGER NOT NULL, phase TEXT NOT NULL DEFAULT 'on_bus',
+                tst INTEGER NOT NULL, time TEXT DEFAULT '', lat REAL NOT NULL, lon REAL NOT NULL, vel_kmh REAL DEFAULT 0, acc INTEGER DEFAULT 0,
+                dist_to_dest_m REAL DEFAULT 0, traffic_level TEXT DEFAULT 'clear', traffic_delay_min REAL DEFAULT 0, map_eta_min REAL DEFAULT 0,
+                road_name TEXT DEFAULT '', created_at DATETIME DEFAULT CURRENT_TIMESTAMP
+            );
+            CREATE TABLE commute_stops (
+                id INTEGER PRIMARY KEY AUTOINCREMENT, direction TEXT NOT NULL, stop_type TEXT NOT NULL, name TEXT DEFAULT '',
+                lat REAL NOT NULL, lon REAL NOT NULL, sample_count INTEGER DEFAULT 1, avg_walk_m REAL DEFAULT 0, avg_walk_min REAL DEFAULT 0,
+                updated_at DATETIME DEFAULT CURRENT_TIMESTAMP, UNIQUE(direction, stop_type)
+            );
+            INSERT INTO settings (key, value) VALUES ('owntracks_secret', 'testsec');
+            INSERT INTO saved_places (name, lat, lon, radius_m) VALUES ('Đại học Bách khoa Hà Nội (HUST)', 21.0045, 105.8431, 350);
+            INSERT INTO saved_places (name, lat, lon, radius_m) VALUES ('Home', 20.9951, 105.9453, 300);
+            INSERT INTO location_points (tst, date, time, lat, lon, vel, place_name) VALUES (1796810000, '2026-12-09', '17:00', 21.0045, 105.8431, 0, 'Đại học Bách khoa Hà Nội (HUST)');
+            """
+        )
+
+        class _NoClose:
+            def __init__(self, inner): self._inner = inner
+            def __getattr__(self, name): return getattr(self._inner, name)
+            def close(self): pass
+
+        sent_msgs = []
+        async def _fake_send(cid, txt, reply_markup=None):
+            sent_msgs.append((cid, txt))
+            return True
+
+        from app.routers import location as loc_mod
+        with (
+            patch.object(telegram_bot, "get_db_connection", side_effect=lambda: _NoClose(conn)),
+            patch.object(telegram_bot, "_get_allowed_chat_ids", return_value=["999"]),
+            patch.object(telegram_bot, "send_telegram_message", side_effect=_fake_send),
+            patch.object(loc_mod, "get_db_connection", side_effect=lambda: _NoClose(conn)),
+            patch.object(loc_mod, "is_turso_enabled", return_value=False),
+            patch.object(commute, "is_turso_enabled", return_value=False),
+            patch.object(commute, "query_route_traffic", return_value={"distance_m": 8000.0, "duration_min": 22.0, "traffic_delay_min": 0.0, "traffic_level": "clear", "provider": "osrm"}),
+        ):
+            ok_board = asyncio.run(telegram_bot.handle_telegram_update({"message": {"chat": {"id": 999}, "text": "lên bus"}}))
+            self.assertTrue(ok_board)
+            self.assertIn("Đã ghi nhận lên xe buýt", sent_msgs[-1][1])
+
+            client = TestClient(app)
+            resp = client.post(
+                "/api/webhook/location?secret=testsec",
+                json={"_type": "location", "lat": 21.001, "lon": 105.89, "tst": 1796810300, "vel": 25, "acc": 8},
+            )
+            self.assertEqual(resp.status_code, 200)
+
+            ok_alight = asyncio.run(telegram_bot.handle_telegram_update({"message": {"chat": {"id": 999}, "text": "xuống xe"}}))
+            self.assertTrue(ok_alight)
+            self.assertIn("Đã ghi nhận xuống xe", sent_msgs[-1][1])
+
+            ok_cancel = asyncio.run(telegram_bot.handle_telegram_update({"message": {"chat": {"id": 999}, "text": "hủy bus"}}))
+            self.assertTrue(ok_cancel)
+            self.assertIn("Đã hủy chuyến", sent_msgs[-1][1])
+        conn.close()
+
 
 if __name__ == "__main__":
     unittest.main()

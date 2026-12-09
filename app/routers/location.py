@@ -1,3 +1,4 @@
+import asyncio
 import base64
 import datetime
 import hmac
@@ -5,13 +6,14 @@ import logging
 import math
 import os
 import secrets
+import sqlite3
 from typing import Any, Dict, List, Optional, Tuple
 
 from fastapi import APIRouter, HTTPException, Query, Request
 import httpx
 from pydantic import BaseModel
 
-from app.database import get_db_connection
+from app.database import cache_get, cache_invalidate, cache_set, get_db_connection, is_turso_enabled
 
 logger = logging.getLogger("life_hub.location")
 router = APIRouter()
@@ -79,6 +81,11 @@ def _verify_owntracks_request(request: Request) -> bool:
 
 
 def _ensure_default_places(conn) -> List[Dict[str, Any]]:
+    use_cache = is_turso_enabled() and not isinstance(conn, sqlite3.Connection)
+    if use_cache:
+        cached = cache_get("saved_places")
+        if isinstance(cached, list) and cached:
+            return cached
     rows = conn.execute("SELECT id, name, lat, lon, radius_m FROM saved_places ORDER BY id ASC").fetchall()
     if not rows:
         try:
@@ -90,7 +97,10 @@ def _ensure_default_places(conn) -> List[Dict[str, Any]]:
             rows = conn.execute("SELECT id, name, lat, lon, radius_m FROM saved_places ORDER BY id ASC").fetchall()
         except Exception:
             pass
-    return [dict(r) for r in rows]
+    res = [dict(r) for r in rows]
+    if use_cache and res:
+        cache_set("saved_places", res, ttl_sec=30.0)
+    return res
 
 
 def _match_saved_place(lat: float, lon: float, places: List[Dict[str, Any]]) -> str:
@@ -331,6 +341,15 @@ class SavedPlaceCreate(BaseModel):
     radius_m: int = 150
 
 
+def _run_commute_hook_sync(point_dict: Dict[str, Any], dt_vn: datetime.datetime) -> Dict[str, Any]:
+    conn = get_db_connection()
+    try:
+        from app.routers.commute import process_location_point_for_commute
+        return process_location_point_for_commute(conn, point_dict, now_vn=dt_vn)
+    finally:
+        conn.close()
+
+
 @router.post("/api/webhook/location")
 async def owntracks_webhook(request: Request):
     if not _verify_owntracks_request(request):
@@ -376,18 +395,18 @@ async def owntracks_webhook(request: Request):
             (tst, date_iso, time_str, lat, lon, acc, alt, vel, batt, tid, device, trigger, place_name),
         )
         conn.commit()
-        commute_res = {}
-        try:
-            from app.routers.commute import process_location_point_for_commute
-            commute_res = process_location_point_for_commute(
-                conn,
-                {"tst": tst, "date": date_iso, "time": time_str, "lat": lat, "lon": lon, "acc": acc, "vel": vel},
-                now_vn=dt_vn,
-            )
-        except Exception as ce:
-            logger.debug(f"[OwnTracks -> Commute] Hook error: {ce}")
     finally:
         conn.close()
+
+    commute_res: Dict[str, Any] = {}
+    try:
+        commute_res = await asyncio.to_thread(
+            _run_commute_hook_sync,
+            {"tst": tst, "date": date_iso, "time": time_str, "lat": lat, "lon": lon, "acc": acc, "vel": vel},
+            dt_vn,
+        )
+    except Exception as ce:
+        logger.debug(f"[OwnTracks -> Commute] Hook error: {ce}")
 
     if isinstance(commute_res, dict) and commute_res.get("auto_completed") and commute_res.get("summary_text"):
         try:
@@ -396,6 +415,18 @@ async def owntracks_webhook(request: Request):
                 await send_telegram_message(cid, commute_res["summary_text"])
         except Exception as te:
             logger.debug(f"[OwnTracks -> Telegram Commute Summary] Error: {te}")
+    elif isinstance(commute_res, dict) and commute_res.get("suggest_alight") and commute_res.get("suggest_text"):
+        try:
+            from app.ai.telegram_bot import _get_allowed_chat_ids, send_telegram_message
+            kb = {
+                "inline_keyboard": [
+                    [{"text": "✅ Đã xuống xe", "callback_data": f"commute_alight:{commute_res['session_id']}"}]
+                ]
+            }
+            for cid in _get_allowed_chat_ids():
+                await send_telegram_message(cid, commute_res["suggest_text"], reply_markup=kb)
+        except Exception as te:
+            logger.debug(f"[OwnTracks -> Telegram Suggest Alight] Error: {te}")
 
     try:
         from app.main import sync_manager
@@ -518,6 +549,7 @@ def create_saved_place(payload: SavedPlaceCreate):
                 conn.commit()
         else:
             conn.commit()
+        cache_invalidate("saved_places")
         places = _ensure_default_places(conn)
         return {"status": "success", "places": places, "tagged_points": len(batch_stmts)}
     finally:
@@ -530,6 +562,7 @@ def delete_saved_place(place_id: int):
     try:
         conn.execute("DELETE FROM saved_places WHERE id = ?", (place_id,))
         conn.commit()
+        cache_invalidate("saved_places")
         return {"status": "success"}
     finally:
         conn.close()
@@ -610,6 +643,55 @@ def delete_location_day(date: str = Query(...)):
         conn.execute("DELETE FROM location_points WHERE date = ?", (date_iso,))
         conn.commit()
         return {"status": "success", "date": date_iso}
+    finally:
+        conn.close()
+
+
+def compact_old_location_points(conn, retention_days: int = 30, min_dist_m: float = 20.0) -> Dict[str, Any]:
+    """Compact stationary redundant GPS points older than retention_days while preserving trips and stops."""
+    cutoff_iso = (_get_vn_today() - datetime.timedelta(days=retention_days)).isoformat()
+    dates = [
+        str(r[0])
+        for r in conn.execute("SELECT DISTINCT date FROM location_points WHERE date < ? ORDER BY date ASC", (cutoff_iso,)).fetchall()
+    ]
+    delete_ids: List[int] = []
+    for d in dates:
+        pts = [
+            dict(r)
+            for r in conn.execute(
+                "SELECT id, lat, lon, vel, place_name FROM location_points WHERE date = ? ORDER BY tst ASC, id ASC",
+                (d,),
+            ).fetchall()
+        ]
+        if len(pts) <= 2:
+            continue
+        last_kept = pts[0]
+        for idx in range(1, len(pts) - 1):
+            cur = pts[idx]
+            dist = _haversine_m(float(last_kept["lat"]), float(last_kept["lon"]), float(cur["lat"]), float(cur["lon"]))
+            place_changed = str(cur.get("place_name") or "") != str(last_kept.get("place_name") or "")
+            if dist > min_dist_m or int(cur.get("vel") or 0) > 3 or place_changed:
+                last_kept = cur
+            else:
+                delete_ids.append(int(cur["id"]))
+
+    if delete_ids:
+        if hasattr(conn, "execute_batch"):
+            for i in range(0, len(delete_ids), 200):
+                batch = [("DELETE FROM location_points WHERE id = ?", (pid,)) for pid in delete_ids[i : i + 200]]
+                conn.execute_batch(batch)
+        else:
+            for pid in delete_ids:
+                conn.execute("DELETE FROM location_points WHERE id = ?", (pid,))
+            conn.commit()
+    return {"cutoff_date": cutoff_iso, "compacted_dates": len(dates), "deleted_points": len(delete_ids)}
+
+
+@router.post("/api/location/compact")
+def compact_location_points_endpoint(retention_days: int = Query(30, ge=7, le=365)):
+    conn = get_db_connection()
+    try:
+        return {"status": "success", **compact_old_location_points(conn, retention_days=retention_days)}
     finally:
         conn.close()
 

@@ -1,12 +1,14 @@
 import datetime
 import logging
 import os
+import sqlite3
+import time
 from typing import Any, Dict, List, Optional, Tuple
 
 from fastapi import APIRouter, Query
 import httpx
 
-from app.database import get_db_connection
+from app.database import cache_get, cache_set, get_db_connection, is_turso_enabled
 from app.routers.location import (
     VN_TZ,
     _ensure_default_places,
@@ -19,6 +21,8 @@ router = APIRouter()
 
 _TRAFFIC_THROTTLE_CACHE: Dict[int, float] = {}
 _ROAD_NAME_CACHE: Dict[Tuple[float, float], str] = {}
+_ROUTE_TRAFFIC_CACHE: Dict[Tuple[float, float, float, float, str, bool], Tuple[float, Dict[str, Any]]] = {}
+ROUTE_CACHE_TTL_SEC = 240.0
 
 DIRECTION_LABELS: Dict[str, str] = {
     "home_to_hust": "Home -> HUST",
@@ -72,13 +76,21 @@ def _get_tomtom_api_key(conn) -> str:
     env_key = os.environ.get("TOMTOM_API_KEY", "").strip()
     if env_key:
         return env_key
+    use_cache = is_turso_enabled() and not isinstance(conn, sqlite3.Connection)
+    if use_cache:
+        cached = cache_get("tomtom_api_key")
+        if cached is not None:
+            return str(cached)
+    val = ""
     try:
         row = conn.execute("SELECT value FROM settings WHERE key = 'tomtom_api_key'").fetchone()
         if row and str(row["value"] or "").strip():
-            return str(row["value"]).strip()
+            val = str(row["value"]).strip()
     except Exception:
         pass
-    return ""
+    if use_cache:
+        cache_set("tomtom_api_key", val, ttl_sec=60.0)
+    return val
 
 
 def _classify_traffic_from_ratio(delay_min: float, no_traffic_min: float, gps_vel_kmh: Optional[float] = None) -> str:
@@ -106,6 +118,20 @@ def query_route_traffic(
     tomtom_key: str = "",
 ) -> Dict[str, Any]:
     """Query TomTom live traffic (if key configured) -> OSRM routing fallback -> Haversine estimate."""
+    cache_key = (
+        round(lat1, 3),
+        round(lon1, 3),
+        round(lat2, 3),
+        round(lon2, 3),
+        mode,
+        bool(tomtom_key),
+    )
+    now_mono = time.monotonic()
+    cached = _ROUTE_TRAFFIC_CACHE.get(cache_key)
+    if cached and (now_mono - cached[0]) <= ROUTE_CACHE_TTL_SEC:
+        return dict(cached[1])
+
+    result: Optional[Dict[str, Any]] = None
     if tomtom_key and mode == "bus":
         try:
             url = f"https://api.tomtom.com/routing/1/calculateRoute/{lat1},{lon1}:{lat2},{lon2}/json"
@@ -128,7 +154,7 @@ def query_route_traffic(
                     no_traf_min = round(float(summary.get("noTrafficTravelTimeInSeconds") or dur_min * 60.0) / 60.0, 1)
                     delay_min = round(float(summary.get("trafficDelayInSeconds") or 0) / 60.0, 1)
                     level = _classify_traffic_from_ratio(delay_min, no_traf_min)
-                    return {
+                    result = {
                         "distance_m": round(dist_m, 1),
                         "duration_min": dur_min,
                         "no_traffic_min": no_traf_min,
@@ -139,41 +165,46 @@ def query_route_traffic(
         except Exception as e:
             logger.debug(f"[Commute] TomTom fallback triggered: {e}")
 
-    osrm_profile = "foot" if mode == "walk" else "driving"
-    try:
-        url = f"https://router.project-osrm.org/route/v1/{osrm_profile}/{lon1},{lat1};{lon2},{lat2}"
-        with httpx.Client(timeout=5.0) as client:
-            r = client.get(url, params={"overview": "false"})
-        if r.status_code == 200:
-            routes = r.json().get("routes") or []
-            if routes:
-                dist_m = float(routes[0].get("distance") or 0)
-                dur_min = round(float(routes[0].get("duration") or 0) / 60.0, 1)
-                if mode == "walk":
-                    dur_min = round((dist_m / 1000.0) / 4.8 * 60.0, 1)
-                return {
-                    "distance_m": round(dist_m, 1),
-                    "duration_min": max(1.0, dur_min),
-                    "no_traffic_min": max(1.0, dur_min),
-                    "traffic_delay_min": 0.0,
-                    "traffic_level": "clear",
-                    "provider": "osrm",
-                }
-    except Exception as e:
-        logger.debug(f"[Commute] OSRM fallback triggered: {e}")
+    if result is None:
+        osrm_profile = "foot" if mode == "walk" else "driving"
+        try:
+            url = f"https://router.project-osrm.org/route/v1/{osrm_profile}/{lon1},{lat1};{lon2},{lat2}"
+            with httpx.Client(timeout=5.0) as client:
+                r = client.get(url, params={"overview": "false"})
+            if r.status_code == 200:
+                routes = r.json().get("routes") or []
+                if routes:
+                    dist_m = float(routes[0].get("distance") or 0)
+                    dur_min = round(float(routes[0].get("duration") or 0) / 60.0, 1)
+                    if mode == "walk":
+                        dur_min = round((dist_m / 1000.0) / 4.8 * 60.0, 1)
+                    result = {
+                        "distance_m": round(dist_m, 1),
+                        "duration_min": max(1.0, dur_min),
+                        "no_traffic_min": max(1.0, dur_min),
+                        "traffic_delay_min": 0.0,
+                        "traffic_level": "clear",
+                        "provider": "osrm",
+                    }
+        except Exception as e:
+            logger.debug(f"[Commute] OSRM fallback triggered: {e}")
 
-    straight_m = _haversine_m(lat1, lon1, lat2, lon2)
-    road_m = round(straight_m * 1.3, 1)
-    speed_kmh = 4.8 if mode == "walk" else 20.0
-    dur_min = round(max(1.0, (road_m / 1000.0) / speed_kmh * 60.0), 1)
-    return {
-        "distance_m": road_m,
-        "duration_min": dur_min,
-        "no_traffic_min": dur_min,
-        "traffic_delay_min": 0.0,
-        "traffic_level": "clear",
-        "provider": "haversine",
-    }
+    if result is None:
+        straight_m = _haversine_m(lat1, lon1, lat2, lon2)
+        road_m = round(straight_m * 1.3, 1)
+        speed_kmh = 4.8 if mode == "walk" else 20.0
+        dur_min = round(max(1.0, (road_m / 1000.0) / speed_kmh * 60.0), 1)
+        result = {
+            "distance_m": road_m,
+            "duration_min": dur_min,
+            "no_traffic_min": dur_min,
+            "traffic_delay_min": 0.0,
+            "traffic_level": "clear",
+            "provider": "haversine",
+        }
+
+    _ROUTE_TRAFFIC_CACHE[cache_key] = (now_mono, dict(result))
+    return result
 
 
 def _reverse_road_name(lat: float, lon: float) -> str:
@@ -642,8 +673,33 @@ def process_location_point_for_commute(
             "UPDATE commute_sessions SET sample_count = COALESCE(sample_count, 0) + 1, traffic_level = ?, updated_at = CURRENT_TIMESTAMP WHERE id = ?",
             (traffic_level, session_id),
         )
+        # Auto-detect forgot-to-text 'xuong xe': walking speed (2.5-7.0 km/h) >= 2 min near learned stop or destination
+        suggest_alight = False
+        if "alight_prompt_sent" not in str(sess.get("notes") or ""):
+            learned_stop = conn.execute(
+                "SELECT lat, lon FROM commute_stops WHERE direction = ? AND stop_type = 'alight' LIMIT 1",
+                (direction,),
+            ).fetchone()
+            near_stop = (
+                learned_stop is not None
+                and _haversine_m(lat, lon, float(learned_stop["lat"]), float(learned_stop["lon"])) <= 450.0
+            )
+            near_dest = dist_dest <= 1200.0
+            if (near_stop or near_dest) and 2.5 <= vel <= 7.0 and recent:
+                walk_pts = [r for r in recent if 2.5 <= float(r["vel_kmh"] or 0.0) <= 7.0]
+                if walk_pts and (tst - int(walk_pts[-1]["tst"])) >= 120:
+                    suggest_alight = True
+                    conn.execute(
+                        "UPDATE commute_sessions SET notes = 'alight_prompt_sent', updated_at = CURRENT_TIMESTAMP WHERE id = ?",
+                        (session_id,),
+                    )
         conn.commit()
-        return {"active": True, "status": "on_bus", "traffic_level": traffic_level}
+        res_on_bus: Dict[str, Any] = {"active": True, "status": "on_bus", "traffic_level": traffic_level}
+        if suggest_alight:
+            res_on_bus["suggest_alight"] = True
+            res_on_bus["session_id"] = session_id
+            res_on_bus["suggest_text"] = "Mình thấy bạn đang đi bộ gần điểm dừng. Bạn đã xuống xe buýt chưa?"
+        return res_on_bus
 
     # status == 'walking'
     conn.execute(
@@ -751,14 +807,41 @@ def compute_commute_eta(
     hist_rows = [
         dict(r)
         for r in conn.execute(
-            "SELECT bus_duration_min, walk_duration_min, walk_distance_m, total_duration_min, jam_minutes, hour_slot "
-            "FROM commute_sessions WHERE direction = ? AND status = 'completed' ORDER BY id DESC LIMIT 30",
+            "SELECT bus_duration_min, walk_duration_min, walk_distance_m, total_duration_min, jam_minutes, day_of_week, hour_slot "
+            "FROM commute_sessions WHERE direction = ? AND status = 'completed' ORDER BY id DESC LIMIT 60",
             (direction,),
         ).fetchall()
     ]
     hist_cnt = len(hist_rows)
     avg_total = round(sum(float(r["total_duration_min"] or 0) for r in hist_rows) / hist_cnt, 1) if hist_cnt else 0.0
     avg_bus = round(sum(float(r["bus_duration_min"] or 0) for r in hist_rows) / hist_cnt, 1) if hist_cnt else 0.0
+
+    # Time-of-day + weekday/weekend weighted historical bus average
+    is_cur_weekday = now.weekday() < 5
+    w_sum = 0.0
+    w_val = 0.0
+    matched_slot_trips = 0
+    for r in hist_rows:
+        b_min = float(r["bus_duration_min"] or 0)
+        if b_min <= 0:
+            continue
+        try:
+            slot_h = int(str(r.get("hour_slot") or "12:00").split(":")[0])
+        except Exception:
+            slot_h = now.hour
+        same_day_type = (int(r.get("day_of_week") or 0) < 5) == is_cur_weekday
+        hour_diff = abs(slot_h - now.hour)
+        if same_day_type and hour_diff <= 1.5:
+            w = 3.0
+            matched_slot_trips += 1
+        elif hour_diff <= 1.5:
+            w = 1.5
+        else:
+            w = 0.5
+        w_sum += w
+        w_val += w * b_min
+    weighted_avg_bus = round(w_val / w_sum, 1) if w_sum > 0 else avg_bus
+    eta_confidence = "high" if matched_slot_trips >= 5 else ("medium" if matched_slot_trips >= 2 else "low")
     learned_walk_m = round(float(learned_alight["avg_walk_m"] or 0), 0) if learned_alight and float(learned_alight["avg_walk_m"] or 0) > 0 else 900.0
     learned_walk_min = round(float(learned_alight["avg_walk_min"] or 0), 1) if learned_alight and float(learned_alight["avg_walk_min"] or 0) > 0 else round((learned_walk_m / 1000.0) / 4.8 * 60.0, 1)
 
@@ -805,8 +888,8 @@ def compute_commute_eta(
                     walk_speed_kmh = max(3.0, min(6.5, (learned_walk_m / 1000.0) / (learned_walk_min / 60.0)))
                 walk_eta_min = round(max(1.0, (walk_dist_est / 1000.0) / walk_speed_kmh * 60.0), 1)
     else:
-        if avg_bus > 0:
-            bus_eta_min = avg_bus
+        if weighted_avg_bus > 0:
+            bus_eta_min = weighted_avg_bus
         elif dest and (cur_lat != 0.0 or cur_lon != 0.0):
             t_res = query_route_traffic(cur_lat, cur_lon, float(dest["lat"]), float(dest["lon"]), mode="bus", tomtom_key=tomtom_key)
             bus_eta_min = float(t_res["duration_min"])
@@ -830,6 +913,8 @@ def compute_commute_eta(
         "total_eta_min": total_eta_min,
         "eta_clock": eta_clock,
         "history_trips_count": hist_cnt,
+        "matched_slot_trips": matched_slot_trips,
+        "eta_confidence": eta_confidence,
         "avg_total_min": avg_total,
         "avg_walk_m": int(round(learned_walk_m)),
         "avg_walk_min": learned_walk_min,
