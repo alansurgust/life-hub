@@ -538,6 +538,50 @@ class TestLifeHubCore(unittest.TestCase):
         self.assertEqual(ren_row["source"], "sepay_confirmed")
         conn.close()
 
+    def test_live_eta_calculation(self):
+        import datetime
+        from app.routers.location import compute_live_eta_to_places
+
+        conn = sqlite3.connect(":memory:")
+        conn.row_factory = sqlite3.Row
+        conn.executescript(
+            """
+            CREATE TABLE saved_places (
+                id INTEGER PRIMARY KEY AUTOINCREMENT,
+                name TEXT NOT NULL UNIQUE,
+                lat REAL NOT NULL,
+                lon REAL NOT NULL,
+                radius_m INTEGER DEFAULT 150
+            );
+            CREATE TABLE location_points (
+                id INTEGER PRIMARY KEY AUTOINCREMENT,
+                tst INTEGER NOT NULL,
+                date TEXT NOT NULL,
+                time TEXT NOT NULL,
+                lat REAL NOT NULL,
+                lon REAL NOT NULL,
+                vel INTEGER DEFAULT 0,
+                place_name TEXT DEFAULT ''
+            );
+            INSERT INTO saved_places (name, lat, lon, radius_m) VALUES ('HUST', 21.0045, 105.8431, 350);
+            INSERT INTO saved_places (name, lat, lon, radius_m) VALUES ('Test Dest', 21.0500, 105.8800, 150);
+            """
+        )
+        vn_tz = datetime.timezone(datetime.timedelta(hours=7))
+        now_vn = datetime.datetime(2026, 12, 9, 15, 0, tzinfo=vn_tz)
+        conn.execute(
+            "INSERT INTO location_points (tst, date, time, lat, lon, place_name) VALUES (?, ?, ?, ?, ?, ?)",
+            (int(now_vn.timestamp()), "2026-12-09", "15:00", 21.0045, 105.8431, "HUST"),
+        )
+        eta = compute_live_eta_to_places(conn, now_vn=now_vn)
+        self.assertEqual(eta["now_time"], "15:00")
+        dest_item = next(x for x in eta["eta_to_places"] if x["place"] == "Test Dest")
+        self.assertFalse(dest_item["already_there"])
+        self.assertGreater(dest_item["road_km_est"], 5.0)
+        self.assertGreater(dest_item["eta_minutes"], 10)
+        self.assertNotEqual(dest_item["eta_time"], "15:00")
+        conn.close()
+
 
 if __name__ == "__main__":
     unittest.main()

@@ -704,7 +704,7 @@ def _load_ai_context() -> Dict[str, Any]:
     notes = [dict(r) for r in c.fetchall()]
 
     try:
-        from app.routers.location import compute_day_route_summary
+        from app.routers.location import compute_day_route_summary, compute_live_eta_to_places
         loc_sum = compute_day_route_summary(conn, today_str)
         today_location = {
             "total_km": loc_sum.get("total_km", 0.0),
@@ -719,8 +719,18 @@ def _load_ai_context() -> Dict[str, Any]:
                 for s in (loc_sum.get("stops") or [])[:10]
             ],
         }
+        live_eta = compute_live_eta_to_places(conn)
     except Exception:
         today_location = {"total_km": 0.0, "point_count": 0, "stops": []}
+        live_eta = {"now_time": datetime.datetime.now(VN_TZ).strftime("%H:%M"), "eta_to_places": []}
+
+    try:
+        hp_row = c.execute(
+            "SELECT student_name, student_id, class_name, cohort, program_name, school_name, student_email, admission_year, high_school, hometown FROM hust_profile WHERE id = 1"
+        ).fetchone()
+        hust_profile_ctx = dict(hp_row) if hp_row else {}
+    except Exception:
+        hust_profile_ctx = {}
 
     try:
         c.execute(
@@ -875,7 +885,8 @@ def _load_ai_context() -> Dict[str, Any]:
     c.execute(
         """
         SELECT date,
-               COALESCE(SUM(CASE WHEN type = 'expense' THEN amount ELSE 0 END), 0) AS expense,
+               MAX(0, COALESCE(SUM(CASE WHEN type = 'expense' THEN amount ELSE 0 END), 0)
+                    - COALESCE(SUM(CASE WHEN type = 'income' AND category = 'Refund / Excluded' THEN amount ELSE 0 END), 0)) AS expense,
                COUNT(*) AS tx_count
         FROM transactions
         WHERE month = ?
@@ -935,6 +946,7 @@ def _load_ai_context() -> Dict[str, Any]:
 
     return {
         "today": today_str,
+        "now_vn_time": datetime.datetime.now(VN_TZ).strftime("%H:%M"),
         "month": month_str,
         "todos": todos,
         "completed_todos_today": completed_todos_today,
@@ -942,8 +954,10 @@ def _load_ai_context() -> Dict[str, Any]:
         "habits_done_today": habits_done_today,
         "habits_pending_today": habits_pending_today,
         "notes": notes,
+        "hust_profile": hust_profile_ctx,
         "english_today": english_today,
         "today_location": today_location,
+        "live_eta": live_eta,
         "today_activity_logs": today_activity_logs,
         "health_today": health_today,
         "today_calendar_events": today_calendar_events,
@@ -1413,10 +1427,12 @@ async def _handle_ai_message(chat_id: str, text: str) -> Tuple[str, bool, List[D
         "- Whenever the user says a task's category is wrong or asks to move/reclassify a task (e.g. 'đổi sang Học tập', 'cái đó là việc học'), IMMEDIATELY emit update_todo with the matching todo_id from Pending Todos.\n"
         "When updating an existing memory note (same title), ALWAYS keep ALL existing facts from that note and merge the new information in (never drop older details). Escape newlines properly in JSON.\n"
         "5. REAL-TIME DAILY ACTIVITY LOGGING: ONLY emit `log_activity` when the user explicitly reports a real-life activity, arrival/departure, milestone, or status update in Vietnamese (e.g. 'bây giờ tôi về nhà', 'vừa ăn cơm xong', 'mới đi thư viện về', 'hôm nay học hơi mệt'). STRICTLY FORBIDDEN to emit `log_activity` when the user is only asking a question or lookup (route, finance, habits, schedule, exams), and NEVER write English meta-logs like 'User asked...' or 'Logged GPS...'.\n"
-        "6. FINANCE MATH & DAILY BREAKDOWN RULES: NEVER stall (e.g. 'Để mình kiểm tra lại...'). ALWAYS use `Daily Expense Breakdown` (`daily_expense_by_date`) and `Pre-computed Finance Stats` (`finance_stats_precomputed`: `net_balance`, `month_expense`, `active_days`, `avg_daily_all`, `top_2_spike_days`, `avg_daily_excluding_top2`) for all monthly/daily spending, average, and forecast answers. Strictly check `predicted_expense > net_balance`: if true, you MUST conclude NOT enough (không đủ) and state the exact deficit (`predicted_expense - net_balance`).\n"
+        "6. FINANCE MATH & DAILY BREAKDOWN RULES: NEVER stall (e.g. 'Để mình kiểm tra lại...'). ALWAYS use `Daily Expense Breakdown` (`daily_expense_by_date` - already net of Refund/Excluded) and `Pre-computed Finance Stats` (`finance_stats_precomputed`: `net_balance`, `month_expense`, `active_days`, `avg_daily_all`, `top_2_spike_days`, `avg_daily_excluding_top2`) verbatim. NEVER invent numbers. NEVER claim you excluded top 2 spike days when quoting `avg_daily_all`; ONLY say 'loại trừ top 2 ngày chi đột biến' when quoting `avg_daily_excluding_top2`. Strictly check `predicted_expense > net_balance`: if true, conclude NOT enough (không đủ) and state exact deficit (`predicted_expense - net_balance`).\n"
         "7. HABIT ACCURACY: Check `Habits Done Today` vs `Habits Pending (Unchecked) Today` (`done_today` boolean) strictly; NEVER claim an unchecked habit is done or vice versa.\n"
         "8. END-OF-DAY JOURNAL SYNTHESIS: Whenever the user asks to wrap up or save the day into their Journal (e.g. 'tổng hợp cuối ngày vào journal', 'viết nhật ký hôm nay'), emit `generate_daily_journal`.\n"
         "9. EXAM ANNOUNCEMENTS (thông báo lịch thi / sắp thi / có bài thi / thi giữa kì / thi cuối kì): Whenever the user informs you about an upcoming exam or test in Vietnamese text (e.g. 'Thứ 5 tuần sau 9h thi giữa kì Giải tích 3, ôn chương 1-3'), ALWAYS emit an `add_exam` action with: course_name, course_code (match from HUST In-Progress Courses if applicable), exam_type ('midterm' for giữa kì, 'final' for cuối kì, 'quiz' for kiểm tra/15p/1 tiết), exact resolved date (YYYY-MM-DD relative to today), start_time/end_time (HH:MM), location, and topics (detailed summary of the knowledge scope/chapters mentioned). Confirm the parsed exam details clearly in plain text.\n"
+        "10. TRAVEL TIME / ETA QUERIES (dự kiến thời gian / mấy giờ về đến nhà / bao lâu nữa tới): ALWAYS use `Current VN Time` and `Live GPS & ETA to Saved Places` (`live_eta`). State the current time, remaining distance (km), estimated travel minutes, and exact arrival time (`eta_time`). NEVER output the current time as the arrival time when the user is still on the way!\n"
+        "11. SHORT CONFUSION / FOLLOW-UP MESSAGES ('?', '??', 'hả', 'sao cơ', 'sai rồi'): NEVER dump an unrelated Daily Overview/Review! Look strictly at the previous assistant message in Recent Conversation, identify what was unclear or wrong, and directly clarify or correct that specific point.\n"
         "Use actions ONLY when the user asks to add/schedule/complete/log/remember something. Otherwise return actions: []."
     )
     history = _load_chat_history(str(chat_id), limit=4)
@@ -1429,13 +1445,16 @@ async def _handle_ai_message(chat_id: str, text: str) -> Tuple[str, bool, List[D
         f"- Habits Done Today: {ctx['habits_done_today']}\n"
         f"- Habits Pending (Unchecked) Today: {ctx['habits_pending_today']}\n"
         f"- English Speaking Today: {ctx['english_today']}\n"
+        f"- Current VN Time: {ctx['now_vn_time']} (UTC+7)\n"
         f"- Today's GPS Route & Distance: {ctx['today_location']}\n"
+        f"- Live GPS & ETA to Saved Places: {ctx['live_eta']}\n"
         f"- Today's Activity Logs ({len(ctx['today_activity_logs'])}): {ctx['today_activity_logs']}\n"
         f"- Today's Calendar Events (Turso): {ctx['today_calendar_events']}\n"
         f"- Upcoming Calendar (next 14d, Turso): {ctx['upcoming_calendar_14d']}\n"
         f"- Upcoming Exams (Turso Calendar): {ctx['upcoming_exams']}\n"
         f"- HUST Upcoming Exams (hust_exams - Telegram/Manual): {ctx['hust_exams']}\n"
         f"- HUST In-Progress Courses (20261): {ctx['hust_courses_in_progress']}\n"
+        f"- Student Profile (HUST): {ctx['hust_profile']}\n"
         f"- Personal/Health/Family Notes: {ctx['notes']}\n"
         f"- Google Calendar (live 7d): {cal_events_ctx}\n"
         f"- Gmail Recent: {gmail_ctx}\n"
@@ -2717,8 +2736,6 @@ async def handle_telegram_update(update: Dict[str, Any]) -> bool:
         await send_telegram_message(chat_id, f"{voice_prefix}{reply}")
         for exp in created_expenses[:5]:
             await notify_new_transaction_to_telegram(exp["id"], exp.get("tx_type", "expense"), exp["amount"], exp["description"], exp["category"], exp["date"])
-        for td in created_todos[:5]:
-            await notify_new_todo_to_telegram(td["id"], td["title"], td["due_date"], td["category"])
     return mutated
 
 

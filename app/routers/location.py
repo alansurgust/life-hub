@@ -594,3 +594,75 @@ def delete_location_day(date: str = Query(...)):
         return {"status": "success", "date": date_iso}
     finally:
         conn.close()
+
+
+def compute_live_eta_to_places(conn, now_vn: Optional[datetime.datetime] = None) -> Dict[str, Any]:
+    """Compute live straight/road distance & ETA from the latest GPS point (and typical inter-place travel) to saved places."""
+    if now_vn is None:
+        now_vn = datetime.datetime.now(VN_TZ)
+    today_iso = now_vn.date().isoformat()
+    places = _ensure_default_places(conn)
+
+    latest = conn.execute(
+        "SELECT date, time, tst, lat, lon, vel, place_name FROM location_points WHERE date = ? ORDER BY tst DESC LIMIT 1",
+        (today_iso,),
+    ).fetchone()
+    if not latest:
+        latest = conn.execute(
+            "SELECT date, time, tst, lat, lon, vel, place_name FROM location_points ORDER BY tst DESC LIMIT 1"
+        ).fetchone()
+
+    eta_list: List[Dict[str, Any]] = []
+    last_gps_time = ""
+    last_gps_date = ""
+    last_gps_age_min: Optional[int] = None
+    last_gps_place = ""
+
+    if latest:
+        lt = dict(latest)
+        lat_cur = float(lt["lat"])
+        lon_cur = float(lt["lon"])
+        last_gps_time = str(lt.get("time") or "")
+        last_gps_date = str(lt.get("date") or "")
+        last_gps_place = str(lt.get("place_name") or _match_saved_place(lat_cur, lon_cur, places) or "")
+        try:
+            tst_val = int(lt.get("tst") or 0)
+            if tst_val > 0:
+                last_gps_age_min = max(0, int(round((now_vn.timestamp() - tst_val) / 60.0)))
+        except Exception:
+            last_gps_age_min = None
+
+        for p in places:
+            try:
+                p_lat = float(p["lat"])
+                p_lon = float(p["lon"])
+                rad = float(p.get("radius_m") or 150)
+                dist_m = _haversine_m(lat_cur, lon_cur, p_lat, p_lon)
+                straight_km = round(dist_m / 1000.0, 2)
+                road_km = round(straight_km * 1.3, 2)
+                if dist_m <= rad:
+                    eta_min = 0
+                else:
+                    # Urban Hanoi motorbike speed ~22 km/h
+                    eta_min = max(2, int(round((road_km / 22.0) * 60.0)))
+                eta_dt = now_vn + datetime.timedelta(minutes=eta_min)
+                eta_list.append({
+                    "place": str(p.get("name") or ""),
+                    "already_there": dist_m <= rad,
+                    "straight_km": straight_km,
+                    "road_km_est": road_km,
+                    "eta_minutes": eta_min,
+                    "eta_time": eta_dt.strftime("%H:%M"),
+                })
+            except Exception:
+                continue
+
+    return {
+        "now_time": now_vn.strftime("%H:%M"),
+        "now_date": today_iso,
+        "last_gps_date": last_gps_date,
+        "last_gps_time": last_gps_time,
+        "last_gps_age_min": last_gps_age_min,
+        "last_gps_place": last_gps_place,
+        "eta_to_places": eta_list,
+    }
