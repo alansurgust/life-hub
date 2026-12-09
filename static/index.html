@@ -208,10 +208,6 @@
 
       <!-- Bottom Sidebar: Storage info & Settings -->
       <div class="p-3 border-t border-[#BABDB2] space-y-2.5">
-        <button onclick="openAiMemoryModal()" class="w-full flex items-center justify-between px-3 py-2 rounded-xl bg-[#FFF9F6] hover:bg-[#F2E4DC] text-[#352116] border border-[#BABDB2] text-xs font-bold transition cursor-pointer shadow-2xs">
-          <span class="flex items-center gap-2"><i data-lucide="brain" class="w-3.5 h-3.5 text-[#8A5A44]"></i> AI Memory</span>
-          <span class="text-[10px] text-[#6F7C6B]">Manage</span>
-        </button>
         <button onclick="openSettingsModal()" class="w-full flex items-center justify-between px-3 py-2 rounded-xl bg-[#FFF9F6] hover:bg-[#F2E4DC] text-[#352116] border border-[#BABDB2] text-xs font-bold transition cursor-pointer shadow-2xs">
           <span class="flex items-center gap-2">
             <i data-lucide="settings" class="w-3.5 h-3.5 text-[#6F7C6B]"></i>
@@ -280,12 +276,6 @@
                   <i data-lucide="chevron-right" class="w-3.5 h-3.5 sm:w-4 sm:h-4"></i>
                 </button>
               </div>
-
-              <!-- Sync SePay Button (Desktop) -->
-              <button onclick="syncSePayNow()" class="hidden md:inline-flex items-center gap-1.5 text-xs font-bold px-2.5 sm:px-3 py-1.5 sm:py-2 rounded-xl bg-[#3E5247] text-[#FFF9F6] hover:bg-[#2F4037] shadow-sm transition cursor-pointer">
-                <i data-lucide="refresh-cw" class="w-3.5 h-3.5"></i>
-                <span class="hidden sm:inline">Sync SePay</span>
-              </button>
             </div>
 
             <!-- 2. Planner (Todos + Habits) Tab Controls (Desktop only) -->
@@ -293,10 +283,6 @@
               <button onclick="openTodoModal()" id="headerBtnNewTodo" class="animate-shine hidden md:inline-flex items-center gap-1.5 text-xs font-bold px-3 py-1.5 sm:px-3.5 sm:py-2 rounded-xl bg-[#3E5247] text-[#FFF9F6] hover:bg-[#2F4037] shadow-sm transition cursor-pointer tap-spring">
                 <i data-lucide="plus" class="w-4 h-4"></i>
                 <span class="hidden sm:inline">New Task</span>
-              </button>
-              <button onclick="clearCompletedTodosAction()" id="headerBtnClearTodos" class="hidden md:inline-flex items-center gap-1.5 text-xs font-semibold px-2.5 sm:px-3 py-1.5 sm:py-2 rounded-xl bg-[#FFF9F6] text-[#6F7C6B] hover:text-[#D05D0A] hover:bg-[#FCEEED] border border-[#BABDB2] transition cursor-pointer" title="Clear completed tasks">
-                <i data-lucide="check-check" class="w-4 h-4 text-[#6F7C6B]"></i>
-                <span class="hidden md:inline">Clear Done</span>
               </button>
               <button onclick="quickAddHabit()" id="headerBtnNewHabit" class="animate-shine hidden items-center gap-1.5 text-xs font-bold px-3 py-1.5 sm:px-3.5 sm:py-2 rounded-xl bg-[#3E5247] text-[#FFF9F6] hover:bg-[#2F4037] shadow-sm transition cursor-pointer tap-spring">
                 <i data-lucide="plus" class="w-4 h-4"></i>
@@ -313,14 +299,6 @@
               <button onclick="openEnglishSessionModal()" class="inline-flex items-center gap-1.5 text-xs font-bold px-3 py-1.5 sm:px-3.5 sm:py-2 rounded-xl bg-[#3E5247] text-[#FFF9F6] hover:bg-[#2F4037] shadow-sm transition cursor-pointer tap-spring">
                 <i data-lucide="mic" class="w-4 h-4"></i>
                 <span>+ Log Session</span>
-              </button>
-            </div>
-
-            <!-- 4. Journal Tab Controls (Desktop only) -->
-            <div id="headerJournalControls" class="hidden flex items-center gap-2">
-              <button onclick="saveCurrentJournal()" class="animate-shine hidden md:inline-flex items-center gap-1.5 text-xs font-bold px-3 py-1.5 sm:px-3.5 sm:py-2 rounded-xl bg-[#6F7C6B] text-[#FFF9F6] hover:bg-[#3E5247] shadow-sm transition cursor-pointer tap-spring">
-                <i data-lucide="save" class="w-4 h-4"></i>
-                <span>Save Entry</span>
               </button>
             </div>
 
@@ -352,11 +330,6 @@
             <!-- Warm Dark Mode Toggle -->
             <button id="themeToggleBtn" onclick="toggleWarmDarkMode()" title="Toggle Warm Dark Mode" class="w-9 h-9 rounded-xl bg-[#FFF9F6] hover:bg-[#F2E4DC] border border-[#BABDB2] flex items-center justify-center text-sm transition cursor-pointer shadow-2xs">
               🌙
-            </button>
-            <!-- Global Reload Button -->
-            <button onclick="reloadActiveTabData()" id="reloadBtn" title="Refresh data" class="hidden sm:inline-flex p-1.5 sm:p-2 rounded-xl text-[#6F7C6B] hover:text-[#352116] hover:bg-[#F2E4DC] border border-[#BABDB2] bg-[#FFF9F6] transition group items-center gap-1.5 text-xs font-bold shadow-2xs cursor-pointer">
-              <i data-lucide="rotate-cw" id="reloadIcon" class="w-4 h-4 text-[#6F7C6B] group-hover:text-[#6F7C6B] transition"></i>
-              <span class="hidden lg:inline">Refresh</span>
             </button>
 
           </div>
@@ -399,7 +372,11 @@
                     <i data-lucide="wallet" class="w-3.5 h-3.5 text-[#6F7C6B]"></i>
                   </div>
                   <div class="text-sm font-extrabold text-[#352116] mt-2 truncate" id="dashPulseBalance">0 ₫</div>
-                  <div class="text-[10px] text-[#6F7C6B] mt-0.5" id="dashPulseExpenseSub">This month's spending</div>
+                  <div class="flex items-center gap-2 text-[10px] font-bold mt-0.5 tabular-nums flex-wrap">
+                    <span id="dashOverviewIncome" class="text-[#3E5247]">+0 ₫</span>
+                    <span id="dashOverviewExpense" class="text-[#DC2626]">-0 ₫</span>
+                  </div>
+                  <span id="dashPulseExpenseSub" class="hidden"></span>
                 </div>
 
                 <!-- Todos pulse -->
@@ -409,7 +386,7 @@
                     <i data-lucide="check-square" class="w-3.5 h-3.5 text-[#3E5247]"></i>
                   </div>
                   <div class="text-sm font-extrabold text-[#352116] mt-2" id="dashPulseTodos">0 tasks</div>
-                  <div class="text-[10px] text-[#6F7C6B] font-semibold mt-0.5" id="dashPulseTodosSub">0% completed</div>
+                  <span class="hidden" id="dashPulseTodosSub">0% completed</span>
                 </div>
 
                 <!-- Habits pulse -->
@@ -419,7 +396,7 @@
                     <i data-lucide="flame" class="w-3.5 h-3.5 text-[#D05D0A]"></i>
                   </div>
                   <div class="text-sm font-extrabold text-[#352116] mt-2" id="dashPulseHabits">0/0 done</div>
-                  <div class="text-[10px] text-[#D05D0A] font-semibold mt-0.5" id="dashPulseHabitsSub">Current streak</div>
+                  <span class="hidden" id="dashPulseHabitsSub">Current streak</span>
                 </div>
 
                 <!-- Mood pulse -->
@@ -429,7 +406,6 @@
                     <i data-lucide="smile" class="w-3.5 h-3.5 text-[#E7A366]"></i>
                   </div>
                   <div class="text-sm font-extrabold text-[#352116] mt-2 truncate" id="dashPulseMood">Great</div>
-                  <div class="text-[10px] text-[#6F7C6B] mt-0.5">Today's journal</div>
                 </div>
 
                 <!-- Speaking pulse -->
@@ -439,7 +415,7 @@
                     <i data-lucide="mic" class="w-3.5 h-3.5 text-[#3E5247]"></i>
                   </div>
                   <div class="text-sm font-extrabold text-[#352116] mt-2 truncate" id="dashPulseSpeaking">0/1 today</div>
-                  <div class="text-[10px] text-[#6F7C6B] font-semibold mt-0.5 truncate" id="dashPulseSpeakingSub">Tap to practice</div>
+                  <span class="hidden" id="dashPulseSpeakingSub">Tap to practice</span>
                 </div>
               </div>
             </div>
@@ -453,8 +429,8 @@
           <!-- 2. Main Two-Column Grid: Daily Actions & Overview Insights -->
           <div class="grid grid-cols-1 lg:grid-cols-12 gap-6">
 
-            <!-- LEFT COLUMN (7 cols): Focus & Execution (To-Dos + Habits) -->
-            <div class="lg:col-span-7 space-y-6">
+            <!-- LEFT COLUMN (12 cols): Focus & Execution (To-Dos + Habits) -->
+            <div class="lg:col-span-12 space-y-6">
 
               <!-- Card: Today's Priority Tasks -->
               <div class="bg-[#FFF9F6] p-5 sm:p-6 rounded-2xl border border-[#BABDB2] shadow-2xs">
@@ -498,7 +474,7 @@
                   </div>
                   <span id="dashExamNextBadge" class="text-[11px] font-bold px-2.5 py-0.5 rounded-full bg-[#EEF1ED] text-[#3E5247]">Đang tải...</span>
                 </div>
-                <div id="dashExamCountdownList" class="grid grid-cols-1 sm:grid-cols-2 gap-2"></div>
+                <div id="dashExamCountdownList" class="flex flex-col space-y-1.5"></div>
               </div>
 
               <!-- Card: Today's Habit Check-in -->
@@ -534,73 +510,6 @@
                   <!-- Populated by JS -->
                 </div>
               </div>
-
-            </div>
-
-            <!-- RIGHT COLUMN (5 cols): Finance, Second Brain & Journal -->
-            <div class="lg:col-span-5 space-y-6">
-
-              <!-- Card: Monthly Finance -->
-              <div class="bg-[#FFF9F6] p-5 sm:p-6 rounded-2xl border border-[#BABDB2] shadow-2xs">
-                <div class="flex items-center justify-between mb-4">
-                  <div class="flex items-center gap-2">
-                    <i data-lucide="wallet" class="w-4 h-4 text-[#6F7C6B]"></i>
-                    <div>
-                      <h3 class="font-bold text-[#352116] text-sm tracking-tight">Latest Finance</h3>
-                      <p class="text-[11px] text-[#6F7C6B]" id="dashFinanceMonthLabel">Oct 2026</p>
-                    </div>
-                  </div>
-                  <button onclick="switchLifeTab('finance')" class="text-xs font-bold text-[#6F7C6B] hover:text-[#3E5247] hover:underline flex items-center gap-1 cursor-pointer">
-                    <span>Details</span>
-                    <i data-lucide="arrow-right" class="w-3 h-3"></i>
-                  </button>
-                </div>
-
-                <!-- 3 Metric pills -->
-                <div class="grid grid-cols-3 gap-2.5 p-3 rounded-xl bg-[#FFF0E9] border border-[#BABDB2]/60 mb-4">
-                  <div>
-                    <div class="text-[10px] font-bold text-[#6F7C6B] uppercase">Income</div>
-                    <div class="text-xs sm:text-sm font-extrabold text-[#6F7C6B] truncate" id="dashFinIncome">0 ₫</div>
-                  </div>
-                  <div>
-                    <div class="text-[10px] font-bold text-[#6F7C6B] uppercase">Expense</div>
-                    <div class="text-xs sm:text-sm font-extrabold text-[#D05D0A] truncate" id="dashFinExpense">0 ₫</div>
-                  </div>
-                  <div>
-                    <div class="text-[10px] font-bold text-[#6F7C6B] uppercase">Balance</div>
-                    <div class="text-xs sm:text-sm font-extrabold text-[#352116] truncate" id="dashFinBalance">0 ₫</div>
-                  </div>
-                </div>
-
-                <!-- Recent Transactions list -->
-                <div class="text-xs font-bold text-[#6F7C6B] uppercase tracking-wider mb-2">Recent transactions</div>
-                <div id="dashRecentTransList" class="space-y-2">
-                  <!-- Populated by JS -->
-                </div>
-              </div>
-
-              <!-- Card: Journal & Mood -->
-              <div class="bg-[#FFF9F6] p-5 sm:p-6 rounded-2xl border border-[#BABDB2] shadow-2xs">
-                <div class="flex items-center justify-between mb-3">
-                  <div class="flex items-center gap-2">
-                    <i data-lucide="book-open" class="w-4 h-4 text-[#E7A366]"></i>
-                    <div>
-                      <h3 class="font-bold text-[#352116] text-sm tracking-tight">Today's Journal</h3>
-                      
-                    </div>
-                  </div>
-                  <button onclick="switchLifeTab('journal')" class="text-xs font-bold text-[#6F7C6B] hover:text-[#3E5247] hover:underline flex items-center gap-1 cursor-pointer">
-                    <span>Open journal</span>
-                    <i data-lucide="arrow-right" class="w-3 h-3"></i>
-                  </button>
-                </div>
-
-                <div id="dashJournalContainer" class="space-y-2.5 text-xs">
-                  <!-- Populated by JS -->
-                </div>
-              </div>
-
-            </div>
 
           </div>
 
@@ -677,7 +586,7 @@
               <h3 class="font-extrabold text-base text-[#352116] tracking-tight">Expense Breakdown</h3>
               <p class="text-xs text-[#6F7C6B]">Share by category</p>
             </div>
-            <span class="text-[11px] px-2.5 py-0.5 rounded-full bg-[#F2E4DC] text-[#6F7C6B] font-semibold border border-[#BABDB2]" id="pieChartMonthLabel">This month</span>
+            <span class="hidden text-[11px] px-2.5 py-0.5 rounded-full bg-[#F2E4DC] text-[#6F7C6B] font-semibold border border-[#BABDB2]" id="pieChartMonthLabel">This month</span>
           </div>
 
           <!-- Chart Canvas Container -->
@@ -765,7 +674,7 @@
             <p class="text-[11px] text-[#6F7C6B]" id="budgetsSubtitle">Tap any category to set monthly limit</p>
           </div>
         </div>
-        <span id="budgetsMonthBadge" class="text-[11px] px-2.5 py-0.5 rounded-full bg-[#F2E4DC] text-[#6F7C6B] font-semibold border border-[#BABDB2]">This month</span>
+        <span id="budgetsMonthBadge" class="hidden text-[11px] px-2.5 py-0.5 rounded-full bg-[#F2E4DC] text-[#6F7C6B] font-semibold border border-[#BABDB2]">This month</span>
       </div>
       <div id="monthlyBudgetsGrid" class="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-3">
         <div class="text-xs text-[#6F7C6B] py-2">Loading budgets...</div>
@@ -1044,9 +953,6 @@
               <option value="Cá nhân">Personal</option>
             </select>
             <input type="date" id="todoQuickDate" class="bg-[#FFF9F6] border border-[#BABDB2] rounded-xl px-2.5 py-1.5 text-xs font-semibold text-[#352116] outline-none cursor-pointer">
-            <button onclick="quickAddTodo(null)" class="px-4 py-1.5 rounded-xl bg-[#3E5247] text-[#FFF9F6] hover:bg-[#2F4037] text-xs font-bold transition shadow-xs cursor-pointer">
-              + Add
-            </button>
           </div>
         </div>
 
@@ -1200,32 +1106,7 @@
             <button type="button" onclick="shiftRoutesDay(-1)" class="px-2.5 py-1.5 rounded-xl bg-[#F2E4DC] hover:bg-[#E2E5DE] text-[#352116] text-xs font-bold cursor-pointer" title="Ngày trước">‹</button>
             <input type="date" id="routesDateInput" onchange="loadRoutesDay(this.value)" class="px-3 py-1.5 rounded-xl bg-[#FFF9F6] border border-[#BABDB2] text-xs font-bold text-[#352116]" />
             <button type="button" onclick="shiftRoutesDay(1)" class="px-2.5 py-1.5 rounded-xl bg-[#F2E4DC] hover:bg-[#E2E5DE] text-[#352116] text-xs font-bold cursor-pointer" title="Ngày sau">›</button>
-            <button type="button" onclick="loadRoutesDay()" class="px-3 py-1.5 rounded-xl bg-[#EEF1ED] hover:bg-[#E2E5DE] text-[#3E5247] text-xs font-bold cursor-pointer">Làm mới</button>
           </div>
-          <div class="flex items-center gap-2">
-            <button type="button" onclick="toggleRoutesSetup()" class="inline-flex items-center gap-1.5 px-3.5 py-1.5 rounded-xl bg-[#3E5247] hover:bg-[#2F4037] text-[#FFF9F6] text-xs font-bold cursor-pointer shadow-2xs">
-              <i data-lucide="smartphone" class="w-3.5 h-3.5"></i>
-              <span>Cài đặt OwnTracks (iPhone)</span>
-            </button>
-          </div>
-        </div>
-
-        <!-- Collapsible OwnTracks Setup Card -->
-        <div id="routesSetupCard" class="hidden bg-[#FFF9F6] p-5 rounded-2xl border border-[#BABDB2] shadow-2xs space-y-3">
-          <div class="flex items-center justify-between">
-            <h3 class="text-sm font-extrabold text-[#352116]">Kết nối OwnTracks trên iPhone (HTTP Mode)</h3>
-            <button type="button" onclick="toggleRoutesSetup()" class="text-xs font-bold text-[#6F7C6B] hover:text-[#352116] cursor-pointer">Đóng</button>
-          </div>
-          <div class="flex flex-col sm:flex-row items-stretch sm:items-center gap-2">
-            <input type="text" id="routesWebhookUrlInput" readonly class="flex-1 px-3 py-2 rounded-xl bg-[#F2E4DC]/60 border border-[#BABDB2] text-xs font-mono text-[#352116]" value="Đang tải..." />
-            <button type="button" onclick="copyOwnTracksUrl()" id="routesCopyBtn" class="px-4 py-2 rounded-xl bg-[#3E5247] hover:bg-[#2F4037] text-[#FFF9F6] text-xs font-bold cursor-pointer shrink-0">Copy URL</button>
-          </div>
-          <ol class="text-xs text-[#6F7C6B] space-y-1 list-decimal list-inside">
-            <li>Cài app <strong>OwnTracks</strong> trên App Store và cấp quyền Vị trí: <strong>Luôn luôn (Always)</strong> + Vị trí chính xác.</li>
-            <li>Mở OwnTracks → <strong>(i) → Settings</strong> → đổi <strong>Mode</strong> sang <strong>HTTP</strong>.</li>
-            <li>Dán đường link vừa copy ở trên vào mục <strong>URL</strong>, đặt Device ID (vd: <code>iphone</code>), Tracker ID (vd: <code>TC</code>), tắt Authentication.</li>
-            <li>Chọn chế độ <strong>Significant</strong> (tiết kiệm pin) hoặc <strong>Move</strong> (chi tiết), rồi bấm nút mũi tên tải lên để gửi thử.</li>
-          </ol>
         </div>
 
         <!-- 3 KPI Cards -->
@@ -1314,10 +1195,11 @@
           </div>
           <div class="flex flex-wrap items-center gap-2">
             <select id="dashHealthDateSelect" onchange="renderSelectedHealthDay()" class="hidden text-xs font-bold px-3 py-1.5 rounded-xl bg-[#FFF0E9] border border-[#BABDB2] text-[#352116] cursor-pointer"></select>
-            <span id="dashHealthSyncBadge" class="text-[11px] font-bold px-2.5 py-1 rounded-full bg-[#EEF1ED] text-[#3E5247]">Not synced</span>
-            <button type="button" onclick="loadHealthSummary()" class="text-xs font-bold px-3 py-1.5 rounded-xl bg-[#EEF1ED] text-[#3E5247] hover:bg-[#E2E5DE] transition cursor-pointer">
-              Refresh
+            <button type="button" id="healthDoctorBtn" onclick="generateDoctorReviewForSelectedDay()" class="text-xs font-bold px-3 py-1.5 rounded-xl bg-[#3E5247] text-[#FFF9F6] hover:bg-[#2F4037] transition cursor-pointer inline-flex items-center gap-1.5">
+              <i data-lucide="stethoscope" class="w-3.5 h-3.5"></i>
+              <span>Generate Review</span>
             </button>
+            <span id="dashHealthSyncBadge" class="hidden text-[11px] font-bold px-2.5 py-1 rounded-full bg-[#EEF1ED] text-[#3E5247]">Not synced</span>
           </div>
         </div>
 
@@ -1354,22 +1236,6 @@
               <div id="healthScoreCal" class="font-extrabold text-[#352116] tabular-nums">--/15</div>
             </div>
           </div>
-        </div>
-
-        <!-- Doctor's Daily Overview Card -->
-        <div id="healthDoctorOverviewCard" class="p-3.5 rounded-xl bg-[#FFF9F6] border border-[#BABDB2]/70 space-y-2">
-          <div class="flex flex-wrap items-center justify-between gap-2">
-            <div class="flex items-center gap-2">
-              <i data-lucide="stethoscope" class="w-4 h-4 text-[#3E5247]"></i>
-              <span class="text-xs font-extrabold text-[#352116]">Doctor Review</span>
-              <span id="healthDoctorUpdatedAt" class="text-[10px] font-medium text-[#6F7C6B]"></span>
-            </div>
-            <button type="button" id="healthDoctorBtn" onclick="generateDoctorReviewForSelectedDay()" class="text-[11px] font-bold px-2.5 py-1 rounded-lg bg-[#3E5247] text-[#FFF9F6] hover:bg-[#2F4037] transition cursor-pointer">
-              Generate Review
-            </button>
-          </div>
-          <p id="healthDoctorOverview" class="text-xs text-[#352116]/90 leading-relaxed">Click Generate Review for today's summary.</p>
-          <ul id="healthDoctorRecs" class="list-disc list-inside text-[11px] text-[#3E5247] space-y-0.5 hidden"></ul>
         </div>
       </div>
 
@@ -1629,26 +1495,12 @@
           <button type="button" id="engSubTabBtn_vocabulary" onclick="switchEnglishSubTab('vocabulary')" class="px-3.5 py-1.5 rounded-xl text-xs font-semibold text-[#6F7C6B] hover:text-[#352116] hover:bg-[#F2E4DC]/60 transition cursor-pointer">Vocabulary</button>
           <button type="button" id="engSubTabBtn_flashcards" onclick="switchEnglishSubTab('flashcards')" class="px-3.5 py-1.5 rounded-xl text-xs font-semibold text-[#6F7C6B] hover:text-[#352116] hover:bg-[#F2E4DC]/60 transition cursor-pointer">Flashcards</button>
         </div>
-
-        <div class="flex items-center gap-2">
-          <button type="button" onclick="exportEnglishBackup()" class="px-3 py-1.5 rounded-xl text-xs font-semibold bg-[#FFF9F6] border border-[#BABDB2] text-[#352116] hover:bg-[#F2E4DC] cursor-pointer">Export JSON</button>
-          <label class="px-3 py-1.5 rounded-xl text-xs font-semibold bg-[#FFF9F6] border border-[#BABDB2] text-[#352116] hover:bg-[#F2E4DC] cursor-pointer">
-            Import JSON
-            <input type="file" accept="application/json" onchange="importEnglishBackup(event)" hidden />
-          </label>
-        </div>
       </div>
 
       <!-- SUB-PANEL 0: LIVE AI SPEAKING PRACTICE -->
       <div id="engSubPanel_practice" class="hidden space-y-6">
         <div class="bg-[#FFF9F6] rounded-3xl border border-[#BABDB2] p-5 sm:p-6 shadow-xs space-y-5">
-          <div class="flex flex-wrap items-center justify-between gap-3">
-            <div>
-              <h3 class="font-extrabold text-base sm:text-lg text-[#352116]">AI English Speaking Studio</h3>
-              <p class="text-xs text-[#6F7C6B]">Record from your mic or upload audio → Whisper analyzes speed, pauses &amp; clarity → AI Coach scores &amp; upgrades your response.</p>
-            </div>
-            <span id="engRecordStatus" class="text-[11px] font-bold px-3 py-1 rounded-full bg-[#EEF1ED] text-[#3E5247] border border-[#CFD5CE]">Ready to record</span>
-          </div>
+          <span id="engRecordStatus" class="hidden">Ready to record</span>
 
           <!-- Practice Mode Toggle: Free Speaking vs Read-Aloud -->
           <div class="inline-flex items-center gap-1 p-1 rounded-xl bg-[#FFF0E9] border border-[#BABDB2]">
@@ -1929,19 +1781,6 @@
 
     <!-- ================= SECTION: HUST ACADEMIC ================= -->
     <section id="section-study" class="space-y-6 hidden">
-      <div class="flex flex-wrap items-center justify-between gap-3">
-        <div>
-          <h2 class="text-lg font-extrabold text-[#352116] flex items-center gap-2">
-            <i data-lucide="graduation-cap" class="w-5 h-5 text-[#8A5A44]"></i> HUST Academic Tracker
-          </h2>
-          <p id="hustProgramBadge" class="text-xs text-[#6F7C6B] font-semibold">Kỹ thuật Cơ điện tử 2025 (K70 - Cử nhân)</p>
-        </div>
-        <a href="https://ctsv.hust.edu.vn/so-tay-sv" target="_blank" rel="noopener" class="px-3 py-1.5 rounded-xl bg-[#FFF9F6] border border-[#BABDB2] text-xs font-bold text-[#352116] hover:bg-[#F2E4DC] transition">📘 Sổ tay SV HUST</a>
-      </div>
-
-      <!-- Student Profile Card (populated from DB) -->
-      <div id="hustStudentCard" class="hidden bg-[#FFF9F6] border border-[#BABDB2] rounded-3xl p-4 shadow-xs"></div>
-
       <!-- KPI Cards -->
       <div id="hustKpiGrid" class="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-3"></div>
 
@@ -2131,16 +1970,6 @@
           </table>
         </div>
       </div>
-
-      <!-- Quick HUST Regulations Reference -->
-      <div class="bg-[#FFF9F6] border border-[#BABDB2] rounded-3xl p-5 space-y-2 text-xs text-[#352116]">
-        <div class="font-extrabold text-sm">📜 Quy chế HUST tóm tắt (<a href="https://ctsv.hust.edu.vn/so-tay-sv" target="_blank" rel="noopener" class="underline text-[#8A5A44]">ctsv.hust.edu.vn/so-tay-sv</a>)</div>
-        <ul class="list-disc pl-5 space-y-1 text-[#6F7C6B]">
-          <li><b class="text-[#352116]">Thang điểm 4:</b> A+/A (4.0) • B+ (3.5) • B (3.0) • C+ (2.5) • C (2.0) • D+ (1.5) • D (1.0) • F (0.0). Điểm thành phần &lt; 3.0 là điểm liệt (F).</li>
-          <li><b class="text-[#352116]">Xếp loại học lực (CPA):</b> Xuất sắc 3.60–4.00 • Giỏi 3.20–3.59 • Khá 2.50–3.19 • Trung bình 2.00–2.49 • Yếu &lt; 2.00.</li>
-          <li><b class="text-[#352116]">Điều kiện tốt nghiệp K70 Cơ điện tử:</b> Hoàn thành 132 TC tính CPA + 5 môn GDTC + 4 môn GDQP-AN, CPA &ge; 2.00.</li>
-        </ul>
-      </div>
     </section>
 
     <!-- ================= SECTION 4: JOURNAL ================= -->
@@ -2160,10 +1989,6 @@
           </div>
           <div id="journalTimelineList" class="max-h-44 overflow-y-auto pr-1">
             <p class="text-xs text-[#9BA59D] py-2">Đang tải timeline...</p>
-          </div>
-          <div class="flex items-center gap-2 pt-1">
-            <input type="text" id="journalQuickLogInput" onkeydown="if(event.key==='Enter'){event.preventDefault();addJournalActivityLog();}" placeholder="Ghi nhanh mốc hoạt động (vd: Về đến nhà, Hoàn thành bài tập...)" class="flex-1 bg-[#FFF0E9] border border-[#BABDB2] rounded-xl px-3 py-2 text-xs text-[#352116] outline-none focus:bg-[#FFF9F6] focus:border-[#3E5247]" />
-            <button type="button" onclick="addJournalActivityLog()" class="px-3.5 py-2 rounded-xl bg-[#EEF1ED] hover:bg-[#E2E5DE] text-[#3E5247] border border-[#BABDB2] text-xs font-bold cursor-pointer shrink-0">+ Ghi mốc</button>
           </div>
         </div>
 
@@ -2188,13 +2013,13 @@
                 <span id="journalSaveStatus" class="text-[11px] text-[#6F7C6B] font-semibold hidden sm:inline ml-1"></span>
               </div>
 
-              <!-- Mood Selectors (5 equal cols on mobile, flexible on sm) -->
-              <div class="grid grid-cols-5 gap-1 w-full sm:w-auto sm:flex sm:items-center">
-                <button onclick="setJournalMood('great')" id="moodBtn_great" class="px-1.5 py-1 text-[11px] sm:text-xs font-semibold rounded-xl border border-[#BABDB2] bg-[#FFF9F6] hover:bg-[#EEF1ED] transition cursor-pointer text-center truncate" title="Great">😄 Great</button>
-                <button onclick="setJournalMood('good')" id="moodBtn_good" class="px-1.5 py-1 text-[11px] sm:text-xs font-semibold rounded-xl border border-[#BABDB2] bg-[#FFF9F6] hover:bg-[#EEF1ED] transition cursor-pointer text-center truncate" title="Good">😊 Good</button>
-                <button onclick="setJournalMood('neutral')" id="moodBtn_neutral" class="px-1.5 py-1 text-[11px] sm:text-xs font-semibold rounded-xl border border-[#BABDB2] bg-[#FFF9F6] hover:bg-[#EEF1ED] transition cursor-pointer text-center truncate" title="Neutral">😐 Okay</button>
-                <button onclick="setJournalMood('tired')" id="moodBtn_tired" class="px-1.5 py-1 text-[11px] sm:text-xs font-semibold rounded-xl border border-[#BABDB2] bg-[#FFF9F6] hover:bg-[#EEF1ED] transition cursor-pointer text-center truncate" title="Tired">🥱 Tired</button>
-                <button onclick="setJournalMood('stressed')" id="moodBtn_stressed" class="px-1.5 py-1 text-[11px] sm:text-xs font-semibold rounded-xl border border-[#BABDB2] bg-[#FFF9F6] hover:bg-[#EEF1ED] transition cursor-pointer text-center truncate" title="Stressed">😰 Stressed</button>
+              <!-- Mood Selectors (5 equal cols on mobile, wrapping cleanly on sm/tablet) -->
+              <div class="grid grid-cols-5 gap-1 w-full sm:w-auto sm:flex sm:flex-wrap sm:items-center min-w-0">
+                <button onclick="setJournalMood('great')" id="moodBtn_great" class="min-w-0 px-1.5 sm:px-2 py-1 text-[10px] sm:text-[11px] font-semibold rounded-xl border border-[#BABDB2] bg-[#FFF9F6] hover:bg-[#EEF1ED] transition cursor-pointer text-center truncate" title="Great">😄 Great</button>
+                <button onclick="setJournalMood('good')" id="moodBtn_good" class="min-w-0 px-1.5 sm:px-2 py-1 text-[10px] sm:text-[11px] font-semibold rounded-xl border border-[#BABDB2] bg-[#FFF9F6] hover:bg-[#EEF1ED] transition cursor-pointer text-center truncate" title="Good">😊 Good</button>
+                <button onclick="setJournalMood('neutral')" id="moodBtn_neutral" class="min-w-0 px-1.5 sm:px-2 py-1 text-[10px] sm:text-[11px] font-semibold rounded-xl border border-[#BABDB2] bg-[#FFF9F6] hover:bg-[#EEF1ED] transition cursor-pointer text-center truncate" title="Neutral">😐 Okay</button>
+                <button onclick="setJournalMood('tired')" id="moodBtn_tired" class="min-w-0 px-1.5 sm:px-2 py-1 text-[10px] sm:text-[11px] font-semibold rounded-xl border border-[#BABDB2] bg-[#FFF9F6] hover:bg-[#EEF1ED] transition cursor-pointer text-center truncate" title="Tired">🥱 Tired</button>
+                <button onclick="setJournalMood('stressed')" id="moodBtn_stressed" class="min-w-0 px-1.5 sm:px-2 py-1 text-[10px] sm:text-[11px] font-semibold rounded-xl border border-[#BABDB2] bg-[#FFF9F6] hover:bg-[#EEF1ED] transition cursor-pointer text-center truncate" title="Stressed">😰 Stressed</button>
               </div>
             </div>
 
@@ -2357,6 +2182,10 @@
           <button type="button" onclick="triggerCloudSyncNow()" class="px-3 py-1.5 text-xs font-bold rounded-xl bg-[#F2E4DC] text-[#3E5247] hover:bg-[#E7D8CE] transition flex items-center gap-1.5 cursor-pointer">
             <i data-lucide="cloud" class="w-3.5 h-3.5"></i>
             <span>Sync Cloud Gist</span>
+          </button>
+          <button type="button" onclick="closeSettingsModal(); openAiMemoryModal()" class="px-3 py-1.5 text-xs font-bold rounded-xl bg-[#F2E4DC] text-[#352116] border border-[#BABDB2] hover:bg-[#E7D8CE] transition flex items-center gap-1.5 cursor-pointer">
+            <i data-lucide="brain" class="w-3.5 h-3.5 text-[#8A5A44]"></i>
+            <span>AI Memory</span>
           </button>
           <button type="button" id="settingsLockBtn" onclick="lockAppNow()" class="hidden px-3 py-1.5 text-xs font-bold rounded-xl bg-[#FCF0E3] text-[#9E4405] border border-[#E7A366] hover:bg-[#F8E2CA] transition flex items-center gap-1.5 cursor-pointer">
             <i data-lucide="lock" class="w-3.5 h-3.5"></i>
@@ -2936,14 +2765,14 @@
   <div id="toastContainer" class="fixed top-4 right-4 z-50 flex flex-col gap-2 pointer-events-none max-w-sm"></div>
 
   <!-- Application Logic -->
-  <script src="/static/js/app.js?v=3.7.0"></script>
+  <script src="/static/js/app.js?v=3.8.0"></script>
   <script src="/static/js/life_hub.js?v=3.8.0"></script>
   <script src="/static/js/calendar_budgets.js?v=3.7.0"></script>
-  <script src="/static/js/hust_academic.js?v=3.8.0"></script>
+  <script src="/static/js/hust_academic.js?v=3.9.0"></script>
   <script src="/static/js/location_tracker.js?v=1.0.2"></script>
   <script src="/static/js/journal_timeline.js?v=1.0.0"></script>
   <script src="/static/js/exam_countdown.js?v=1.0.0"></script>
-  <script src="/static/js/health_sync.js?v=2.4.0"></script>
+  <script src="/static/js/health_sync.js?v=2.5.0"></script>
   <script src="/static/js/english_tracker.js?v=3.6.0"></script>
   <script>
     if ('serviceWorker' in navigator) {

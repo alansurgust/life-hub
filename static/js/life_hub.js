@@ -818,9 +818,17 @@ function renderDashboard(data) {
   // 2. Pulse metric cards
   const pulseBalance = document.getElementById('dashPulseBalance');
   const pulseExpenseSub = document.getElementById('dashPulseExpenseSub');
+  const overviewIncome = document.getElementById('dashOverviewIncome');
+  const overviewExpense = document.getElementById('dashOverviewExpense');
   if (pulseBalance && data.finance) {
     animateNumberValue(pulseBalance, data.finance.balance, 700, v => formatVND(v));
     pulseBalance.className = `text-sm font-extrabold mt-2 truncate ${data.finance.balance >= 0 ? 'text-[#6F7C6B]' : 'text-[#D05D0A]'}`;
+  }
+  if (overviewIncome && data.finance) {
+    overviewIncome.textContent = `+${formatVND(Math.abs(data.finance.total_income || 0))}`;
+  }
+  if (overviewExpense && data.finance) {
+    overviewExpense.textContent = `-${formatVND(Math.abs(data.finance.total_expense || 0))}`;
   }
   if (pulseExpenseSub && data.finance) {
     pulseExpenseSub.textContent = `Spent ${formatVND(data.finance.total_expense)} (${data.finance.month_label})`;

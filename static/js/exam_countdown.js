@@ -39,12 +39,12 @@
           const loc = ex.location ? ` • ${escHtml(ex.location)}` : '';
           const daysTxt = ex.days_until === 0 ? 'Hôm nay' : `Còn ${ex.days_until} ngày`;
           return `
-            <div class="flex items-center justify-between gap-2 p-2.5 rounded-xl bg-[#F2E4DC]/40 border border-[#BABDB2]/60 text-xs">
-              <div class="min-w-0">
-                <div class="font-bold text-[#352116] truncate">${escHtml(ex.title.replace('📝 Thi CK: ', ''))}</div>
-                <div class="text-[11px] text-[#6F7C6B]">${escHtml(dShort)} (${escHtml(ex.start_time)}–${escHtml(ex.end_time)})${loc}</div>
+            <div class="w-full flex items-center justify-between gap-2 p-2.5 rounded-xl bg-[#F2E4DC]/40 border border-[#BABDB2]/60 text-xs">
+              <div class="flex-1 min-w-0">
+                <div class="font-bold text-[#352116] leading-snug break-words">${escHtml(ex.title.replace('📝 Thi CK: ', ''))}</div>
+                <div class="text-[11px] text-[#6F7C6B] leading-snug break-words">${escHtml(dShort)} (${escHtml(ex.start_time)}–${escHtml(ex.end_time)})${loc}</div>
               </div>
-              <span class="px-2 py-0.5 rounded-full bg-[#EEF1ED] text-[#3E5247] font-bold text-[11px] shrink-0">${daysTxt}</span>
+              <span class="px-2 py-0.5 rounded-full bg-[#EEF1ED] text-[#3E5247] font-bold text-[11px] shrink-0 whitespace-nowrap">${daysTxt}</span>
             </div>
           `;
         })
