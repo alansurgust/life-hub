@@ -314,6 +314,13 @@
               </button>
             </div>
 
+            <!-- 5. Routes Tab Controls -->
+            <div id="headerRoutesControls" class="hidden flex items-center gap-1.5">
+              <button type="button" onclick="shiftRoutesDay(-1)" class="px-2.5 py-1.5 rounded-xl bg-[#F2E4DC] hover:bg-[#E2E5DE] text-[#352116] text-xs font-bold cursor-pointer" title="Ngày trước">‹</button>
+              <input type="date" id="routesDateInput" onchange="loadRoutesDay(this.value)" class="px-3 py-1.5 rounded-xl bg-[#FFF9F6] border border-[#BABDB2] text-xs font-bold text-[#352116]" />
+              <button type="button" onclick="shiftRoutesDay(1)" class="px-2.5 py-1.5 rounded-xl bg-[#F2E4DC] hover:bg-[#E2E5DE] text-[#352116] text-xs font-bold cursor-pointer" title="Ngày sau">›</button>
+            </div>
+
             <!-- Mobile Quick Settings Button (Hidden on mobile as requested) -->
             <button onclick="openSettingsModal()" class="hidden w-9 h-9 rounded-xl items-center justify-center bg-[#FFF9F6] hover:bg-[#F2E4DC] border border-[#BABDB2] shadow-2xs shrink-0 transition text-[#6F7C6B] hover:text-[#352116] cursor-pointer" title="Settings">
               <i data-lucide="settings" class="w-4 h-4"></i>
@@ -1098,15 +1105,6 @@
 
     <!-- ================= SECTION 2B: ROUTES (OwnTracks GPS) ================= -->
     <section id="section-routes" class="space-y-5 hidden">
-        <!-- Toolbar -->
-        <div class="flex flex-wrap items-center justify-between gap-3 bg-[#FFF9F6] p-3.5 rounded-2xl border border-[#BABDB2] shadow-2xs">
-          <div class="flex items-center gap-2">
-            <button type="button" onclick="shiftRoutesDay(-1)" class="px-2.5 py-1.5 rounded-xl bg-[#F2E4DC] hover:bg-[#E2E5DE] text-[#352116] text-xs font-bold cursor-pointer" title="Ngày trước">‹</button>
-            <input type="date" id="routesDateInput" onchange="loadRoutesDay(this.value)" class="px-3 py-1.5 rounded-xl bg-[#FFF9F6] border border-[#BABDB2] text-xs font-bold text-[#352116]" />
-            <button type="button" onclick="shiftRoutesDay(1)" class="px-2.5 py-1.5 rounded-xl bg-[#F2E4DC] hover:bg-[#E2E5DE] text-[#352116] text-xs font-bold cursor-pointer" title="Ngày sau">›</button>
-          </div>
-        </div>
-
         <!-- 3 KPI Cards -->
         <div class="grid grid-cols-1 md:grid-cols-3 gap-4 sm:gap-5">
           <div class="bg-[#FFF9F6] p-5 rounded-2xl border border-[#BABDB2] shadow-2xs">
