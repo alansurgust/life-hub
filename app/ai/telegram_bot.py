@@ -687,7 +687,18 @@ def _load_ai_context() -> Dict[str, Any]:
         """,
         (today_str,),
     )
-    habits = [dict(r) for r in c.fetchall()]
+    habits = []
+    habits_done_today: List[Dict[str, Any]] = []
+    habits_pending_today: List[Dict[str, Any]] = []
+    for r in c.fetchall():
+        h_item = dict(r)
+        is_done = bool(h_item.get("done_today"))
+        h_item["done_today"] = is_done
+        habits.append(h_item)
+        if is_done:
+            habits_done_today.append({"id": h_item["id"], "name": h_item["name"]})
+        else:
+            habits_pending_today.append({"id": h_item["id"], "name": h_item["name"]})
 
     c.execute("SELECT title, content, category FROM notes ORDER BY is_pinned DESC, updated_at DESC LIMIT 15")
     notes = [dict(r) for r in c.fetchall()]
@@ -832,6 +843,66 @@ def _load_ai_context() -> Dict[str, Any]:
         (month_str,),
     )
     recent_transactions = [dict(r) for r in c.fetchall()]
+
+    c.execute(
+        """
+        SELECT date,
+               COALESCE(SUM(CASE WHEN type = 'expense' THEN amount ELSE 0 END), 0) AS expense,
+               COUNT(*) AS tx_count
+        FROM transactions
+        WHERE month = ?
+        GROUP BY date
+        ORDER BY date ASC
+        """,
+        (month_str,),
+    )
+    daily_expense_by_date = [
+        {"date": str(r["date"]), "expense": int(round(float(r["expense"] or 0))), "tx_count": int(r["tx_count"] or 0)}
+        for r in c.fetchall()
+    ]
+
+    m_inc = float(
+        c.execute(
+            "SELECT COALESCE(SUM(amount), 0) FROM transactions WHERE month = ? AND type = 'income' AND category != 'Refund / Excluded'",
+            (month_str,),
+        ).fetchone()[0]
+        or 0
+    )
+    m_ref = float(
+        c.execute(
+            "SELECT COALESCE(SUM(amount), 0) FROM transactions WHERE month = ? AND type = 'income' AND category = 'Refund / Excluded'",
+            (month_str,),
+        ).fetchone()[0]
+        or 0
+    )
+    m_raw_exp = float(
+        c.execute(
+            "SELECT COALESCE(SUM(amount), 0) FROM transactions WHERE month = ? AND type = 'expense'",
+            (month_str,),
+        ).fetchone()[0]
+        or 0
+    )
+    m_exp = max(0.0, m_raw_exp - m_ref)
+    m_net = m_inc + m_ref - m_raw_exp
+    active_days_list = [d for d in daily_expense_by_date if d["expense"] > 0]
+    active_days = len(active_days_list)
+    avg_daily_all = int(round(m_exp / active_days)) if active_days > 0 else 0
+    top_2_spike_days = sorted(active_days_list, key=lambda x: x["expense"], reverse=True)[:2]
+    top_2_dates = {d["date"] for d in top_2_spike_days}
+    remaining_days = [d for d in active_days_list if d["date"] not in top_2_dates]
+    avg_daily_excluding_top2 = (
+        int(round(sum(d["expense"] for d in remaining_days) / len(remaining_days)))
+        if remaining_days
+        else 0
+    )
+    finance_stats_precomputed = {
+        "net_balance": int(round(m_net)),
+        "month_expense": int(round(m_exp)),
+        "active_days": active_days,
+        "avg_daily_all": avg_daily_all,
+        "top_2_spike_days": top_2_spike_days,
+        "avg_daily_excluding_top2": avg_daily_excluding_top2,
+    }
     conn.close()
 
     return {
@@ -840,6 +911,8 @@ def _load_ai_context() -> Dict[str, Any]:
         "todos": todos,
         "completed_todos_today": completed_todos_today,
         "habits": habits,
+        "habits_done_today": habits_done_today,
+        "habits_pending_today": habits_pending_today,
         "notes": notes,
         "english_today": english_today,
         "today_location": today_location,
@@ -854,6 +927,8 @@ def _load_ai_context() -> Dict[str, Any]:
         "today_expense_by_category": today_expense_by_category,
         "today_transactions": today_transactions,
         "recent_transactions": recent_transactions,
+        "daily_expense_by_date": daily_expense_by_date,
+        "finance_stats_precomputed": finance_stats_precomputed,
         "finance_summary": _build_finance_summary(),
     }
 
@@ -907,10 +982,36 @@ def _append_chat_history(chat_id: str, user_text: str, bot_reply: str) -> None:
         conn.close()
 
 
+_GARBAGE_ACTIVITY_PATTERNS = (
+    "user asked",
+    "user queried",
+    "user checked",
+    "user requested",
+    "logged gps",
+    "checked route",
+    "checked finance",
+    "checked habit",
+    "checked schedule",
+    "checked calendar",
+    "checked exam",
+    "asked about",
+    "queried ",
+)
+
+
+def is_garbage_activity_log(content: str) -> bool:
+    """Return True if an activity log entry is empty or an English AI meta-log."""
+    low = (content or "").strip().lower()
+    if not low:
+        return True
+    return any(pat in low for pat in _GARBAGE_ACTIVITY_PATTERNS)
+
+
 def _execute_bot_actions(
     actions: List[Dict[str, Any]],
     created_expenses_out: Optional[List[Dict[str, Any]]] = None,
     created_todos_out: Optional[List[Dict[str, Any]]] = None,
+    user_text: str = "",
 ) -> Tuple[bool, List[str]]:
     """Execute validated assistant actions in SQLite. Returns (mutated, action_notes)."""
     if not isinstance(actions, list) or not actions:
@@ -1074,10 +1175,15 @@ def _execute_bot_actions(
 
             elif atype == "log_activity":
                 content = str(act.get("content") or "").strip()
-                if not content:
+                if not content or is_garbage_activity_log(content):
                     continue
                 now_vn = datetime.datetime.now(VN_TZ)
-                log_time = str(act.get("time") or now_vn.strftime("%H:%M")).strip()[:5]
+                has_explicit_time = bool(re.search(r"\b\d{1,2}[:h]\d{0,2}\b|\blúc\s+\d{1,2}\b", user_text or "", re.I))
+                raw_time = str(act.get("time") or "").strip()[:5]
+                if has_explicit_time and re.match(r"^\d{2}:\d{2}$", raw_time):
+                    log_time = raw_time
+                else:
+                    log_time = now_vn.strftime("%H:%M")
                 c.execute(
                     "INSERT INTO daily_activity_logs (date, time, content, source) VALUES (?, ?, ?, 'telegram')",
                     (today_str, log_time, content),
@@ -1157,7 +1263,7 @@ async def _handle_ai_message(chat_id: str, text: str) -> Tuple[str, bool, List[D
         "- {\"type\": \"checkin_habit\", \"habit_id\": 5}\n"
         "- {\"type\": \"add_transaction\", \"tx_type\": \"expense|income\", \"amount\": 45000, \"category\": \"Beverage\", \"description\": \"...\", \"date\": \"YYYY-MM-DD\"}\n"
         "- {\"type\": \"save_memory\", \"title\": \"Short Title\", \"content\": \"Fact to remember about health/family/personal\", \"category\": \"Health|Family|Personal\"}\n"
-        "- {\"type\": \"log_activity\", \"content\": \"Short timestamped log of what the user just did/said/went\", \"time\": \"HH:MM\"}\n"
+        "- {\"type\": \"log_activity\", \"content\": \"Short Vietnamese timestamped log of a real-life activity/update the user explicitly reported\", \"time\": \"HH:MM\"}\n"
         "- {\"type\": \"add_voice_vocab\", \"wrong\": \"misheard phrase\", \"right\": \"intended term\"}\n"
         "- {\"type\": \"generate_daily_journal\"}\n"
         "- {\"type\": \"create_calendar_event\", \"title\": \"...\", \"start\": \"YYYY-MM-DDTHH:MM:SS+07:00\", \"end\": \"YYYY-MM-DDTHH:MM:SS+07:00\", \"location\": \"...\", \"description\": \"...\"}\n"
@@ -1181,8 +1287,10 @@ async def _handle_ai_message(chat_id: str, text: str) -> Tuple[str, bool, List[D
         "- Whenever you add a task, explicitly tell the user which category you classified it into and invite them to reply if they want to change it.\n"
         "- Whenever the user says a task's category is wrong or asks to move/reclassify a task (e.g. 'đổi sang Học tập', 'cái đó là việc học'), IMMEDIATELY emit update_todo with the matching todo_id from Pending Todos.\n"
         "When updating an existing memory note (same title), ALWAYS keep ALL existing facts from that note and merge the new information in (never drop older details). Escape newlines properly in JSON.\n"
-        "5. REAL-TIME DAILY ACTIVITY LOGGING: Whenever the user updates you about what they are doing, where they just arrived/left, a small milestone, or a thought/feeling during the day (e.g. 'bây giờ tôi về nhà', 'vừa ăn cơm xong', 'mới đi thư viện về', 'hôm nay học hơi mệt'), IMMEDIATELY emit `log_activity` (leaving `time` as current HH:MM) so it is saved for their end-of-day Journal.\n"
-        "6. END-OF-DAY JOURNAL SYNTHESIS: Whenever the user asks to wrap up or save the day into their Journal (e.g. 'tổng hợp cuối ngày vào journal', 'viết nhật ký hôm nay'), emit `generate_daily_journal`.\n"
+        "5. REAL-TIME DAILY ACTIVITY LOGGING: ONLY emit `log_activity` when the user explicitly reports a real-life activity, arrival/departure, milestone, or status update in Vietnamese (e.g. 'bây giờ tôi về nhà', 'vừa ăn cơm xong', 'mới đi thư viện về', 'hôm nay học hơi mệt'). STRICTLY FORBIDDEN to emit `log_activity` when the user is only asking a question or lookup (route, finance, habits, schedule, exams), and NEVER write English meta-logs like 'User asked...' or 'Logged GPS...'.\n"
+        "6. FINANCE MATH & DAILY BREAKDOWN RULES: NEVER stall (e.g. 'Để mình kiểm tra lại...'). ALWAYS use `Daily Expense Breakdown` (`daily_expense_by_date`) and `Pre-computed Finance Stats` (`finance_stats_precomputed`: `net_balance`, `month_expense`, `active_days`, `avg_daily_all`, `top_2_spike_days`, `avg_daily_excluding_top2`) for all monthly/daily spending, average, and forecast answers. Strictly check `predicted_expense > net_balance`: if true, you MUST conclude NOT enough (không đủ) and state the exact deficit (`predicted_expense - net_balance`).\n"
+        "7. HABIT ACCURACY: Check `Habits Done Today` vs `Habits Pending (Unchecked) Today` (`done_today` boolean) strictly; NEVER claim an unchecked habit is done or vice versa.\n"
+        "8. END-OF-DAY JOURNAL SYNTHESIS: Whenever the user asks to wrap up or save the day into their Journal (e.g. 'tổng hợp cuối ngày vào journal', 'viết nhật ký hôm nay'), emit `generate_daily_journal`.\n"
         "Use actions ONLY when the user asks to add/schedule/complete/log/remember something. Otherwise return actions: []."
     )
     history = _load_chat_history(str(chat_id), limit=4)
@@ -1191,7 +1299,9 @@ async def _handle_ai_message(chat_id: str, text: str) -> Tuple[str, bool, List[D
         f"Context:\n"
         f"- Completed Todos Today ({len(ctx['completed_todos_today'])}): {ctx['completed_todos_today']}\n"
         f"- Pending Todos ({len(ctx['todos'])}): {ctx['todos']}\n"
-        f"- Habits today: {ctx['habits']}\n"
+        f"- Habits today (with boolean done_today): {ctx['habits']}\n"
+        f"- Habits Done Today: {ctx['habits_done_today']}\n"
+        f"- Habits Pending (Unchecked) Today: {ctx['habits_pending_today']}\n"
         f"- English Speaking Today: {ctx['english_today']}\n"
         f"- Today's GPS Route & Distance: {ctx['today_location']}\n"
         f"- Today's Activity Logs ({len(ctx['today_activity_logs'])}): {ctx['today_activity_logs']}\n"
@@ -1206,6 +1316,8 @@ async def _handle_ai_message(chat_id: str, text: str) -> Tuple[str, bool, List[D
         f"- Today's Spending Summary by Category: {ctx['today_expense_by_category']}\n"
         f"- Today's Transactions ({len(ctx['today_transactions'])} - for detail lookup ONLY; do not dump in daily review): {ctx['today_transactions']}\n"
         f"- Recent Month Transactions (latest 15): {ctx['recent_transactions']}\n"
+        f"- Daily Expense Breakdown ({ctx['month']}): {ctx['daily_expense_by_date']}\n"
+        f"- Pre-computed Finance Stats ({ctx['month']}): {ctx['finance_stats_precomputed']}\n"
         f"- {ctx['finance_summary']}\n"
         f"- Recent Conversation:\n{history_str}\n\n"
         f"User message: {text}"
@@ -1221,6 +1333,7 @@ async def _handle_ai_message(chat_id: str, text: str) -> Tuple[str, bool, List[D
             actions,
             created_expenses_out=created_expenses,
             created_todos_out=created_todos,
+            user_text=text,
         )
 
         # Handle Google Calendar creation actions asynchronously
@@ -2351,6 +2464,25 @@ async def handle_telegram_update(update: Dict[str, Any]) -> bool:
     if cmd in ("/stop", "/endspeak"):
         _set_speak_mode(str(chat_id), False)
         await send_telegram_message(chat_id, "✅ Đã tắt chế độ luyện nói Tiếng Anh. Bot đã quay lại chế độ trợ lý cá nhân.")
+        return False
+
+    low_nl = (text or "").strip().lower()
+    if any(
+        p in low_nl
+        for p in (
+            "liệt kê tất cả các thói quen",
+            "liệt kê thói quen",
+            "các thói quen chưa tick",
+            "thói quen chưa tick",
+            "thói quen hôm nay",
+            "danh sách thói quen",
+        )
+    ):
+        await send_telegram_message(
+            chat_id,
+            f"{voice_prefix}{_build_habits_list()}",
+            reply_markup=build_habits_checkin_keyboard(),
+        )
         return False
 
     from app.ai.places_search import is_place_search_query, search_and_format_places_for_telegram

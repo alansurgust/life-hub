@@ -352,6 +352,14 @@ class TestLifeHubCore(unittest.TestCase):
         self.assertEqual(len(ana["sleep_schedule"]), 1)
         conn.close()
 
+    def test_sleep_window_and_garbage_activity_log_filter(self):
+        from app.routers.health import _calc_sleep_minutes_from_window
+        from app.ai.telegram_bot import is_garbage_activity_log
+
+        self.assertEqual(_calc_sleep_minutes_from_window("22:31", "05:01"), 390)
+        self.assertTrue(is_garbage_activity_log("User asked for today's route. Logged GPS data."))
+        self.assertFalse(is_garbage_activity_log("Đang đi ăn trưa cùng bạn"))
+
 
 if __name__ == "__main__":
     unittest.main()

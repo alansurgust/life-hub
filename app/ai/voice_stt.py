@@ -129,9 +129,32 @@ def add_voice_vocab_entry(term_or_wrong: str, right_term: str = "") -> str:
     return entry
 
 
+_DEFAULT_STT_CORRECTIONS: List[Tuple[str, str]] = [
+    (r"\bsau này bạn bảo\b", "sao nãy bạn bảo"),
+    (r"\blịch ti\b", "lịch thi"),
+    (r"\btông quan\b", "tổng quan"),
+    (r"\bô tắc\b", "OwnTracks"),
+    (r"\bgiơ nồ\b", "Journal"),
+    (r"\bgờ meo\b", "Gmail"),
+]
+
+
+def _post_correct_transcript(text: str) -> str:
+    """Apply deterministic Vietnamese STT phrase corrections."""
+    out = (text or "").strip()
+    if not out:
+        return ""
+    for pat, repl in _DEFAULT_STT_CORRECTIONS:
+        out = re.sub(pat, repl, out, flags=re.IGNORECASE)
+    # Fix study-planning question ending misheard as "học gì chưa" -> "học gì nhỉ"
+    if re.search(r"\b(tối nay|hôm nay|mai|bây giờ|giờ|nên|cần)\b", out, re.IGNORECASE):
+        out = re.sub(r"\bhọc gì chưa(?=[?.!\s]*$)", "học gì nhỉ", out, flags=re.IGNORECASE)
+    return out
+
+
 async def refine_voice_transcript(raw_text: str, recent_history: Optional[List[Tuple[str, str]]] = None) -> str:
     """Context-aware post-correction for Vietnamese STT transcripts without altering intent."""
-    cleaned = (raw_text or "").strip()
+    cleaned = _post_correct_transcript(raw_text)
     if not cleaned:
         return ""
     openrouter_key = get_setting("OPENROUTER_API_KEY", "openrouter_api_key")
@@ -149,6 +172,7 @@ async def refine_voice_transcript(raw_text: str, recent_history: Optional[List[T
             "Bạn là bộ hiệu đính chính tả Speech-to-Text tiếng Việt cho trợ lý cá nhân Life Hub OS (sinh viên Cơ điện tử HUST). "
             "NHIỆM VỤ DUY NHẤT: Sửa lỗi nghe nhầm âm/dấu tiếng Việt, lỗi phiên âm từ tiếng Anh/tên riêng, và số/tiền đọc thành chữ.\n"
             "Ví dụ sửa: 'lịch ti' -> 'lịch thi', 'gần tối' -> 'gần tôi', 'tông quan' -> 'tổng quan', "
+            "'sau này bạn bảo' -> 'sao nãy bạn bảo', 'tối nay học gì chưa' -> 'tối nay học gì nhỉ', "
             "'ô tắc' -> 'OwnTracks', 'giơ nồ' -> 'Journal', 'gờ meo' -> 'Gmail', 'một bảy chín' -> '179', 'bốn lăm ca' -> '45k'.\n"
             "QUY TẮC BẮT BUỘC:\n"
             "- TUYỆT ĐỐI KHÔNG trả lời câu hỏi, KHÔNG thêm ý, KHÔNG đổi ý định người nói.\n"
@@ -166,7 +190,7 @@ async def refine_voice_transcript(raw_text: str, recent_history: Optional[List[T
             return cleaned
         if len(refined) > max(int(len(cleaned) * 2.2), len(cleaned) + 60):
             return cleaned
-        return refined
+        return _post_correct_transcript(refined)
     except Exception as e:
         logger.debug(f"[Voice STT] Refine fallback to raw: {e}")
         return cleaned

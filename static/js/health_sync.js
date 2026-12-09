@@ -28,21 +28,45 @@
 
   function formatSleepHoursShort(mins) {
     const m = Math.round(Number(mins || 0));
-    if (m <= 0) return '0g';
+    if (m <= 0) return '0m';
     const h = Math.floor(m / 60);
     const rem = m % 60;
-    return rem > 0 ? `${h}g ${rem}p` : `${h}g`;
+    if (h === 0) return `${rem}m`;
+    return rem > 0 ? `${h}h ${rem}m` : `${h}h`;
+  }
+
+  function resolveEnglishSleepLabel(row) {
+    if (!row) return '--';
+    if (row.sleep_label_en && row.sleep_label_en !== '--') return row.sleep_label_en;
+    const mins = Number(row.sleep_minutes || 0);
+    if (mins > 0) return formatSleepHoursShort(mins);
+    if (row.sleep_label && row.sleep_label !== '--') {
+      return String(row.sleep_label).replace(/(\d+)g/g, '$1h').replace(/(\d+)p/g, '$1m');
+    }
+    return '--';
+  }
+
+  function resolveEnglishScoreLabel(sc) {
+    if (!sc) return '--';
+    if (sc.label_en) return sc.label_en;
+    const map = {
+      'Xuất sắc': 'Excellent',
+      'Tốt': 'Good',
+      'Khá': 'Fair',
+      'Cần cải thiện': 'Needs Work',
+    };
+    return map[sc.label] || sc.label || '--';
   }
 
   function formatPeriodDelta(avgVal, prevAvgVal, unit, isSleep) {
-    const cur = isSleep ? formatSleepHoursShort(avgVal) : `${Math.round(avgVal).toLocaleString('vi-VN')}${unit}`;
-    if (!avgVal) return 'Chưa có dữ liệu kỳ này';
+    const cur = isSleep ? formatSleepHoursShort(avgVal) : `${Math.round(avgVal).toLocaleString('en-US')}${unit}`;
+    if (!avgVal) return 'No data for this period';
     if (prevAvgVal > 0) {
       const pct = Math.round(((avgVal - prevAvgVal) / prevAvgVal) * 100);
       const sign = pct > 0 ? '+' : '';
-      return `TB: ${cur} (${sign}${pct}% vs kỳ trước)`;
+      return `Avg: ${cur} (${sign}${pct}% vs prev)`;
     }
-    return `TB kỳ này: ${cur}`;
+    return `Avg: ${cur}`;
   }
 
   function renderPeriodBarChart(canvasId, existingInst, seriesObj, colorHex, unitLabel, isSleep) {
@@ -82,7 +106,7 @@
                   const mins = Math.round(raw * 60);
                   return formatSleepHoursShort(mins);
                 }
-                return `${Math.round(raw).toLocaleString('vi-VN')} ${unitLabel}`;
+                return `${Math.round(raw).toLocaleString('en-US')} ${unitLabel}`;
               },
             },
           },
@@ -115,8 +139,8 @@
     const cmpEl = document.getElementById('healthSleepCompare');
     if (cmpEl) {
       cmpEl.textContent = sched.length
-        ? `So sánh giờ đi ngủ & giờ dậy (${sched.length} ngày)`
-        : 'Chưa có dữ liệu giờ ngủ/dậy';
+        ? `Bedtime & Wake Time (${sched.length} days)`
+        : 'No sleep schedule data';
     }
 
     const fmtRelHour = (val) => {
@@ -134,7 +158,7 @@
         labels: sched.map((s) => s.label),
         datasets: [
           {
-            label: 'Giờ đi ngủ',
+            label: 'Bedtime',
             data: sched.map((s) => s.bed_rel),
             borderColor: '#3E5247',
             backgroundColor: '#3E5247',
@@ -143,7 +167,7 @@
             spanGaps: true,
           },
           {
-            label: 'Giờ thức dậy',
+            label: 'Wake Time',
             data: sched.map((s) => s.wake_hour),
             borderColor: '#D05D0A',
             backgroundColor: '#D05D0A',
@@ -191,15 +215,15 @@
 
     if (metric === 'steps' && _analytics.steps) {
       const sObj = _analytics.steps[p];
-      _stepsChartInstance = renderPeriodBarChart('healthStepsChart', _stepsChartInstance, sObj, '#3E5247', 'bước', false);
+      _stepsChartInstance = renderPeriodBarChart('healthStepsChart', _stepsChartInstance, sObj, '#3E5247', 'steps', false);
       const cmp = document.getElementById('healthStepsCompare');
-      if (cmp && sObj) cmp.textContent = formatPeriodDelta(sObj.avg, sObj.prev_avg, ' bước', false);
+      if (cmp && sObj) cmp.textContent = formatPeriodDelta(sObj.avg, sObj.prev_avg, ' steps', false);
     } else if (metric === 'sleep') {
       if (p === 'schedule') {
         renderSleepScheduleChart();
       } else if (_analytics.sleep_minutes) {
         const sObj = _analytics.sleep_minutes[p];
-        _sleepChartInstance = renderPeriodBarChart('healthSleepChart', _sleepChartInstance, sObj, '#3E5247', 'giờ', true);
+        _sleepChartInstance = renderPeriodBarChart('healthSleepChart', _sleepChartInstance, sObj, '#3E5247', 'hrs', true);
         const cmp = document.getElementById('healthSleepCompare');
         if (cmp && sObj) cmp.textContent = formatPeriodDelta(sObj.avg, sObj.prev_avg, '', true);
       }
@@ -238,7 +262,7 @@
         _hrChartInstance.destroy();
         _hrChartInstance = null;
       }
-      if (rangeEl) rangeEl.textContent = 'Chưa có dữ liệu nhịp tim chi tiết';
+      if (rangeEl) rangeEl.textContent = 'No detailed heart rate data';
       if (pillEl) pillEl.textContent = '--';
       if (minEl) minEl.textContent = '--';
       if (maxEl) maxEl.textContent = '--';
@@ -250,7 +274,7 @@
     const minHr = target.min_hr || Math.min(...pts.map((p) => p.min || p.bpm));
     const maxHr = target.max_hr || Math.max(...pts.map((p) => p.max || p.bpm));
     const avgHr = target.avg_hr || Math.round(pts.reduce((a, b) => a + b.bpm, 0) / pts.length);
-    if (rangeEl) rangeEl.textContent = `Theo giờ (${pts.length} mốc) • TB ${avgHr} bpm`;
+    if (rangeEl) rangeEl.textContent = `Hourly (${pts.length} pts) • Avg ${avgHr} bpm`;
     if (pillEl) pillEl.textContent = `${minHr}–${maxHr} bpm`;
     if (minEl) minEl.textContent = `${minHr} bpm`;
     if (maxEl) maxEl.textContent = `${maxHr} bpm`;
@@ -266,7 +290,7 @@
         labels,
         datasets: [
           {
-            label: 'Biên độ nhịp tim (bpm)',
+            label: 'Heart Rate Range (bpm)',
             data: rangeData,
             backgroundColor: '#D05D0A',
             borderRadius: 6,
@@ -289,7 +313,7 @@
                 if (!p) return '';
                 const lo = p.min != null ? p.min : p.bpm;
                 const hi = p.max != null ? p.max : p.bpm;
-                return lo === hi ? `${lo} bpm` : `${lo} – ${hi} bpm (TB: ${p.bpm} bpm)`;
+                return lo === hi ? `${lo} bpm` : `${lo} – ${hi} bpm (Avg: ${p.bpm} bpm)`;
               },
             },
           },
@@ -331,7 +355,7 @@
 
     const bd = sc.breakdown || {};
     if (totEl) totEl.textContent = sc.total;
-    if (lblEl) lblEl.textContent = sc.label || '--';
+    if (lblEl) lblEl.textContent = resolveEnglishScoreLabel(sc);
     if (stEl) stEl.textContent = `${bd.steps || 0}/35`;
     if (slEl) slEl.textContent = `${bd.sleep || 0}/35`;
     if (hrEl) hrEl.textContent = `${bd.hr || 0}/15`;
@@ -360,13 +384,13 @@
     renderDailyScore(target);
 
     if (!target) {
-      if (badgeEl) badgeEl.textContent = 'Chưa đồng bộ';
+      if (badgeEl) badgeEl.textContent = 'Not synced';
       stepsEl.textContent = '--';
       if (stepsPctEl) stepsPctEl.textContent = '--';
       if (barEl) barEl.style.width = '0%';
       if (sleepEl) sleepEl.textContent = '--';
       if (sleepBadgeEl) sleepBadgeEl.textContent = '--';
-      if (sleepWinEl) sleepWinEl.textContent = 'Giờ ngủ → dậy: --';
+      if (sleepWinEl) sleepWinEl.textContent = 'Bedtime → Wake: --';
       if (sleepSpanEl) { sleepSpanEl.style.left = '0%'; sleepSpanEl.style.width = '0%'; }
       if (sleepBedDotEl) sleepBedDotEl.classList.add('hidden');
       if (sleepWakeDotEl) sleepWakeDotEl.classList.add('hidden');
@@ -381,18 +405,18 @@
 
     const steps = Number(target.steps || 0);
     const stepsPct = Math.round((steps / 10000) * 100);
-    stepsEl.textContent = steps > 0 ? steps.toLocaleString('vi-VN') : '--';
+    stepsEl.textContent = steps > 0 ? steps.toLocaleString('en-US') : '--';
     if (stepsPctEl) stepsPctEl.textContent = steps > 0 ? `${stepsPct}%` : '--';
     if (barEl) barEl.style.width = `${Math.min(100, stepsPct)}%`;
 
     const sleepMins = Number(target.sleep_minutes || 0);
-    if (sleepEl) sleepEl.textContent = (target.sleep_label && target.sleep_label !== '--') ? target.sleep_label : '--';
+    if (sleepEl) sleepEl.textContent = resolveEnglishSleepLabel(target);
     if (sleepBadgeEl) {
       if (sleepMins >= 420) {
-        sleepBadgeEl.textContent = 'Đạt ≥ 7h';
+        sleepBadgeEl.textContent = 'Goal ≥ 7h';
         sleepBadgeEl.className = 'text-xs font-bold px-2.5 py-0.5 rounded-full bg-[#EEF1ED] text-[#3E5247] tabular-nums';
       } else if (sleepMins > 0) {
-        sleepBadgeEl.textContent = 'Thiếu ngủ (< 7h)';
+        sleepBadgeEl.textContent = 'Under 7h';
         sleepBadgeEl.className = 'text-xs font-bold px-2.5 py-0.5 rounded-full bg-[#FCF0E3] text-[#D05D0A] tabular-nums';
       } else {
         sleepBadgeEl.textContent = '--';
@@ -401,7 +425,7 @@
 
     const bt = target.bed_time || '';
     const wt = target.wake_time || '';
-    if (sleepWinEl) sleepWinEl.textContent = (bt || wt) ? `Đi ngủ ${bt || '--'} → Thức dậy ${wt || '--'}` : 'Chưa có giờ ngủ/dậy';
+    if (sleepWinEl) sleepWinEl.textContent = (bt || wt) ? `Bedtime ${bt || '--'} → Wake ${wt || '--'}` : 'No bedtime/wake data';
 
     const TRACK_TOTAL = 720;
     const bedOff = parseTimeToNocturnalOffsetMin(bt);
@@ -426,9 +450,9 @@
       const st = target.sleep_stages_obj || {};
       const hasStages = (st.deep || 0) + (st.light || 0) + (st.rem || 0) > 0;
       if (hasStages) {
-        sleepStagesEl.textContent = `Chu kỳ: Deep ${st.deep || 0}p • Light ${st.light || 0}p • REM ${st.rem || 0}p • Thức ${st.awake || 0}p`;
+        sleepStagesEl.textContent = `Stages: Deep ${st.deep || 0}m • Light ${st.light || 0}m • REM ${st.rem || 0}m • Awake ${st.awake || 0}m`;
       } else if (sleepMins > 0) {
-        sleepStagesEl.textContent = 'Chu kỳ REM/Light/Deep: Mi Fitness chỉ đồng bộ In Bed sang Apple Health.';
+        sleepStagesEl.textContent = 'Sleep stages: Mi Fitness syncs In Bed only to Apple Health.';
       } else {
         sleepStagesEl.textContent = '';
       }
@@ -439,11 +463,11 @@
 
     const kcal = Math.round(Number(target.active_calories || 0));
     const kcalPct = Math.round((kcal / 500) * 100);
-    if (kcalEl) kcalEl.textContent = kcal > 0 ? `${kcal.toLocaleString('vi-VN')} kcal` : '--';
+    if (kcalEl) kcalEl.textContent = kcal > 0 ? `${kcal.toLocaleString('en-US')} kcal` : '--';
     if (kcalPctEl) kcalPctEl.textContent = kcal > 0 ? `${kcalPct}%` : '--';
     if (kcalBarEl) kcalBarEl.style.width = `${Math.min(100, kcalPct)}%`;
 
-    if (badgeEl) badgeEl.textContent = target.date === _todayDate ? 'Hôm nay' : `Ngày ${target.date || ''}`;
+    if (badgeEl) badgeEl.textContent = target.date === _todayDate ? 'Today' : `Date ${target.date || ''}`;
 
     renderHrChart(target);
   }
@@ -472,7 +496,7 @@
       if (selEl) {
         if (_healthHistory.length > 0) {
           selEl.innerHTML = _healthHistory
-            .map((h) => `<option value="${h.date}">${h.date === _todayDate ? `${h.date} (Hôm nay)` : h.date}</option>`)
+            .map((h) => `<option value="${h.date}">${h.date === _todayDate ? `${h.date} (Today)` : h.date}</option>`)
             .join('');
           selEl.classList.remove('hidden');
         } else {
@@ -489,18 +513,19 @@
       const tbody = document.getElementById('healthHistoryTableBody');
       if (tbody) {
         if (!_healthHistory.length) {
-          tbody.innerHTML = '<tr><td colspan="6" class="py-3 text-[#9BA59D]">Chưa có dữ liệu.</td></tr>';
+          tbody.innerHTML = '<tr><td colspan="6" class="py-3 text-[#9BA59D]">No data available.</td></tr>';
         } else {
           tbody.innerHTML = _healthHistory
             .map((h) => {
-              const s = Number(h.steps || 0) > 0 ? Number(h.steps).toLocaleString('vi-VN') : '--';
+              const s = Number(h.steps || 0) > 0 ? Number(h.steps).toLocaleString('en-US') : '--';
               const win = (h.bed_time || h.wake_time) ? ` (${h.bed_time || '--'}→${h.wake_time || '--'})` : '';
-              const sl = (h.sleep_label && h.sleep_label !== '--') ? `${h.sleep_label}${win}` : '--';
+              const slLabel = resolveEnglishSleepLabel(h);
+              const sl = slLabel !== '--' ? `${slLabel}${win}` : '--';
               const hrMain = Number(h.resting_hr || h.avg_hr || 0);
               const hrRange = (h.min_hr && h.max_hr) ? ` (${h.min_hr}–${h.max_hr})` : '';
               const hrTxt = hrMain > 0 ? `${hrMain} bpm${hrRange}` : '--';
               const cal = Math.round(Number(h.active_calories || 0));
-              const calTxt = cal > 0 ? `${cal.toLocaleString('vi-VN')} kcal` : '--';
+              const calTxt = cal > 0 ? `${cal.toLocaleString('en-US')} kcal` : '--';
               const sc = h.daily_score ? `${h.daily_score.total}/100` : '--';
               return `
                 <tr class="hover:bg-[#FFF0E9]/60 cursor-pointer" onclick="const sel=document.getElementById('dashHealthDateSelect'); if(sel){sel.value='${h.date}'; renderSelectedHealthDay();}">
@@ -551,7 +576,7 @@
     if (!urlEl || !urlEl.value) return;
     try {
       await navigator.clipboard.writeText(urlEl.value);
-      if (typeof showToast === 'function') showToast('Đã copy Health Webhook URL!', 'success');
+      if (typeof showToast === 'function') showToast('Copied Health Webhook URL!', 'success');
     } catch (_) {
       urlEl.select();
       document.execCommand('copy');

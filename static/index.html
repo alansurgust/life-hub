@@ -1337,18 +1337,18 @@
               <i data-lucide="heart-pulse" class="w-4 h-4"></i>
             </div>
             <div>
-              <h3 class="font-extrabold text-[#352116] text-sm sm:text-base tracking-tight">Sức khỏe &amp; Vận động</h3>
+              <h3 class="font-extrabold text-[#352116] text-sm sm:text-base tracking-tight">Health &amp; Activity</h3>
               <p class="text-[11px] text-[#6F7C6B]">Mi Band / Garmin / Apple Health</p>
             </div>
           </div>
           <div class="flex flex-wrap items-center gap-2">
             <select id="dashHealthDateSelect" onchange="renderSelectedHealthDay()" class="hidden text-xs font-bold px-3 py-1.5 rounded-xl bg-[#FFF0E9] border border-[#BABDB2] text-[#352116] cursor-pointer"></select>
-            <span id="dashHealthSyncBadge" class="text-[11px] font-bold px-2.5 py-1 rounded-full bg-[#EEF1ED] text-[#3E5247]">Chưa đồng bộ</span>
+            <span id="dashHealthSyncBadge" class="text-[11px] font-bold px-2.5 py-1 rounded-full bg-[#EEF1ED] text-[#3E5247]">Not synced</span>
             <button type="button" onclick="loadHealthSummary()" class="text-xs font-bold px-3 py-1.5 rounded-xl bg-[#EEF1ED] text-[#3E5247] hover:bg-[#E2E5DE] transition cursor-pointer">
-              Làm mới
+              Refresh
             </button>
             <button type="button" onclick="toggleHealthSetupGuide()" class="text-xs font-bold px-3 py-1.5 rounded-xl bg-[#FFF0E9] border border-[#BABDB2] text-[#352116] hover:bg-[#F2E4DC] transition cursor-pointer">
-              Setup iPhone
+              iPhone Setup
             </button>
           </div>
         </div>
@@ -1362,45 +1362,45 @@
             </div>
             <div>
               <div class="flex items-center gap-2">
-                <span class="text-xs font-extrabold text-[#352116]">Chấm điểm sức khỏe ngày</span>
+                <span class="text-xs font-extrabold text-[#352116]">Daily Health Score</span>
                 <span id="healthScoreLabel" class="text-[10px] font-bold px-2 py-0.5 rounded-full bg-[#EEF1ED] text-[#3E5247]">--</span>
               </div>
-              <div id="healthScoreSub" class="text-[11px] text-[#6F7C6B] mt-0.5">Tổng hợp Bước chân (35đ), Giấc ngủ (35đ), Nhịp tim (15đ), Calo (15đ)</div>
+              <div id="healthScoreSub" class="text-[11px] text-[#6F7C6B] mt-0.5">Steps (35), Sleep (35), HR (15), Calories (15)</div>
             </div>
           </div>
           <div class="grid grid-cols-4 gap-2 sm:gap-3 text-[11px] shrink-0">
             <div class="px-2.5 py-1.5 rounded-lg bg-[#FFF9F6] border border-[#BABDB2]/60 text-center">
-              <div class="text-[#6F7C6B] text-[10px]">Bước</div>
+              <div class="text-[#6F7C6B] text-[10px]">Steps</div>
               <div id="healthScoreSteps" class="font-extrabold text-[#352116] tabular-nums">--/35</div>
             </div>
             <div class="px-2.5 py-1.5 rounded-lg bg-[#FFF9F6] border border-[#BABDB2]/60 text-center">
-              <div class="text-[#6F7C6B] text-[10px]">Ngủ</div>
+              <div class="text-[#6F7C6B] text-[10px]">Sleep</div>
               <div id="healthScoreSleep" class="font-extrabold text-[#352116] tabular-nums">--/35</div>
             </div>
             <div class="px-2.5 py-1.5 rounded-lg bg-[#FFF9F6] border border-[#BABDB2]/60 text-center">
-              <div class="text-[#6F7C6B] text-[10px]">Tim</div>
+              <div class="text-[#6F7C6B] text-[10px]">HR</div>
               <div id="healthScoreHr" class="font-extrabold text-[#352116] tabular-nums">--/15</div>
             </div>
             <div class="px-2.5 py-1.5 rounded-lg bg-[#FFF9F6] border border-[#BABDB2]/60 text-center">
-              <div class="text-[#6F7C6B] text-[10px]">Calo</div>
+              <div class="text-[#6F7C6B] text-[10px]">Calories</div>
               <div id="healthScoreCal" class="font-extrabold text-[#352116] tabular-nums">--/15</div>
             </div>
           </div>
         </div>
 
         <div id="dashHealthSetupPanel" class="hidden p-4 rounded-xl bg-[#EEF1ED]/70 border border-[#BABDB2] space-y-2.5 text-xs text-[#352116]">
-          <div class="font-bold">Kết nối Mi Band / Garmin qua Apple Health + Apple Shortcuts:</div>
+          <div class="font-bold">Connect Mi Band / Garmin via Apple Health + Apple Shortcuts:</div>
           <div class="flex flex-col sm:flex-row gap-2">
-            <input id="dashHealthWebhookUrl" type="text" readonly value="Đang tải Webhook URL..."
+            <input id="dashHealthWebhookUrl" type="text" readonly value="Loading Webhook URL..."
                    class="flex-1 bg-[#FFF9F6] border border-[#BABDB2] rounded-lg px-2.5 py-1.5 text-[11px] font-mono text-[#352116]">
             <button type="button" onclick="copyHealthWebhookUrl()" class="px-3 py-1.5 rounded-lg bg-[#3E5247] text-[#FFF9F6] font-bold text-[11px] hover:bg-[#2F4037] transition cursor-pointer shrink-0">
               Copy URL
             </button>
           </div>
           <ol class="list-decimal list-inside space-y-1 text-[11px] text-[#352116]/90">
-            <li>Trên iPhone: mở <b>Mi Fitness / Zepp Life</b> (hoặc <b>Garmin Connect</b>) → Hồ sơ → Dữ liệu bên thứ 3 → bật đồng bộ sang <b>Apple Health</b>.</li>
-            <li>Mở app <b>Phím tắt (Shortcuts)</b> → tạo Automation hằng ngày (vd 08:00 sáng đồng bộ trọn ngày hôm qua).</li>
-            <li>Dùng <b>Find Health Samples</b> (Steps, Active Energy, Sleep, Heart Rate) → <b>Get Contents of URL</b> (Method: POST, Request Body: JSON) gửi tới Webhook URL ở trên.</li>
+            <li>On iPhone: open <b>Mi Fitness / Zepp Life</b> (or <b>Garmin Connect</b>) → Profile → Third-party Data → enable sync to <b>Apple Health</b>.</li>
+            <li>Open the <b>Shortcuts</b> app → create a daily Automation (e.g. 08:00 AM to sync the full previous day).</li>
+            <li>Use <b>Find Health Samples</b> (Steps, Active Energy, Sleep, Heart Rate) → <b>Get Contents of URL</b> (Method: POST, Request Body: JSON) to send to the Webhook URL above.</li>
           </ol>
         </div>
       </div>
@@ -1416,21 +1416,21 @@
                 <i data-lucide="footprints" class="w-4 h-4"></i>
               </div>
               <div>
-                <h4 class="font-extrabold text-sm text-[#352116]">Bước chân (Steps)</h4>
-                <div id="healthStepsCompare" class="text-[11px] text-[#6F7C6B]">TB 7 ngày: --</div>
+                <h4 class="font-extrabold text-sm text-[#352116]">Steps</h4>
+                <div id="healthStepsCompare" class="text-[11px] text-[#6F7C6B]">Avg: --</div>
               </div>
             </div>
             <div class="inline-flex items-center gap-1 p-0.5 rounded-xl bg-[#FFF0E9] border border-[#BABDB2]/70 text-[11px] font-bold">
-              <button type="button" data-period="week" onclick="setHealthCardPeriod('steps','week')" class="health-pbtn-steps px-2.5 py-1 rounded-lg bg-[#3E5247] text-[#FFF9F6] cursor-pointer">Tuần</button>
-              <button type="button" data-period="month" onclick="setHealthCardPeriod('steps','month')" class="health-pbtn-steps px-2.5 py-1 rounded-lg text-[#6F7C6B] hover:text-[#352116] cursor-pointer">Tháng</button>
-              <button type="button" data-period="year" onclick="setHealthCardPeriod('steps','year')" class="health-pbtn-steps px-2.5 py-1 rounded-lg text-[#6F7C6B] hover:text-[#352116] cursor-pointer">Năm</button>
+              <button type="button" data-period="week" onclick="setHealthCardPeriod('steps','week')" class="health-pbtn-steps px-2.5 py-1 rounded-lg bg-[#3E5247] text-[#FFF9F6] cursor-pointer">Week</button>
+              <button type="button" data-period="month" onclick="setHealthCardPeriod('steps','month')" class="health-pbtn-steps px-2.5 py-1 rounded-lg text-[#6F7C6B] hover:text-[#352116] cursor-pointer">Month</button>
+              <button type="button" data-period="year" onclick="setHealthCardPeriod('steps','year')" class="health-pbtn-steps px-2.5 py-1 rounded-lg text-[#6F7C6B] hover:text-[#352116] cursor-pointer">Year</button>
             </div>
           </div>
 
           <div class="flex items-end justify-between gap-3">
             <div class="flex items-baseline gap-1.5">
               <span id="dashHealthSteps" class="text-3xl font-extrabold text-[#352116] tabular-nums">--</span>
-              <span class="text-xs font-semibold text-[#6F7C6B]">/ 10.000 bước</span>
+              <span class="text-xs font-semibold text-[#6F7C6B]">/ 10,000 steps</span>
             </div>
             <span id="dashHealthStepsPct" class="text-xs font-bold px-2.5 py-0.5 rounded-full bg-[#EEF1ED] text-[#3E5247] tabular-nums">--</span>
           </div>
@@ -1452,22 +1452,22 @@
                 <i data-lucide="moon" class="w-4 h-4"></i>
               </div>
               <div>
-                <h4 class="font-extrabold text-sm text-[#352116]">Giấc ngủ (Sleep)</h4>
-                <div id="healthSleepCompare" class="text-[11px] text-[#6F7C6B]">TB 7 ngày: --</div>
+                <h4 class="font-extrabold text-sm text-[#352116]">Sleep</h4>
+                <div id="healthSleepCompare" class="text-[11px] text-[#6F7C6B]">Avg: --</div>
               </div>
             </div>
             <div class="inline-flex items-center gap-1 p-0.5 rounded-xl bg-[#FFF0E9] border border-[#BABDB2]/70 text-[11px] font-bold">
-              <button type="button" data-period="week" onclick="setHealthCardPeriod('sleep','week')" class="health-pbtn-sleep px-2 py-1 rounded-lg bg-[#3E5247] text-[#FFF9F6] cursor-pointer">Tuần</button>
-              <button type="button" data-period="month" onclick="setHealthCardPeriod('sleep','month')" class="health-pbtn-sleep px-2 py-1 rounded-lg text-[#6F7C6B] hover:text-[#352116] cursor-pointer">Tháng</button>
-              <button type="button" data-period="year" onclick="setHealthCardPeriod('sleep','year')" class="health-pbtn-sleep px-2 py-1 rounded-lg text-[#6F7C6B] hover:text-[#352116] cursor-pointer">Năm</button>
-              <button type="button" data-period="schedule" onclick="setHealthCardPeriod('sleep','schedule')" class="health-pbtn-sleep px-2 py-1 rounded-lg text-[#6F7C6B] hover:text-[#352116] cursor-pointer">Ngủ/Dậy</button>
+              <button type="button" data-period="week" onclick="setHealthCardPeriod('sleep','week')" class="health-pbtn-sleep px-2 py-1 rounded-lg bg-[#3E5247] text-[#FFF9F6] cursor-pointer">Week</button>
+              <button type="button" data-period="month" onclick="setHealthCardPeriod('sleep','month')" class="health-pbtn-sleep px-2 py-1 rounded-lg text-[#6F7C6B] hover:text-[#352116] cursor-pointer">Month</button>
+              <button type="button" data-period="year" onclick="setHealthCardPeriod('sleep','year')" class="health-pbtn-sleep px-2 py-1 rounded-lg text-[#6F7C6B] hover:text-[#352116] cursor-pointer">Year</button>
+              <button type="button" data-period="schedule" onclick="setHealthCardPeriod('sleep','schedule')" class="health-pbtn-sleep px-2 py-1 rounded-lg text-[#6F7C6B] hover:text-[#352116] cursor-pointer">Schedule</button>
             </div>
           </div>
 
           <div class="flex items-end justify-between gap-3">
             <div>
               <div id="dashHealthSleep" class="text-3xl font-extrabold text-[#352116] tabular-nums">--</div>
-              <div id="dashHealthSleepWindow" class="text-xs font-semibold text-[#6F7C6B] mt-0.5">Giờ ngủ → dậy: --</div>
+              <div id="dashHealthSleepWindow" class="text-xs font-semibold text-[#6F7C6B] mt-0.5">Bedtime → Wake: --</div>
             </div>
             <span id="dashHealthSleepBadge" class="text-xs font-bold px-2.5 py-0.5 rounded-full bg-[#EEF1ED] text-[#3E5247] tabular-nums">--</span>
           </div>
@@ -1498,8 +1498,8 @@
                 <i data-lucide="heart-pulse" class="w-4 h-4"></i>
               </div>
               <div>
-                <h4 class="font-extrabold text-sm text-[#352116]">Nhịp tim (Heart Rate)</h4>
-                <div id="dashHealthHrRangeBadge" class="text-[11px] text-[#6F7C6B]">Biên độ Min – Max theo giờ</div>
+                <h4 class="font-extrabold text-sm text-[#352116]">Heart Rate</h4>
+                <div id="dashHealthHrRangeBadge" class="text-[11px] text-[#6F7C6B]">Hourly Min–Max range</div>
               </div>
             </div>
             <span id="dashHealthHrRangePill" class="text-xs font-bold px-2.5 py-0.5 rounded-full bg-[#FCF0E3] text-[#D05D0A] tabular-nums">--</span>
@@ -1507,15 +1507,15 @@
 
           <div class="grid grid-cols-3 gap-2.5">
             <div class="p-2.5 rounded-xl bg-[#FFF0E9] border border-[#BABDB2]/60">
-              <div class="text-[10px] text-[#6F7C6B] font-semibold">Trung bình / Nghỉ</div>
+              <div class="text-[10px] text-[#6F7C6B] font-semibold">Avg / Resting</div>
               <div id="dashHealthHr" class="text-xl font-extrabold text-[#352116] tabular-nums">--</div>
             </div>
             <div class="p-2.5 rounded-xl bg-[#FFF0E9] border border-[#BABDB2]/60">
-              <div class="text-[10px] text-[#6F7C6B] font-semibold">Thấp nhất</div>
+              <div class="text-[10px] text-[#6F7C6B] font-semibold">Lowest</div>
               <div id="dashHealthHrMin" class="text-xl font-extrabold text-[#3E5247] tabular-nums">--</div>
             </div>
             <div class="p-2.5 rounded-xl bg-[#FFF0E9] border border-[#BABDB2]/60">
-              <div class="text-[10px] text-[#6F7C6B] font-semibold">Cao nhất</div>
+              <div class="text-[10px] text-[#6F7C6B] font-semibold">Highest</div>
               <div id="dashHealthHrMax" class="text-xl font-extrabold text-[#D05D0A] tabular-nums">--</div>
             </div>
           </div>
@@ -1533,14 +1533,14 @@
                 <i data-lucide="flame" class="w-4 h-4"></i>
               </div>
               <div>
-                <h4 class="font-extrabold text-sm text-[#352116]">Calo vận động (Calories)</h4>
-                <div id="healthCaloriesCompare" class="text-[11px] text-[#6F7C6B]">TB 7 ngày: --</div>
+                <h4 class="font-extrabold text-sm text-[#352116]">Active Calories</h4>
+                <div id="healthCaloriesCompare" class="text-[11px] text-[#6F7C6B]">Avg: --</div>
               </div>
             </div>
             <div class="inline-flex items-center gap-1 p-0.5 rounded-xl bg-[#FFF0E9] border border-[#BABDB2]/70 text-[11px] font-bold">
-              <button type="button" data-period="week" onclick="setHealthCardPeriod('calories','week')" class="health-pbtn-calories px-2.5 py-1 rounded-lg bg-[#D05D0A] text-[#FFF9F6] cursor-pointer">Tuần</button>
-              <button type="button" data-period="month" onclick="setHealthCardPeriod('calories','month')" class="health-pbtn-calories px-2.5 py-1 rounded-lg text-[#6F7C6B] hover:text-[#352116] cursor-pointer">Tháng</button>
-              <button type="button" data-period="year" onclick="setHealthCardPeriod('calories','year')" class="health-pbtn-calories px-2.5 py-1 rounded-lg text-[#6F7C6B] hover:text-[#352116] cursor-pointer">Năm</button>
+              <button type="button" data-period="week" onclick="setHealthCardPeriod('calories','week')" class="health-pbtn-calories px-2.5 py-1 rounded-lg bg-[#D05D0A] text-[#FFF9F6] cursor-pointer">Week</button>
+              <button type="button" data-period="month" onclick="setHealthCardPeriod('calories','month')" class="health-pbtn-calories px-2.5 py-1 rounded-lg text-[#6F7C6B] hover:text-[#352116] cursor-pointer">Month</button>
+              <button type="button" data-period="year" onclick="setHealthCardPeriod('calories','year')" class="health-pbtn-calories px-2.5 py-1 rounded-lg text-[#6F7C6B] hover:text-[#352116] cursor-pointer">Year</button>
             </div>
           </div>
 
@@ -1565,21 +1565,21 @@
 
       <!-- 7-Day Health History -->
       <div class="bg-[#FFF9F6] p-5 rounded-2xl border border-[#BABDB2] shadow-2xs space-y-3">
-        <h3 class="text-sm font-extrabold text-[#352116]">Lịch sử sức khỏe gần nhất</h3>
+        <h3 class="text-sm font-extrabold text-[#352116]">Recent Health History</h3>
         <div class="overflow-x-auto">
           <table class="w-full text-xs text-left border-collapse">
             <thead>
               <tr class="border-b border-[#BABDB2] text-[#6F7C6B]">
-                <th class="py-2 pr-3 font-bold">Ngày</th>
-                <th class="py-2 pr-3 font-bold">Điểm</th>
-                <th class="py-2 pr-3 font-bold">Bước chân</th>
-                <th class="py-2 pr-3 font-bold">Giấc ngủ</th>
-                <th class="py-2 pr-3 font-bold">Nhịp tim</th>
-                <th class="py-2 font-bold">Calo</th>
+                <th class="py-2 pr-3 font-bold">Date</th>
+                <th class="py-2 pr-3 font-bold">Score</th>
+                <th class="py-2 pr-3 font-bold">Steps</th>
+                <th class="py-2 pr-3 font-bold">Sleep</th>
+                <th class="py-2 pr-3 font-bold">Heart Rate</th>
+                <th class="py-2 font-bold">Calories</th>
               </tr>
             </thead>
             <tbody id="healthHistoryTableBody" class="divide-y divide-[#BABDB2]/40 text-[#352116]">
-              <tr><td colspan="6" class="py-3 text-[#9BA59D]">Đang tải...</td></tr>
+              <tr><td colspan="6" class="py-3 text-[#9BA59D]">Loading...</td></tr>
             </tbody>
           </table>
         </div>
@@ -2807,7 +2807,7 @@
   <script src="/static/js/location_tracker.js?v=1.0.2"></script>
   <script src="/static/js/journal_timeline.js?v=1.0.0"></script>
   <script src="/static/js/exam_countdown.js?v=1.0.0"></script>
-  <script src="/static/js/health_sync.js?v=2.0.0"></script>
+  <script src="/static/js/health_sync.js?v=2.1.0"></script>
   <script src="/static/js/english_tracker.js?v=3.6.0"></script>
   <script>
     if ('serviceWorker' in navigator) {

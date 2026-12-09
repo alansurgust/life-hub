@@ -137,6 +137,37 @@ def _format_sleep_vn(minutes: int) -> str:
     return f"{rem} phút"
 
 
+def _format_sleep_en(minutes: int) -> str:
+    m = int(minutes or 0)
+    if m <= 0:
+        return "--"
+    h = m // 60
+    rem = m % 60
+    if h > 0 and rem > 0:
+        return f"{h}h {rem}m"
+    if h > 0:
+        return f"{h}h"
+    return f"{rem}m"
+
+
+def _calc_sleep_minutes_from_window(bed_time: str, wake_time: str) -> int:
+    bed = _parse_hhmm(bed_time)
+    wake = _parse_hhmm(wake_time)
+    if not bed or not wake:
+        return 0
+    try:
+        bh, bm = bed.split(":", 1)
+        wh, wm = wake.split(":", 1)
+        bed_min = int(bh) * 60 + int(bm)
+        wake_min = int(wh) * 60 + int(wm)
+        if wake_min <= bed_min:
+            wake_min += 1440
+        diff = wake_min - bed_min
+        return diff if 30 <= diff <= 960 else 0
+    except Exception:
+        return 0
+
+
 def _normalize_date(val: Any) -> str:
     if val is not None:
         s = str(val).strip()
@@ -307,16 +338,21 @@ def compute_daily_health_score(row: Dict[str, Any]) -> Dict[str, Any]:
     total = steps_pts + sleep_pts + cal_pts + hr_pts
     if total >= 85:
         label = "Xuất sắc"
+        label_en = "Excellent"
     elif total >= 70:
         label = "Tốt"
+        label_en = "Good"
     elif total >= 50:
         label = "Khá"
+        label_en = "Fair"
     else:
         label = "Cần cải thiện"
+        label_en = "Needs Work"
 
     return {
         "total": total,
         "label": label,
+        "label_en": label_en,
         "breakdown": {
             "steps": steps_pts,
             "sleep": sleep_pts,
@@ -590,6 +626,9 @@ def upsert_health_metrics(conn, payload: Dict[str, Any]) -> Tuple[Dict[str, Any]
         "raw_json": json.dumps(payload, ensure_ascii=False)[:4000],
     }
 
+    if merged["sleep_minutes"] == 0 and merged["bed_time"] and merged["wake_time"]:
+        merged["sleep_minutes"] = _calc_sleep_minutes_from_window(merged["bed_time"], merged["wake_time"])
+
     conn.execute(
         """
         INSERT INTO health_metrics (
@@ -635,6 +674,7 @@ def upsert_health_metrics(conn, payload: Dict[str, Any]) -> Tuple[Dict[str, Any]
 
     ticked = _auto_tick_health_habits(conn, date_iso, merged)
     merged["sleep_label"] = _format_sleep_vn(merged["sleep_minutes"])
+    merged["sleep_label_en"] = _format_sleep_en(merged["sleep_minutes"])
     merged["hr_points"] = hr_points_in
     merged["sleep_stages_obj"] = stages_in
     merged["daily_score"] = compute_daily_health_score(merged)
@@ -712,7 +752,9 @@ def get_health_summary(days: int = Query(365, ge=1, le=730), anchor_date: Option
         history_all: List[Dict[str, Any]] = []
         for r in rows:
             d = dict(r)
-            d["sleep_label"] = _format_sleep_vn(int(d.get("sleep_minutes") or 0))
+            sleep_m_val = int(d.get("sleep_minutes") or 0)
+            d["sleep_label"] = _format_sleep_vn(sleep_m_val)
+            d["sleep_label_en"] = _format_sleep_en(sleep_m_val)
             pts = _decode_hr_series(d.get("hr_series"))
             d["hr_points"] = pts
             d["min_hr"] = min((p.get("min", p["bpm"]) for p in pts), default=0)
@@ -732,10 +774,12 @@ def get_health_summary(days: int = Query(365, ge=1, le=730), anchor_date: Option
             vals = [float(x.get(key) or 0) for x in avg_src if float(x.get(key) or 0) > 0]
             return int(round(sum(vals) / len(vals))) if vals else 0
 
+        avg_sleep_m = _avg_nonzero("sleep_minutes")
         avg_7d = {
             "steps": _avg_nonzero("steps"),
-            "sleep_minutes": _avg_nonzero("sleep_minutes"),
-            "sleep_label": _format_sleep_vn(_avg_nonzero("sleep_minutes")),
+            "sleep_minutes": avg_sleep_m,
+            "sleep_label": _format_sleep_vn(avg_sleep_m),
+            "sleep_label_en": _format_sleep_en(avg_sleep_m),
             "resting_hr": _avg_nonzero("resting_hr"),
             "active_calories": _avg_nonzero("active_calories"),
         }
