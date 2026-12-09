@@ -2987,6 +2987,21 @@ async def handle_telegram_update(update: Dict[str, Any]) -> bool:
                     reply_markup={"inline_keyboard": []},
                 )
             return bool(res_al.get("ok"))
+        if cb_data.startswith("route_mode:"):
+            from app.ai.route_planner import compute_confirmed_route
+            parts = cb_data.split(":", 2)
+            tok = parts[1].strip() if len(parts) > 1 else ""
+            chosen_mode = parts[2].strip() if len(parts) > 2 else None
+            await answer_callback_query(cb_id, "Đang tìm tuyến đường...")
+            route_txt = await asyncio.to_thread(compute_confirmed_route, tok, chosen_mode)
+            if cb_msg_id:
+                await edit_telegram_message(
+                    cb_chat_id,
+                    int(cb_msg_id),
+                    route_txt,
+                    reply_markup={"inline_keyboard": []},
+                )
+            return False
         if cb_data.startswith("route_ok:"):
             from app.ai.route_planner import compute_confirmed_route
             tok = cb_data.split(":", 1)[1].strip()

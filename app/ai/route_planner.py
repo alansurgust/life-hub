@@ -235,17 +235,21 @@ def create_pending_route(chat_id: str, text: str) -> Dict[str, Any]:
     _LAST_ROUTE_TOKEN_BY_CHAT[str(chat_id)] = token
 
     reply = (
-        f"Xác nhận hành trình ({parsed['mode_label']}):\n"
+        f"Xác nhận hai địa điểm:\n"
         f"• Điểm đi (A): {origin['name']}\n"
         f"• Điểm đến (B): {dest['name']}\n\n"
-        f"Hai địa điểm này đúng chưa để mình tìm tuyến đường chi tiết?"
+        f"Nếu đúng rồi, bạn chọn phương tiện bên dưới để mình tìm tuyến đường nhé:"
     )
     kb = {
         "inline_keyboard": [
             [
-                {"text": "✅ Đúng rồi, tìm tuyến", "callback_data": f"route_ok:{token}"},
+                {"text": "🛵 Xe máy", "callback_data": f"route_mode:{token}:motorbike"},
+                {"text": "🚗 Ô tô", "callback_data": f"route_mode:{token}:car"},
+                {"text": "🚌 Xe buýt", "callback_data": f"route_mode:{token}:bus"},
+            ],
+            [
                 {"text": "❌ Hủy / Nhập lại", "callback_data": f"route_cancel:{token}"},
-            ]
+            ],
         ]
     }
     return {"ok": True, "token": token, "reply_text": reply, "reply_markup": kb}
@@ -467,15 +471,15 @@ def _query_road_route(lat1: float, lon1: float, lat2: float, lon2: float, mode: 
     return {"distance_km": dist_km, "duration_min": max(2, int(round(dist_km / speed * 60.0))), "delay_min": 0, "provider": "haversine"}
 
 
-def compute_confirmed_route(token: str) -> str:
+def compute_confirmed_route(token: str, mode_override: Optional[str] = None) -> str:
     pending = _PENDING_ROUTE_QUERIES.pop(token, None)
     if not pending:
         return "Yêu cầu xác nhận lộ trình đã hết hạn hoặc đã được xử lý. Bạn hãy nhắn lại điểm A và điểm B nhé."
 
     origin = pending["origin"]
     dest = pending["dest"]
-    mode = str(pending["mode"])
-    mode_label = str(pending["mode_label"])
+    mode = mode_override if mode_override in ("motorbike", "car", "bus") else str(pending["mode"])
+    mode_label = MODE_LABELS.get(mode, str(pending["mode_label"]))
 
     conn = get_db_connection()
     try:

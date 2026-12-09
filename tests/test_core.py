@@ -1179,12 +1179,16 @@ class TestLifeHubCore(unittest.TestCase):
             patch.object(route_planner, "_query_road_route", return_value={"distance_km": 4.2, "duration_min": 22, "delay_min": 0, "provider": "osrm"}),
             patch.object(route_planner, "find_hanoi_bus_routes_overpass", return_value=matched),
         ):
-            asyncio.run(telegram_bot.handle_telegram_update({"message": {"chat": {"id": 999}, "text": "Đi từ Bách Khoa đến Hồ Gươm bằng xe buýt"}}))
+            asyncio.run(telegram_bot.handle_telegram_update({"message": {"chat": {"id": 999}, "text": "Đi từ Bách Khoa đến Hồ Gươm"}}))
             self.assertEqual(len(sent), 1)
             self.assertIn("Điểm đi (A)", sent[0][1])
             self.assertIn("Điểm đến (B)", sent[0][1])
-            cb_data = sent[0][2]["inline_keyboard"][0][0]["callback_data"]
-            self.assertTrue(cb_data.startswith("route_ok:"))
+            row_modes = sent[0][2]["inline_keyboard"][0]
+            self.assertEqual(len(row_modes), 3)
+            self.assertTrue(row_modes[0]["callback_data"].endswith(":motorbike"))
+            self.assertTrue(row_modes[1]["callback_data"].endswith(":car"))
+            self.assertTrue(row_modes[2]["callback_data"].endswith(":bus"))
+            cb_data = row_modes[2]["callback_data"]
 
             asyncio.run(
                 telegram_bot.handle_telegram_update({
