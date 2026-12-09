@@ -694,10 +694,11 @@ def _load_upcoming_hust_exams(conn) -> List[Dict[str, Any]]:
         if not raw_title:
             continue
         etype = _normalize_exam_type(raw_title)
+        clean_title = re.sub(r"^[^\w\u00C0-\u024F\u1E00-\u1EFF]+", "", raw_title).strip()
         clean_title = re.sub(
             r"^(?:Thi\s+(?:CK|GK|Giữa\s*k[ìy]|Cuối\s*k[ìy]|Kiểm\s*tra)|Lịch\s+thi)\s*:\s*",
             "",
-            raw_title,
+            clean_title,
             flags=re.IGNORECASE,
         ).strip()
         course_code = ""

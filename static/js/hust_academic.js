@@ -254,45 +254,33 @@ function renderHustUpcomingExams() {
 
   wrap.innerHTML = exams.map(ex => {
     const typeLabel = ex.exam_type_label || (ex.exam_type === 'final' ? 'Cuối kì' : ex.exam_type === 'quiz' ? 'Kiểm tra' : 'Giữa kì');
-    const typeCls = ex.exam_type === 'final'
-      ? 'bg-[#FCF0E3] text-[#B34E06] border-[#E7A366]'
-      : ex.exam_type === 'quiz'
-        ? 'bg-[#EEF1ED] text-[#3E5247] border-[#BABDB2]'
-        : 'bg-[#F2E4DC] text-[#352116] border-[#BABDB2]';
-
-    let countdownBadge = '<span class="px-2 py-0.5 rounded-full text-[11px] font-bold bg-[#F2E4DC] text-[#6F7C6B]">Chưa rõ ngày</span>';
+    let countdownText = 'Chưa rõ ngày';
+    let countdownCls = 'bg-[#F2E4DC] text-[#6F7C6B]';
     if (typeof ex.days_until === 'number') {
-      if (ex.days_until === 0) countdownBadge = '<span class="px-2 py-0.5 rounded-full text-[11px] font-extrabold bg-[#B34E06] text-[#FFF9F6]">Hôm nay</span>';
-      else if (ex.days_until === 1) countdownBadge = '<span class="px-2 py-0.5 rounded-full text-[11px] font-extrabold bg-[#E7A366] text-[#352116]">Ngày mai</span>';
-      else if (ex.days_until > 1) countdownBadge = `<span class="px-2 py-0.5 rounded-full text-[11px] font-bold bg-[#E2E8E0] text-[#3E5247]">Còn ${ex.days_until} ngày</span>`;
+      if (ex.days_until === 0) { countdownText = 'Hôm nay'; countdownCls = 'bg-[#FCF0E3] text-[#B34E06]'; }
+      else if (ex.days_until === 1) { countdownText = 'Ngày mai'; countdownCls = 'bg-[#FCF0E3] text-[#B34E06]'; }
+      else if (ex.days_until > 1) { countdownText = `Còn ${ex.days_until} ngày`; countdownCls = 'bg-[#EEF1ED] text-[#3E5247]'; }
     }
 
-    const timeText = ex.start_time ? `${ex.start_time}${ex.end_time ? ' – ' + ex.end_time : ''}` : 'Chưa rõ giờ';
+    const dShort = (ex.date && ex.date.length >= 10) ? `${ex.date.slice(8, 10)}/${ex.date.slice(5, 7)}` : 'Chưa rõ ngày';
+    const timePart = ex.start_time ? ` (${ex.start_time}${ex.end_time ? '–' + ex.end_time : ''})` : '';
+    const locPart = ex.location ? ` • ${ex.location}` : '';
+    const titleStr = ex.course_code ? `${ex.course_name} (${ex.course_code})` : ex.course_name;
+
     return `
-      <div class="bg-[#FFF0E9]/70 border border-[#BABDB2] rounded-2xl p-3.5 space-y-2">
-        <div class="flex flex-wrap items-start justify-between gap-2">
-          <div class="space-y-1">
-            <div class="flex flex-wrap items-center gap-1.5">
-              <span class="px-2.5 py-0.5 rounded-full text-[11px] font-extrabold border ${typeCls}">${escHust(typeLabel)}</span>
-              ${ex.course_code ? `<span class="px-2 py-0.5 rounded-full text-[11px] font-bold bg-[#352116] text-[#FFF9F6]">${escHust(ex.course_code)}</span>` : ''}
-              ${countdownBadge}
-            </div>
-            <div class="text-sm font-extrabold text-[#352116]">${escHust(ex.course_name)}</div>
+      <div class="flex items-center justify-between gap-2 px-3.5 py-2.5 rounded-xl bg-[#FFF0E9]/60 border border-[#BABDB2]/70 text-xs">
+        <div class="flex-1 min-w-0">
+          <div class="font-bold text-[#352116] break-words">
+            ${escHust(titleStr)}
+            <span class="text-[10px] font-semibold text-[#6F7C6B] ml-1">· ${escHust(typeLabel)}</span>
           </div>
-          ${ex.id
-            ? `<button type="button" onclick="deleteHustExam(${ex.id})" class="px-2.5 py-1 rounded-lg bg-[#FFF9F6] border border-[#BABDB2] text-[11px] font-bold text-[#B34E06] hover:bg-[#FCF0E3] cursor-pointer">Xóa</button>`
-            : `<span class="px-2 py-0.5 rounded-lg bg-[#FFF9F6] border border-[#BABDB2]/70 text-[10px] font-bold text-[#6F7C6B]">Calendar</span>`
-          }
+          <div class="text-[11px] text-[#6F7C6B] mt-0.5">${escHust(dShort + timePart + locPart)}</div>
+          ${ex.topics ? `<div class="text-[11px] text-[#3E5247] mt-0.5 break-words">Ôn tập: ${escHust(ex.topics)}</div>` : ''}
         </div>
-        <div class="flex flex-wrap items-center gap-x-4 gap-y-1 text-xs text-[#352116]">
-          <span>📅 <b>${escHust(formatHustExamDate(ex.date))}</b> • ⏰ <b>${escHust(timeText)}</b></span>
-          ${ex.location ? `<span>📍 Phòng: <b>${escHust(ex.location)}</b></span>` : ''}
+        <div class="flex items-center gap-1.5 shrink-0">
+          <span class="px-2.5 py-0.5 rounded-full text-[11px] font-bold whitespace-nowrap ${countdownCls}">${escHust(countdownText)}</span>
+          ${ex.id ? `<button type="button" onclick="deleteHustExam(${ex.id})" class="text-[#9BA59D] hover:text-[#B34E06] font-bold px-1 cursor-pointer" title="Xóa">&times;</button>` : ''}
         </div>
-        ${ex.topics ? `
-          <div class="bg-[#FFF9F6] border border-[#BABDB2]/70 rounded-xl px-3 py-2 text-xs text-[#352116] leading-relaxed">
-            <span class="font-extrabold text-[#3E5247]">📖 Nội dung kiến thức:</span> ${escHust(ex.topics)}
-          </div>
-        ` : ''}
       </div>
     `;
   }).join('');
