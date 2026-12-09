@@ -680,6 +680,77 @@ def _fmt_minutes_hhmm(mins: int) -> str:
     return f"{mins // 60:02d}:{mins % 60:02d}"
 
 
+_WEATHER_CACHE: Dict[str, Any] = {"ts": 0.0, "data": {}}
+_WMO_WEATHER_VI: Dict[int, str] = {
+    0: "Trời quang",
+    1: "Ít mây",
+    2: "Có mây",
+    3: "Nhiều mây",
+    45: "Sương mù",
+    48: "Sương mù",
+    51: "Mưa phùn nhẹ",
+    53: "Mưa phùn",
+    55: "Mưa phùn dày",
+    61: "Mưa nhẹ",
+    63: "Mưa vừa",
+    65: "Mưa to",
+    80: "Mưa rào nhẹ",
+    81: "Mưa rào vừa",
+    82: "Mưa rào to",
+    95: "Mưa dông",
+}
+
+
+def _fetch_hanoi_weather_cached() -> Dict[str, Any]:
+    """Fetch current + 2-day Hanoi (HUST) weather via Open-Meteo with 30-min cache."""
+    now_mono = time.monotonic()
+    if _WEATHER_CACHE["data"] and (now_mono - float(_WEATHER_CACHE["ts"])) < 1800.0:
+        return dict(_WEATHER_CACHE["data"])
+    try:
+        with httpx.Client(timeout=4.0) as client:
+            r = client.get(
+                "https://api.open-meteo.com/v1/forecast",
+                params={
+                    "latitude": 21.0045,
+                    "longitude": 105.8431,
+                    "current": "temperature_2m,relative_humidity_2m,apparent_temperature,precipitation,weather_code,wind_speed_10m",
+                    "daily": "temperature_2m_max,temperature_2m_min,precipitation_probability_max",
+                    "timezone": "Asia/Bangkok",
+                    "forecast_days": 2,
+                },
+            )
+        if r.status_code == 200:
+            js = r.json()
+            cur = js.get("current") or {}
+            daily = js.get("daily") or {}
+            wcode = int(cur.get("weather_code") or 0)
+            cond = _WMO_WEATHER_VI.get(wcode, "Có mây" if wcode < 50 else "Có mưa")
+            t_mins = daily.get("temperature_2m_min") or [None, None]
+            t_maxs = daily.get("temperature_2m_max") or [None, None]
+            r_probs = daily.get("precipitation_probability_max") or [0, 0]
+            today_rain = int(r_probs[0] or 0) if len(r_probs) > 0 else 0
+            rain_adv = "Nên mang áo mưa/ô" if (today_rain >= 45 or wcode >= 51) else "Ít khả năng mưa"
+            data = {
+                "temp_c": cur.get("temperature_2m"),
+                "feels_like_c": cur.get("apparent_temperature"),
+                "humidity_pct": cur.get("relative_humidity_2m"),
+                "condition": cond,
+                "today_min_c": t_mins[0] if len(t_mins) > 0 else None,
+                "today_max_c": t_maxs[0] if len(t_maxs) > 0 else None,
+                "today_rain_prob_pct": today_rain,
+                "tomorrow_min_c": t_mins[1] if len(t_mins) > 1 else None,
+                "tomorrow_max_c": t_maxs[1] if len(t_maxs) > 1 else None,
+                "tomorrow_rain_prob_pct": int(r_probs[1] or 0) if len(r_probs) > 1 else 0,
+                "rain_advice": rain_adv,
+            }
+            _WEATHER_CACHE["ts"] = now_mono
+            _WEATHER_CACHE["data"] = data
+            return dict(data)
+    except Exception:
+        pass
+    return dict(_WEATHER_CACHE["data"]) if _WEATHER_CACHE["data"] else {}
+
+
 def _compute_weekly_free_hours(
     events: List[Dict[str, Any]],
     start_date_str: str,
@@ -988,7 +1059,7 @@ def _load_ai_context() -> Dict[str, Any]:
 
     try:
         from app.routers.commute import compute_commute_eta
-        commute_live = compute_commute_eta(c.connection)
+        commute_live = compute_commute_eta(conn)
     except Exception:
         commute_live = {"active_status": "idle"}
 
@@ -1072,6 +1143,14 @@ def _load_ai_context() -> Dict[str, Any]:
         monthly_sub_sum = 0.0
         for r in c.fetchall():
             sub_item = dict(r)
+            end_d_str = str(sub_item.get("end_date") or "").strip()[:10]
+            if len(end_d_str) == 10:
+                try:
+                    sub_item["days_until_renewal"] = (datetime.date.fromisoformat(end_d_str) - today).days
+                except Exception:
+                    sub_item["days_until_renewal"] = None
+            else:
+                sub_item["days_until_renewal"] = None
             active_subscriptions.append(sub_item)
             amt = float(sub_item.get("amount") or 0)
             cyc = str(sub_item.get("billing_cycle") or "monthly").strip().lower()
@@ -1087,6 +1166,83 @@ def _load_ai_context() -> Dict[str, Any]:
     except Exception:
         active_subscriptions = []
         active_subscriptions_monthly_total = 0
+
+    try:
+        c.execute(
+            """
+            SELECT date, steps, sleep_minutes, bed_time, wake_time, resting_hr, active_calories, distance_km
+            FROM health_metrics
+            ORDER BY date DESC LIMIT 7
+            """
+        )
+        h_rows = [dict(r) for r in c.fetchall()]
+        sleep_vals = [float(x["sleep_minutes"]) for x in h_rows if float(x.get("sleep_minutes") or 0) > 0]
+        step_vals = [int(x["steps"]) for x in h_rows if int(x.get("steps") or 0) > 0]
+        recent_health_7d: Dict[str, Any] = {
+            "days": h_rows,
+            "latest_health": h_rows[0] if h_rows else None,
+            "avg_sleep_hours_7d": round((sum(sleep_vals) / len(sleep_vals)) / 60.0, 2) if sleep_vals else 0.0,
+            "avg_steps_7d": int(round(sum(step_vals) / len(step_vals))) if step_vals else 0,
+        }
+    except Exception:
+        recent_health_7d = {"days": [], "latest_health": None, "avg_sleep_hours_7d": 0.0, "avg_steps_7d": 0}
+
+    try:
+        b_rows = c.execute("SELECT category, monthly_limit FROM category_budgets").fetchall()
+        spent_by_cat: Dict[str, float] = {}
+        for tx in month_transactions:
+            if tx.get("type") == "expense":
+                cat_k = str(tx.get("category") or "Other")
+                spent_by_cat[cat_k] = spent_by_cat.get(cat_k, 0.0) + float(tx.get("amount") or 0)
+        category_budgets_status = []
+        for br in b_rows:
+            cat_name = str(br["category"])
+            lim = float(br["monthly_limit"] or 0)
+            sp = round(spent_by_cat.get(cat_name, 0.0))
+            pct = round((sp / lim) * 100.0, 1) if lim > 0 else 0.0
+            category_budgets_status.append({
+                "category": cat_name,
+                "spent": sp,
+                "monthly_limit": int(round(lim)),
+                "remaining": int(round(lim - sp)),
+                "pct_used": pct,
+            })
+        category_budgets_status.sort(key=lambda x: x["pct_used"], reverse=True)
+    except Exception:
+        category_budgets_status = []
+
+    try:
+        open_debts = [
+            dict(r)
+            for r in c.execute(
+                "SELECT id, person, amount, direction, note, due_date FROM debts WHERE status = 'open' ORDER BY id DESC LIMIT 20"
+            ).fetchall()
+        ]
+    except Exception:
+        open_debts = []
+
+    try:
+        next_30d_str = (today + datetime.timedelta(days=30)).isoformat()
+        bday_rows = c.execute(
+            """
+            SELECT date, title
+            FROM calendar_events
+            WHERE date >= ? AND date <= ?
+              AND (title LIKE '%🎂%' OR LOWER(title) LIKE '%sinh nhật%' OR LOWER(title) LIKE '%birthday%')
+            ORDER BY date ASC LIMIT 15
+            """,
+            (today_str, next_30d_str),
+        ).fetchall()
+        upcoming_birthdays_30d = []
+        for r in bday_rows:
+            d_s = str(r["date"])[:10]
+            try:
+                d_u = (datetime.date.fromisoformat(d_s) - today).days
+            except Exception:
+                d_u = None
+            upcoming_birthdays_30d.append({"date": d_s, "title": r["title"], "days_until": d_u})
+    except Exception:
+        upcoming_birthdays_30d = []
 
     c.execute(
         """
@@ -1148,12 +1304,26 @@ def _load_ai_context() -> Dict[str, Any]:
         "top_2_spike_days": top_2_spike_days,
         "avg_daily_excluding_top2": avg_daily_excluding_top2,
     }
+    now_vn_dt = datetime.datetime.now(VN_TZ)
+    weekday_vn_map = ["Thứ Hai", "Thứ Ba", "Thứ Tư", "Thứ Năm", "Thứ Sáu", "Thứ Bảy", "Chủ Nhật"]
+    weekday_vn = weekday_vn_map[today.weekday()]
+    today_free_slots = _compute_weekly_free_hours(
+        today_calendar_events,
+        today_str,
+        days=1,
+        wake_hour=max(7, min(22, now_vn_dt.hour)),
+        sleep_hour=23,
+    )
+    weather_today = _fetch_hanoi_weather_cached()
     conn.close()
 
     return {
         "today": today_str,
-        "now_vn_time": datetime.datetime.now(VN_TZ).strftime("%H:%M"),
+        "weekday_vn": weekday_vn,
+        "now_vn_time": now_vn_dt.strftime("%H:%M"),
         "month": month_str,
+        "weather_today": weather_today,
+        "today_free_slots": today_free_slots,
         "todos": todos,
         "completed_todos_today": completed_todos_today,
         "habits": habits,
@@ -1167,10 +1337,12 @@ def _load_ai_context() -> Dict[str, Any]:
         "commute_live": commute_live,
         "today_activity_logs": today_activity_logs,
         "health_today": health_today,
+        "recent_health_7d": recent_health_7d,
         "today_calendar_events": today_calendar_events,
         "upcoming_calendar_14d": upcoming_calendar_14d,
         "weekly_free_hours": weekly_free_hours,
         "upcoming_exams": upcoming_exams,
+        "upcoming_birthdays_30d": upcoming_birthdays_30d,
         "hust_exams": hust_exams,
         "hust_courses_in_progress": hust_courses_in_progress,
         "hust_academic": hust_academic,
@@ -1182,6 +1354,8 @@ def _load_ai_context() -> Dict[str, Any]:
         "recent_transactions": recent_transactions,
         "active_subscriptions": active_subscriptions,
         "active_subscriptions_monthly_total": active_subscriptions_monthly_total,
+        "category_budgets_status": category_budgets_status,
+        "open_debts": open_debts,
         "daily_expense_by_date": daily_expense_by_date,
         "finance_stats_precomputed": finance_stats_precomputed,
         "finance_summary": _build_finance_summary(),
@@ -1349,6 +1523,13 @@ def _execute_bot_actions(
 
             elif atype == "complete_todo":
                 todo_id = act.get("todo_id")
+                if todo_id is None and act.get("title"):
+                    row_td = c.execute(
+                        "SELECT id FROM todos WHERE status != 'completed' AND title LIKE ? ORDER BY id DESC LIMIT 1",
+                        (f"%{str(act.get('title')).strip()}%",),
+                    ).fetchone()
+                    if row_td:
+                        todo_id = row_td["id"]
                 if todo_id is None:
                     continue
                 c.execute(
@@ -1358,6 +1539,22 @@ def _execute_bot_actions(
                 if c.rowcount > 0:
                     mutated = True
                     notes_out.append(f"Completed task #{todo_id}")
+
+            elif atype == "delete_todo":
+                todo_id = act.get("todo_id")
+                if todo_id is None and act.get("title"):
+                    row_td = c.execute(
+                        "SELECT id FROM todos WHERE title LIKE ? ORDER BY id DESC LIMIT 1",
+                        (f"%{str(act.get('title')).strip()}%",),
+                    ).fetchone()
+                    if row_td:
+                        todo_id = row_td["id"]
+                if todo_id is None:
+                    continue
+                c.execute("DELETE FROM todos WHERE id = ?", (int(todo_id),))
+                if c.rowcount > 0:
+                    mutated = True
+                    notes_out.append(f"Đã xóa task #{todo_id}")
 
             elif atype == "checkin_habit":
                 habit_id = act.get("habit_id")
@@ -1370,6 +1567,23 @@ def _execute_bot_actions(
                     c.execute("UPDATE habits SET streak = streak + 1, best_streak = MAX(best_streak, streak + 1), updated_at = CURRENT_TIMESTAMP WHERE id = ?", (hid,))
                     mutated = True
                     notes_out.append(f"Checked in habit #{hid}")
+
+            elif atype == "uncheck_habit":
+                hid = act.get("habit_id")
+                if hid is None and act.get("habit_name"):
+                    hrow = c.execute(
+                        "SELECT id FROM habits WHERE name LIKE ? ORDER BY id ASC LIMIT 1",
+                        (f"%{str(act.get('habit_name')).strip()}%",),
+                    ).fetchone()
+                    if hrow:
+                        hid = hrow["id"]
+                if hid is None:
+                    continue
+                c.execute("DELETE FROM habit_logs WHERE habit_id = ? AND date = ?", (int(hid), today_str))
+                if c.rowcount > 0:
+                    c.execute("UPDATE habits SET streak = MAX(0, streak - 1), updated_at = CURRENT_TIMESTAMP WHERE id = ?", (int(hid),))
+                    mutated = True
+                    notes_out.append(f"Đã bỏ tick thói quen #{int(hid)}")
 
             elif atype == "add_transaction":
                 amt = float(act.get("amount") or 0)
@@ -1549,6 +1763,87 @@ def _execute_bot_actions(
                 topic_disp = f" • Kiến thức: {topics}" if topics else ""
                 notes_out.append(f"📝 Đã lưu lịch thi {type_label}: {course_name} ({date_disp}{time_disp}){loc_disp}{topic_disp}")
 
+            elif atype == "update_transaction":
+                tx_id = act.get("tx_id")
+                target_tx = None
+                if tx_id is not None:
+                    target_tx = c.execute("SELECT * FROM transactions WHERE id = ?", (int(tx_id),)).fetchone()
+                if not target_tx and act.get("match_description"):
+                    target_tx = c.execute(
+                        "SELECT * FROM transactions WHERE description LIKE ? ORDER BY id DESC LIMIT 1",
+                        (f"%{str(act.get('match_description')).strip()}%",),
+                    ).fetchone()
+                if not target_tx:
+                    target_tx = c.execute("SELECT * FROM transactions ORDER BY id DESC LIMIT 1").fetchone()
+                if not target_tx:
+                    continue
+                new_amt = float(act.get("amount") or target_tx["amount"] or 0)
+                new_cat = str(act.get("category") or target_tx["category"] or "Other").strip()
+                if new_cat not in VALID_FINANCE_CATEGORIES:
+                    new_cat = str(target_tx["category"] or "Other")
+                new_desc = str(act.get("description") or target_tx["description"] or "").strip()
+                new_type = str(act.get("tx_type") or target_tx["type"] or "expense").strip().lower()
+                if new_type not in ("expense", "income"):
+                    new_type = str(target_tx["type"] or "expense")
+                c.execute(
+                    "UPDATE transactions SET amount = ?, category = ?, description = ?, type = ?, is_manual_category = 1, updated_at = CURRENT_TIMESTAMP WHERE id = ?",
+                    (new_amt, new_cat, new_desc, new_type, target_tx["id"]),
+                )
+                mutated = True
+                notes_out.append(f"✓ Đã sửa giao dịch #{target_tx['id']}: {int(new_amt):,} VND ({new_cat}) - {new_desc}")
+
+            elif atype == "delete_transaction":
+                tx_id = act.get("tx_id")
+                target_tx = None
+                if tx_id is not None:
+                    target_tx = c.execute("SELECT * FROM transactions WHERE id = ?", (int(tx_id),)).fetchone()
+                if not target_tx and act.get("match_description"):
+                    target_tx = c.execute(
+                        "SELECT * FROM transactions WHERE description LIKE ? ORDER BY id DESC LIMIT 1",
+                        (f"%{str(act.get('match_description')).strip()}%",),
+                    ).fetchone()
+                if not target_tx:
+                    continue
+                c.execute("DELETE FROM transactions WHERE id = ?", (target_tx["id"],))
+                if c.rowcount > 0:
+                    mutated = True
+                    notes_out.append(f"Đã xóa giao dịch #{target_tx['id']}: {int(float(target_tx['amount'] or 0)):,} VND")
+
+            elif atype == "add_debt":
+                person = str(act.get("person") or "").strip()
+                amt = float(act.get("amount") or 0)
+                if not person or amt <= 0:
+                    continue
+                direction = str(act.get("direction") or "owed_to_me").strip().lower()
+                if direction not in ("owed_to_me", "i_owe"):
+                    direction = "owed_to_me"
+                due_d = str(act.get("due_date") or "").strip()
+                note_d = str(act.get("note") or "").strip()
+                c.execute(
+                    "INSERT INTO debts (person, amount, direction, note, due_date, status) VALUES (?, ?, ?, ?, ?, 'open')",
+                    (person, amt, direction, note_d, due_d),
+                )
+                did = c.lastrowid
+                mutated = True
+                verb = "nợ mình" if direction == "owed_to_me" else "mình nợ"
+                notes_out.append(f"+ Khoản vay/nợ #{did}: {person} ({verb}) {int(amt):,} VND")
+
+            elif atype == "settle_debt":
+                did = act.get("debt_id")
+                if did is None and act.get("person"):
+                    drow = c.execute(
+                        "SELECT id FROM debts WHERE status = 'open' AND person LIKE ? ORDER BY id DESC LIMIT 1",
+                        (f"%{str(act.get('person')).strip()}%",),
+                    ).fetchone()
+                    if drow:
+                        did = drow["id"]
+                if did is None:
+                    continue
+                c.execute("UPDATE debts SET status = 'settled', settled_at = CURRENT_TIMESTAMP, updated_at = CURRENT_TIMESTAMP WHERE id = ?", (int(did),))
+                if c.rowcount > 0:
+                    mutated = True
+                    notes_out.append(f"✓ Đã tất toán khoản nợ #{int(did)}")
+
         if mutated:
             conn.commit()
     finally:
@@ -1603,15 +1898,21 @@ async def _handle_ai_message(chat_id: str, text: str) -> Tuple[str, bool, List[D
         "CRITICAL FORMATTING RULE: Output clean plain text ONLY. NEVER use Markdown bold/italic asterisks (`**` or `*`); use simple `•` or `-` bullets and clean line breaks for mobile readability.\n"
         "You have access to the user's pending & completed todos, habits, English speaking sessions, personal/health/family notes, today's & recent transactions, monthly finance summary, Turso Calendar (today, next 14d, upcoming exams), HUST in-progress courses, and (when queried) live Google Calendar & Gmail.\n"
         "Distinguish clearly between Today's Spending (Today's Transactions) vs This Month's Total (Finance summary).\n"
-        f"Today is {ctx['today']} (YYYY-MM-DD, tức ngày {ctx['today'][8:10]} tháng {ctx['today'][5:7]} năm {ctx['today'][:4]}, UTC+7).\n"
+        f"Today is {ctx['today']} ({ctx['weekday_vn']}, tức ngày {ctx['today'][8:10]} tháng {ctx['today'][5:7]} năm {ctx['today'][:4]}, UTC+7).\n"
         f"Valid Finance categories ONLY: {valid_cats}.\n"
         "Return ONLY valid JSON: {\"reply\": \"...\", \"actions\": [...]}.\n"
         "Supported action objects:\n"
         "- {\"type\": \"add_todo\", \"title\": \"...\", \"due_date\": \"YYYY-MM-DD\", \"priority\": \"normal|high|urgent|low\", \"category\": \"Study|Work|Health|Personal|Finance\"}\n"
         "- {\"type\": \"update_todo\", \"todo_id\": 123, \"category\": \"Study|Work|Health|Personal|Finance\", \"new_title\": \"...\", \"due_date\": \"YYYY-MM-DD\", \"priority\": \"normal|high|urgent|low\"}\n"
-        "- {\"type\": \"complete_todo\", \"todo_id\": 123}\n"
+        "- {\"type\": \"complete_todo\", \"todo_id\": 123, \"title\": \"optional fuzzy title if id unknown\"}\n"
+        "- {\"type\": \"delete_todo\", \"todo_id\": 123, \"title\": \"optional fuzzy title if id unknown\"}\n"
         "- {\"type\": \"checkin_habit\", \"habit_id\": 5}\n"
+        "- {\"type\": \"uncheck_habit\", \"habit_id\": 5, \"habit_name\": \"optional fuzzy name\"}\n"
         "- {\"type\": \"add_transaction\", \"tx_type\": \"expense|income\", \"amount\": 45000, \"category\": \"Beverage\", \"description\": \"...\", \"date\": \"YYYY-MM-DD\"}\n"
+        "- {\"type\": \"update_transaction\", \"tx_id\": 123, \"match_description\": \"optional\", \"amount\": 50000, \"category\": \"Food\", \"description\": \"...\"}\n"
+        "- {\"type\": \"delete_transaction\", \"tx_id\": 123, \"match_description\": \"optional\"}\n"
+        "- {\"type\": \"add_debt\", \"person\": \"Tên\", \"amount\": 200000, \"direction\": \"owed_to_me|i_owe\", \"note\": \"...\", \"due_date\": \"YYYY-MM-DD\"}\n"
+        "- {\"type\": \"settle_debt\", \"debt_id\": 12, \"person\": \"optional fuzzy name\"}\n"
         "- {\"type\": \"save_memory\", \"title\": \"Short Title\", \"content\": \"Fact to remember about health/family/personal\", \"category\": \"Health|Family|Personal\"}\n"
         "- {\"type\": \"log_activity\", \"content\": \"Short Vietnamese timestamped log of a real-life activity/update the user explicitly reported\", \"time\": \"HH:MM\"}\n"
         "- {\"type\": \"add_voice_vocab\", \"wrong\": \"misheard phrase\", \"right\": \"intended term\"}\n"
@@ -1651,7 +1952,11 @@ async def _handle_ai_message(chat_id: str, text: str) -> Tuple[str, bool, List[D
         "15. CUSTOM TRANSACTION FILTERING: When the user asks for custom monthly expense sums excluding specific items or categories (e.g., excluding transfers, refunds `is_refund == 1`, or tuition/học phí), iterate over `Month Transactions` (`month_transactions`) directly and compute the exact filtered sum.\n"
         "16. WEEKLY STUDY SCHEDULE & FREE HOURS: When asked for a weekly study schedule, free time slots, or total free hours, use `Upcoming Calendar (next 14d)` (`upcoming_calendar_14d`) and `Weekly Free Hours` (`weekly_free_hours`) directly.\n"
         "17. BUS & WALKING COMMUTE ETA (`commute_live`): When asked how long until arriving home/HUST ('bao lâu nữa về đến nhà', 'mấy giờ tới nơi', 'đường có tắc không'), use `Commute Live & Predictive ETA` (`commute_live`) directly. Break down bus ETA, traffic condition / jammed roads (`recent_jam_roads`, `jam_minutes`), walking ETA & distance (`walk_eta_min`, `walk_distance_m_est`), total remaining minutes (`total_eta_min`), and arrival clock (`eta_clock`). Plain text only, no `**`.\n"
-        "Use actions ONLY when the user asks to add/schedule/complete/log/remember something. Otherwise return actions: []."
+        "18. WARM, HUMAN, EMOTIONALLY INTELLIGENT ASSISTANT: Sound like a sharp, caring personal assistant — never robotic. When the user expresses fatigue, stress, or low motivation ('mệt quá', 'nản quá', 'stress', 'hôm nay oải quá'), empathize warmly in 1-2 sentences first, check `Recent Health 7d` (sleep) and `Pending Todos`, and suggest a gentle minimum-viable plan instead of lecturing.\n"
+        "19. PROACTIVE DAILY & FREE-SLOT PLANNING: When asked 'hôm nay rảnh lúc nào', 'hôm nay thứ mấy', or 'nên làm gì bây giờ / tối nay', synthesize `Today Weekday`, `Today Remaining Free Slots` (`today_free_slots`), `Pending Todos`, `Habits Pending Today`, `HUST Upcoming Exams`, `Hanoi Weather` (`weather_today`), and `Recent Health 7d` into a crisp, realistic 2-3 bullet recommendation.\n"
+        "20. WEATHER, BUDGETS, DEBTS, HEALTH TREND & BIRTHDAYS: Use `Hanoi Weather` (`weather_today`) for weather/rain/outfit/commute advice; `Category Budgets Burn` (`category_budgets_status`) for budget limit & remaining questions; `Open Debts` (`open_debts`) for loans/debts; `Upcoming Birthdays` (`upcoming_birthdays_30d`) for birthday countdowns; `Active Subscriptions` (`days_until_renewal`) for renewal countdowns; and `Recent Health 7d` (`recent_health_7d`) for sleep/steps/HR trends (NEVER claim health data is missing if `recent_health_7d.latest_health` has yesterday's sync!).\n"
+        "21. CORRECTIONS, UNDO & DELETE: When the user corrects a just-logged expense/todo or asks to delete/undo something ('nhập nhầm', 'sửa lại thành...', 'xóa giao dịch vừa rồi', 'bỏ tick habit'), IMMEDIATELY emit `update_transaction`, `delete_transaction`, `delete_todo`, or `uncheck_habit` instead of claiming you cannot edit or delete.\n"
+        "Use actions ONLY when the user asks to add/edit/delete/schedule/complete/log/remember/settle something. Otherwise return actions: []."
     )
     history = _load_chat_history(str(chat_id), limit=4)
     history_str = "\n".join(f"User: {u}\nAssistant: {a}" for u, a in history) if history else "None"
@@ -1663,7 +1968,12 @@ async def _handle_ai_message(chat_id: str, text: str) -> Tuple[str, bool, List[D
         f"- Habits Done Today: {ctx['habits_done_today']}\n"
         f"- Habits Pending (Unchecked) Today: {ctx['habits_pending_today']}\n"
         f"- English Speaking Today: {ctx['english_today']}\n"
+        f"- Today Date & Weekday: {ctx['today']} ({ctx['weekday_vn']})\n"
         f"- Current VN Time: {ctx['now_vn_time']} (UTC+7)\n"
+        f"- Hanoi Weather (Open-Meteo): {ctx['weather_today']}\n"
+        f"- Today Remaining Free Slots: {ctx['today_free_slots']}\n"
+        f"- Health Today: {ctx['health_today']}\n"
+        f"- Recent Health 7d (Trend & Latest Sync): {ctx['recent_health_7d']}\n"
         f"- Today's GPS Route & Distance: {ctx['today_location']}\n"
         f"- Live GPS & ETA to Saved Places: {ctx['live_eta']}\n"
         f"- Commute Live & Predictive ETA: {ctx['commute_live']}\n"
@@ -1672,6 +1982,7 @@ async def _handle_ai_message(chat_id: str, text: str) -> Tuple[str, bool, List[D
         f"- Upcoming Calendar (next 14d, Turso): {ctx['upcoming_calendar_14d']}\n"
         f"- Weekly Free Hours (next 7d, 07:00-23:00): {ctx['weekly_free_hours']}\n"
         f"- Upcoming Exams (Turso Calendar): {ctx['upcoming_exams']}\n"
+        f"- Upcoming Birthdays (next 30d): {ctx['upcoming_birthdays_30d']}\n"
         f"- HUST Upcoming Exams (hust_exams - Telegram/Manual): {ctx['hust_exams']}\n"
         f"- HUST In-Progress Courses (20261): {ctx['hust_courses_in_progress']}\n"
         f"- HUST Academic Summary (CPA, Max CPA, Retake Suggestions, Completed Courses): {ctx['hust_academic']}\n"
@@ -1684,6 +1995,8 @@ async def _handle_ai_message(chat_id: str, text: str) -> Tuple[str, bool, List[D
         f"- Today's Transactions ({len(ctx['today_transactions'])} - for detail lookup ONLY; do not dump in daily review): {ctx['today_transactions']}\n"
         f"- Month Transactions ({ctx['month']}, {len(ctx['month_transactions'])} - full list for custom filtering): {ctx['month_transactions']}\n"
         f"- Active Subscriptions (monthly_total={int(ctx['active_subscriptions_monthly_total']):,} VND): {ctx['active_subscriptions']}\n"
+        f"- Category Budgets Burn ({ctx['month']}): {ctx['category_budgets_status']}\n"
+        f"- Open Debts: {ctx['open_debts']}\n"
         f"- Daily Expense Breakdown ({ctx['month']}): {ctx['daily_expense_by_date']}\n"
         f"- Pre-computed Finance Stats ({ctx['month']}): {ctx['finance_stats_precomputed']}\n"
         f"- {ctx['finance_summary']}\n"
