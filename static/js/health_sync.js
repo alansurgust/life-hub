@@ -86,8 +86,36 @@
     const labels = [];
     const values = [];
     let periodLabel = '--';
+    let hasHourly = false;
 
-    if (period === 'week') {
+    if (period === 'day') {
+      const targetDt = new Date(anchor);
+      targetDt.setDate(anchor.getDate() + offsetSteps);
+      const iso = toIsoDate(targetDt);
+      periodLabel = `${targetDt.getDate()} ${MONTHS_SHORT[targetDt.getMonth()]} ${targetDt.getFullYear()}`;
+      const rec = byDate[iso] || _healthHistory.find((r) => r.date === iso) || {};
+      const rawSeries = metricKey === 'calories'
+        ? (rec.calories_series || rec.calories_points || [])
+        : (rec.steps_series || rec.steps_points || []);
+      const hourMap = {};
+      if (Array.isArray(rawSeries)) {
+        rawSeries.forEach((pt) => {
+          const h = pt && pt.hour !== undefined ? Number(pt.hour) : parseInt(String((pt && pt.time) || '').split(':')[0], 10);
+          const v = pt && pt.value !== undefined ? Number(pt.value) : 0;
+          if (!isNaN(h) && h >= 0 && h <= 23 && v > 0) hourMap[h] = v;
+        });
+      }
+      for (let h = 0; h < 24; h++) {
+        labels.push(String(h).padStart(2, '0'));
+        values.push(hourMap[h] || 0);
+      }
+      const seriesSum = values.reduce((a, b) => a + b, 0);
+      const activeHours = values.filter((v) => v > 0).length;
+      hasHourly = activeHours > 0;
+      const totalDay = seriesSum > 0 ? seriesSum : Number(rec[fieldName] || 0);
+      const avgHour = activeHours > 0 ? (seriesSum / activeHours) : 0;
+      return { labels, values, periodLabel, total: totalDay, avg: avgHour, hasHourly };
+    } else if (period === 'week') {
       const dow = anchor.getDay();
       const diffToMon = dow === 0 ? -6 : 1 - dow;
       const mon = new Date(anchor);
@@ -123,23 +151,34 @@
     } else if (period === 'year') {
       const yr = anchor.getFullYear() + offsetSteps;
       periodLabel = `${yr}`;
+      let totalYear = 0;
+      let recordedDaysCount = 0;
       for (let m = 0; m < 12; m++) {
         const ym = `${yr}-${String(m + 1).padStart(2, '0')}`;
         const mVals = _allDaysLite
           .filter((r) => String(r.date || '').startsWith(ym))
           .map((r) => Number(r[fieldName] || 0))
           .filter((v) => v > 0);
-        const avgM = mVals.length ? (mVals.reduce((a, b) => a + b, 0) / mVals.length) : 0;
+        const sumM = mVals.reduce((a, b) => a + b, 0);
+        totalYear += sumM;
+        recordedDaysCount += mVals.length;
         labels.push(MONTHS_SHORT[m]);
-        values.push(Math.round(avgM * 10) / 10);
+        if (metricKey === 'sleep') {
+          const avgM = mVals.length ? (sumM / mVals.length) : 0;
+          values.push(Math.round(avgM * 10) / 10);
+        } else {
+          values.push(Math.round(sumM * 10) / 10);
+        }
       }
+      const dailyAvg = recordedDaysCount > 0 ? (totalYear / recordedDaysCount) : 0;
+      return { labels, values, periodLabel, total: totalYear, avg: dailyAvg, hasHourly: false };
     }
 
     const nonZero = values.filter((v) => v > 0);
     const total = values.reduce((a, b) => a + b, 0);
     const avg = nonZero.length ? (total / nonZero.length) : 0;
 
-    return { labels, values, periodLabel, total, avg };
+    return { labels, values, periodLabel, total, avg, hasHourly };
   }
 
   function renderPeriodBarChart(canvasId, existingInst, periodData, colorHex, unitLabel, isSleep) {
@@ -295,9 +334,13 @@
       const avg = document.getElementById('healthStepsSummaryAvg');
       const cmp = document.getElementById('healthStepsCompare');
       if (lbl) lbl.textContent = pd.periodLabel;
-      if (tot) tot.textContent = p === 'year' ? `${Math.round(pd.avg).toLocaleString('en-US')} / mo avg` : `${Math.round(pd.total).toLocaleString('en-US')} steps`;
-      if (avg) avg.textContent = `${Math.round(pd.avg).toLocaleString('en-US')} steps/day`;
-      if (cmp) cmp.textContent = pd.avg > 0 ? `Avg: ${Math.round(pd.avg).toLocaleString('en-US')} steps` : 'No data in period';
+      if (tot) tot.textContent = `${Math.round(pd.total).toLocaleString('en-US')} steps`;
+      if (avg) avg.textContent = p === 'day'
+        ? (pd.hasHourly ? `${Math.round(pd.avg).toLocaleString('en-US')} steps/hr` : 'No hourly data')
+        : `${Math.round(pd.avg).toLocaleString('en-US')} steps/day`;
+      if (cmp) cmp.textContent = p === 'day'
+        ? (pd.hasHourly ? `Hourly breakdown (${pd.periodLabel})` : 'Daily total only (enable Group by: Hour in Shortcut)')
+        : (pd.avg > 0 ? `Avg: ${Math.round(pd.avg).toLocaleString('en-US')} steps/day` : 'No data in period');
     } else if (metric === 'sleep') {
       if (p === 'schedule') {
         renderSleepScheduleChart();
@@ -322,8 +365,12 @@
       const cmp = document.getElementById('healthCaloriesCompare');
       if (lbl) lbl.textContent = pd.periodLabel;
       if (tot) tot.textContent = `${Math.round(pd.total).toLocaleString('en-US')} kcal`;
-      if (avg) avg.textContent = `${Math.round(pd.avg).toLocaleString('en-US')} kcal/day`;
-      if (cmp) cmp.textContent = pd.avg > 0 ? `Avg: ${Math.round(pd.avg).toLocaleString('en-US')} kcal` : 'No data in period';
+      if (avg) avg.textContent = p === 'day'
+        ? (pd.hasHourly ? `${Math.round(pd.avg).toLocaleString('en-US')} kcal/hr` : 'No hourly data')
+        : `${Math.round(pd.avg).toLocaleString('en-US')} kcal/day`;
+      if (cmp) cmp.textContent = p === 'day'
+        ? (pd.hasHourly ? `Hourly breakdown (${pd.periodLabel})` : 'Daily total only (enable Group by: Hour in Shortcut)')
+        : (pd.avg > 0 ? `Avg: ${Math.round(pd.avg).toLocaleString('en-US')} kcal/day` : 'No data in period');
     }
   }
 

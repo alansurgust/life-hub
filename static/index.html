@@ -1437,6 +1437,7 @@
               </div>
             </div>
             <div class="inline-flex items-center gap-1 p-0.5 rounded-xl bg-[#FFF0E9] border border-[#BABDB2]/70 text-[11px] font-bold">
+              <button type="button" data-period="day" onclick="setHealthCardPeriod('steps','day')" class="health-pbtn-steps px-2.5 py-1 rounded-lg text-[#6F7C6B] hover:text-[#352116] cursor-pointer">D</button>
               <button type="button" data-period="week" onclick="setHealthCardPeriod('steps','week')" class="health-pbtn-steps px-2.5 py-1 rounded-lg bg-[#3E5247] text-[#FFF9F6] cursor-pointer">W</button>
               <button type="button" data-period="month" onclick="setHealthCardPeriod('steps','month')" class="health-pbtn-steps px-2.5 py-1 rounded-lg text-[#6F7C6B] hover:text-[#352116] cursor-pointer">M</button>
               <button type="button" data-period="year" onclick="setHealthCardPeriod('steps','year')" class="health-pbtn-steps px-2.5 py-1 rounded-lg text-[#6F7C6B] hover:text-[#352116] cursor-pointer">Y</button>
@@ -1602,6 +1603,7 @@
               </div>
             </div>
             <div class="inline-flex items-center gap-1 p-0.5 rounded-xl bg-[#FFF0E9] border border-[#BABDB2]/70 text-[11px] font-bold">
+              <button type="button" data-period="day" onclick="setHealthCardPeriod('calories','day')" class="health-pbtn-calories px-2.5 py-1 rounded-lg text-[#6F7C6B] hover:text-[#352116] cursor-pointer">D</button>
               <button type="button" data-period="week" onclick="setHealthCardPeriod('calories','week')" class="health-pbtn-calories px-2.5 py-1 rounded-lg bg-[#D05D0A] text-[#FFF9F6] cursor-pointer">W</button>
               <button type="button" data-period="month" onclick="setHealthCardPeriod('calories','month')" class="health-pbtn-calories px-2.5 py-1 rounded-lg text-[#6F7C6B] hover:text-[#352116] cursor-pointer">M</button>
               <button type="button" data-period="year" onclick="setHealthCardPeriod('calories','year')" class="health-pbtn-calories px-2.5 py-1 rounded-lg text-[#6F7C6B] hover:text-[#352116] cursor-pointer">Y</button>
@@ -2997,7 +2999,7 @@
   <script src="/static/js/location_tracker.js?v=1.0.2"></script>
   <script src="/static/js/journal_timeline.js?v=1.0.0"></script>
   <script src="/static/js/exam_countdown.js?v=1.0.0"></script>
-  <script src="/static/js/health_sync.js?v=2.2.0"></script>
+  <script src="/static/js/health_sync.js?v=2.3.0"></script>
   <script src="/static/js/english_tracker.js?v=3.6.0"></script>
   <script>
     if ('serviceWorker' in navigator) {

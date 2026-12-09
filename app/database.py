@@ -719,6 +719,8 @@ def init_db():
             workout_minutes INTEGER DEFAULT 0,
             water_ml INTEGER DEFAULT 0,
             hr_series TEXT DEFAULT '',
+            steps_series TEXT DEFAULT '',
+            calories_series TEXT DEFAULT '',
             sleep_stages TEXT DEFAULT '',
             ai_review TEXT DEFAULT '',
             source TEXT DEFAULT 'apple_health',
@@ -805,6 +807,10 @@ def init_db():
         hm_cols = [r[1] for r in cursor.execute("PRAGMA table_info(health_metrics)").fetchall()]
         if "hr_series" not in hm_cols:
             cursor.execute("ALTER TABLE health_metrics ADD COLUMN hr_series TEXT DEFAULT ''")
+        if "steps_series" not in hm_cols:
+            cursor.execute("ALTER TABLE health_metrics ADD COLUMN steps_series TEXT DEFAULT ''")
+        if "calories_series" not in hm_cols:
+            cursor.execute("ALTER TABLE health_metrics ADD COLUMN calories_series TEXT DEFAULT ''")
         if "sleep_stages" not in hm_cols:
             cursor.execute("ALTER TABLE health_metrics ADD COLUMN sleep_stages TEXT DEFAULT ''")
         if "ai_review" not in hm_cols:

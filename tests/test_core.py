@@ -288,6 +288,8 @@ class TestLifeHubCore(unittest.TestCase):
                 workout_minutes INTEGER DEFAULT 0,
                 water_ml INTEGER DEFAULT 0,
                 hr_series TEXT DEFAULT '',
+                steps_series TEXT DEFAULT '',
+                calories_series TEXT DEFAULT '',
                 sleep_stages TEXT DEFAULT '',
                 ai_review TEXT DEFAULT '',
                 source TEXT DEFAULT 'apple_health',
@@ -356,6 +358,33 @@ class TestLifeHubCore(unittest.TestCase):
         self.assertEqual(len(ana["steps"]["week"]["values"]), 7)
         self.assertEqual(len(ana["steps"]["year"]["values"]), 12)
         self.assertEqual(len(ana["sleep_schedule"]), 1)
+
+        from app.routers.health import _parse_hourly_metric_series
+        hs_arr = _parse_hourly_metric_series([0, 0, 0, 0, 0, 0, 400, 1200])
+        self.assertEqual(len(hs_arr), 8)
+        self.assertEqual(hs_arr[7], {"hour": 7, "time": "07:00", "value": 1200.0})
+        hs_str = _parse_hourly_metric_series("0\n120\n350.5")
+        self.assertEqual(hs_str[2]["value"], 350.5)
+
+        m_hourly, _ = upsert_health_metrics(
+            conn,
+            {
+                "date": "2026-12-09",
+                "steps_series": [0, 0, 0, 0, 0, 0, 0, 500, 1500],
+                "calories_series": [{"time": "07:00", "value": 45}, {"time": "08:00", "value": 120}],
+            },
+        )
+        self.assertEqual(m_hourly["steps"], 2000)
+        self.assertEqual(m_hourly["active_calories"], 165.0)
+        ana_y = _build_period_analytics(
+            [
+                {"date": "2026-12-07", "steps": 7500, "active_calories": 400},
+                {"date": "2026-12-08", "steps": 10000, "active_calories": 600},
+            ],
+            "2026-12-08",
+        )
+        self.assertEqual(ana_y["steps"]["year"]["values"][-1], 17500.0)
+        self.assertEqual(ana_y["active_calories"]["year"]["values"][-1], 1000.0)
         conn.close()
 
     def test_sleep_window_and_garbage_activity_log_filter(self):

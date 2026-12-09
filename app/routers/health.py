@@ -281,6 +281,65 @@ def _decode_hr_series(raw: Any) -> List[Dict[str, Any]]:
     return _parse_hr_series(raw)
 
 
+def _parse_hourly_metric_series(val: Any) -> List[Dict[str, Any]]:
+    """Parse hourly series for Steps or Calories from JSON/list/newline text into sorted [{hour, time, value}]."""
+    if val is None or val == "":
+        return []
+    raw_items: Any = val
+    if isinstance(raw_items, str):
+        s = raw_items.strip()
+        if not s:
+            return []
+        try:
+            raw_items = json.loads(s)
+        except Exception:
+            raw_items = [p.strip() for p in re.split(r"[\r\n,;]+", s) if p.strip()]
+    if not isinstance(raw_items, list):
+        return []
+
+    by_hour: Dict[int, float] = {}
+    for idx, item in enumerate(raw_items):
+        if isinstance(item, dict):
+            h_raw = item.get("hour")
+            if h_raw is None:
+                t_raw = str(item.get("time") or item.get("t") or "")
+                m = re.match(r"^(\d{1,2})", t_raw.strip())
+                h = int(m.group(1)) if m else idx
+            else:
+                try:
+                    h = int(h_raw)
+                except Exception:
+                    h = idx
+            v_raw = item.get("value")
+            if v_raw is None:
+                v_raw = item.get("val", item.get("count", item.get("kcal", item.get("steps", 0))))
+            v = _parse_float(v_raw)
+        else:
+            h = idx
+            v = _parse_float(item)
+        if 0 <= h <= 23 and v is not None and v >= 0:
+            by_hour[h] = round(float(v), 1)
+
+    if not by_hour or max(by_hour.values(), default=0.0) <= 0:
+        return []
+    return [
+        {"hour": h, "time": f"{h:02d}:00", "value": by_hour.get(h, 0.0)}
+        for h in range(24)
+        if h in by_hour
+    ]
+
+
+def _decode_hourly_metric_series(raw: Any) -> List[Dict[str, Any]]:
+    if not raw:
+        return []
+    if isinstance(raw, str):
+        try:
+            return _parse_hourly_metric_series(json.loads(raw))
+        except Exception:
+            return _parse_hourly_metric_series(raw)
+    return _parse_hourly_metric_series(raw)
+
+
 def _parse_sleep_stages(payload: Dict[str, Any]) -> Dict[str, int]:
     """Extract {deep, light, rem, awake} in minutes if provided."""
     raw = payload.get("sleep_stages")
@@ -565,7 +624,10 @@ def _build_period_analytics(rows: List[Dict[str, Any]], anchor_iso: str) -> Dict
         y_vals: List[float] = []
         for ym in y_months:
             m_rows = [float(r.get(key) or 0) for dt, r in by_date.items() if dt.startswith(ym)]
-            y_vals.append(_avg_nz(m_rows))
+            if key in ("steps", "active_calories"):
+                y_vals.append(round(sum(m_rows), 1))
+            else:
+                y_vals.append(_avg_nz(m_rows))
         y_avg = _avg_nz(y_vals)
 
         return {
@@ -725,6 +787,24 @@ def upsert_health_metrics(conn, payload: Dict[str, Any]) -> Tuple[Dict[str, Any]
         hr_series_str = str(existing.get("hr_series") or "")
         hr_points_in = _decode_hr_series(hr_series_str)
 
+    steps_pts_in = _parse_hourly_metric_series(payload.get("steps_series"))
+    if steps_pts_in:
+        steps_series_str = json.dumps(steps_pts_in, ensure_ascii=False)
+        if steps_in is None or steps_in <= 0:
+            steps_in = int(round(sum(p["value"] for p in steps_pts_in)))
+    else:
+        steps_series_str = str(existing.get("steps_series") or "")
+        steps_pts_in = _decode_hourly_metric_series(steps_series_str)
+
+    cal_pts_in = _parse_hourly_metric_series(payload.get("calories_series"))
+    if cal_pts_in:
+        calories_series_str = json.dumps(cal_pts_in, ensure_ascii=False)
+        if cal_in is None or cal_in <= 0:
+            cal_in = round(sum(p["value"] for p in cal_pts_in), 2)
+    else:
+        calories_series_str = str(existing.get("calories_series") or "")
+        cal_pts_in = _decode_hourly_metric_series(calories_series_str)
+
     stages_in = _parse_sleep_stages(payload)
     if any(v > 0 for v in stages_in.values()):
         sleep_stages_str = json.dumps(stages_in, ensure_ascii=False)
@@ -760,6 +840,8 @@ def upsert_health_metrics(conn, payload: Dict[str, Any]) -> Tuple[Dict[str, Any]
         "workout_minutes": _merge_int(wmin_in, existing.get("workout_minutes")),
         "water_ml": _merge_int(water_in, existing.get("water_ml")),
         "hr_series": hr_series_str,
+        "steps_series": steps_series_str,
+        "calories_series": calories_series_str,
         "sleep_stages": sleep_stages_str,
         "source": source_val,
         "raw_json": json.dumps(payload, ensure_ascii=False)[:4000],
@@ -773,8 +855,8 @@ def upsert_health_metrics(conn, payload: Dict[str, Any]) -> Tuple[Dict[str, Any]
         INSERT INTO health_metrics (
             date, steps, sleep_minutes, bed_time, wake_time,
             resting_hr, avg_hr, active_calories, distance_km,
-            workout_minutes, water_ml, hr_series, sleep_stages, source, raw_json, updated_at
-        ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, CURRENT_TIMESTAMP)
+            workout_minutes, water_ml, hr_series, steps_series, calories_series, sleep_stages, source, raw_json, updated_at
+        ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, CURRENT_TIMESTAMP)
         ON CONFLICT(date) DO UPDATE SET
             steps = excluded.steps,
             sleep_minutes = excluded.sleep_minutes,
@@ -787,6 +869,8 @@ def upsert_health_metrics(conn, payload: Dict[str, Any]) -> Tuple[Dict[str, Any]
             workout_minutes = excluded.workout_minutes,
             water_ml = excluded.water_ml,
             hr_series = excluded.hr_series,
+            steps_series = excluded.steps_series,
+            calories_series = excluded.calories_series,
             sleep_stages = excluded.sleep_stages,
             source = excluded.source,
             raw_json = excluded.raw_json,
@@ -805,6 +889,8 @@ def upsert_health_metrics(conn, payload: Dict[str, Any]) -> Tuple[Dict[str, Any]
             merged["workout_minutes"],
             merged["water_ml"],
             merged["hr_series"],
+            merged["steps_series"],
+            merged["calories_series"],
             merged["sleep_stages"],
             merged["source"],
             merged["raw_json"],
@@ -897,7 +983,7 @@ def get_health_summary(days: int = Query(365, ge=1, le=730), anchor_date: Option
             """
             SELECT date, steps, sleep_minutes, bed_time, wake_time,
                    resting_hr, avg_hr, active_calories, distance_km,
-                   workout_minutes, water_ml, hr_series, sleep_stages, ai_review, source, updated_at
+                   workout_minutes, water_ml, hr_series, steps_series, calories_series, sleep_stages, ai_review, source, updated_at
             FROM health_metrics
             ORDER BY date DESC
             LIMIT ?
@@ -913,6 +999,8 @@ def get_health_summary(days: int = Query(365, ge=1, le=730), anchor_date: Option
             d["sleep_label_en"] = _format_sleep_en(sleep_m_val)
             pts = _decode_hr_series(d.get("hr_series"))
             d["hr_points"] = pts
+            d["steps_points"] = _decode_hourly_metric_series(d.get("steps_series"))
+            d["calories_points"] = _decode_hourly_metric_series(d.get("calories_series"))
             d["min_hr"] = min((p.get("min", p["bpm"]) for p in pts), default=0)
             d["max_hr"] = max((p.get("max", p["bpm"]) for p in pts), default=0)
             d["sleep_stages_obj"] = _decode_sleep_stages(d.get("sleep_stages"))
@@ -929,6 +1017,8 @@ def get_health_summary(days: int = Query(365, ge=1, le=730), anchor_date: Option
                 "distance_km": float(h.get("distance_km") or 0.0),
                 "bed_time": h.get("bed_time") or "",
                 "wake_time": h.get("wake_time") or "",
+                "steps_series": h.get("steps_points") or [],
+                "calories_series": h.get("calories_points") or [],
             }
             for h in history_all
         ]
