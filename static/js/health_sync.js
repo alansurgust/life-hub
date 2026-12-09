@@ -211,7 +211,12 @@
         plugins: {
           legend: { display: false },
           tooltip: {
+            usePointStyle: true,
+            boxWidth: 8,
+            boxHeight: 8,
+            boxPadding: 5,
             callbacks: {
+              labelPointStyle: () => ({ pointStyle: 'circle', rotation: 0 }),
               label: (ctx) => {
                 const raw = ctx.parsed.y || 0;
                 if (isSleep) return formatSleepHoursShort(Math.round(raw * 60));
@@ -299,7 +304,12 @@
             labels: { boxWidth: 10, font: { size: 10 }, color: '#352116' },
           },
           tooltip: {
+            usePointStyle: true,
+            boxWidth: 8,
+            boxHeight: 8,
+            boxPadding: 5,
             callbacks: {
+              labelPointStyle: () => ({ pointStyle: 'circle', rotation: 0 }),
               label: (ctx) => `${ctx.dataset.label}: ${fmtRelHour(ctx.parsed.y)}`,
             },
           },
@@ -515,7 +525,12 @@
         plugins: {
           legend: { display: false },
           tooltip: {
+            usePointStyle: true,
+            boxWidth: 8,
+            boxHeight: 8,
+            boxPadding: 5,
             callbacks: {
+              labelPointStyle: () => ({ pointStyle: 'circle', rotation: 0 }),
               label: (ctx) => {
                 const p = pts[ctx.dataIndex];
                 if (!p) return '';

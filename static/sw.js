@@ -1,4 +1,4 @@
-const SW_VERSION = 'lifehub-v2.62.0';
+const SW_VERSION = 'lifehub-v2.62.1';
 
 self.addEventListener('install', (event) => {
   self.skipWaiting();
