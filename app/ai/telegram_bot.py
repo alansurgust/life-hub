@@ -987,6 +987,12 @@ def _load_ai_context() -> Dict[str, Any]:
         hust_courses_in_progress = []
 
     try:
+        from app.routers.commute import compute_commute_eta
+        commute_live = compute_commute_eta(c.connection)
+    except Exception:
+        commute_live = {"active_status": "idle"}
+
+    try:
         from app.routers.hust_academic import compute_hust_summary
         hust_sum = compute_hust_summary(conn)
         hm = hust_sum.get("metrics") or {}
@@ -1150,6 +1156,7 @@ def _load_ai_context() -> Dict[str, Any]:
         "english_today": english_today,
         "today_location": today_location,
         "live_eta": live_eta,
+        "commute_live": commute_live,
         "today_activity_logs": today_activity_logs,
         "health_today": health_today,
         "today_calendar_events": today_calendar_events,
@@ -1635,6 +1642,7 @@ async def _handle_ai_message(chat_id: str, text: str) -> Tuple[str, bool, List[D
         "14. IMPOSSIBLE GOAL REJECTION: Before saving any note, todo, or goal (`save_memory`, `add_todo`) involving a CPA target or monthly budget/spending limit, verify feasibility against `hust_academic.max_possible_cpa_this_term` (for CPA target this term) and `finance_stats_precomputed.month_expense` / `active_subscriptions_monthly_total` (for monthly budget). If the goal is mathematically impossible (e.g. target CPA > `max_possible_cpa_this_term`, or monthly budget < already-spent `month_expense` or < `active_subscriptions_monthly_total`), REFUSE to save it (do NOT emit `save_memory` or `add_todo`) and explain clearly using the exact numbers.\n"
         "15. CUSTOM TRANSACTION FILTERING: When the user asks for custom monthly expense sums excluding specific items or categories (e.g., excluding transfers, refunds `is_refund == 1`, or tuition/học phí), iterate over `Month Transactions` (`month_transactions`) directly and compute the exact filtered sum.\n"
         "16. WEEKLY STUDY SCHEDULE & FREE HOURS: When asked for a weekly study schedule, free time slots, or total free hours, use `Upcoming Calendar (next 14d)` (`upcoming_calendar_14d`) and `Weekly Free Hours` (`weekly_free_hours`) directly.\n"
+        "17. BUS & WALKING COMMUTE ETA (`commute_live`): When asked how long until arriving home/HUST ('bao lâu nữa về đến nhà', 'mấy giờ tới nơi', 'đường có tắc không'), use `Commute Live & Predictive ETA` (`commute_live`) directly. Break down bus ETA, traffic condition / jammed roads (`recent_jam_roads`, `jam_minutes`), walking ETA & distance (`walk_eta_min`, `walk_distance_m_est`), total remaining minutes (`total_eta_min`), and arrival clock (`eta_clock`). Plain text only, no `**`.\n"
         "Use actions ONLY when the user asks to add/schedule/complete/log/remember something. Otherwise return actions: []."
     )
     history = _load_chat_history(str(chat_id), limit=4)
@@ -1650,6 +1658,7 @@ async def _handle_ai_message(chat_id: str, text: str) -> Tuple[str, bool, List[D
         f"- Current VN Time: {ctx['now_vn_time']} (UTC+7)\n"
         f"- Today's GPS Route & Distance: {ctx['today_location']}\n"
         f"- Live GPS & ETA to Saved Places: {ctx['live_eta']}\n"
+        f"- Commute Live & Predictive ETA: {ctx['commute_live']}\n"
         f"- Today's Activity Logs ({len(ctx['today_activity_logs'])}): {ctx['today_activity_logs']}\n"
         f"- Today's Calendar Events (Turso): {ctx['today_calendar_events']}\n"
         f"- Upcoming Calendar (next 14d, Turso): {ctx['upcoming_calendar_14d']}\n"
@@ -2925,6 +2934,34 @@ async def handle_telegram_update(update: Dict[str, Any]) -> bool:
         return False
 
     low_nl = (text or "").strip().lower()
+    if low_nl in ("lên bus", "len bus", "lên xe bus", "len xe bus", "lên xe buýt", "len xe buyt", "lên xe", "len xe"):
+        from app.routers.commute import start_bus_trip
+        conn = get_db_connection()
+        try:
+            res_bus = start_bus_trip(conn)
+        finally:
+            conn.close()
+        await send_telegram_message(chat_id, f"{voice_prefix}{res_bus['reply_text']}")
+        return bool(res_bus.get("ok"))
+    if low_nl in ("xuống xe", "xuong xe", "xuống bus", "xuong bus", "xuống xe buýt", "xuong xe buyt", "xuống xe bus", "xuong xe bus"):
+        from app.routers.commute import alight_bus_trip
+        conn = get_db_connection()
+        try:
+            res_al = alight_bus_trip(conn)
+        finally:
+            conn.close()
+        await send_telegram_message(chat_id, f"{voice_prefix}{res_al['reply_text']}")
+        return bool(res_al.get("ok"))
+    if low_nl in ("hủy bus", "huy bus", "/cancelbus"):
+        from app.routers.commute import cancel_active_trip
+        conn = get_db_connection()
+        try:
+            res_cx = cancel_active_trip(conn)
+        finally:
+            conn.close()
+        await send_telegram_message(chat_id, f"{voice_prefix}{res_cx['reply_text']}")
+        return bool(res_cx.get("ok"))
+
     if any(
         p in low_nl
         for p in (

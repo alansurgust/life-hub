@@ -742,6 +742,83 @@ def init_db():
         )
         """, ()),
         ("CREATE INDEX IF NOT EXISTS idx_health_metrics_date ON health_metrics(date)", ()),
+        ("""
+        CREATE TABLE IF NOT EXISTS commute_sessions (
+            id INTEGER PRIMARY KEY AUTOINCREMENT,
+            date TEXT NOT NULL,
+            direction TEXT NOT NULL,
+            status TEXT NOT NULL DEFAULT 'on_bus',
+            board_time TEXT DEFAULT '',
+            board_tst INTEGER DEFAULT 0,
+            board_lat REAL DEFAULT 0,
+            board_lon REAL DEFAULT 0,
+            board_place TEXT DEFAULT '',
+            alight_time TEXT DEFAULT '',
+            alight_tst INTEGER DEFAULT 0,
+            alight_lat REAL DEFAULT 0,
+            alight_lon REAL DEFAULT 0,
+            alight_place TEXT DEFAULT '',
+            arrive_time TEXT DEFAULT '',
+            arrive_tst INTEGER DEFAULT 0,
+            arrive_lat REAL DEFAULT 0,
+            arrive_lon REAL DEFAULT 0,
+            arrive_place TEXT DEFAULT '',
+            bus_duration_min REAL DEFAULT 0,
+            bus_distance_km REAL DEFAULT 0,
+            bus_avg_speed_kmh REAL DEFAULT 0,
+            jam_minutes REAL DEFAULT 0,
+            traffic_level TEXT DEFAULT 'unknown',
+            traffic_delay_min REAL DEFAULT 0,
+            traffic_summary TEXT DEFAULT '',
+            walk_duration_min REAL DEFAULT 0,
+            walk_distance_m REAL DEFAULT 0,
+            walk_avg_speed_kmh REAL DEFAULT 0,
+            total_duration_min REAL DEFAULT 0,
+            day_of_week INTEGER DEFAULT 0,
+            hour_slot TEXT DEFAULT '',
+            sample_count INTEGER DEFAULT 0,
+            notes TEXT DEFAULT '',
+            created_at DATETIME DEFAULT CURRENT_TIMESTAMP,
+            updated_at DATETIME DEFAULT CURRENT_TIMESTAMP
+        )
+        """, ()),
+        ("CREATE INDEX IF NOT EXISTS idx_commute_sessions_status ON commute_sessions(status, id)", ()),
+        ("CREATE INDEX IF NOT EXISTS idx_commute_sessions_dir ON commute_sessions(direction, status)", ()),
+        ("""
+        CREATE TABLE IF NOT EXISTS commute_samples (
+            id INTEGER PRIMARY KEY AUTOINCREMENT,
+            session_id INTEGER NOT NULL,
+            phase TEXT NOT NULL DEFAULT 'on_bus',
+            tst INTEGER NOT NULL,
+            time TEXT DEFAULT '',
+            lat REAL NOT NULL,
+            lon REAL NOT NULL,
+            vel_kmh REAL DEFAULT 0,
+            acc INTEGER DEFAULT 0,
+            dist_to_dest_m REAL DEFAULT 0,
+            traffic_level TEXT DEFAULT 'clear',
+            traffic_delay_min REAL DEFAULT 0,
+            map_eta_min REAL DEFAULT 0,
+            road_name TEXT DEFAULT '',
+            created_at DATETIME DEFAULT CURRENT_TIMESTAMP
+        )
+        """, ()),
+        ("CREATE INDEX IF NOT EXISTS idx_commute_samples_session ON commute_samples(session_id, tst)", ()),
+        ("""
+        CREATE TABLE IF NOT EXISTS commute_stops (
+            id INTEGER PRIMARY KEY AUTOINCREMENT,
+            direction TEXT NOT NULL,
+            stop_type TEXT NOT NULL,
+            name TEXT DEFAULT '',
+            lat REAL NOT NULL,
+            lon REAL NOT NULL,
+            sample_count INTEGER DEFAULT 1,
+            avg_walk_m REAL DEFAULT 0,
+            avg_walk_min REAL DEFAULT 0,
+            updated_at DATETIME DEFAULT CURRENT_TIMESTAMP,
+            UNIQUE(direction, stop_type)
+        )
+        """, ()),
     ]
 
     if hasattr(conn, "execute_batch"):
@@ -766,6 +843,7 @@ def init_db():
         "sepay_last_sync": "",
         "sepay_webhook_api_key": "",
         "sepay_start_date": "2026-12-04",
+        "tomtom_api_key": "",
         "app_pin": ""
     }
     setting_stmts = [

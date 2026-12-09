@@ -417,6 +417,62 @@
     }
   };
 
+  window.loadCommuteSummary = async function () {
+    const bannerEl = document.getElementById('commuteActiveBanner');
+    const statsEl = document.getElementById('commuteStatsRow');
+    const histEl = document.getElementById('commuteHistoryList');
+    if (!bannerEl || !statsEl || !histEl) return;
+    try {
+      const [actRes, stRes, hiRes] = await Promise.all([
+        fetch('/api/commute/active'),
+        fetch('/api/commute/stats'),
+        fetch('/api/commute/history?limit=8'),
+      ]);
+      const act = actRes.ok ? await actRes.json() : {};
+      const st = stRes.ok ? await stRes.json() : {};
+      const hi = hiRes.ok ? await hiRes.json() : {};
+
+      const eta = act.eta || {};
+      if (act.active_session) {
+        const s = act.active_session;
+        const stLabel = s.status === 'on_bus' ? 'Đang trên xe buýt' : 'Đang đi bộ về đích';
+        bannerEl.innerHTML = `<div class="p-2.5 rounded-xl bg-[#FCF0E3] border border-[#E7A366]/60 text-[#352116] font-semibold">🚌 ${escapeHtml(stLabel)} (${escapeHtml(eta.direction_label || s.direction)}) • Còn ~${escapeHtml(eta.total_eta_min)} phút (tới ~${escapeHtml(eta.eta_clock)})</div>`;
+      } else {
+        const modeTxt = st.tomtom_configured ? 'TomTom Live + GPS' : 'OSRM + GPS tốc độ thực';
+        bannerEl.innerHTML = `<div class="text-xs text-[#6F7C6B]">Chế độ dự đoán: <span class="font-semibold text-[#352116]">${modeTxt}</span> • Chưa có chuyến đang chạy.</div>`;
+      }
+
+      const h2h = st.home_to_hust || {};
+      const h2home = st.hust_to_home || {};
+      const avgWalkM = h2home.avg_walk_m || h2h.avg_walk_m || 0;
+      const avgWalkMin = h2home.avg_walk_min || h2h.avg_walk_min || 0;
+      statsEl.innerHTML = [
+        { k: 'Tổng chuyến', v: `${st.total_completed || 0}` },
+        { k: 'TB Home → HUST', v: h2h.count ? `${h2h.avg_total_min} phút` : '--' },
+        { k: 'TB HUST → Home', v: h2home.count ? `${h2home.avg_total_min} phút` : '--' },
+        { k: 'Đi bộ TB', v: avgWalkM ? `${avgWalkM}m (${avgWalkMin}p)` : '--' },
+      ]
+        .map((c) => `<div class="p-2.5 rounded-xl bg-[#F2E4DC]/40 border border-[#BABDB2]/60"><div class="text-[11px] text-[#6F7C6B]">${c.k}</div><div class="text-sm font-bold text-[#352116]">${escapeHtml(c.v)}</div></div>`)
+        .join('');
+
+      const items = Array.isArray(hi.items) ? hi.items : [];
+      if (!items.length) {
+        histEl.textContent = 'Chưa có chuyến xe buýt nào được ghi nhận.';
+      } else {
+        histEl.innerHTML = items
+          .map((it) => {
+            const dir = it.direction === 'home_to_hust' ? 'Home → HUST' : 'HUST → Home';
+            const jamTxt = Number(it.jam_minutes || 0) > 0 ? ` • Tắc ${Math.round(it.jam_minutes)}p` : '';
+            const walkTxt = Number(it.walk_distance_m || 0) > 0 ? ` • Đi bộ ${Math.round(it.walk_distance_m)}m (${Math.round(it.walk_duration_min || 0)}p)` : '';
+            return `<div class="flex items-center justify-between py-1.5 border-b border-[#BABDB2]/40 last:border-b-0"><div><span class="font-semibold text-[#352116]">${escapeHtml(it.date)} ${escapeHtml(it.board_time)}</span> · ${escapeHtml(dir)}</div><div class="text-[11px] text-[#6F7C6B]">Bus ${Math.round(it.bus_duration_min || 0)}p${escapeHtml(jamTxt)}${escapeHtml(walkTxt)} · <span class="font-bold text-[#352116]">${escapeHtml(it.status)}</span></div></div>`;
+          })
+          .join('');
+      }
+    } catch (e) {
+      console.error('loadCommuteSummary error:', e);
+    }
+  };
+
   window.initRoutesTab = function () {
     if (!currentRouteDate) currentRouteDate = getTodayIsoVN();
     if (!routesInitialized) {
@@ -426,5 +482,6 @@
     window.loadRoutesDay(currentRouteDate);
     window.loadRoutesStats();
     window.loadRoutesPlaceTime();
+    window.loadCommuteSummary();
   };
 })();

@@ -376,8 +376,26 @@ async def owntracks_webhook(request: Request):
             (tst, date_iso, time_str, lat, lon, acc, alt, vel, batt, tid, device, trigger, place_name),
         )
         conn.commit()
+        commute_res = {}
+        try:
+            from app.routers.commute import process_location_point_for_commute
+            commute_res = process_location_point_for_commute(
+                conn,
+                {"tst": tst, "date": date_iso, "time": time_str, "lat": lat, "lon": lon, "acc": acc, "vel": vel},
+                now_vn=dt_vn,
+            )
+        except Exception as ce:
+            logger.debug(f"[OwnTracks -> Commute] Hook error: {ce}")
     finally:
         conn.close()
+
+    if isinstance(commute_res, dict) and commute_res.get("auto_completed") and commute_res.get("summary_text"):
+        try:
+            from app.ai.telegram_bot import _get_allowed_chat_ids, send_telegram_message
+            for cid in _get_allowed_chat_ids():
+                await send_telegram_message(cid, commute_res["summary_text"])
+        except Exception as te:
+            logger.debug(f"[OwnTracks -> Telegram Commute Summary] Error: {te}")
 
     try:
         from app.main import sync_manager

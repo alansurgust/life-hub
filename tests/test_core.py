@@ -738,6 +738,165 @@ class TestLifeHubCore(unittest.TestCase):
         self.assertEqual(ctx["weekly_free_hours"]["daily"][0]["date"], tomorrow_str)
         self.assertEqual(ctx["weekly_free_hours"]["daily"][0]["free_hours"], 14.0)
 
+    def test_commute_lifecycle_and_eta(self):
+        import datetime
+        from unittest.mock import patch
+        from app.routers import commute
+
+        conn = sqlite3.connect(":memory:")
+        conn.row_factory = sqlite3.Row
+        conn.executescript(
+            """
+            CREATE TABLE settings (key TEXT PRIMARY KEY, value TEXT);
+            CREATE TABLE saved_places (
+                id INTEGER PRIMARY KEY AUTOINCREMENT,
+                name TEXT NOT NULL UNIQUE,
+                lat REAL NOT NULL,
+                lon REAL NOT NULL,
+                radius_m INTEGER DEFAULT 150
+            );
+            CREATE TABLE location_points (
+                id INTEGER PRIMARY KEY AUTOINCREMENT,
+                tst INTEGER NOT NULL,
+                date TEXT NOT NULL,
+                time TEXT NOT NULL,
+                lat REAL NOT NULL,
+                lon REAL NOT NULL,
+                acc INTEGER DEFAULT 0,
+                vel INTEGER DEFAULT 0,
+                place_name TEXT DEFAULT ''
+            );
+            CREATE TABLE commute_sessions (
+                id INTEGER PRIMARY KEY AUTOINCREMENT,
+                date TEXT NOT NULL,
+                direction TEXT NOT NULL,
+                status TEXT NOT NULL DEFAULT 'on_bus',
+                board_time TEXT DEFAULT '',
+                board_tst INTEGER DEFAULT 0,
+                board_lat REAL DEFAULT 0,
+                board_lon REAL DEFAULT 0,
+                board_place TEXT DEFAULT '',
+                alight_time TEXT DEFAULT '',
+                alight_tst INTEGER DEFAULT 0,
+                alight_lat REAL DEFAULT 0,
+                alight_lon REAL DEFAULT 0,
+                alight_place TEXT DEFAULT '',
+                arrive_time TEXT DEFAULT '',
+                arrive_tst INTEGER DEFAULT 0,
+                arrive_lat REAL DEFAULT 0,
+                arrive_lon REAL DEFAULT 0,
+                arrive_place TEXT DEFAULT '',
+                bus_duration_min REAL DEFAULT 0,
+                bus_distance_km REAL DEFAULT 0,
+                bus_avg_speed_kmh REAL DEFAULT 0,
+                jam_minutes REAL DEFAULT 0,
+                traffic_level TEXT DEFAULT 'unknown',
+                traffic_delay_min REAL DEFAULT 0,
+                traffic_summary TEXT DEFAULT '',
+                walk_duration_min REAL DEFAULT 0,
+                walk_distance_m REAL DEFAULT 0,
+                walk_avg_speed_kmh REAL DEFAULT 0,
+                total_duration_min REAL DEFAULT 0,
+                day_of_week INTEGER DEFAULT 0,
+                hour_slot TEXT DEFAULT '',
+                sample_count INTEGER DEFAULT 0,
+                notes TEXT DEFAULT '',
+                created_at DATETIME DEFAULT CURRENT_TIMESTAMP,
+                updated_at DATETIME DEFAULT CURRENT_TIMESTAMP
+            );
+            CREATE TABLE commute_samples (
+                id INTEGER PRIMARY KEY AUTOINCREMENT,
+                session_id INTEGER NOT NULL,
+                phase TEXT NOT NULL DEFAULT 'on_bus',
+                tst INTEGER NOT NULL,
+                time TEXT DEFAULT '',
+                lat REAL NOT NULL,
+                lon REAL NOT NULL,
+                vel_kmh REAL DEFAULT 0,
+                acc INTEGER DEFAULT 0,
+                dist_to_dest_m REAL DEFAULT 0,
+                traffic_level TEXT DEFAULT 'clear',
+                traffic_delay_min REAL DEFAULT 0,
+                map_eta_min REAL DEFAULT 0,
+                road_name TEXT DEFAULT '',
+                created_at DATETIME DEFAULT CURRENT_TIMESTAMP
+            );
+            CREATE TABLE commute_stops (
+                id INTEGER PRIMARY KEY AUTOINCREMENT,
+                direction TEXT NOT NULL,
+                stop_type TEXT NOT NULL,
+                name TEXT DEFAULT '',
+                lat REAL NOT NULL,
+                lon REAL NOT NULL,
+                sample_count INTEGER DEFAULT 1,
+                avg_walk_m REAL DEFAULT 0,
+                avg_walk_min REAL DEFAULT 0,
+                updated_at DATETIME DEFAULT CURRENT_TIMESTAMP,
+                UNIQUE(direction, stop_type)
+            );
+            INSERT INTO saved_places (name, lat, lon, radius_m) VALUES ('Đại học Bách khoa Hà Nội (HUST)', 21.0045, 105.8431, 350);
+            INSERT INTO saved_places (name, lat, lon, radius_m) VALUES ('Home', 20.9951, 105.9453, 300);
+            """
+        )
+
+        vn_tz = datetime.timezone(datetime.timedelta(hours=7))
+        t0 = datetime.datetime(2026, 12, 9, 17, 0, tzinfo=vn_tz)
+        conn.execute(
+            "INSERT INTO location_points (tst, date, time, lat, lon, acc, vel, place_name) VALUES (?, ?, ?, ?, ?, 8, 0, 'Đại học Bách khoa Hà Nội (HUST)')",
+            (int(t0.timestamp()), "2026-12-09", "17:00", 21.0045, 105.8431),
+        )
+        conn.commit()
+
+        mock_route = {"distance_m": 5000.0, "duration_min": 18.0, "no_traffic_min": 14.0, "traffic_delay_min": 4.0, "traffic_level": "heavy", "provider": "osrm"}
+        with (
+            patch.object(commute, "query_route_traffic", return_value=mock_route),
+            patch.object(commute, "_reverse_road_name", return_value="Giải Phóng, Hai Bà Trưng"),
+        ):
+            start_res = commute.start_bus_trip(conn, now_vn=t0)
+            self.assertTrue(start_res["ok"])
+            self.assertEqual(start_res["direction"], "hust_to_home")
+            sid = start_res["session_id"]
+
+            # Simulate 2 GPS points on bus: fast 28 km/h then jammed 2 km/h
+            t1 = t0 + datetime.timedelta(minutes=5)
+            commute.process_location_point_for_commute(conn, {"tst": int(t1.timestamp()), "time": "17:05", "lat": 21.0010, "lon": 105.8800, "acc": 8, "vel": 28}, now_vn=t1)
+            t2 = t0 + datetime.timedelta(minutes=10)
+            res2 = commute.process_location_point_for_commute(conn, {"tst": int(t2.timestamp()), "time": "17:10", "lat": 21.0005, "lon": 105.8810, "acc": 8, "vel": 2}, now_vn=t2)
+            self.assertTrue(res2["active"])
+
+            eta_mid = commute.compute_commute_eta(conn, now_vn=t2)
+            self.assertEqual(eta_mid["active_status"], "on_bus")
+            self.assertGreater(eta_mid["total_eta_min"], 0)
+
+            # Alight bus ~900m from Home
+            t3 = t0 + datetime.timedelta(minutes=25)
+            conn.execute(
+                "INSERT INTO location_points (tst, date, time, lat, lon, acc, vel, place_name) VALUES (?, ?, ?, ?, ?, 8, 4, '')",
+                (int(t3.timestamp()), "2026-12-09", "17:25", 20.9951, 105.9366),
+            )
+            conn.commit()
+            al_res = commute.alight_bus_trip(conn, now_vn=t3)
+            self.assertTrue(al_res["ok"])
+            self.assertGreater(al_res["jam_minutes"], 0)
+
+            stop_row = conn.execute("SELECT * FROM commute_stops WHERE direction = 'hust_to_home' AND stop_type = 'alight'").fetchone()
+            self.assertIsNotNone(stop_row)
+
+            # Walk halfway and then arrive inside Home radius (300m)
+            t4 = t3 + datetime.timedelta(minutes=5)
+            commute.process_location_point_for_commute(conn, {"tst": int(t4.timestamp()), "time": "17:30", "lat": 20.9951, "lon": 105.9410, "acc": 7, "vel": 5}, now_vn=t4)
+            t5 = t3 + datetime.timedelta(minutes=11)
+            fin_res = commute.process_location_point_for_commute(conn, {"tst": int(t5.timestamp()), "time": "17:36", "lat": 20.9951, "lon": 105.9453, "acc": 6, "vel": 4}, now_vn=t5)
+            self.assertTrue(fin_res.get("auto_completed"))
+            self.assertIn("Home", fin_res.get("summary_text", ""))
+
+            sess_row = conn.execute("SELECT status, walk_distance_m, walk_duration_min, total_duration_min FROM commute_sessions WHERE id = ?", (sid,)).fetchone()
+            self.assertEqual(sess_row["status"], "completed")
+            self.assertGreater(float(sess_row["walk_distance_m"]), 700.0)
+            self.assertEqual(float(sess_row["walk_duration_min"]), 11.0)
+            self.assertEqual(float(sess_row["total_duration_min"]), 36.0)
+        conn.close()
+
 
 if __name__ == "__main__":
     unittest.main()

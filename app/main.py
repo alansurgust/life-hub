@@ -62,6 +62,7 @@ from app.routers.journal import router as journal_router
 from app.routers.finance_extras import router as finance_extras_router
 from app.routers.hust_academic import router as hust_academic_router
 from app.routers.location import router as location_router
+from app.routers.commute import router as commute_router
 from app.routers.health import router as health_router
 
 app.include_router(budgets_router)
@@ -73,6 +74,7 @@ app.include_router(journal_router)
 app.include_router(finance_extras_router)
 app.include_router(hust_academic_router)
 app.include_router(location_router)
+app.include_router(commute_router)
 app.include_router(health_router)
 
 # Enable CORS for flexibility
