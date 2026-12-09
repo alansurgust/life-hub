@@ -1981,23 +1981,37 @@ async def notify_subscription_renewal_candidate(cand: Dict[str, Any]) -> None:
     new_end = str(cand.get("new_end_date") or "")
     tx_desc = str(cand.get("tx_description") or "")
 
-    price_line = f"• Số tiền thu MB: {int(round(tx_amt)):,} VND"
-    if abs(tx_amt - old_amt) >= 1.0:
-        price_line += f" (giá cũ {int(round(old_amt)):,} VND -> tự cập nhật giá mới)"
+    if cand.get("is_fee_addon"):
+        existing_amt = float(cand.get("existing_renewal_amount") or old_amt)
+        merged_total = float(cand.get("merged_total") or (existing_amt + tx_amt))
+        msg_txt = (
+            f"🔔 Phát hiện phí giao dịch MB đi kèm gói {sub_name}:\n"
+            f"• Phí phát sinh: +{int(round(tx_amt)):,} VND\n"
+            f"• Gộp vào lần gia hạn {tx_date}: {int(round(existing_amt)):,} + {int(round(tx_amt)):,} = {int(round(merged_total)):,} VND\n"
+            f"• Nội dung MB: {tx_desc}\n\n"
+            f"Xác nhận gộp khoản phí này vào gói {sub_name}?"
+        )
+        ok_label = f"✅ Gộp vào gói ({int(round(merged_total)):,} đ)"
+    else:
+        price_line = f"• Số tiền thu MB: {int(round(tx_amt)):,} VND"
+        if abs(tx_amt - old_amt) >= 1.0:
+            price_line += f" (giá cũ {int(round(old_amt)):,} VND -> tự cập nhật giá mới)"
 
-    msg_txt = (
-        f"🔔 Phát hiện giao dịch MB khớp ngày gia hạn:\n"
-        f"• Gói: {sub_name}\n"
-        f"{price_line}\n"
-        f"• Ngày giao dịch: {tx_date} (hạn: {due_date})\n"
-        f"• Nội dung MB: {tx_desc}\n"
-        f"• Chu kỳ mới dự kiến: {tx_date} → {new_end}\n\n"
-        f"Xác nhận đây là giao dịch gia hạn gói này?"
-    )
+        msg_txt = (
+            f"🔔 Phát hiện giao dịch MB khớp ngày gia hạn:\n"
+            f"• Gói: {sub_name}\n"
+            f"{price_line}\n"
+            f"• Ngày giao dịch: {tx_date} (hạn: {due_date})\n"
+            f"• Nội dung MB: {tx_desc}\n"
+            f"• Chu kỳ mới dự kiến: {tx_date} → {new_end}\n\n"
+            f"Xác nhận đây là giao dịch gia hạn gói này?"
+        )
+        ok_label = "✅ Xác nhận gia hạn"
+
     markup = {
         "inline_keyboard": [
             [
-                {"text": "✅ Xác nhận gia hạn", "callback_data": f"sub_ren_ok_{token}"},
+                {"text": ok_label, "callback_data": f"sub_ren_ok_{token}"},
                 {"text": "❌ Không phải", "callback_data": f"sub_ren_no_{token}"},
             ]
         ]
@@ -2077,11 +2091,18 @@ async def handle_telegram_update(update: Dict[str, Any]) -> bool:
                 pass
             await answer_callback_query(cb_id, "✅ Đã xác nhận gia hạn!")
             if cb_msg_id:
-                price_note = f" (cập nhật giá mới từ {int(round(res['old_amount'])):,} -> {int(round(res['new_amount'])):,} VND)" if res.get("price_changed") else ""
+                if res.get("merged_fee"):
+                    done_msg = (
+                        f"✅ Đã gộp phí (+{int(round(res.get('added_amount') or 0)):,} VND) vào gói {res['name']}:\n"
+                        f"• Tổng kỳ {res['start_date']}: {int(round(res['new_amount'])):,} VND (đã cập nhật giá mới)"
+                    )
+                else:
+                    price_note = f" (cập nhật giá mới từ {int(round(res['old_amount'])):,} -> {int(round(res['new_amount'])):,} VND)" if res.get("price_changed") else ""
+                    done_msg = f"✅ Đã xác nhận gia hạn {res['name']}:\n• Ngày: {res['start_date']} → {res['end_date']}\n• Số tiền: {int(round(res['new_amount'])):,} VND{price_note}"
                 await edit_telegram_message(
                     cb_chat_id,
                     int(cb_msg_id),
-                    f"✅ Đã xác nhận gia hạn {res['name']}:\n• Ngày: {res['start_date']} → {res['end_date']}\n• Số tiền: {int(round(res['new_amount'])):,} VND{price_note}",
+                    done_msg,
                     reply_markup={"inline_keyboard": []},
                 )
             return True

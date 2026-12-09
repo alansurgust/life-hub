@@ -113,6 +113,50 @@ def confirm_subscription_renewal(
     paid_amount = float(amount) if (amount is not None and float(amount) > 0) else old_amount
     new_end_iso = _advance_cycle_date(r_dt, sub.get("billing_cycle") or "monthly").isoformat()
 
+    existing_ren = c.execute(
+        """
+        SELECT id, amount, note
+        FROM subscription_renewals
+        WHERE subscription_id = ? AND renewed_date = ?
+        ORDER BY id DESC LIMIT 1
+        """,
+        (int(sub_id), date_iso),
+    ).fetchone()
+
+    if existing_ren:
+        prev_ren_amt = float(existing_ren["amount"] or 0)
+        merged_amount = round(prev_ren_amt + paid_amount, 2)
+        old_note = str(existing_ren["note"] or "").strip()
+        new_note = old_note or (note or "").strip()
+        c.execute(
+            """
+            UPDATE subscription_renewals
+            SET amount = ?, note = ?, source = ?
+            WHERE id = ?
+            """,
+            (merged_amount, new_note, (source or "sepay_confirmed").strip(), int(existing_ren["id"])),
+        )
+        c.execute(
+            """
+            UPDATE subscriptions
+            SET amount = ?, status = 'active', updated_at = CURRENT_TIMESTAMP
+            WHERE id = ?
+            """,
+            (merged_amount, int(sub_id)),
+        )
+        return {
+            "id": int(sub_id),
+            "renewal_id": int(existing_ren["id"]),
+            "name": sub["name"],
+            "old_amount": prev_ren_amt,
+            "new_amount": merged_amount,
+            "added_amount": paid_amount,
+            "merged_fee": True,
+            "price_changed": abs(merged_amount - prev_ren_amt) >= 1.0,
+            "start_date": str(sub.get("start_date") or date_iso),
+            "end_date": str(sub.get("end_date") or new_end_iso),
+        }
+
     c.execute(
         """
         INSERT INTO subscription_renewals (subscription_id, renewed_date, amount, tx_id, note, source)
@@ -136,6 +180,7 @@ def confirm_subscription_renewal(
         "name": sub["name"],
         "old_amount": old_amount,
         "new_amount": paid_amount,
+        "merged_fee": False,
         "price_changed": abs(paid_amount - old_amount) >= 1.0,
         "start_date": date_iso,
         "end_date": new_end_iso,
@@ -143,7 +188,7 @@ def confirm_subscription_renewal(
 
 
 def find_subscription_renewal_candidates(conn, inserted_txs: List[Dict[str, Any]]) -> List[Dict[str, Any]]:
-    """Detect MB/SePay expense transactions near a subscription's renewal date with matching keywords/amount."""
+    """Detect MB/SePay expense transactions near a subscription's renewal date, grouping split fee charges."""
     if not inserted_txs:
         return []
     c = conn.cursor()
@@ -151,9 +196,9 @@ def find_subscription_renewal_candidates(conn, inserted_txs: List[Dict[str, Any]
     if not subs:
         return []
 
-    candidates: List[Dict[str, Any]] = []
-    seen_sub_ids = set()
-
+    # Group same-date + same-description transactions arriving in one batch (e.g., base charge + card fee)
+    grouped_txs: List[Dict[str, Any]] = []
+    group_map: Dict[tuple, int] = {}
     for tx in inserted_txs:
         tx_type = (tx.get("type") or tx.get("tx_type") or "").lower()
         if tx_type != "expense":
@@ -162,18 +207,36 @@ def find_subscription_renewal_candidates(conn, inserted_txs: List[Dict[str, Any]
         if tx_amt <= 0:
             continue
         tx_date_str = str(tx.get("date") or "")[:10]
+        desc_norm = str(tx.get("description") or "").strip().lower()
+        gkey = (tx_date_str, desc_norm) if desc_norm else (tx_date_str, str(tx.get("id") or len(grouped_txs)))
+        if gkey in group_map:
+            idx = group_map[gkey]
+            grouped_txs[idx]["amount"] = float(grouped_txs[idx]["amount"]) + tx_amt
+            grouped_txs[idx]["grouped_count"] = int(grouped_txs[idx].get("grouped_count", 1)) + 1
+        else:
+            clone = dict(tx)
+            clone["amount"] = tx_amt
+            clone["grouped_count"] = 1
+            group_map[gkey] = len(grouped_txs)
+            grouped_txs.append(clone)
+
+    candidates: List[Dict[str, Any]] = []
+    seen_sub_ids = set()
+
+    for tx in grouped_txs:
+        tx_amt = float(tx.get("amount") or 0)
+        tx_date_str = str(tx.get("date") or "")[:10]
         try:
             tx_dt = datetime.date.fromisoformat(tx_date_str)
         except Exception:
             continue
-        tx_desc_raw = f"{tx.get('description') or ''} {tx.get('raw_description') or ''}".strip()
+        tx_desc_only = str(tx.get("description") or "").strip()
+        tx_desc_raw = f"{tx_desc_only} {tx.get('raw_description') or ''}".strip()
         tx_desc_low = tx_desc_raw.lower()
 
         for sub in subs:
             sid = int(sub["id"])
             if sid in seen_sub_ids:
-                continue
-            if str(sub.get("start_date") or "")[:10] == tx_date_str:
                 continue
             sub_amt = float(sub.get("amount") or 0)
             if sub_amt <= 0:
@@ -183,8 +246,21 @@ def find_subscription_renewal_candidates(conn, inserted_txs: List[Dict[str, Any]
             except Exception:
                 continue
 
+            existing_ren = None
+            try:
+                existing_ren = c.execute(
+                    "SELECT id, amount FROM subscription_renewals WHERE subscription_id = ? AND renewed_date = ? ORDER BY id DESC LIMIT 1",
+                    (sid, tx_date_str),
+                ).fetchone()
+            except Exception:
+                existing_ren = None
+
+            # If user already renewed today (e.g. confirmed base charge 122,546), allow matching a split same-day fee
+            is_same_day_after_confirm = (str(sub.get("start_date") or "")[:10] == tx_date_str) and (existing_ren is not None)
             days_diff = abs((tx_dt - sub_end_dt).days)
-            if days_diff > 3:
+            if not is_same_day_after_confirm and days_diff > 3:
+                continue
+            if str(sub.get("start_date") or "")[:10] == tx_date_str and existing_ren is None:
                 continue
 
             keywords = _sub_match_keywords(sub.get("name") or "", sub.get("notes") or "")
@@ -192,18 +268,43 @@ def find_subscription_renewal_candidates(conn, inserted_txs: List[Dict[str, Any]
             amt_diff = abs(tx_amt - sub_amt)
             amt_close = amt_diff <= max(5000.0, sub_amt * 0.15)
 
+            if is_same_day_after_confirm:
+                if not token_hit:
+                    continue
+                prev_ren_amt = float(existing_ren["amount"] or 0)
+                seen_sub_ids.add(sid)
+                candidates.append({
+                    "subscription_id": sid,
+                    "subscription_name": sub["name"],
+                    "old_amount": prev_ren_amt,
+                    "tx_amount": tx_amt,
+                    "tx_date": tx_date_str,
+                    "due_date": str(sub.get("end_date") or tx_date_str)[:10],
+                    "tx_description": (tx_desc_only or tx_desc_raw)[:140],
+                    "tx_id": tx.get("id"),
+                    "billing_cycle": sub.get("billing_cycle") or "monthly",
+                    "new_end_date": str(sub.get("end_date") or tx_date_str)[:10],
+                    "is_fee_addon": True,
+                    "existing_renewal_amount": prev_ren_amt,
+                    "merged_total": round(prev_ren_amt + tx_amt, 2),
+                })
+                break
+
             if not (token_hit or (days_diff <= 1 and amt_close)):
                 continue
 
-            try:
-                already_logged = c.execute(
-                    "SELECT id FROM subscription_renewals WHERE subscription_id = ? AND renewed_date = ?",
-                    (sid, tx_date_str),
-                ).fetchone()
-                if already_logged:
-                    continue
-            except Exception:
-                pass
+            # If an earlier unconfirmed tx with the same date & description exists in DB, sum them if not already grouped
+            combined_amt = tx_amt
+            if tx_desc_only and int(tx.get("grouped_count", 1)) == 1:
+                try:
+                    db_sum_row = c.execute(
+                        "SELECT COALESCE(SUM(amount), 0) AS total_amt, COUNT(*) AS cnt FROM transactions WHERE date = ? AND type = 'expense' AND description = ?",
+                        (tx_date_str, tx_desc_only),
+                    ).fetchone()
+                    if db_sum_row and int(db_sum_row["cnt"] or 0) > 1 and float(db_sum_row["total_amt"] or 0) >= tx_amt:
+                        combined_amt = float(db_sum_row["total_amt"])
+                except Exception:
+                    pass
 
             new_end_iso = _advance_cycle_date(tx_dt, sub.get("billing_cycle") or "monthly").isoformat()
             seen_sub_ids.add(sid)
@@ -211,13 +312,14 @@ def find_subscription_renewal_candidates(conn, inserted_txs: List[Dict[str, Any]
                 "subscription_id": sid,
                 "subscription_name": sub["name"],
                 "old_amount": sub_amt,
-                "tx_amount": tx_amt,
+                "tx_amount": combined_amt,
                 "tx_date": tx_date_str,
                 "due_date": sub_end_dt.isoformat(),
-                "tx_description": str(tx.get("description") or tx_desc_raw)[:140],
+                "tx_description": (tx_desc_only or tx_desc_raw)[:140],
                 "tx_id": tx.get("id"),
                 "billing_cycle": sub.get("billing_cycle") or "monthly",
                 "new_end_date": new_end_iso,
+                "is_fee_addon": False,
             })
             break
 

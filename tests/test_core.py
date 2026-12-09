@@ -536,6 +536,31 @@ class TestLifeHubCore(unittest.TestCase):
         self.assertEqual(ren_row["renewed_date"], "2026-12-09")
         self.assertEqual(float(ren_row["amount"]), 182000.0)
         self.assertEqual(ren_row["source"], "sepay_confirmed")
+
+        # Same-day split fee charge (+5500) merges into existing renewal without advancing cycle again
+        fee_res = confirm_subscription_renewal(
+            conn, 1, renewed_date="2026-12-09", amount=5500, tx_id=103, note="ELEVENLABS.IO", source="sepay_confirmed"
+        )
+        conn.commit()
+        self.assertTrue(fee_res["merged_fee"])
+        self.assertEqual(fee_res["new_amount"], 187500.0)
+        self.assertEqual(fee_res["end_date"], "2027-01-09")
+        all_rens = conn.execute("SELECT amount FROM subscription_renewals WHERE subscription_id = 1").fetchall()
+        self.assertEqual(len(all_rens), 1)
+        self.assertEqual(float(all_rens[0]["amount"]), 187500.0)
+
+        # Batch grouping of split base + fee transactions
+        conn.execute("UPDATE subscriptions SET start_date = '2026-12-09', end_date = '2027-01-09', amount = 175000 WHERE id = 1")
+        conn.execute("DELETE FROM subscription_renewals")
+        batch_cands = find_subscription_renewal_candidates(
+            conn,
+            [
+                {"id": 201, "type": "expense", "amount": 122546, "date": "2027-01-09", "description": "ELEVENLABS.IO CARD", "raw_description": ""},
+                {"id": 202, "type": "expense", "amount": 5500, "date": "2027-01-09", "description": "ELEVENLABS.IO CARD", "raw_description": ""},
+            ],
+        )
+        self.assertEqual(len(batch_cands), 1)
+        self.assertEqual(batch_cands[0]["tx_amount"], 128046.0)
         conn.close()
 
     def test_live_eta_calculation(self):
