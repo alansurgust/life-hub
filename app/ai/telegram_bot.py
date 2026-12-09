@@ -2987,6 +2987,32 @@ async def handle_telegram_update(update: Dict[str, Any]) -> bool:
                     reply_markup={"inline_keyboard": []},
                 )
             return bool(res_al.get("ok"))
+        if cb_data.startswith("route_ok:"):
+            from app.ai.route_planner import compute_confirmed_route
+            tok = cb_data.split(":", 1)[1].strip()
+            await answer_callback_query(cb_id, "Đang tìm tuyến đường...")
+            route_txt = await asyncio.to_thread(compute_confirmed_route, tok)
+            if cb_msg_id:
+                await edit_telegram_message(
+                    cb_chat_id,
+                    int(cb_msg_id),
+                    route_txt,
+                    reply_markup={"inline_keyboard": []},
+                )
+            return False
+        if cb_data.startswith("route_cancel:"):
+            from app.ai.route_planner import cancel_pending_route
+            tok = cb_data.split(":", 1)[1].strip()
+            cancel_txt = cancel_pending_route(tok)
+            await answer_callback_query(cb_id, "Đã hủy")
+            if cb_msg_id:
+                await edit_telegram_message(
+                    cb_chat_id,
+                    int(cb_msg_id),
+                    cancel_txt,
+                    reply_markup={"inline_keyboard": []},
+                )
+            return False
         return False
 
     msg = update.get("message") or update.get("edited_message")
@@ -3326,6 +3352,28 @@ async def handle_telegram_update(update: Dict[str, Any]) -> bool:
             chat_id,
             f"{voice_prefix}{_build_habits_list()}",
             reply_markup=build_habits_checkin_keyboard(),
+        )
+        return False
+
+    from app.ai.route_planner import (
+        compute_confirmed_route,
+        create_pending_route,
+        get_pending_route_for_chat,
+        is_route_query,
+    )
+    if low_nl in ("đúng rồi", "dung roi", "đúng", "dung", "ok", "xác nhận", "xac nhan", "chuẩn rồi", "chuan roi", "có", "co"):
+        pend_route = get_pending_route_for_chat(str(chat_id))
+        if pend_route:
+            tok, _ = pend_route
+            route_txt = await asyncio.to_thread(compute_confirmed_route, tok)
+            await send_telegram_message(chat_id, f"{voice_prefix}{route_txt}")
+            return False
+    if is_route_query(text):
+        pend_res = await asyncio.to_thread(create_pending_route, str(chat_id), text)
+        await send_telegram_message(
+            chat_id,
+            f"{voice_prefix}{pend_res['reply_text']}",
+            reply_markup=pend_res.get("reply_markup"),
         )
         return False
 

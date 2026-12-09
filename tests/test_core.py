@@ -1118,6 +1118,88 @@ class TestLifeHubCore(unittest.TestCase):
             self.assertIn("Đã hủy chuyến", sent_msgs[-1][1])
         conn.close()
 
+    def test_route_planner_parse_confirm_and_bus_transfer(self):
+        import asyncio
+        from unittest.mock import patch
+        from app.ai import route_planner, telegram_bot
+
+        # 1. Parser checks for car, motorbike, bus
+        self.assertTrue(route_planner.is_route_query("Đi từ Bách Khoa đến Hồ Gươm bằng xe buýt"))
+        self.assertFalse(route_planner.is_route_query("lên bus"))
+        p_bus = route_planner.parse_route_query("Đi từ Bách Khoa đến Hồ Gươm bằng xe buýt")
+        self.assertEqual(p_bus["mode"], "bus")
+        self.assertEqual(p_bus["origin_raw"], "Bách Khoa")
+        self.assertEqual(p_bus["dest_raw"], "Hồ Gươm")
+
+        p_car = route_planner.parse_route_query("Tìm đường từ nhà tới Aeon Mall Long Biên bằng ô tô")
+        self.assertEqual(p_car["mode"], "car")
+        p_moto = route_planner.parse_route_query("Đi từ Cầu Giấy sang Hoàn Kiếm bằng xe máy")
+        self.assertEqual(p_moto["mode"], "motorbike")
+
+        # 2. Direct & 1-transfer bus matching
+        routes_a = {"08A": {"ref": "08A", "stop_name": "Cổng Parabol Bách Khoa", "walk_m": 180}}
+        routes_b = {"09A": {"ref": "09A", "stop_name": "Bờ Hồ", "walk_m": 120}}
+        stops_by_route = {
+            "08A": [{"id": 1, "name": "Trạm Bách Khoa", "lat": 21.005, "lon": 105.845}, {"id": 2, "name": "Ga Hà Nội", "lat": 21.024, "lon": 105.841}],
+            "09A": [{"id": 2, "name": "Ga Hà Nội", "lat": 21.024, "lon": 105.841}, {"id": 3, "name": "Bờ Hồ", "lat": 21.028, "lon": 105.852}],
+        }
+        matched = route_planner._match_bus_transfers_from_sets(routes_a, routes_b, stops_by_route)
+        self.assertEqual(len(matched["direct"]), 0)
+        self.assertEqual(len(matched["transfers"]), 1)
+        self.assertEqual(matched["transfers"][0]["ref1"], "08A")
+        self.assertEqual(matched["transfers"][0]["ref2"], "09A")
+        self.assertEqual(matched["transfers"][0]["transfer_stop"], "Ga Hà Nội")
+
+        # 3. Two-step Telegram flow: confirm A & B -> route_ok callback
+        sent = []
+        edited = []
+
+        async def _fake_send(cid, txt, reply_markup=None):
+            sent.append((cid, txt, reply_markup))
+            return True
+
+        async def _fake_edit(cid, mid, txt, reply_markup=None):
+            edited.append((cid, mid, txt))
+            return True
+
+        async def _fake_ans(cbid, txt=""):
+            return None
+
+        def _fake_resolve(q):
+            if "bách khoa" in q.lower():
+                return {"name": "Đại học Bách khoa Hà Nội (HUST)", "lat": 21.0045, "lon": 105.8431, "source": "saved_place"}
+            return {"name": "Hồ Hoàn Kiếm (Hồ Gươm)", "lat": 21.0285, "lon": 105.8525, "source": "nominatim"}
+
+        with (
+            patch.object(telegram_bot, "_get_allowed_chat_ids", return_value=["999"]),
+            patch.object(telegram_bot, "send_telegram_message", side_effect=_fake_send),
+            patch.object(telegram_bot, "edit_telegram_message", side_effect=_fake_edit),
+            patch.object(telegram_bot, "answer_callback_query", side_effect=_fake_ans),
+            patch.object(route_planner, "resolve_place_location", side_effect=_fake_resolve),
+            patch.object(route_planner, "_query_road_route", return_value={"distance_km": 4.2, "duration_min": 22, "delay_min": 0, "provider": "osrm"}),
+            patch.object(route_planner, "find_hanoi_bus_routes_overpass", return_value=matched),
+        ):
+            asyncio.run(telegram_bot.handle_telegram_update({"message": {"chat": {"id": 999}, "text": "Đi từ Bách Khoa đến Hồ Gươm bằng xe buýt"}}))
+            self.assertEqual(len(sent), 1)
+            self.assertIn("Điểm đi (A)", sent[0][1])
+            self.assertIn("Điểm đến (B)", sent[0][1])
+            cb_data = sent[0][2]["inline_keyboard"][0][0]["callback_data"]
+            self.assertTrue(cb_data.startswith("route_ok:"))
+
+            asyncio.run(
+                telegram_bot.handle_telegram_update({
+                    "callback_query": {
+                        "id": "cb1",
+                        "data": cb_data,
+                        "message": {"message_id": 77, "chat": {"id": 999}},
+                    }
+                })
+            )
+            self.assertEqual(len(edited), 1)
+            self.assertIn("Tuyến 08A -> Tuyến 09A", edited[0][2])
+            self.assertIn("Ga Hà Nội", edited[0][2])
+            self.assertIn("travelmode=transit", edited[0][2])
+
 
 if __name__ == "__main__":
     unittest.main()
