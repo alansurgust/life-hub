@@ -279,7 +279,10 @@ function renderHustUpcomingExams() {
             </div>
             <div class="text-sm font-extrabold text-[#352116]">${escHust(ex.course_name)}</div>
           </div>
-          <button type="button" onclick="deleteHustExam(${ex.id})" class="px-2.5 py-1 rounded-lg bg-[#FFF9F6] border border-[#BABDB2] text-[11px] font-bold text-[#B34E06] hover:bg-[#FCF0E3] cursor-pointer">Xóa</button>
+          ${ex.id
+            ? `<button type="button" onclick="deleteHustExam(${ex.id})" class="px-2.5 py-1 rounded-lg bg-[#FFF9F6] border border-[#BABDB2] text-[11px] font-bold text-[#B34E06] hover:bg-[#FCF0E3] cursor-pointer">Xóa</button>`
+            : `<span class="px-2 py-0.5 rounded-lg bg-[#FFF9F6] border border-[#BABDB2]/70 text-[10px] font-bold text-[#6F7C6B]">Calendar</span>`
+          }
         </div>
         <div class="flex flex-wrap items-center gap-x-4 gap-y-1 text-xs text-[#352116]">
           <span>📅 <b>${escHust(formatHustExamDate(ex.date))}</b> • ⏰ <b>${escHust(timeText)}</b></span>

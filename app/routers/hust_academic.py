@@ -1,4 +1,5 @@
 import datetime
+import re
 from typing import Any, Dict, List, Optional
 
 from fastapi import APIRouter, HTTPException
@@ -637,6 +638,9 @@ def _load_upcoming_hust_exams(conn) -> List[Dict[str, Any]]:
     vn_tz = datetime.timezone(datetime.timedelta(hours=7))
     today = datetime.datetime.now(vn_tz).date()
     today_iso = today.isoformat()
+    out: List[Dict[str, Any]] = []
+    seen_keys = set()
+
     try:
         rows = conn.execute(
             """
@@ -647,9 +651,8 @@ def _load_upcoming_hust_exams(conn) -> List[Dict[str, Any]]:
             (today_iso,),
         ).fetchall()
     except Exception:
-        return []
+        rows = []
 
-    out: List[Dict[str, Any]] = []
     for r in rows:
         item = dict(r)
         d_str = str(item.get("date") or "").strip()[:10]
@@ -664,6 +667,72 @@ def _load_upcoming_hust_exams(conn) -> List[Dict[str, Any]]:
         item["exam_type_label"] = _exam_type_label(etype)
         item["days_until"] = days_until
         out.append(item)
+        code_k = str(item.get("course_code") or "").strip().upper()
+        name_k = str(item.get("course_name") or "").strip().lower()
+        if code_k:
+            seen_keys.add((d_str, code_k))
+        if name_k:
+            seen_keys.add((d_str, name_k))
+
+    try:
+        cal_rows = conn.execute(
+            """
+            SELECT date, start_time, end_time, title, location, description
+            FROM calendar_events
+            WHERE date >= ? AND (title LIKE '%Thi CK%' OR title LIKE '%Thi GK%' OR title LIKE '%Lịch thi%' OR description LIKE '%Lịch thi%')
+            ORDER BY date ASC, start_time ASC
+            LIMIT 30
+            """,
+            (today_iso,),
+        ).fetchall()
+    except Exception:
+        cal_rows = []
+
+    for cr in cal_rows:
+        d_str = str(cr["date"] or "").strip()[:10]
+        raw_title = str(cr["title"] or "").strip()
+        if not raw_title:
+            continue
+        etype = _normalize_exam_type(raw_title)
+        clean_title = re.sub(
+            r"^(?:Thi\s+(?:CK|GK|Giữa\s*k[ìy]|Cuối\s*k[ìy]|Kiểm\s*tra)|Lịch\s+thi)\s*:\s*",
+            "",
+            raw_title,
+            flags=re.IGNORECASE,
+        ).strip()
+        course_code = ""
+        m_code = re.search(r"\(([A-Z]{2,4}\d{3,4}[A-Z]?)\)\s*$", clean_title)
+        if m_code:
+            course_code = m_code.group(1).upper()
+            clean_title = clean_title[:m_code.start()].strip()
+
+        if (course_code and (d_str, course_code) in seen_keys) or (clean_title.lower() and (d_str, clean_title.lower()) in seen_keys):
+            continue
+
+        days_until = None
+        if len(d_str) == 10:
+            try:
+                days_until = (datetime.date.fromisoformat(d_str) - today).days
+            except Exception:
+                days_until = None
+
+        out.append({
+            "id": None,
+            "course_code": course_code,
+            "course_name": clean_title or raw_title,
+            "exam_type": etype,
+            "exam_type_label": _exam_type_label(etype),
+            "date": d_str,
+            "start_time": str(cr["start_time"] or ""),
+            "end_time": str(cr["end_time"] or ""),
+            "location": str(cr["location"] or ""),
+            "topics": "",
+            "notes": str(cr["description"] or ""),
+            "source": "calendar",
+            "days_until": days_until,
+        })
+
+    out.sort(key=lambda x: (1 if not x.get("date") else 0, str(x.get("date") or ""), str(x.get("start_time") or "")))
     return out
 
 
