@@ -1283,3 +1283,9 @@ async def post_sync_health_workouts(per_page: int = Query(30, ge=1, le=100)):
     finally:
         conn.close()
     return {"sync": sync_res, **summary}
+
+
+@router.get("/api/health/workouts/{strava_id}/streams")
+async def get_health_workout_streams(strava_id: str):
+    from app.routers.strava_sync import get_or_fetch_workout_streams
+    return await asyncio.to_thread(get_or_fetch_workout_streams, strava_id)

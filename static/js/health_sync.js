@@ -826,6 +826,8 @@
   let _workoutsConfigured = true;
   let _workoutLeafletMap = null;
   let _workoutLeafletLoading = null;
+  let _workoutStreamsCache = {};
+  let _workoutCharts = [];
 
   function sportIconName(sportType) {
     const s = String(sportType || '').toLowerCase();
@@ -936,7 +938,7 @@
 
     let html = '';
     for (let i = 0; i < startOffset; i++) {
-      html += '<div class="h-11 rounded-xl bg-transparent"></div>';
+      html += '<div class="aspect-square w-full rounded-lg bg-transparent"></div>';
     }
 
     for (let d = 1; d <= daysInMonth; d++) {
@@ -947,37 +949,23 @@
       const isSelected = _workoutsSelectedDate === dateKey;
       const isToday = todayKey === dateKey;
 
-      let cellClass = 'bg-[#FFF9F6] border-[#BABDB2]/50 text-[#352116] hover:bg-[#F2E4DC]';
-      let inlineStyle = '';
-      let isDark = false;
-
-      if (count > 0) {
-        const ratio = Math.min(1, Math.max(0.28, count / 3.0));
-        const r = Math.round(255 + (62 - 255) * ratio);
-        const g = Math.round(255 + (82 - 255) * ratio);
-        const b = Math.round(255 + (71 - 255) * ratio);
-        isDark = ratio >= 0.55;
-        inlineStyle = `style="background-color: rgb(${r}, ${g}, ${b});"`;
-        cellClass = isDark
-          ? 'border-[#3E5247] text-[#FFF9F6] hover:opacity-95'
-          : 'border-[#BABDB2] text-[#352116] hover:border-[#3E5247]';
+      let cellClass = 'bg-white border-[#BABDB2]/60 text-[#352116] hover:bg-[#FFF0E9] font-semibold';
+      if (count >= 2) {
+        cellClass = 'bg-[#3E5247] border-[#26352D] text-white font-extrabold hover:opacity-95';
+      } else if (count === 1) {
+        cellClass = 'bg-[#5A7264] border-[#3E5247] text-white font-bold hover:opacity-95';
       } else if (isToday) {
-        cellClass = 'bg-[#EEF1ED] border-[#3E5247] text-[#352116] font-extrabold';
+        cellClass = 'bg-white border-[#3E5247] text-[#352116] font-extrabold hover:bg-[#FFF0E9]';
       }
 
       if (isSelected) {
         cellClass += ' ring-2 ring-[#D05D0A] ring-offset-1 shadow-xs';
       }
 
-      const countBadge = count > 0
-        ? `<span class="text-[9px] font-extrabold ${isDark ? 'text-[#FFF0E9]' : 'text-[#3E5247]'} leading-none">${count}</span>`
-        : '<span class="text-[9px] text-transparent leading-none">0</span>';
-
       html += `
-        <button type="button" ${inlineStyle} onclick="selectWorkoutDate('${dateKey}')"
-          class="h-11 rounded-xl border ${cellClass} flex flex-col items-center justify-center gap-0.5 transition cursor-pointer">
-          <span class="text-[11px] font-bold leading-none tabular-nums">${d}</span>
-          ${countBadge}
+        <button type="button" onclick="selectWorkoutDate('${dateKey}')"
+          class="aspect-square w-full rounded-lg border ${cellClass} flex items-center justify-center transition cursor-pointer">
+          <span class="text-[11px] leading-none tabular-nums">${d}</span>
         </button>
       `;
     }
@@ -1037,9 +1025,146 @@
     }
   }
 
+  function destroyWorkoutCharts() {
+    if (_workoutCharts.length) {
+      _workoutCharts.forEach((ch) => {
+        try { ch.destroy(); } catch (_) {}
+      });
+      _workoutCharts = [];
+    }
+  }
+
+  function renderWorkoutAreaChart(canvasId, labels, data, colorHex, fillRgba, unit) {
+    const canvas = document.getElementById(canvasId);
+    if (!canvas || !window.Chart) return;
+    const ch = new window.Chart(canvas.getContext('2d'), {
+      type: 'line',
+      data: {
+        labels,
+        datasets: [{
+          data,
+          borderColor: colorHex,
+          backgroundColor: fillRgba,
+          borderWidth: 2,
+          fill: true,
+          tension: 0.3,
+          pointRadius: 0,
+          pointHitRadius: 10,
+        }],
+      },
+      options: {
+        responsive: true,
+        maintainAspectRatio: false,
+        plugins: {
+          legend: { display: false },
+          tooltip: {
+            callbacks: {
+              label: (ctx) => `${ctx.parsed.y} ${unit}`,
+            },
+          },
+        },
+        scales: {
+          x: {
+            ticks: { maxTicksLimit: 6, color: '#6F7C6B', font: { size: 10 } },
+            grid: { display: false },
+          },
+          y: {
+            ticks: { maxTicksLimit: 4, color: '#6F7C6B', font: { size: 10 } },
+            grid: { color: 'rgba(186,189,178,0.28)' },
+          },
+        },
+      },
+    });
+    _workoutCharts.push(ch);
+  }
+
+  function renderWorkoutStreamsCharts(streams, expectedSid) {
+    if (String(_workoutsSelectedId || '') !== String(expectedSid || '')) return;
+    const container = document.getElementById('healthWorkoutChartsSection');
+    if (!container) return;
+    destroyWorkoutCharts();
+
+    const labels = (streams && streams.time_labels) || [];
+    const spd = (streams && streams.speed_kmh) || [];
+    const alt = (streams && streams.altitude) || [];
+    const hr = (streams && streams.heartrate) || [];
+    const splits = (streams && streams.splits_km) || [];
+
+    if (!streams || (!spd.length && !alt.length && !hr.length && !splits.length)) {
+      container.innerHTML = '<div class="rounded-xl border border-[#BABDB2]/50 bg-[#FFF0E9]/20 p-3 text-[11px] text-[#6F7C6B]">No time-series speed, elevation, or heart rate stream recorded for this activity.</div>';
+      return;
+    }
+
+    let cHtml = '';
+    if (spd.length) {
+      cHtml += `
+        <div class="rounded-xl border border-[#BABDB2]/70 bg-[#FFF0E9]/20 p-3 space-y-1.5">
+          <div class="flex items-center justify-between text-[11px]">
+            <span class="font-extrabold text-[#352116]">Speed Profile</span>
+            <span class="text-[#6F7C6B] font-semibold">km/h</span>
+          </div>
+          <div class="h-32 w-full"><canvas id="workoutChartSpeed"></canvas></div>
+        </div>
+      `;
+    }
+    if (alt.length) {
+      cHtml += `
+        <div class="rounded-xl border border-[#BABDB2]/70 bg-[#FFF0E9]/20 p-3 space-y-1.5">
+          <div class="flex items-center justify-between text-[11px]">
+            <span class="font-extrabold text-[#352116]">Elevation Profile</span>
+            <span class="text-[#6F7C6B] font-semibold">meters</span>
+          </div>
+          <div class="h-32 w-full"><canvas id="workoutChartElev"></canvas></div>
+        </div>
+      `;
+    }
+    if (hr.length) {
+      cHtml += `
+        <div class="rounded-xl border border-[#BABDB2]/70 bg-[#FFF0E9]/20 p-3 space-y-1.5">
+          <div class="flex items-center justify-between text-[11px]">
+            <span class="font-extrabold text-[#352116]">Heart Rate Profile</span>
+            <span class="text-[#6F7C6B] font-semibold">bpm</span>
+          </div>
+          <div class="h-32 w-full"><canvas id="workoutChartHr"></canvas></div>
+        </div>
+      `;
+    }
+    if (splits.length) {
+      const maxSpd = Math.max(...splits.map((s) => Number(s.avg_speed_kmh || 0)), 1);
+      cHtml += `
+        <div class="rounded-xl border border-[#BABDB2]/70 bg-[#FFF0E9]/20 p-3 space-y-2">
+          <div class="flex items-center justify-between text-[11px]">
+            <span class="font-extrabold text-[#352116]">Kilometer Splits</span>
+            <span class="text-[#6F7C6B] font-semibold">Pace · Speed</span>
+          </div>
+          <div class="space-y-1.5">
+            ${splits.map((s) => {
+              const pct = Math.max(12, Math.min(100, Math.round((Number(s.avg_speed_kmh || 0) / maxSpd) * 100)));
+              return `
+                <div class="grid grid-cols-12 items-center gap-2 text-[11px] tabular-nums">
+                  <div class="col-span-3 font-bold text-[#352116]">${escapeHtmlStr(s.label)}</div>
+                  <div class="col-span-5 h-2.5 rounded-full bg-[#BABDB2]/30 overflow-hidden">
+                    <div class="h-full rounded-full bg-[#D05D0A]" style="width: ${pct}%"></div>
+                  </div>
+                  <div class="col-span-4 text-right font-bold text-[#3E5247]">${escapeHtmlStr(s.pace_label || '--')} · ${s.avg_speed_kmh} km/h</div>
+                </div>
+              `;
+            }).join('')}
+          </div>
+        </div>
+      `;
+    }
+
+    container.innerHTML = cHtml;
+    if (spd.length) renderWorkoutAreaChart('workoutChartSpeed', labels, spd, '#D05D0A', 'rgba(208,93,10,0.16)', 'km/h');
+    if (alt.length) renderWorkoutAreaChart('workoutChartElev', labels, alt, '#3E5247', 'rgba(62,82,71,0.16)', 'm');
+    if (hr.length) renderWorkoutAreaChart('workoutChartHr', labels, hr, '#C0392B', 'rgba(192,57,43,0.16)', 'bpm');
+  }
+
   function renderWorkoutDetail(w) {
     const panel = document.getElementById('healthWorkoutDetailPanel');
     if (!panel) return;
+    destroyWorkoutCharts();
     if (_workoutLeafletMap) {
       try { _workoutLeafletMap.remove(); } catch (_) {}
       _workoutLeafletMap = null;
@@ -1096,6 +1221,10 @@
         ${metricCard('Pace / Speed', w.pace_label || '--', Number(w.avg_speed_kmh || 0) > 0 ? `Avg ${w.avg_speed_kmh} km/h · Max ${w.max_speed_kmh || 0} km/h` : '')}
         ${metricCard('Heart Rate', hrVal, hrSub)}
       </div>
+
+      <div id="healthWorkoutChartsSection" class="space-y-3">
+        <div class="rounded-xl border border-[#BABDB2]/60 bg-[#FFF0E9]/25 p-3 text-[11px] text-[#6F7C6B]">Loading Strava charts...</div>
+      </div>
     `;
 
     if (hasElev) {
@@ -1140,6 +1269,23 @@
 
     panel.innerHTML = html;
     if (window.lucide) lucide.createIcons({ root: panel });
+
+    const sid = String(w.strava_id || '');
+    if (sid) {
+      if (_workoutStreamsCache[sid]) {
+        renderWorkoutStreamsCharts(_workoutStreamsCache[sid], sid);
+      } else {
+        fetch(`/api/health/workouts/${encodeURIComponent(sid)}/streams`)
+          .then((r) => (r.ok ? r.json() : null))
+          .then((st) => {
+            if (st) {
+              _workoutStreamsCache[sid] = st;
+              renderWorkoutStreamsCharts(st, sid);
+            }
+          })
+          .catch(() => {});
+      }
+    }
 
     if (hasMap) {
       const pts = poly ? decodeGooglePolyline(poly) : [];

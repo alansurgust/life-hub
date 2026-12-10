@@ -364,3 +364,168 @@ def get_workouts_summary(conn, limit: int = 200, days: int = 365) -> Dict[str, A
         "week_summary": _agg(week_start),
         "month_summary": _agg(month_start),
     }
+
+
+def _format_stream_time(sec: int) -> str:
+    s = max(0, int(sec or 0))
+    h = s // 3600
+    m = (s % 3600) // 60
+    rem = s % 60
+    if h > 0:
+        return f"{h}:{m:02d}:{rem:02d}"
+    return f"{m}:{rem:02d}"
+
+
+def _compute_km_splits(time_arr: List[Any], dist_arr: List[Any]) -> List[Dict[str, Any]]:
+    n = min(len(time_arr), len(dist_arr))
+    if n < 2:
+        return []
+    total_dist = float(dist_arr[n - 1] or 0)
+    if total_dist < 500.0:
+        return []
+
+    splits: List[Dict[str, Any]] = []
+    target_km = 1
+    prev_t = float(time_arr[0] or 0)
+    prev_d = float(dist_arr[0] or 0)
+
+    for i in range(1, n):
+        d = float(dist_arr[i] or 0)
+        t = float(time_arr[i] or 0)
+        if d >= target_km * 1000.0:
+            seg_d = max(1.0, d - prev_d)
+            seg_t = max(1.0, t - prev_t)
+            spd = seg_d / seg_t
+            splits.append({
+                "km": target_km,
+                "label": f"KM {target_km}",
+                "distance_m": round(seg_d),
+                "time_sec": int(round(seg_t)),
+                "pace_label": _format_pace_label(spd),
+                "avg_speed_kmh": round(spd * 3.6, 1),
+            })
+            prev_t = t
+            prev_d = d
+            target_km += 1
+
+    rem_d = float(dist_arr[n - 1] or 0) - prev_d
+    rem_t = float(time_arr[n - 1] or 0) - prev_t
+    if rem_d >= 150.0 and rem_t > 0:
+        spd = rem_d / rem_t
+        splits.append({
+            "km": target_km,
+            "label": f"{rem_d / 1000.0:.2f} km",
+            "distance_m": round(rem_d),
+            "time_sec": int(round(rem_t)),
+            "pace_label": _format_pace_label(spd),
+            "avg_speed_kmh": round(spd * 3.6, 1),
+        })
+    return splits[:30]
+
+
+def get_or_fetch_workout_streams(strava_id: str) -> Dict[str, Any]:
+    sid = str(strava_id or "").strip()
+    if not sid:
+        return {"available": False, "time_labels": [], "speed_kmh": [], "altitude": [], "heartrate": [], "cadence": [], "splits_km": []}
+
+    conn = get_db_connection()
+    try:
+        row = conn.execute("SELECT streams_json FROM health_workouts WHERE strava_id = ?", (sid,)).fetchone()
+        if row and str(row["streams_json"] or "").strip():
+            try:
+                cached = json.loads(str(row["streams_json"]))
+                if isinstance(cached, dict) and "available" in cached:
+                    return cached
+            except Exception:
+                pass
+    except Exception:
+        pass
+    finally:
+        conn.close()
+
+    if not is_strava_configured():
+        return {"available": False, "time_labels": [], "speed_kmh": [], "altitude": [], "heartrate": [], "cadence": [], "splits_km": []}
+
+    token, err = get_strava_access_token(force_refresh=False)
+    if err or not token:
+        return {"available": False, "time_labels": [], "speed_kmh": [], "altitude": [], "heartrate": [], "cadence": [], "splits_km": []}
+
+    raw_streams: Dict[str, Any] = {}
+    try:
+        with httpx.Client(timeout=15.0) as client:
+            resp = client.get(
+                f"https://www.strava.com/api/v3/activities/{sid}/streams",
+                params={"keys": "time,distance,velocity_smooth,altitude,heartrate,cadence", "key_by_type": "true"},
+                headers={"Authorization": f"Bearer {token}"},
+            )
+            if resp.status_code == 401:
+                token, err = get_strava_access_token(force_refresh=True)
+                if token and not err:
+                    resp = client.get(
+                        f"https://www.strava.com/api/v3/activities/{sid}/streams",
+                        params={"keys": "time,distance,velocity_smooth,altitude,heartrate,cadence", "key_by_type": "true"},
+                        headers={"Authorization": f"Bearer {token}"},
+                    )
+            if resp.status_code == 200:
+                parsed = resp.json()
+                if isinstance(parsed, dict):
+                    raw_streams = parsed
+    except Exception as exc:
+        logger.debug(f"[Strava] Streams fetch skipped for {sid}: {exc}")
+
+    def _data_list(key: str) -> List[Any]:
+        obj = raw_streams.get(key)
+        return list(obj.get("data") or []) if isinstance(obj, dict) else []
+
+    t_raw = _data_list("time")
+    d_raw = _data_list("distance")
+    v_raw = _data_list("velocity_smooth")
+    a_raw = _data_list("altitude")
+    hr_raw = _data_list("heartrate")
+    cad_raw = _data_list("cadence")
+
+    splits_km = _compute_km_splits(t_raw, d_raw)
+    n_pts = len(t_raw) or len(v_raw) or len(a_raw) or len(hr_raw)
+    if n_pts == 0:
+        out = {"available": False, "time_labels": [], "speed_kmh": [], "altitude": [], "heartrate": [], "cadence": [], "splits_km": splits_km}
+    else:
+        max_pts = 90
+        if n_pts <= max_pts:
+            idxs = list(range(n_pts))
+        else:
+            step = (n_pts - 1) / float(max_pts - 1)
+            idxs = [min(n_pts - 1, int(round(i * step))) for i in range(max_pts)]
+
+        time_labels = [_format_stream_time(int(t_raw[i])) if i < len(t_raw) else str(i) for i in idxs]
+        speed_kmh = [round(max(0.0, float(v_raw[i] or 0.0)) * 3.6, 1) for i in idxs] if v_raw else []
+        altitude = [round(float(a_raw[i] or 0.0), 1) for i in idxs] if a_raw else []
+        heartrate = [int(round(float(hr_raw[i] or 0.0))) for i in idxs] if hr_raw else []
+        cadence = [int(round(float(cad_raw[i] or 0.0))) for i in idxs] if cad_raw else []
+
+        has_nonzero_spd = any(x > 0.2 for x in speed_kmh)
+        if not has_nonzero_spd:
+            speed_kmh = []
+        avail = bool(speed_kmh or altitude or heartrate or cadence or splits_km)
+        out = {
+            "available": avail,
+            "time_labels": time_labels,
+            "speed_kmh": speed_kmh,
+            "altitude": altitude,
+            "heartrate": heartrate,
+            "cadence": cadence,
+            "splits_km": splits_km,
+        }
+
+    conn2 = get_db_connection()
+    try:
+        conn2.execute(
+            "UPDATE health_workouts SET streams_json = ? WHERE strava_id = ?",
+            (json.dumps(out, ensure_ascii=False), sid),
+        )
+        conn2.commit()
+    except Exception:
+        pass
+    finally:
+        conn2.close()
+
+    return out

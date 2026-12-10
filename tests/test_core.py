@@ -1819,7 +1819,7 @@ class TestLifeHubCore(unittest.TestCase):
                 date TEXT NOT NULL, start_time TEXT DEFAULT '', sport_type TEXT DEFAULT 'Workout',
                 name TEXT DEFAULT '', duration_sec INTEGER DEFAULT 0, distance_m REAL DEFAULT 0,
                 calories REAL DEFAULT 0, avg_hr REAL DEFAULT 0, max_hr REAL DEFAULT 0,
-                source TEXT DEFAULT 'strava', raw_json TEXT DEFAULT '{}',
+                source TEXT DEFAULT 'strava', raw_json TEXT DEFAULT '{}', streams_json TEXT DEFAULT '',
                 created_at DATETIME DEFAULT CURRENT_TIMESTAMP, updated_at DATETIME DEFAULT CURRENT_TIMESTAMP
             );
             """
@@ -1868,6 +1868,14 @@ class TestLifeHubCore(unittest.TestCase):
                             "max_heartrate": 169.0,
                         }
                     ])
+                if url.endswith("/activities/1001/streams"):
+                    return _FakeResp(200, {
+                        "time": {"data": [0, 300, 600, 900]},
+                        "distance": {"data": [0.0, 500.0, 1050.0, 1500.0]},
+                        "velocity_smooth": {"data": [2.5, 2.8, 3.0, 2.7]},
+                        "altitude": {"data": [10.0, 12.0, 15.0, 13.5]},
+                        "heartrate": {"data": [135, 148, 155, 150]},
+                    })
                 if url.endswith("/activities/1001"):
                     return _FakeResp(200, {
                         "id": 1001,
@@ -1926,6 +1934,17 @@ class TestLifeHubCore(unittest.TestCase):
                 p_resp = client.post("/api/health/workouts/sync")
                 self.assertEqual(p_resp.status_code, 200)
                 self.assertEqual(p_resp.json()["sync"]["status"], "ok")
+
+                s_resp = client.get("/api/health/workouts/1001/streams")
+                self.assertEqual(s_resp.status_code, 200)
+                s_data = s_resp.json()
+                self.assertTrue(s_data["available"])
+                self.assertGreaterEqual(len(s_data["speed_kmh"]), 4)
+                self.assertGreaterEqual(len(s_data["altitude"]), 4)
+                self.assertGreaterEqual(len(s_data["heartrate"]), 4)
+                self.assertGreaterEqual(len(s_data["splits_km"]), 1)
+                cached_sj = conn.execute("SELECT streams_json FROM health_workouts WHERE strava_id='1001'").fetchone()[0]
+                self.assertIn("splits_km", cached_sj)
 
                 # 3. Telegram /health summary includes Strava workouts
                 tg_health = health.format_health_summary_for_telegram(conn)

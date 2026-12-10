@@ -5,7 +5,7 @@ import time
 from typing import Any, Dict, List, Optional, Tuple
 
 
-CURRENT_SCHEMA_VERSION = "2026-12-10-v3"
+CURRENT_SCHEMA_VERSION = "2026-12-10-v4"
 
 _TTL_CACHE: Dict[str, Tuple[float, Any]] = {}
 _TTL_LOCK = threading.Lock()
@@ -870,6 +870,7 @@ def init_db():
             max_hr REAL DEFAULT 0,
             source TEXT DEFAULT 'strava',
             raw_json TEXT DEFAULT '{}',
+            streams_json TEXT DEFAULT '',
             created_at DATETIME DEFAULT CURRENT_TIMESTAMP,
             updated_at DATETIME DEFAULT CURRENT_TIMESTAMP
         )
@@ -962,6 +963,13 @@ def init_db():
             cursor.execute("ALTER TABLE health_metrics ADD COLUMN sleep_stages TEXT DEFAULT ''")
         if "ai_review" not in hm_cols:
             cursor.execute("ALTER TABLE health_metrics ADD COLUMN ai_review TEXT DEFAULT ''")
+    except Exception:
+        pass
+
+    try:
+        hw_cols = [r[1] for r in cursor.execute("PRAGMA table_info(health_workouts)").fetchall()]
+        if "streams_json" not in hw_cols:
+            cursor.execute("ALTER TABLE health_workouts ADD COLUMN streams_json TEXT DEFAULT ''")
     except Exception:
         pass
 
