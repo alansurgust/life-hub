@@ -1,11 +1,14 @@
 import asyncio
+import csv
 import datetime
 import hmac
+import io
 import json
 import logging
 import os
 import re
 import secrets
+import zipfile
 from typing import Any, Dict, List, Optional, Tuple
 
 from fastapi import APIRouter, File, Form, HTTPException, Query, Request, UploadFile
@@ -340,10 +343,10 @@ def _decode_hourly_metric_series(raw: Any) -> List[Dict[str, Any]]:
     return _parse_hourly_metric_series(raw)
 
 
-def _parse_sleep_stages(payload: Dict[str, Any]) -> Dict[str, int]:
-    """Extract {deep, light, rem, awake} in minutes if provided."""
+def _parse_sleep_stages(payload: Dict[str, Any]) -> Dict[str, Any]:
+    """Extract {deep, light, rem, awake, segments} in minutes + timeline segments if provided."""
     raw = payload.get("sleep_stages")
-    out = {"deep": 0, "light": 0, "rem": 0, "awake": 0}
+    out: Dict[str, Any] = {"deep": 0, "light": 0, "rem": 0, "awake": 0, "segments": []}
     if isinstance(raw, str) and raw.strip():
         try:
             raw = json.loads(raw)
@@ -354,6 +357,24 @@ def _parse_sleep_stages(payload: Dict[str, Any]) -> Dict[str, int]:
             v = _parse_int(raw.get(k) if raw.get(k) is not None else raw.get(f"{k}_min"))
             if v and v > 0:
                 out[k] = v
+        segs = raw.get("segments")
+        if isinstance(segs, list):
+            clean_segs: List[Dict[str, Any]] = []
+            for seg in segs:
+                if not isinstance(seg, dict):
+                    continue
+                stg = str(seg.get("stage") or "").strip().lower()
+                if stg not in ("deep", "light", "rem", "awake"):
+                    continue
+                clean_segs.append({
+                    "stage": stg,
+                    "start": str(seg.get("start") or "")[:5],
+                    "end": str(seg.get("end") or "")[:5],
+                    "duration_min": int(seg.get("duration_min") or 0),
+                    "start_ts": int(seg.get("start_ts") or 0),
+                    "end_ts": int(seg.get("end_ts") or 0),
+                })
+            out["segments"] = clean_segs
     for k in ("deep", "light", "rem", "awake"):
         v = _parse_int(payload.get(f"{k}_min") if payload.get(f"{k}_min") is not None else payload.get(f"sleep_{k}"))
         if v and v > 0:
@@ -361,21 +382,23 @@ def _parse_sleep_stages(payload: Dict[str, Any]) -> Dict[str, int]:
     return out
 
 
-def _decode_sleep_stages(raw: Any) -> Dict[str, int]:
+def _decode_sleep_stages(raw: Any) -> Dict[str, Any]:
     if not raw:
-        return {"deep": 0, "light": 0, "rem": 0, "awake": 0}
+        return {"deep": 0, "light": 0, "rem": 0, "awake": 0, "segments": []}
     try:
         parsed = json.loads(str(raw))
         if isinstance(parsed, dict):
+            segs = parsed.get("segments") if isinstance(parsed.get("segments"), list) else []
             return {
                 "deep": int(parsed.get("deep") or 0),
                 "light": int(parsed.get("light") or 0),
                 "rem": int(parsed.get("rem") or 0),
                 "awake": int(parsed.get("awake") or 0),
+                "segments": segs,
             }
     except Exception:
         pass
-    return {"deep": 0, "light": 0, "rem": 0, "awake": 0}
+    return {"deep": 0, "light": 0, "rem": 0, "awake": 0, "segments": []}
 
 
 CALORIES_GOAL = 700.0
@@ -811,7 +834,7 @@ def upsert_health_metrics(conn, payload: Dict[str, Any]) -> Tuple[Dict[str, Any]
         cal_pts_in = _decode_hourly_metric_series(calories_series_str)
 
     stages_in = _parse_sleep_stages(payload)
-    if any(v > 0 for v in stages_in.values()):
+    if any(int(stages_in.get(k) or 0) > 0 for k in ("deep", "light", "rem", "awake")) or bool(stages_in.get("segments")):
         sleep_stages_str = json.dumps(stages_in, ensure_ascii=False)
     else:
         sleep_stages_str = str(existing.get("sleep_stages") or "")
@@ -1024,6 +1047,7 @@ def get_health_summary(days: int = Query(365, ge=1, le=730), anchor_date: Option
                 "wake_time": h.get("wake_time") or "",
                 "steps_series": h.get("steps_points") or [],
                 "calories_series": h.get("calories_points") or [],
+                "sleep_stages_obj": h.get("sleep_stages_obj") or {},
             }
             for h in history_all
         ]
@@ -1289,6 +1313,282 @@ async def post_sync_health_workouts(per_page: int = Query(30, ge=1, le=100)):
 async def get_health_workout_streams(strava_id: str):
     from app.routers.strava_sync import get_or_fetch_workout_streams
     return await asyncio.to_thread(get_or_fetch_workout_streams, strava_id)
+
+
+def merge_health_metrics_fill_missing(conn, payload: Dict[str, Any]) -> Tuple[str, bool]:
+    """Non-destructively insert missing day or fill only zero/empty fields on existing day."""
+    date_iso = _normalize_date(payload.get("date"))
+    existing_row = conn.execute("SELECT * FROM health_metrics WHERE date = ?", (date_iso,)).fetchone()
+    incoming_stages = _parse_sleep_stages(payload)
+    has_inc_stages = bool(incoming_stages.get("segments")) or any(
+        int(incoming_stages.get(k) or 0) > 0 for k in ("deep", "light", "rem", "awake")
+    )
+
+    if not existing_row:
+        upsert_health_metrics(conn, payload)
+        return "inserted", has_inc_stages
+
+    existing = dict(existing_row)
+    existing_stages = _decode_sleep_stages(existing.get("sleep_stages"))
+    existing_has_segs = bool(existing_stages.get("segments"))
+
+    updates: Dict[str, Any] = {}
+    int_fields = ("steps", "sleep_minutes", "resting_hr", "avg_hr")
+    for k in int_fields:
+        old_v = int(existing.get(k) or 0)
+        new_v = _parse_int(payload.get(k))
+        if old_v <= 0 and new_v and new_v > 0:
+            updates[k] = new_v
+
+    for k in ("active_calories", "distance_km"):
+        old_f = float(existing.get(k) or 0.0)
+        new_f = _parse_float(payload.get(k))
+        if old_f <= 0.0 and new_f and new_f > 0.0:
+            updates[k] = round(new_f, 2)
+
+    for k in ("bed_time", "wake_time"):
+        old_s = str(existing.get(k) or "").strip()
+        new_s = _parse_hhmm(payload.get(k))
+        if not old_s and new_s:
+            updates[k] = new_s
+
+    stages_backfilled = False
+    if not existing_has_segs and has_inc_stages:
+        merged_st = {
+            "deep": int(incoming_stages.get("deep") or existing_stages.get("deep") or 0),
+            "light": int(incoming_stages.get("light") or existing_stages.get("light") or 0),
+            "rem": int(incoming_stages.get("rem") or existing_stages.get("rem") or 0),
+            "awake": int(incoming_stages.get("awake") or existing_stages.get("awake") or 0),
+            "segments": incoming_stages.get("segments") or [],
+        }
+        updates["sleep_stages"] = json.dumps(merged_st, ensure_ascii=False)
+        stages_backfilled = True
+
+    if not updates:
+        return "unchanged", False
+
+    if not str(existing.get("source") or "").strip() and payload.get("source"):
+        updates["source"] = str(payload.get("source"))
+
+    set_clause = ", ".join(f"{col} = ?" for col in updates)
+    vals = list(updates.values()) + [date_iso]
+    conn.execute(
+        f"UPDATE health_metrics SET {set_clause}, updated_at = CURRENT_TIMESTAMP WHERE date = ?",
+        vals,
+    )
+    return "filled", stages_backfilled
+
+
+_XIAOMI_SLEEP_STATE_MAP = {
+    2: "deep",
+    3: "light",
+    4: "rem",
+    5: "awake",
+}
+
+
+def _parse_mi_fitness_aggregated_stream(text_stream, days_map: Dict[str, Dict[str, Any]]) -> None:
+    reader = csv.DictReader(text_stream)
+    for row in reader:
+        tag = str(row.get("Tag") or "").strip()
+        key = str(row.get("Key") or "").strip()
+        if tag != "daily_report" or key not in ("steps", "calories", "heart_rate", "sleep"):
+            continue
+        try:
+            ts = int(float(row.get("Time") or 0))
+            val = json.loads(str(row.get("Value") or "{}"))
+        except Exception:
+            continue
+        if ts <= 0 or not isinstance(val, dict):
+            continue
+        date_iso = datetime.datetime.fromtimestamp(ts, VN_TZ).strftime("%Y-%m-%d")
+        rec = days_map.setdefault(date_iso, {"date": date_iso, "source": "mi_fitness_export"})
+
+        if key == "steps":
+            st = int(val.get("steps") or 0)
+            dist_m = float(val.get("distance") or 0.0)
+            if st > int(rec.get("steps") or 0):
+                rec["steps"] = st
+            if dist_m > 0 and float(rec.get("distance_km") or 0.0) <= 0:
+                rec["distance_km"] = round(dist_m / 1000.0, 2)
+        elif key == "calories":
+            cal = float(val.get("calories") or 0.0)
+            if cal > float(rec.get("active_calories") or 0.0):
+                rec["active_calories"] = round(cal, 1)
+        elif key == "heart_rate":
+            rhr = int(val.get("avg_rhr") or 0)
+            ahr = int(val.get("avg_hr") or 0)
+            if rhr > 0:
+                rec["resting_hr"] = rhr
+            if ahr > 0:
+                rec["avg_hr"] = ahr
+        elif key == "sleep":
+            tot_m = int(val.get("total_duration") or 0)
+            if tot_m > int(rec.get("sleep_minutes") or 0):
+                rec["sleep_minutes"] = tot_m
+            segs_det = val.get("segment_details")
+            if isinstance(segs_det, list) and segs_det:
+                best_seg = max(segs_det, key=lambda x: int((x or {}).get("duration") or 0))
+                if isinstance(best_seg, dict):
+                    bt_ts = int(best_seg.get("bedtime") or 0)
+                    wt_ts = int(best_seg.get("wake_up_time") or 0)
+                    if bt_ts > 0 and not rec.get("bed_time"):
+                        rec["bed_time"] = datetime.datetime.fromtimestamp(bt_ts, VN_TZ).strftime("%H:%M")
+                    if wt_ts > 0 and not rec.get("wake_time"):
+                        rec["wake_time"] = datetime.datetime.fromtimestamp(wt_ts, VN_TZ).strftime("%H:%M")
+            st_obj = rec.setdefault("sleep_stages", {"deep": 0, "light": 0, "rem": 0, "awake": 0, "segments": []})
+            if not st_obj.get("segments"):
+                st_obj["deep"] = int(val.get("sleep_deep_duration") or st_obj.get("deep") or 0)
+                st_obj["light"] = int(val.get("sleep_light_duration") or st_obj.get("light") or 0)
+                st_obj["rem"] = int(val.get("sleep_rem_duration") or st_obj.get("rem") or 0)
+                st_obj["awake"] = int(val.get("sleep_awake_duration") or st_obj.get("awake") or 0)
+
+
+def _parse_mi_fitness_sleep_details_stream(text_stream, days_map: Dict[str, Dict[str, Any]]) -> None:
+    reader = csv.DictReader(text_stream)
+    best_dur_by_date: Dict[str, int] = {}
+    for row in reader:
+        if str(row.get("Key") or "").strip() != "sleep":
+            continue
+        try:
+            val = json.loads(str(row.get("Value") or "{}"))
+        except Exception:
+            continue
+        if not isinstance(val, dict):
+            continue
+        items = val.get("items")
+        if not isinstance(items, list) or not items:
+            continue
+        wake_ts = int(val.get("wake_up_time") or val.get("device_wake_up_time") or row.get("Time") or 0)
+        bed_ts = int(val.get("bedtime") or val.get("bed_timestamp") or 0)
+        if wake_ts <= 0:
+            continue
+        dur_m = int(val.get("duration") or 0)
+        date_iso = datetime.datetime.fromtimestamp(wake_ts, VN_TZ).strftime("%Y-%m-%d")
+        if dur_m < best_dur_by_date.get(date_iso, -1):
+            continue
+        best_dur_by_date[date_iso] = dur_m
+
+        segments: List[Dict[str, Any]] = []
+        totals = {"deep": 0, "light": 0, "rem": 0, "awake": 0}
+        for it in items:
+            if not isinstance(it, dict):
+                continue
+            st_code = int(it.get("state") or 0)
+            st_name = _XIAOMI_SLEEP_STATE_MAP.get(st_code)
+            s_ts = int(it.get("start_time") or 0)
+            e_ts = int(it.get("end_time") or 0)
+            if not st_name or s_ts <= 0 or e_ts <= s_ts:
+                continue
+            seg_min = max(1, int(round((e_ts - s_ts) / 60.0)))
+            totals[st_name] += seg_min
+            segments.append({
+                "stage": st_name,
+                "start": datetime.datetime.fromtimestamp(s_ts, VN_TZ).strftime("%H:%M"),
+                "end": datetime.datetime.fromtimestamp(e_ts, VN_TZ).strftime("%H:%M"),
+                "duration_min": seg_min,
+                "start_ts": s_ts,
+                "end_ts": e_ts,
+            })
+
+        if not segments:
+            continue
+        rec = days_map.setdefault(date_iso, {"date": date_iso, "source": "mi_fitness_export"})
+        if dur_m > 0 and int(rec.get("sleep_minutes") or 0) <= 0:
+            rec["sleep_minutes"] = dur_m
+        if bed_ts > 0:
+            rec["bed_time"] = datetime.datetime.fromtimestamp(bed_ts, VN_TZ).strftime("%H:%M")
+        rec["wake_time"] = datetime.datetime.fromtimestamp(wake_ts, VN_TZ).strftime("%H:%M")
+        rec["sleep_stages"] = {
+            "deep": int(val.get("sleep_deep_duration") or totals["deep"]),
+            "light": int(val.get("sleep_light_duration") or totals["light"]),
+            "rem": int(val.get("sleep_rem_duration") or totals["rem"]),
+            "awake": int(val.get("sleep_awake_duration") or totals["awake"]),
+            "segments": segments,
+        }
+
+
+def parse_mi_fitness_zip_or_csv(file_bytes: bytes, filename: str, password: str = "") -> List[Dict[str, Any]]:
+    fname = (filename or "").lower()
+    days_map: Dict[str, Dict[str, Any]] = {}
+
+    if fname.endswith(".json"):
+        parsed = json.loads(file_bytes.decode("utf-8", errors="ignore"))
+        if isinstance(parsed, dict):
+            parsed = parsed.get("days") or parsed.get("history") or [parsed]
+        return [x for x in parsed if isinstance(x, dict) and x.get("date")] if isinstance(parsed, list) else []
+
+    if fname.endswith(".csv"):
+        txt = file_bytes.decode("utf-8", errors="ignore")
+        if "Tag,Key" in txt[:300] or "aggregated" in fname:
+            _parse_mi_fitness_aggregated_stream(io.StringIO(txt), days_map)
+        else:
+            _parse_mi_fitness_sleep_details_stream(io.StringIO(txt), days_map)
+        return sorted(days_map.values(), key=lambda x: x["date"])
+
+    if fname.endswith(".zip"):
+        with zipfile.ZipFile(io.BytesIO(file_bytes)) as zf:
+            if password:
+                zf.setpassword(password.encode("utf-8"))
+            names = zf.namelist()
+            agg_files = [n for n in names if "aggregated_fitness_data.csv" in n.lower()]
+            fit_files = [n for n in names if "hlth_center_fitness_data.csv" in n.lower()]
+            try:
+                for af in agg_files:
+                    with zf.open(af) as f:
+                        _parse_mi_fitness_aggregated_stream(io.TextIOWrapper(f, encoding="utf-8", errors="ignore"), days_map)
+                for ff in fit_files:
+                    with zf.open(ff) as f:
+                        _parse_mi_fitness_sleep_details_stream(io.TextIOWrapper(f, encoding="utf-8", errors="ignore"), days_map)
+            except RuntimeError as zerr:
+                raise ValueError(f"ZIP password error or corrupted archive: {zerr}") from zerr
+        return sorted(days_map.values(), key=lambda x: x["date"])
+
+    raise ValueError("Unsupported file format. Upload Mi Fitness .zip, .csv, or .json.")
+
+
+@router.post("/api/health-metrics/import-bulk")
+async def import_health_metrics_bulk(
+    file: UploadFile = File(...),
+    password: str = Form(""),
+):
+    raw_bytes = await file.read()
+    if not raw_bytes:
+        raise HTTPException(status_code=400, detail="Empty file uploaded.")
+    if len(raw_bytes) > 60 * 1024 * 1024:
+        raise HTTPException(status_code=413, detail="File too large (max 60MB).")
+
+    try:
+        day_records = await asyncio.to_thread(parse_mi_fitness_zip_or_csv, raw_bytes, file.filename or "", password.strip())
+    except ValueError as ve:
+        raise HTTPException(status_code=400, detail=str(ve))
+    except Exception as exc:
+        raise HTTPException(status_code=400, detail=f"Failed to parse export file: {exc}")
+
+    inserted = 0
+    filled = 0
+    stages_backfilled = 0
+    conn = get_db_connection()
+    try:
+        for rec in day_records:
+            status, st_added = merge_health_metrics_fill_missing(conn, rec)
+            if status == "inserted":
+                inserted += 1
+            elif status == "filled":
+                filled += 1
+            if st_added:
+                stages_backfilled += 1
+        conn.commit()
+    finally:
+        conn.close()
+
+    return {
+        "status": "ok",
+        "days_processed": len(day_records),
+        "days_inserted": inserted,
+        "days_filled": filled,
+        "sleep_stages_backfilled": stages_backfilled,
+    }
 
 
 @router.post("/api/health/import/mifitness")

@@ -2081,6 +2081,116 @@ class TestLifeHubCore(unittest.TestCase):
         finally:
             conn.close()
 
+    def test_mi_fitness_bulk_import_and_sleep_stages(self):
+        import datetime
+        import io
+        import json
+        import sqlite3
+        import zipfile
+        from unittest.mock import patch
+        from fastapi.testclient import TestClient
+        from app import main
+        from app.routers import health
+
+        conn = sqlite3.connect(":memory:", check_same_thread=False)
+        conn.row_factory = sqlite3.Row
+        conn.executescript(
+            """
+            CREATE TABLE settings (key TEXT PRIMARY KEY, value TEXT);
+            CREATE TABLE habits (id INTEGER PRIMARY KEY AUTOINCREMENT, name TEXT NOT NULL, streak INTEGER DEFAULT 0, best_streak INTEGER DEFAULT 0, updated_at DATETIME);
+            CREATE TABLE habit_logs (id INTEGER PRIMARY KEY AUTOINCREMENT, habit_id INTEGER, date TEXT, status INTEGER DEFAULT 1, UNIQUE(habit_id, date));
+            CREATE TABLE health_metrics (
+                id INTEGER PRIMARY KEY AUTOINCREMENT, date TEXT UNIQUE NOT NULL,
+                steps INTEGER DEFAULT 0, sleep_minutes INTEGER DEFAULT 0,
+                bed_time TEXT DEFAULT '', wake_time TEXT DEFAULT '',
+                resting_hr INTEGER DEFAULT 0, avg_hr INTEGER DEFAULT 0,
+                active_calories REAL DEFAULT 0, distance_km REAL DEFAULT 0,
+                workout_minutes INTEGER DEFAULT 0, water_ml INTEGER DEFAULT 0,
+                hr_series TEXT DEFAULT '', steps_series TEXT DEFAULT '', calories_series TEXT DEFAULT '',
+                sleep_stages TEXT DEFAULT '', ai_review TEXT DEFAULT '', source TEXT DEFAULT '', raw_json TEXT DEFAULT '{}',
+                created_at DATETIME DEFAULT CURRENT_TIMESTAMP, updated_at DATETIME DEFAULT CURRENT_TIMESTAMP
+            );
+            """
+        )
+        conn.execute(
+            "INSERT INTO health_metrics (date, steps, sleep_minutes, active_calories, source) VALUES ('2026-12-09', 10500, 390, 500, 'apple_health')"
+        )
+        conn.commit()
+
+        dt_09_wake = int(datetime.datetime(2026, 12, 9, 5, 1, tzinfo=health.VN_TZ).timestamp())
+        dt_09_bed = int(datetime.datetime(2026, 12, 8, 22, 31, tzinfo=health.VN_TZ).timestamp())
+        dt_08_day = int(datetime.datetime(2026, 12, 8, 0, 0, tzinfo=health.VN_TZ).timestamp())
+        dt_09_day = int(datetime.datetime(2026, 12, 9, 0, 0, tzinfo=health.VN_TZ).timestamp())
+
+        agg_csv = (
+            "Uid,Sid,Tag,Key,Time,Value,UpdateTime\n"
+            f"1,1,daily_report,steps,{dt_09_day},\"{json.dumps({'steps': 9123, 'distance': 6200}).replace('\"', '\"\"')}\",1\n"
+            f"1,1,daily_report,steps,{dt_08_day},\"{json.dumps({'steps': 8400, 'distance': 5800}).replace('\"', '\"\"')}\",1\n"
+            f"1,1,daily_report,calories,{dt_08_day},\"{json.dumps({'calories': 420}).replace('\"', '\"\"')}\",1\n"
+            f"1,1,daily_report,heart_rate,{dt_08_day},\"{json.dumps({'avg_rhr': 57, 'avg_hr': 72}).replace('\"', '\"\"')}\",1\n"
+        )
+        sleep_payload = {
+            "bedtime": dt_09_bed,
+            "wake_up_time": dt_09_wake,
+            "duration": 390,
+            "sleep_deep_duration": 120,
+            "sleep_light_duration": 200,
+            "sleep_rem_duration": 70,
+            "sleep_awake_duration": 0,
+            "items": [
+                {"start_time": dt_09_bed, "end_time": dt_09_bed + 7200, "state": 2},
+                {"start_time": dt_09_bed + 7200, "end_time": dt_09_bed + 19200, "state": 3},
+                {"start_time": dt_09_bed + 19200, "end_time": dt_09_wake, "state": 4},
+            ],
+        }
+        fit_csv = (
+            "Uid,Sid,Key,Time,Value,UpdateTime\n"
+            f"1,1,sleep,{dt_09_wake},\"{json.dumps(sleep_payload).replace('\"', '\"\"')}\",1\n"
+        )
+        buf = io.BytesIO()
+        with zipfile.ZipFile(buf, "w", zipfile.ZIP_DEFLATED) as zf:
+            zf.writestr("20261210_1_MiFitness_hlth_center_aggregated_fitness_data.csv", agg_csv)
+            zf.writestr("20261210_1_MiFitness_hlth_center_fitness_data.csv", fit_csv)
+        zip_bytes = buf.getvalue()
+
+        class _NoClose:
+            def __init__(self, inner): self._inner = inner
+            def __getattr__(self, name): return getattr(self._inner, name)
+            def close(self): pass
+
+        try:
+            with patch.object(health, "get_db_connection", side_effect=lambda: _NoClose(conn)):
+                client = TestClient(main.app)
+                resp = client.post(
+                    "/api/health-metrics/import-bulk",
+                    files={"file": ("export.zip", zip_bytes, "application/zip")},
+                    data={"password": ""},
+                )
+                self.assertEqual(resp.status_code, 200)
+                res = resp.json()
+                self.assertEqual(res["status"], "ok")
+                self.assertEqual(res["days_inserted"], 1)
+                self.assertEqual(res["days_filled"], 1)
+                self.assertEqual(res["sleep_stages_backfilled"], 1)
+
+                r09 = conn.execute("SELECT steps, bed_time, wake_time, sleep_stages FROM health_metrics WHERE date='2026-12-09'").fetchone()
+                self.assertEqual(r09["steps"], 10500)
+                self.assertEqual(r09["bed_time"], "22:31")
+                self.assertEqual(r09["wake_time"], "05:01")
+                st = json.loads(r09["sleep_stages"])
+                self.assertEqual(st["deep"], 120)
+                self.assertEqual(st["light"], 200)
+                self.assertEqual(st["rem"], 70)
+                self.assertEqual(len(st["segments"]), 3)
+                self.assertEqual([s["stage"] for s in st["segments"]], ["deep", "light", "rem"])
+
+                r08 = conn.execute("SELECT steps, active_calories, resting_hr FROM health_metrics WHERE date='2026-12-08'").fetchone()
+                self.assertEqual(r08["steps"], 8400)
+                self.assertEqual(r08["active_calories"], 420.0)
+                self.assertEqual(r08["resting_hr"], 57)
+        finally:
+            conn.close()
+
 
 if __name__ == "__main__":
     unittest.main()

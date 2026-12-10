@@ -1202,6 +1202,10 @@
           </div>
           <div class="flex flex-wrap items-center gap-2.5">
             <select id="dashHealthDateSelect" onchange="renderSelectedHealthDay()" class="hidden text-xs sm:text-sm font-bold px-3.5 py-2 rounded-xl bg-[#FFF0E9] border border-[#BABDB2] text-[#352116] cursor-pointer"></select>
+            <button type="button" onclick="openHealthBulkImportModal()" class="text-xs sm:text-sm font-bold px-3.5 py-2 rounded-xl bg-[#FFF0E9] border border-[#BABDB2] text-[#352116] hover:bg-[#F2E4DC] transition cursor-pointer inline-flex items-center gap-1.5">
+              <i data-lucide="upload" class="w-4 h-4 text-[#3E5247]"></i>
+              <span>Import Data</span>
+            </button>
             <button type="button" id="healthDoctorBtn" onclick="generateDoctorReviewForSelectedDay()" class="text-xs sm:text-sm font-bold px-3.5 py-2 rounded-xl bg-[#3E5247] text-[#FFF9F6] hover:bg-[#2F4037] transition cursor-pointer inline-flex items-center gap-1.5">
               <i data-lucide="stethoscope" class="w-4 h-4"></i>
               <span>Generate Review</span>
@@ -1317,6 +1321,7 @@
               <div id="healthSleepCompare" class="hidden"></div>
             </div>
             <div class="inline-flex items-center gap-1 p-0.5 rounded-xl bg-[#FFF0E9] border border-[#BABDB2]/70 text-[11px] font-bold">
+              <button type="button" data-period="day" onclick="setHealthCardPeriod('sleep','day')" class="health-pbtn-sleep px-2 py-1 rounded-lg text-[#6F7C6B] hover:text-[#352116] cursor-pointer">D</button>
               <button type="button" data-period="week" onclick="setHealthCardPeriod('sleep','week')" class="health-pbtn-sleep px-2 py-1 rounded-lg bg-[#3E5247] text-[#FFF9F6] cursor-pointer">W</button>
               <button type="button" data-period="month" onclick="setHealthCardPeriod('sleep','month')" class="health-pbtn-sleep px-2 py-1 rounded-lg text-[#6F7C6B] hover:text-[#352116] cursor-pointer">M</button>
               <button type="button" data-period="year" onclick="setHealthCardPeriod('sleep','year')" class="health-pbtn-sleep px-2 py-1 rounded-lg text-[#6F7C6B] hover:text-[#352116] cursor-pointer">Y</button>
@@ -1350,8 +1355,25 @@
             <button type="button" onclick="shiftHealthPeriod('sleep', 1)" class="px-2 py-0.5 rounded-lg hover:bg-[#FFF0E9] text-[#352116] cursor-pointer">›</button>
           </div>
 
-          <div class="h-44 w-full">
+          <div id="healthSleepBarChartWrap" class="h-44 w-full">
             <canvas id="healthSleepChart"></canvas>
+          </div>
+
+          <div id="healthSleepHypnogramWrap" class="hidden space-y-2">
+            <div id="healthSleepHypnoLegend" class="flex flex-wrap items-center gap-3 text-[11px] font-semibold text-[#6F7C6B]">
+              <span class="inline-flex items-center gap-1.5"><span class="w-2.5 h-2.5 rounded-full bg-[#2D35B8]"></span>Deep</span>
+              <span class="inline-flex items-center gap-1.5"><span class="w-2.5 h-2.5 rounded-full bg-[#4B83F2]"></span>Light</span>
+              <span class="inline-flex items-center gap-1.5"><span class="w-2.5 h-2.5 rounded-full bg-[#59C1F7]"></span>REM</span>
+              <span class="inline-flex items-center gap-1.5"><span class="w-2.5 h-2.5 rounded-full bg-[#D05D0A]"></span>Awake</span>
+            </div>
+            <div id="healthSleepHypnoBox" class="relative w-full h-40 rounded-xl border border-[#BABDB2]/50 bg-[#FFF0E9]/25 overflow-hidden select-none">
+              <canvas id="healthSleepHypnoCanvas" class="w-full h-full block cursor-crosshair"></canvas>
+              <div id="healthSleepHypnoTooltip" class="hidden pointer-events-none absolute z-20 rounded-xl bg-[#242424] text-white px-2.5 py-1.5 text-[11px] shadow-lg whitespace-nowrap"></div>
+            </div>
+            <div class="flex items-center justify-between text-[10px] font-semibold text-[#6F7C6B] tabular-nums">
+              <span id="healthSleepHypnoBed">--</span>
+              <span id="healthSleepHypnoWake">--</span>
+            </div>
           </div>
 
           <div class="border-t border-[#BABDB2]/40 pt-2.5 grid grid-cols-2 gap-3 text-xs">
@@ -1489,26 +1511,38 @@
         </div>
 
         <div class="grid grid-cols-1 lg:grid-cols-12 gap-4 items-start">
-          <!-- LEFT COLUMN: Compact Square Monthly Calendar + Scrollable Selected-Day Workouts -->
+          <!-- LEFT COLUMN: Finance-Sized Monthly Calendar + Scrollable Selected-Day Workouts -->
           <div class="lg:col-span-4 flex flex-col gap-3">
-            <!-- Calendar Box -->
-            <div class="rounded-2xl border border-[#BABDB2]/80 bg-[#FFF0E9]/35 p-3">
-              <div class="max-w-[268px] mx-auto w-full space-y-2">
-                <div class="flex items-center justify-between">
-                  <button type="button" onclick="shiftWorkoutsCalMonth(-1)" class="px-2 py-0.5 rounded-lg hover:bg-[#FFF0E9] text-xs font-bold text-[#352116] cursor-pointer">‹</button>
-                  <span id="healthWorkoutsCalMonthLabel" class="text-xs font-extrabold text-[#352116] tabular-nums">--/--</span>
-                  <button type="button" onclick="shiftWorkoutsCalMonth(1)" class="px-2 py-0.5 rounded-lg hover:bg-[#FFF0E9] text-xs font-bold text-[#352116] cursor-pointer">›</button>
+            <!-- Calendar Box (Matched to Finance Transaction Calendar) -->
+            <div class="bg-[#FFF9F6] rounded-2xl border border-[#BABDB2] shadow-2xs p-4 sm:p-5 space-y-3.5">
+              <div class="flex items-center justify-between border-b border-[#BABDB2]/70 pb-3">
+                <div class="flex items-center gap-2">
+                  <div class="w-8 h-8 rounded-xl bg-[#EEF1ED] text-[#3E5247] flex items-center justify-center border border-[#CFD5CE]">
+                    <i data-lucide="calendar-days" class="w-4 h-4"></i>
+                  </div>
+                  <div>
+                    <h3 class="font-extrabold text-sm text-[#352116] tracking-tight">Workout Calendar</h3>
+                    <p id="healthWorkoutsCalMonthLabel" class="text-[11px] font-semibold text-[#6F7C6B] tabular-nums">--/--</p>
+                  </div>
                 </div>
-                <div class="grid grid-cols-7 gap-1 text-center text-[10px] font-extrabold text-[#6F7C6B] uppercase tracking-wider">
-                  <div class="py-0.5">M</div>
-                  <div class="py-0.5">T</div>
-                  <div class="py-0.5">W</div>
-                  <div class="py-0.5">T</div>
-                  <div class="py-0.5">F</div>
-                  <div class="py-0.5 text-[#D05D0A]">S</div>
-                  <div class="py-0.5 text-[#D05D0A]">S</div>
+                <div class="flex items-center gap-1">
+                  <button type="button" onclick="shiftWorkoutsCalMonth(-1)" class="px-2 py-1 rounded-lg hover:bg-[#FFF0E9] text-xs font-bold text-[#352116] cursor-pointer">‹</button>
+                  <button type="button" onclick="shiftWorkoutsCalMonth(1)" class="px-2 py-1 rounded-lg hover:bg-[#FFF0E9] text-xs font-bold text-[#352116] cursor-pointer">›</button>
                 </div>
-                <div id="healthWorkoutsCalGrid" class="grid grid-cols-7 gap-1"></div>
+              </div>
+              <div class="grid grid-cols-7 gap-1 text-center text-[10px] font-extrabold text-[#6F7C6B] uppercase tracking-wider">
+                <div class="py-1">Mon</div>
+                <div class="py-1">Tue</div>
+                <div class="py-1">Wed</div>
+                <div class="py-1">Thu</div>
+                <div class="py-1">Fri</div>
+                <div class="py-1 text-[#D05D0A]">Sat</div>
+                <div class="py-1 text-[#D05D0A]">Sun</div>
+              </div>
+              <div id="healthWorkoutsCalGrid" class="grid grid-cols-7 gap-1"></div>
+              <div id="healthWorkoutsCalFooter" class="pt-2.5 border-t border-[#BABDB2]/60 flex items-center justify-between text-[11px] text-[#6F7C6B]">
+                <span>0 active days this month</span>
+                <span class="font-bold text-[#3E5247]">Click a day to view</span>
               </div>
             </div>
 
@@ -1525,7 +1559,7 @@
           </div>
 
           <!-- RIGHT COLUMN: Tall Scrollable Workout Detail + Strava Charts Box -->
-          <div id="healthWorkoutDetailPanel" class="lg:col-span-8 rounded-2xl border border-[#BABDB2]/80 bg-[#FFF9F6] p-4 sm:p-5 lg:h-[560px] overflow-y-auto space-y-4">
+          <div id="healthWorkoutDetailPanel" class="lg:col-span-8 rounded-2xl border border-[#BABDB2]/80 bg-[#FFF9F6] p-4 sm:p-5 lg:h-[620px] overflow-y-auto space-y-4">
             <div class="h-full flex items-center justify-center text-xs text-[#9BA59D]">Select a workout to view full details.</div>
           </div>
         </div>
@@ -1550,6 +1584,42 @@
               <tr><td colspan="6" class="py-3 text-[#9BA59D]">Loading...</td></tr>
             </tbody>
           </table>
+        </div>
+      </div>
+
+      <!-- Bulk Health Data Import Modal (Mi Fitness ZIP / CSV / JSON) -->
+      <div id="healthBulkImportModal" class="hidden fixed inset-0 z-50 bg-[#1B120C]/45 backdrop-blur-2xs flex items-center justify-center p-4">
+        <div class="bg-[#FFF9F6] border border-[#BABDB2] rounded-2xl shadow-xl max-w-md w-full p-5 space-y-4">
+          <div class="flex items-center justify-between border-b border-[#BABDB2]/60 pb-3">
+            <div class="flex items-center gap-2">
+              <div class="w-8 h-8 rounded-xl bg-[#EEF1ED] text-[#3E5247] flex items-center justify-center">
+                <i data-lucide="upload" class="w-4 h-4"></i>
+              </div>
+              <div>
+                <h4 class="font-extrabold text-sm text-[#352116]">Import Monthly Health Data</h4>
+                <p class="text-[11px] text-[#6F7C6B]">Mi Fitness (.zip / .csv) or JSON · Fill missing only</p>
+              </div>
+            </div>
+            <button type="button" onclick="closeHealthBulkImportModal()" class="text-[#6F7C6B] hover:text-[#352116] font-bold text-sm px-2 py-1 cursor-pointer">✕</button>
+          </div>
+          <div class="space-y-3 text-xs">
+            <p class="text-[#6F7C6B] leading-relaxed">
+              Existing daily synced values (Steps, Sleep, HR, Calories) are preserved. Only missing fields, unsynced days, and detailed Sleep Stages (Deep / Light / REM) will be backfilled.
+            </p>
+            <div>
+              <label class="block font-bold text-[#352116] mb-1">Export File (.zip, .csv, .json)</label>
+              <input type="file" id="healthImportFileInput" accept=".zip,.csv,.json" class="w-full text-xs border border-[#BABDB2] rounded-xl p-2 bg-white cursor-pointer" />
+            </div>
+            <div>
+              <label class="block font-bold text-[#352116] mb-1">ZIP Password (if encrypted)</label>
+              <input type="text" id="healthImportPasswordInput" placeholder="e.g. 8XDQGzNXVVHYbthX" class="w-full text-xs border border-[#BABDB2] rounded-xl px-3 py-2 bg-white" />
+            </div>
+            <div id="healthImportResultBox" class="hidden rounded-xl border border-[#BABDB2]/70 bg-[#EEF1ED]/60 p-3 text-[11px] text-[#352116]"></div>
+          </div>
+          <div class="flex items-center justify-end gap-2 pt-2 border-t border-[#BABDB2]/60">
+            <button type="button" onclick="closeHealthBulkImportModal()" class="px-3.5 py-2 rounded-xl border border-[#BABDB2] text-xs font-bold text-[#352116] hover:bg-[#FFF0E9] cursor-pointer">Close</button>
+            <button type="button" id="healthImportSubmitBtn" onclick="submitHealthBulkImport()" class="px-4 py-2 rounded-xl bg-[#3E5247] hover:bg-[#2F4037] text-[#FFF9F6] text-xs font-bold cursor-pointer">Upload &amp; Backfill</button>
+          </div>
         </div>
       </div>
     </section>
@@ -2035,6 +2105,42 @@
             </thead>
             <tbody id="hustModulesTableBody"></tbody>
           </table>
+        </div>
+      </div>
+
+      <!-- Bulk Health Data Import Modal (Mi Fitness ZIP / CSV / JSON) -->
+      <div id="healthBulkImportModal" class="hidden fixed inset-0 z-50 bg-[#1B120C]/45 backdrop-blur-2xs flex items-center justify-center p-4">
+        <div class="bg-[#FFF9F6] border border-[#BABDB2] rounded-2xl shadow-xl max-w-md w-full p-5 space-y-4">
+          <div class="flex items-center justify-between border-b border-[#BABDB2]/60 pb-3">
+            <div class="flex items-center gap-2">
+              <div class="w-8 h-8 rounded-xl bg-[#EEF1ED] text-[#3E5247] flex items-center justify-center">
+                <i data-lucide="upload" class="w-4 h-4"></i>
+              </div>
+              <div>
+                <h4 class="font-extrabold text-sm text-[#352116]">Import Monthly Health Data</h4>
+                <p class="text-[11px] text-[#6F7C6B]">Mi Fitness (.zip / .csv) or JSON · Fill missing only</p>
+              </div>
+            </div>
+            <button type="button" onclick="closeHealthBulkImportModal()" class="text-[#6F7C6B] hover:text-[#352116] font-bold text-sm px-2 py-1 cursor-pointer">✕</button>
+          </div>
+          <div class="space-y-3 text-xs">
+            <p class="text-[#6F7C6B] leading-relaxed">
+              Existing daily synced values (Steps, Sleep, HR, Calories) are preserved. Only missing fields, unsynced days, and detailed Sleep Stages (Deep / Light / REM) will be backfilled.
+            </p>
+            <div>
+              <label class="block font-bold text-[#352116] mb-1">Export File (.zip, .csv, .json)</label>
+              <input type="file" id="healthImportFileInput" accept=".zip,.csv,.json" class="w-full text-xs border border-[#BABDB2] rounded-xl p-2 bg-white cursor-pointer" />
+            </div>
+            <div>
+              <label class="block font-bold text-[#352116] mb-1">ZIP Password (if encrypted)</label>
+              <input type="text" id="healthImportPasswordInput" placeholder="e.g. 8XDQGzNXVVHYbthX" class="w-full text-xs border border-[#BABDB2] rounded-xl px-3 py-2 bg-white" />
+            </div>
+            <div id="healthImportResultBox" class="hidden rounded-xl border border-[#BABDB2]/70 bg-[#EEF1ED]/60 p-3 text-[11px] text-[#352116]"></div>
+          </div>
+          <div class="flex items-center justify-end gap-2 pt-2 border-t border-[#BABDB2]/60">
+            <button type="button" onclick="closeHealthBulkImportModal()" class="px-3.5 py-2 rounded-xl border border-[#BABDB2] text-xs font-bold text-[#352116] hover:bg-[#FFF0E9] cursor-pointer">Close</button>
+            <button type="button" id="healthImportSubmitBtn" onclick="submitHealthBulkImport()" class="px-4 py-2 rounded-xl bg-[#3E5247] hover:bg-[#2F4037] text-[#FFF9F6] text-xs font-bold cursor-pointer">Upload &amp; Backfill</button>
+          </div>
         </div>
       </div>
     </section>

@@ -332,6 +332,197 @@
     });
   }
 
+  let _hypnoRenderedRects = [];
+  let _hypnoHoverX = null;
+
+  function renderSleepHypnogram(targetDateIso) {
+    const barWrap = document.getElementById('healthSleepBarChartWrap');
+    const hypnoWrap = document.getElementById('healthSleepHypnogramWrap');
+    const canvas = document.getElementById('healthSleepHypnoCanvas');
+    const box = document.getElementById('healthSleepHypnoBox');
+    const tooltip = document.getElementById('healthSleepHypnoTooltip');
+    const legendEl = document.getElementById('healthSleepHypnoLegend');
+    const bedEl = document.getElementById('healthSleepHypnoBed');
+    const wakeEl = document.getElementById('healthSleepHypnoWake');
+    const lbl = document.getElementById('healthSleepPeriodLabel');
+    const tot = document.getElementById('healthSleepSummaryTotal');
+    const avg = document.getElementById('healthSleepSummaryAvg');
+    const cmp = document.getElementById('healthSleepCompare');
+
+    if (barWrap) barWrap.classList.add('hidden');
+    if (hypnoWrap) hypnoWrap.classList.remove('hidden');
+
+    const rec = _allDaysLite.find((d) => d.date === targetDateIso)
+      || _healthHistory.find((d) => d.date === targetDateIso)
+      || null;
+    const dtObj = parseIsoDate(targetDateIso);
+    if (lbl) lbl.textContent = `${dtObj.getDate()} ${MONTHS_SHORT[dtObj.getMonth()]} ${dtObj.getFullYear()}`;
+    if (tot) tot.textContent = rec ? formatSleepHoursShort(rec.sleep_minutes || 0) : '0h';
+
+    const stObj = (rec && rec.sleep_stages_obj) || {};
+    const segs = Array.isArray(stObj.segments) ? stObj.segments : [];
+    const deepM = Number(stObj.deep || 0);
+    const lightM = Number(stObj.light || 0);
+    const remM = Number(stObj.rem || 0);
+    const awakeM = Number(stObj.awake || 0);
+
+    if (avg) {
+      avg.textContent = segs.length ? `Deep ${deepM}m · REM ${remM}m` : 'No stage cycle';
+    }
+    if (cmp) cmp.textContent = rec && rec.bed_time ? `${rec.bed_time} → ${rec.wake_time || '--'}` : 'Sleep stages';
+    if (bedEl) bedEl.textContent = (rec && rec.bed_time) ? `${rec.bed_time} Fell asleep` : (segs[0] ? `${segs[0].start} Fell asleep` : '--');
+    if (wakeEl) wakeEl.textContent = (rec && rec.wake_time) ? `${rec.wake_time} Woke up` : (segs.length ? `${segs[segs.length - 1].end} Woke up` : '--');
+
+    if (legendEl) {
+      legendEl.innerHTML = `
+        <span class="inline-flex items-center gap-1.5"><span class="w-2.5 h-2.5 rounded-full bg-[#2D35B8]"></span>Deep ${deepM > 0 ? deepM + 'm' : ''}</span>
+        <span class="inline-flex items-center gap-1.5"><span class="w-2.5 h-2.5 rounded-full bg-[#4B83F2]"></span>Light ${lightM > 0 ? lightM + 'm' : ''}</span>
+        <span class="inline-flex items-center gap-1.5"><span class="w-2.5 h-2.5 rounded-full bg-[#59C1F7]"></span>REM ${remM > 0 ? remM + 'm' : ''}</span>
+        ${awakeM > 0 ? `<span class="inline-flex items-center gap-1.5"><span class="w-2.5 h-2.5 rounded-full bg-[#D05D0A]"></span>Awake ${awakeM}m</span>` : ''}
+      `;
+    }
+
+    if (!canvas || !box) return;
+    const dpr = window.devicePixelRatio || 1;
+    const w = box.clientWidth || 320;
+    const h = box.clientHeight || 160;
+    canvas.width = w * dpr;
+    canvas.height = h * dpr;
+    const ctx = canvas.getContext('2d');
+    ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+    ctx.clearRect(0, 0, w, h);
+    _hypnoRenderedRects = [];
+
+    if (!segs.length) {
+      if (tooltip) tooltip.classList.add('hidden');
+      ctx.fillStyle = '#9BA59D';
+      ctx.font = '600 11px sans-serif';
+      ctx.textAlign = 'center';
+      ctx.fillText('No sleep stage timeline for this day (use Import Data).', w / 2, h / 2);
+      return;
+    }
+
+    const STAGE_STYLE = {
+      awake: { label: 'Awake', color: '#D05D0A', topPct: 0.08, botPct: 0.24 },
+      rem:   { label: 'REM',   color: '#59C1F7', topPct: 0.22, botPct: 0.44 },
+      light: { label: 'Light', color: '#4B83F2', topPct: 0.46, botPct: 0.72 },
+      deep:  { label: 'Deep',  color: '#2D35B8', topPct: 0.74, botPct: 0.94 },
+    };
+
+    const padX = 8;
+    const drawW = Math.max(40, w - padX * 2);
+    const totMin = segs.reduce((acc, s) => acc + Math.max(1, Number(s.duration_min || 1)), 0);
+    const hasTs = segs.every((s) => Number(s.start_ts || 0) > 0 && Number(s.end_ts || 0) > Number(s.start_ts || 0));
+    const minTs = hasTs ? Number(segs[0].start_ts) : 0;
+    const maxTs = hasTs ? Math.max(minTs + 60, Number(segs[segs.length - 1].end_ts)) : totMin;
+
+    // Subtle dashed horizontal tier guidelines
+    ctx.save();
+    ctx.setLineDash([3, 3]);
+    ctx.strokeStyle = 'rgba(186, 189, 178, 0.45)';
+    ctx.lineWidth = 1;
+    [0.24, 0.46, 0.74].forEach((pct) => {
+      const yy = Math.round(h * pct) + 0.5;
+      ctx.beginPath();
+      ctx.moveTo(padX, yy);
+      ctx.lineTo(w - padX, yy);
+      ctx.stroke();
+    });
+    ctx.restore();
+
+    let curMin = 0;
+    let prevRect = null;
+    segs.forEach((seg) => {
+      const st = STAGE_STYLE[seg.stage] || STAGE_STYLE.light;
+      const dur = Math.max(1, Number(seg.duration_min || 1));
+      let x1, x2;
+      if (hasTs) {
+        x1 = padX + ((Number(seg.start_ts) - minTs) / (maxTs - minTs)) * drawW;
+        x2 = padX + ((Number(seg.end_ts) - minTs) / (maxTs - minTs)) * drawW;
+      } else {
+        x1 = padX + (curMin / totMin) * drawW;
+        curMin += dur;
+        x2 = padX + (curMin / totMin) * drawW;
+      }
+      const bw = Math.max(2, x2 - x1);
+      const y1 = Math.round(h * st.topPct);
+      const y2 = Math.round(h * st.botPct);
+      const bh = Math.max(6, y2 - y1);
+
+      if (prevRect) {
+        const cx = x1;
+        const cyTop = Math.min(prevRect.y1, y1);
+        const cyBot = Math.max(prevRect.y2, y2);
+        ctx.fillStyle = st.color;
+        ctx.globalAlpha = 0.45;
+        ctx.fillRect(cx - 1, cyTop, 2, Math.max(2, cyBot - cyTop));
+        ctx.globalAlpha = 1.0;
+      }
+
+      ctx.fillStyle = st.color;
+      ctx.beginPath();
+      if (ctx.roundRect) {
+        ctx.roundRect(x1, y1, bw, bh, 3);
+      } else {
+        ctx.rect(x1, y1, bw, bh);
+      }
+      ctx.fill();
+
+      const rectInfo = { x1, x2: x1 + bw, y1, y2, seg, style: st };
+      _hypnoRenderedRects.push(rectInfo);
+      prevRect = rectInfo;
+    });
+
+    if (_hypnoHoverX !== null) {
+      ctx.save();
+      ctx.strokeStyle = 'rgba(53, 33, 22, 0.45)';
+      ctx.lineWidth = 1;
+      ctx.beginPath();
+      ctx.moveTo(_hypnoHoverX, 4);
+      ctx.lineTo(_hypnoHoverX, h - 4);
+      ctx.stroke();
+      ctx.restore();
+    }
+
+    if (!box.dataset.hypnoBound) {
+      box.dataset.hypnoBound = '1';
+      const handleMove = (clientX) => {
+        if (!_hypnoRenderedRects.length) return;
+        const bRect = box.getBoundingClientRect();
+        const relX = Math.max(0, Math.min(bRect.width, clientX - bRect.left));
+        const hit = _hypnoRenderedRects.find((r) => relX >= r.x1 && relX <= r.x2)
+          || _hypnoRenderedRects.reduce((best, r) => (Math.abs((r.x1 + r.x2) / 2 - relX) < Math.abs((best.x1 + best.x2) / 2 - relX) ? r : best), _hypnoRenderedRects[0]);
+        if (!hit) return;
+        _hypnoHoverX = relX;
+        renderSleepHypnogram(box.dataset.currentDate || targetDateIso);
+        if (tooltip) {
+          tooltip.innerHTML = `
+            <div class="flex items-center gap-1.5 font-extrabold">
+              <span class="w-2 h-2 rounded-full inline-block" style="background:${hit.style.color}"></span>
+              <span>${hit.style.label} ${hit.seg.duration_min} mins</span>
+            </div>
+            <div class="text-[10px] text-[#CFCFCF] tabular-nums mt-0.5">${escapeHtmlStr(hit.seg.start)}–${escapeHtmlStr(hit.seg.end)}</div>
+          `;
+          tooltip.classList.remove('hidden');
+          const tw = tooltip.offsetWidth || 120;
+          const leftPx = Math.max(6, Math.min(bRect.width - tw - 6, relX - tw / 2));
+          tooltip.style.left = `${leftPx}px`;
+          tooltip.style.top = '6px';
+        }
+      };
+      box.addEventListener('mousemove', (ev) => handleMove(ev.clientX));
+      box.addEventListener('touchmove', (ev) => {
+        if (ev.touches && ev.touches[0]) handleMove(ev.touches[0].clientX);
+      }, { passive: true });
+      box.addEventListener('mouseleave', () => {
+        _hypnoHoverX = null;
+        if (tooltip) tooltip.classList.add('hidden');
+        renderSleepHypnogram(box.dataset.currentDate || targetDateIso);
+      });
+    }
+    box.dataset.currentDate = targetDateIso;
+  }
+
   function renderPeriodChart(metric) {
     const p = _periods[metric] || 'week';
     const off = _offsets[metric] || 0;
@@ -352,19 +543,31 @@
         ? (pd.hasHourly ? `Hourly breakdown (${pd.periodLabel})` : 'Daily total only (enable Group by: Hour in Shortcut)')
         : (pd.avg > 0 ? `Avg: ${Math.round(pd.avg).toLocaleString('en-US')} steps/day` : 'No data in period');
     } else if (metric === 'sleep') {
-      if (p === 'schedule') {
-        renderSleepScheduleChart();
+      const barWrap = document.getElementById('healthSleepBarChartWrap');
+      const hypnoWrap = document.getElementById('healthSleepHypnogramWrap');
+      if (p === 'day') {
+        const anchorIso = _selectedDate || _todayDate || (_healthHistory[0] && _healthHistory[0].date) || toIsoDate(new Date());
+        const dt = parseIsoDate(anchorIso);
+        dt.setDate(dt.getDate() + off);
+        _hypnoHoverX = null;
+        renderSleepHypnogram(toIsoDate(dt));
       } else {
-        const pd = buildCalendarPeriodData('sleep', p, off);
-        _sleepChartInstance = renderPeriodBarChart('healthSleepChart', _sleepChartInstance, pd, '#3E5247', 'hours', true);
-        const lbl = document.getElementById('healthSleepPeriodLabel');
-        const tot = document.getElementById('healthSleepSummaryTotal');
-        const avg = document.getElementById('healthSleepSummaryAvg');
-        const cmp = document.getElementById('healthSleepCompare');
-        if (lbl) lbl.textContent = pd.periodLabel;
-        if (tot) tot.textContent = formatSleepHoursShort(pd.total);
-        if (avg) avg.textContent = `${formatSleepHoursShort(pd.avg)} / night`;
-        if (cmp) cmp.textContent = pd.avg > 0 ? `Avg: ${formatSleepHoursShort(pd.avg)}` : 'No data in period';
+        if (barWrap) barWrap.classList.remove('hidden');
+        if (hypnoWrap) hypnoWrap.classList.add('hidden');
+        if (p === 'schedule') {
+          renderSleepScheduleChart();
+        } else {
+          const pd = buildCalendarPeriodData('sleep', p, off);
+          _sleepChartInstance = renderPeriodBarChart('healthSleepChart', _sleepChartInstance, pd, '#3E5247', 'hours', true);
+          const lbl = document.getElementById('healthSleepPeriodLabel');
+          const tot = document.getElementById('healthSleepSummaryTotal');
+          const avg = document.getElementById('healthSleepSummaryAvg');
+          const cmp = document.getElementById('healthSleepCompare');
+          if (lbl) lbl.textContent = pd.periodLabel;
+          if (tot) tot.textContent = formatSleepHoursShort(pd.total);
+          if (avg) avg.textContent = `${formatSleepHoursShort(pd.avg)} / night`;
+          if (cmp) cmp.textContent = pd.avg > 0 ? `Avg: ${formatSleepHoursShort(pd.avg)}` : 'No data in period';
+        }
       }
     } else if (metric === 'calories') {
       const pd = buildCalendarPeriodData('calories', p, off);
@@ -938,24 +1141,26 @@
 
     let html = '';
     for (let i = 0; i < startOffset; i++) {
-      html += '<div class="aspect-square w-full rounded-lg bg-transparent"></div>';
+      html += '<div class="h-12 rounded-xl bg-transparent"></div>';
     }
 
+    let activeDaysInMonth = 0;
     for (let d = 1; d <= daysInMonth; d++) {
       const dd = String(d).padStart(2, '0');
       const dateKey = `${year}-${String(month).padStart(2, '0')}-${dd}`;
       const list = byDate[dateKey] || [];
       const count = list.length;
+      if (count > 0) activeDaysInMonth += 1;
       const isSelected = _workoutsSelectedDate === dateKey;
       const isToday = todayKey === dateKey;
 
-      let cellClass = 'bg-white border-[#BABDB2]/60 text-[#352116] hover:bg-[#FFF0E9] font-semibold';
+      let cellClass = 'bg-[#FFF0E9]/60 border-[#BABDB2]/50 text-[#352116] hover:bg-[#F2E4DC] font-semibold';
       if (count >= 2) {
-        cellClass = 'bg-[#3E5247] border-[#26352D] text-white font-extrabold hover:opacity-95';
+        cellClass = 'bg-[#3E5247] border-[#26352D] text-[#FFF9F6] font-extrabold hover:opacity-95';
       } else if (count === 1) {
-        cellClass = 'bg-[#5A7264] border-[#3E5247] text-white font-bold hover:opacity-95';
+        cellClass = 'bg-[#5A7264] border-[#3E5247] text-[#FFF9F6] font-bold hover:opacity-95';
       } else if (isToday) {
-        cellClass = 'bg-white border-[#3E5247] text-[#352116] font-extrabold hover:bg-[#FFF0E9]';
+        cellClass = 'bg-[#EEF1ED] border-[#3E5247] text-[#352116] font-extrabold';
       }
 
       if (isSelected) {
@@ -964,13 +1169,20 @@
 
       html += `
         <button type="button" onclick="selectWorkoutDate('${dateKey}')"
-          class="aspect-square w-full rounded-lg border ${cellClass} flex items-center justify-center transition cursor-pointer">
+          class="h-12 rounded-xl border ${cellClass} flex flex-col items-center justify-center p-1 transition cursor-pointer">
           <span class="text-[11px] leading-none tabular-nums">${d}</span>
         </button>
       `;
     }
 
     grid.innerHTML = html;
+    const footerEl = document.getElementById('healthWorkoutsCalFooter');
+    if (footerEl) {
+      footerEl.innerHTML = `
+        <span>${activeDaysInMonth} active day${activeDaysInMonth === 1 ? '' : 's'} this month</span>
+        <span class="font-bold text-[#3E5247]">Click a day to view</span>
+      `;
+    }
   }
 
   function renderSelectedDayWorkouts() {
@@ -1050,6 +1262,7 @@
           tension: 0.3,
           pointRadius: 0,
           pointHitRadius: 10,
+          pointStyle: 'circle',
         }],
       },
       options: {
@@ -1058,7 +1271,12 @@
         plugins: {
           legend: { display: false },
           tooltip: {
+            usePointStyle: true,
+            boxWidth: 8,
+            boxHeight: 8,
+            boxPadding: 5,
             callbacks: {
+              labelPointStyle: () => ({ pointStyle: 'circle', rotation: 0 }),
               label: (ctx) => `${ctx.parsed.y} ${unit}`,
             },
           },
@@ -1419,6 +1637,49 @@
         btn.innerHTML = origHtml;
         if (window.lucide) lucide.createIcons({ root: btn });
       }
+    }
+  };
+
+  window.openHealthBulkImportModal = function () {
+    const m = document.getElementById('healthBulkImportModal');
+    const resBox = document.getElementById('healthImportResultBox');
+    if (resBox) { resBox.classList.add('hidden'); resBox.textContent = ''; }
+    if (m) m.classList.remove('hidden');
+    if (window.lucide && m) lucide.createIcons({ root: m });
+  };
+
+  window.closeHealthBulkImportModal = function () {
+    const m = document.getElementById('healthBulkImportModal');
+    if (m) m.classList.add('hidden');
+  };
+
+  window.submitHealthBulkImport = async function () {
+    const fileInp = document.getElementById('healthImportFileInput');
+    const pwdInp = document.getElementById('healthImportPasswordInput');
+    const btn = document.getElementById('healthImportSubmitBtn');
+    const resBox = document.getElementById('healthImportResultBox');
+    const file = fileInp && fileInp.files ? fileInp.files[0] : null;
+    if (!file) {
+      if (typeof showToast === 'function') showToast('Please choose a .zip, .csv, or .json file.', 'error');
+      return;
+    }
+    const fd = new FormData();
+    fd.append('file', file);
+    fd.append('password', pwdInp ? String(pwdInp.value || '').trim() : '');
+    if (btn) { btn.disabled = true; btn.textContent = 'Importing...'; }
+    try {
+      const res = await fetch('/api/health-metrics/import-bulk', { method: 'POST', body: fd });
+      const data = await res.json().catch(() => ({}));
+      if (!res.ok) throw new Error(data.detail || `HTTP ${res.status}`);
+      const msg = `Processed ${data.days_processed} days: ${data.days_inserted} new, ${data.days_filled} backfilled, ${data.sleep_stages_backfilled} sleep stage timelines added.`;
+      if (resBox) { resBox.textContent = msg; resBox.classList.remove('hidden'); }
+      if (typeof showToast === 'function') showToast('Health data backfilled!', 'success');
+      await window.loadHealthSummary();
+    } catch (e) {
+      if (resBox) { resBox.textContent = e.message || 'Import failed'; resBox.classList.remove('hidden'); }
+      if (typeof showToast === 'function') showToast(e.message || 'Import failed', 'error');
+    } finally {
+      if (btn) { btn.disabled = false; btn.textContent = 'Upload & Backfill'; }
     }
   };
 
