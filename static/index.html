@@ -322,13 +322,13 @@
             </div>
 
             <!-- 6. Health Tab Controls -->
-            <div id="headerHealthControls" class="hidden flex items-center gap-1 bg-[#F2E4DC] p-1 rounded-2xl border border-[#BABDB2] shadow-2xs">
-              <button type="button" onclick="shiftSelectedHealthDay(-1)" title="Previous day" class="p-1 sm:p-1.5 rounded-xl hover:bg-[#FFF9F6] text-[#6F7C6B] hover:text-[#352116] transition cursor-pointer">
-                <i data-lucide="chevron-left" class="w-3.5 h-3.5 sm:w-4 sm:h-4"></i>
+            <div id="headerHealthControls" class="hidden flex items-center gap-1.5">
+              <button type="button" onclick="shiftSelectedHealthDay(-1)" title="Previous day" class="w-8 h-8 flex items-center justify-center rounded-xl bg-[#FFF9F6] hover:bg-[#F2E4DC] border border-[#BABDB2] text-[#352116] shadow-2xs transition cursor-pointer">
+                <i data-lucide="chevron-left" class="w-4 h-4"></i>
               </button>
-              <select id="dashHealthDateSelect" onchange="renderSelectedHealthDay()" class="text-xs font-bold px-2.5 py-1 rounded-xl bg-[#FFF9F6] border border-[#BABDB2]/70 text-[#352116] cursor-pointer"></select>
-              <button type="button" onclick="shiftSelectedHealthDay(1)" title="Next day" class="p-1 sm:p-1.5 rounded-xl hover:bg-[#FFF9F6] text-[#6F7C6B] hover:text-[#352116] transition cursor-pointer">
-                <i data-lucide="chevron-right" class="w-3.5 h-3.5 sm:w-4 sm:h-4"></i>
+              <select id="dashHealthDateSelect" onchange="renderSelectedHealthDay()" class="h-8 text-xs font-bold px-3 rounded-xl bg-[#FFF9F6] border border-[#BABDB2] text-[#352116] shadow-2xs cursor-pointer"></select>
+              <button type="button" onclick="shiftSelectedHealthDay(1)" title="Next day" class="w-8 h-8 flex items-center justify-center rounded-xl bg-[#FFF9F6] hover:bg-[#F2E4DC] border border-[#BABDB2] text-[#352116] shadow-2xs transition cursor-pointer">
+                <i data-lucide="chevron-right" class="w-4 h-4"></i>
               </button>
             </div>
 
