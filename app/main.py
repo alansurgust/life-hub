@@ -525,6 +525,14 @@ async def startup_cloud_listener():
                                 await check_and_send_calendar_reminders()
                             except Exception as rem_err:
                                 logger.debug(f"[CalendarReminder] Loop error: {rem_err}")
+                        if tick % 6 == 0:
+                            try:
+                                from app.routers.strava_sync import is_strava_configured, sync_strava_workouts
+                                if is_strava_configured():
+                                    await asyncio.to_thread(sync_strava_workouts, per_page=20)
+                            except Exception as strava_err:
+                                logger.debug(f"[StravaSync] Loop error: {strava_err}")
+
                         tick += 1
                         await asyncio.sleep(300)
 

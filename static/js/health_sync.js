@@ -742,6 +742,9 @@
       renderPeriodChart('steps');
       renderPeriodChart('sleep');
       renderPeriodChart('calories');
+      if (typeof window.loadHealthWorkouts === 'function') {
+        window.loadHealthWorkouts();
+      }
 
       const tbody = document.getElementById('healthHistoryTableBody');
       if (tbody) {
@@ -813,6 +816,120 @@
     } catch (_) {
       urlEl.select();
       document.execCommand('copy');
+    }
+  };
+
+  function sportIconName(sportType) {
+    const s = String(sportType || '').toLowerCase();
+    if (s.includes('run')) return 'zap';
+    if (s.includes('walk') || s.includes('hike')) return 'footprints';
+    if (s.includes('swim')) return 'waves';
+    if (s.includes('ride') || s.includes('cycl') || s.includes('bike')) return 'bike';
+    return 'dumbbell';
+  }
+
+  function escapeHtmlStr(val) {
+    return String(val || '')
+      .replace(/&/g, '&amp;')
+      .replace(/</g, '&lt;')
+      .replace(/>/g, '&gt;')
+      .replace(/"/g, '&quot;');
+  }
+
+  function renderHealthWorkoutsPayload(data) {
+    const wk = (data && data.week_summary) || {};
+    const mo = (data && data.month_summary) || {};
+    const wkCountEl = document.getElementById('healthWorkoutsWeekCount');
+    const wkDurEl = document.getElementById('healthWorkoutsWeekDur');
+    const moCountEl = document.getElementById('healthWorkoutsMonthCount');
+    const moDurEl = document.getElementById('healthWorkoutsMonthDur');
+    if (wkCountEl) wkCountEl.textContent = `${Number(wk.count || 0)} sessions`;
+    if (wkDurEl) wkDurEl.textContent = wk.duration_label || '0m';
+    if (moCountEl) moCountEl.textContent = `${Number(mo.count || 0)} sessions`;
+    if (moDurEl) moDurEl.textContent = mo.duration_label || '0m';
+
+    const listEl = document.getElementById('healthWorkoutsList');
+    if (!listEl) return;
+    const items = (data && Array.isArray(data.workouts)) ? data.workouts : [];
+    if (!items.length) {
+      const msg = (data && data.configured === false)
+        ? 'Strava is not configured yet.'
+        : 'No workouts synced yet. Click "Sync Strava" to import.';
+      listEl.innerHTML = `<div class="py-3 text-xs text-[#9BA59D]">${msg}</div>`;
+    } else {
+      listEl.innerHTML = items.slice(0, 10).map((w) => {
+        const icon = sportIconName(w.sport_type);
+        const dtTxt = [w.date, w.start_time].filter(Boolean).join(' · ');
+        const metaParts = [w.duration_label || '0m'];
+        if (Number(w.distance_km || 0) > 0) metaParts.push(`${Number(w.distance_km).toFixed(2)} km`);
+        if (Number(w.avg_hr || 0) > 0) metaParts.push(`${Math.round(Number(w.avg_hr))} bpm`);
+        if (Number(w.calories || 0) > 0) metaParts.push(`${Math.round(Number(w.calories))} kcal`);
+        return `
+          <div class="py-2.5 flex items-center justify-between gap-3 text-xs">
+            <div class="flex items-center gap-2.5 min-w-0">
+              <div class="w-7 h-7 rounded-xl bg-[#EEF1ED] text-[#3E5247] flex items-center justify-center shrink-0">
+                <i data-lucide="${icon}" class="w-3.5 h-3.5"></i>
+              </div>
+              <div class="min-w-0">
+                <div class="font-extrabold text-[#352116] truncate">${escapeHtmlStr(w.name || w.sport_type || 'Workout')}</div>
+                <div class="text-[11px] text-[#6F7C6B] flex items-center gap-1.5 flex-wrap">
+                  <span class="font-semibold text-[#3E5247]">${escapeHtmlStr(w.sport_type || 'Workout')}</span>
+                  <span>·</span>
+                  <span>${escapeHtmlStr(dtTxt || '--')}</span>
+                </div>
+              </div>
+            </div>
+            <div class="text-right font-bold text-[#352116] tabular-nums shrink-0">
+              ${escapeHtmlStr(metaParts.join(' · '))}
+            </div>
+          </div>
+        `;
+      }).join('');
+    }
+
+    if (window.lucide) {
+      const card = document.getElementById('healthCardWorkouts');
+      if (card) lucide.createIcons({ root: card });
+    }
+  }
+
+  window.loadHealthWorkouts = async function () {
+    try {
+      const res = await fetch('/api/health/workouts');
+      if (!res.ok) return;
+      const data = await res.json();
+      renderHealthWorkoutsPayload(data);
+    } catch (e) {
+      console.error('loadHealthWorkouts error:', e);
+    }
+  };
+
+  window.syncStravaWorkoutsNow = async function () {
+    const btn = document.getElementById('healthStravaSyncBtn');
+    const origHtml = btn ? btn.innerHTML : '';
+    if (btn) {
+      btn.disabled = true;
+      btn.innerHTML = '<span>Syncing...</span>';
+    }
+    try {
+      const res = await fetch('/api/health/workouts/sync', { method: 'POST' });
+      const data = await res.json().catch(() => ({}));
+      if (!res.ok) {
+        if (typeof showToast === 'function') showToast(data.detail || 'Strava sync failed', 'error');
+        return;
+      }
+      renderHealthWorkoutsPayload(data);
+      const synced = Number((data.sync && data.sync.synced) || 0);
+      if (typeof showToast === 'function') showToast(`Synced ${synced} Strava workout(s)!`, 'success');
+    } catch (e) {
+      console.error('syncStravaWorkoutsNow error:', e);
+      if (typeof showToast === 'function') showToast('Strava sync error', 'error');
+    } finally {
+      if (btn) {
+        btn.disabled = false;
+        btn.innerHTML = origHtml;
+        if (window.lucide) lucide.createIcons({ root: btn });
+      }
     }
   };
 

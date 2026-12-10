@@ -1800,6 +1800,156 @@ class TestLifeHubCore(unittest.TestCase):
         finally:
             conn.close()
 
+    def test_strava_workouts_sync_api_and_telegram_context(self):
+        import datetime
+        import os
+        import sqlite3
+        from unittest.mock import patch
+        from fastapi.testclient import TestClient
+        from test_assistant_persona import _build_full_test_db
+        from app import config, database, main
+        from app.ai import telegram_bot
+        from app.routers import health, strava_sync
+
+        conn = _build_full_test_db()
+        conn.executescript(
+            """
+            CREATE TABLE IF NOT EXISTS health_workouts (
+                id INTEGER PRIMARY KEY AUTOINCREMENT, strava_id TEXT UNIQUE NOT NULL,
+                date TEXT NOT NULL, start_time TEXT DEFAULT '', sport_type TEXT DEFAULT 'Workout',
+                name TEXT DEFAULT '', duration_sec INTEGER DEFAULT 0, distance_m REAL DEFAULT 0,
+                calories REAL DEFAULT 0, avg_hr REAL DEFAULT 0, max_hr REAL DEFAULT 0,
+                source TEXT DEFAULT 'strava', raw_json TEXT DEFAULT '{}',
+                created_at DATETIME DEFAULT CURRENT_TIMESTAMP, updated_at DATETIME DEFAULT CURRENT_TIMESTAMP
+            );
+            """
+        )
+        today_iso = datetime.datetime.now(strava_sync.VN_TZ).date().isoformat()
+        conn.execute(
+            "INSERT OR REPLACE INTO health_metrics (date, steps, sleep_minutes, resting_hr, active_calories, source) VALUES (?, 9500, 440, 58, 520, 'mi_band')",
+            (today_iso,),
+        )
+        conn.commit()
+
+        class _NoClose:
+            def __init__(self, inner): self._inner = inner
+            def __getattr__(self, name): return getattr(self._inner, name)
+            def close(self): pass
+
+        class _FakeResp:
+            def __init__(self, code, data):
+                self.status_code = code
+                self._data = data
+                self.text = str(data)
+            def json(self):
+                return self._data
+
+        class _FakeHttpxClient:
+            def __init__(self, *args, **kwargs): pass
+            def __enter__(self): return self
+            def __exit__(self, *args): pass
+            def post(self, url, **kwargs):
+                return _FakeResp(200, {
+                    "access_token": "strava_access_123",
+                    "refresh_token": "strava_refresh_new",
+                    "expires_at": 9999999999,
+                })
+            def get(self, url, **kwargs):
+                if url.endswith("/athlete/activities"):
+                    return _FakeResp(200, [
+                        {
+                            "id": 1001,
+                            "name": "Morning Run",
+                            "sport_type": "Run",
+                            "start_date_local": f"{today_iso}T06:30:00Z",
+                            "moving_time": 1800,
+                            "distance": 5120.0,
+                            "average_heartrate": 148.0,
+                            "max_heartrate": 169.0,
+                        }
+                    ])
+                if url.endswith("/activities/1001"):
+                    return _FakeResp(200, {
+                        "id": 1001,
+                        "name": "Morning Run",
+                        "sport_type": "Run",
+                        "start_date_local": f"{today_iso}T06:30:00Z",
+                        "moving_time": 1800,
+                        "distance": 5120.0,
+                        "average_heartrate": 148.0,
+                        "max_heartrate": 169.0,
+                        "calories": 365.0,
+                    })
+                return _FakeResp(404, {})
+
+        strava_sync._TOKEN_CACHE["access_token"] = ""
+        strava_sync._TOKEN_CACHE["expires_at"] = 0
+
+        try:
+            with (
+                patch.dict(os.environ, {
+                    "STRAVA_CLIENT_ID": "305702",
+                    "STRAVA_CLIENT_SECRET": "sec",
+                    "STRAVA_REFRESH_TOKEN": "ref_tok",
+                    "OPENROUTER_API_KEY": "or_key",
+                }),
+                patch.object(database, "get_db_connection", side_effect=lambda: _NoClose(conn)),
+                patch.object(config, "get_db_connection", side_effect=lambda: _NoClose(conn)),
+                patch.object(strava_sync, "get_db_connection", side_effect=lambda: _NoClose(conn)),
+                patch.object(health, "get_db_connection", side_effect=lambda: _NoClose(conn)),
+                patch.object(strava_sync.httpx, "Client", _FakeHttpxClient),
+            ):
+                # 1. Sync + deduplication
+                res1 = strava_sync.sync_strava_workouts(per_page=10)
+                self.assertEqual(res1["status"], "ok")
+                self.assertEqual(res1["inserted"], 1)
+                self.assertEqual(res1["detail_enriched"], 1)
+
+                res2 = strava_sync.sync_strava_workouts(per_page=10)
+                self.assertEqual(res2["updated"], 1)
+                self.assertEqual(conn.execute("SELECT COUNT(*) FROM health_workouts").fetchone()[0], 1)
+
+                # 2. FastAPI endpoints
+                client = TestClient(main.app)
+                g_resp = client.get("/api/health/workouts")
+                self.assertEqual(g_resp.status_code, 200)
+                g_data = g_resp.json()
+                self.assertTrue(g_data["configured"])
+                self.assertEqual(len(g_data["workouts"]), 1)
+                self.assertEqual(g_data["workouts"][0]["calories"], 365)
+                self.assertEqual(g_data["week_summary"]["count"], 1)
+
+                p_resp = client.post("/api/health/workouts/sync")
+                self.assertEqual(p_resp.status_code, 200)
+                self.assertEqual(p_resp.json()["sync"]["status"], "ok")
+
+                # 3. Telegram /health summary includes Strava workouts
+                tg_health = health.format_health_summary_for_telegram(conn)
+                self.assertIn("Morning Run", tg_health)
+                self.assertIn("Strava", tg_health)
+
+                # 4. AI Doctor review receives workouts
+                captured_up = {}
+                def _fake_doc_llm(sp, up, key):
+                    captured_up["up"] = up
+                    return {"overview": "Great morning run.", "steps": "Good", "sleep": "Good", "heart_rate": "Good", "calories": "Good", "recommendations": ["Hydrate"]}
+
+                with patch("app.ai.speaking_assessor._call_openrouter_json", side_effect=_fake_doc_llm):
+                    doc_rev = health.generate_doctor_health_review(
+                        {"date": today_iso, "steps": 9500, "sleep_minutes": 440, "resting_hr": 58, "active_calories": 520},
+                        workouts_today=[{"name": "Morning Run", "sport_type": "Run", "duration_min": 30}],
+                    )
+                self.assertEqual(doc_rev["overview"], "Great morning run.")
+                self.assertIn("Morning Run", captured_up["up"])
+
+                # 5. Telegram AI context includes recent_workouts
+                with patch.object(telegram_bot, "get_db_connection", side_effect=lambda: _NoClose(conn)):
+                    ctx = telegram_bot._load_ai_context("workouts")
+                self.assertEqual(len(ctx["recent_workouts"]), 1)
+                self.assertEqual(ctx["recent_workouts"][0]["name"], "Morning Run")
+        finally:
+            conn.close()
+
 
 if __name__ == "__main__":
     unittest.main()

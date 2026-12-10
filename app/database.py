@@ -5,7 +5,7 @@ import time
 from typing import Any, Dict, List, Optional, Tuple
 
 
-CURRENT_SCHEMA_VERSION = "2026-12-10-v2"
+CURRENT_SCHEMA_VERSION = "2026-12-10-v3"
 
 _TTL_CACHE: Dict[str, Tuple[float, Any]] = {}
 _TTL_LOCK = threading.Lock()
@@ -855,6 +855,26 @@ def init_db():
         )
         """, ()),
         ("CREATE INDEX IF NOT EXISTS idx_tg_reminders_status ON telegram_reminders(status, remind_at_tst)", ()),
+        ("""
+        CREATE TABLE IF NOT EXISTS health_workouts (
+            id INTEGER PRIMARY KEY AUTOINCREMENT,
+            strava_id TEXT UNIQUE NOT NULL,
+            date TEXT NOT NULL,
+            start_time TEXT DEFAULT '',
+            sport_type TEXT DEFAULT 'Workout',
+            name TEXT DEFAULT '',
+            duration_sec INTEGER DEFAULT 0,
+            distance_m REAL DEFAULT 0,
+            calories REAL DEFAULT 0,
+            avg_hr REAL DEFAULT 0,
+            max_hr REAL DEFAULT 0,
+            source TEXT DEFAULT 'strava',
+            raw_json TEXT DEFAULT '{}',
+            created_at DATETIME DEFAULT CURRENT_TIMESTAMP,
+            updated_at DATETIME DEFAULT CURRENT_TIMESTAMP
+        )
+        """, ()),
+        ("CREATE INDEX IF NOT EXISTS idx_health_workouts_date ON health_workouts(date DESC, start_time DESC)", ()),
     ]
 
     if hasattr(conn, "execute_batch"):

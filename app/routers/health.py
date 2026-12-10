@@ -465,7 +465,12 @@ def _build_deterministic_doctor_review(row: Dict[str, Any], avg_7d: Optional[Dic
     }
 
 
-def generate_doctor_health_review(row: Dict[str, Any], avg_7d: Optional[Dict[str, Any]] = None) -> Dict[str, Any]:
+def generate_doctor_health_review(
+    row: Dict[str, Any],
+    avg_7d: Optional[Dict[str, Any]] = None,
+    workouts_today: Optional[List[Dict[str, Any]]] = None,
+    workouts_7d: Optional[List[Dict[str, Any]]] = None,
+) -> Dict[str, Any]:
     """Generate clinical English review per metric + daily overview using OpenRouter (with deterministic fallback)."""
     fallback = _build_deterministic_doctor_review(row, avg_7d)
     try:
@@ -491,7 +496,9 @@ def generate_doctor_health_review(row: Dict[str, Any], avg_7d: Optional[Dict[str
             f"Sleep: {_format_sleep_en(int(row.get('sleep_minutes') or 0))} (Bedtime: {row.get('bed_time') or '--'}, Wake: {row.get('wake_time') or '--'})\n"
             f"Heart Rate: Avg/Rest {row.get('resting_hr') or row.get('avg_hr') or 0} bpm (Min: {row.get('min_hr') or '--'}, Max: {row.get('max_hr') or '--'})\n"
             f"Active Calories: {round(float(row.get('active_calories') or 0))} / 700 kcal\n"
-            f"7-day averages: {avg_7d or {}}"
+            f"7-day averages: {avg_7d or {}}\n"
+            f"Strava workouts on date: {workouts_today or []}\n"
+            f"Strava workouts (7d): {workouts_7d or []}"
         )
         res = _call_openrouter_json(sp, up, openrouter_key)
         if isinstance(res, dict) and str(res.get("overview") or "").strip():
@@ -1084,10 +1091,31 @@ async def post_doctor_review(date: Optional[str] = Query(None)):
             "resting_hr": _avg_r("resting_hr") or _avg_r("avg_hr"),
             "active_calories": _avg_r("active_calories"),
         }
+        workouts_today: List[Dict[str, Any]] = []
+        workouts_7d: List[Dict[str, Any]] = []
+        try:
+            since_7d = (datetime.date.fromisoformat(str(d["date"])[:10]) - datetime.timedelta(days=6)).isoformat()
+            w_rows = conn.execute(
+                """
+                SELECT date, start_time, sport_type, name, duration_sec, distance_m, calories, avg_hr
+                FROM health_workouts
+                WHERE date >= ? AND date <= ?
+                ORDER BY date DESC, start_time DESC LIMIT 12
+                """,
+                (since_7d, str(d["date"])[:10]),
+            ).fetchall()
+            for wr in w_rows:
+                wd = dict(wr)
+                wd["duration_min"] = int(round(int(wd.get("duration_sec") or 0) / 60.0))
+                workouts_7d.append(wd)
+                if wd.get("date") == d["date"]:
+                    workouts_today.append(wd)
+        except Exception:
+            pass
     finally:
         conn.close()
 
-    rev = await asyncio.to_thread(generate_doctor_health_review, d, avg_7d)
+    rev = await asyncio.to_thread(generate_doctor_health_review, d, avg_7d, workouts_today, workouts_7d)
     rev_json = json.dumps(rev, ensure_ascii=False)
     conn2 = get_db_connection()
     try:
@@ -1201,4 +1229,57 @@ def format_health_summary_for_telegram(conn) -> str:
     if target.get("wake_time") or target.get("bed_time"):
         lines.append(f"• Ngủ/Dậy: {target.get('bed_time') or '--'} -> {target.get('wake_time') or '--'}")
     lines.append(f"\n📊 Trung bình 7 ngày: {avg_steps:,} bước/ngày • Ngủ {avg_sleep}")
+
+    try:
+        from app.routers.strava_sync import format_duration_short
+        since_7d = (_get_vn_today() - datetime.timedelta(days=6)).isoformat()
+        w_rows = conn.execute(
+            """
+            SELECT date, start_time, sport_type, name, duration_sec, distance_m, calories, avg_hr
+            FROM health_workouts
+            WHERE date >= ?
+            ORDER BY date DESC, start_time DESC
+            LIMIT 10
+            """,
+            (since_7d,),
+        ).fetchall()
+        if w_rows:
+            tot_sec = sum(int(r["duration_sec"] or 0) for r in w_rows)
+            lines.append(f"\n🏋️ Tập luyện 7 ngày qua (Strava): {len(w_rows)} buổi • {format_duration_short(tot_sec)}")
+            for wr in w_rows[:3]:
+                parts = [f"{wr['date'][5:]} {wr['name'] or wr['sport_type']} ({format_duration_short(int(wr['duration_sec'] or 0))})"]
+                dist_m = float(wr["distance_m"] or 0)
+                if dist_m > 0:
+                    parts.append(f"{dist_m / 1000.0:.2f} km")
+                if float(wr["avg_hr"] or 0) > 0:
+                    parts.append(f"{int(round(float(wr['avg_hr'])))} bpm")
+                if float(wr["calories"] or 0) > 0:
+                    parts.append(f"{int(round(float(wr['calories'])))} kcal")
+                lines.append("• " + " · ".join(parts))
+    except Exception:
+        pass
     return "\n".join(lines)
+
+
+@router.get("/api/health/workouts")
+def get_health_workouts(limit: int = Query(30, ge=1, le=100), days: int = Query(90, ge=1, le=365)):
+    from app.routers.strava_sync import get_workouts_summary
+    conn = get_db_connection()
+    try:
+        return get_workouts_summary(conn, limit=limit, days=days)
+    finally:
+        conn.close()
+
+
+@router.post("/api/health/workouts/sync")
+async def post_sync_health_workouts(per_page: int = Query(30, ge=1, le=100)):
+    from app.routers.strava_sync import get_workouts_summary, sync_strava_workouts
+    sync_res = await asyncio.to_thread(sync_strava_workouts, per_page=per_page)
+    if sync_res.get("status") == "error":
+        raise HTTPException(status_code=502, detail=sync_res.get("error") or "Strava sync failed")
+    conn = get_db_connection()
+    try:
+        summary = get_workouts_summary(conn, limit=30, days=90)
+    finally:
+        conn.close()
+    return {"sync": sync_res, **summary}

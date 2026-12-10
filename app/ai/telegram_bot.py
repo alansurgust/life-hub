@@ -1314,6 +1314,37 @@ def _load_ai_context(user_text: str = "") -> Dict[str, Any]:
     except Exception:
         recent_health_7d = {"days": [], "latest_health": None, "avg_sleep_hours_7d": 0.0, "avg_steps_7d": 0}
 
+    recent_workouts: List[Dict[str, Any]] = []
+    try:
+        since_14d = (today - datetime.timedelta(days=13)).isoformat()
+        w_rows = c.execute(
+            """
+            SELECT date, start_time, sport_type, name, duration_sec, distance_m, calories, avg_hr, max_hr
+            FROM health_workouts
+            WHERE date >= ?
+            ORDER BY date DESC, start_time DESC
+            LIMIT 15
+            """,
+            (since_14d,),
+        ).fetchall()
+        for wr in w_rows:
+            wd = dict(wr)
+            dur = int(wd.get("duration_sec") or 0)
+            dist_m = float(wd.get("distance_m") or 0.0)
+            recent_workouts.append({
+                "date": wd.get("date"),
+                "start_time": wd.get("start_time"),
+                "sport_type": wd.get("sport_type"),
+                "name": wd.get("name"),
+                "duration_min": int(round(dur / 60.0)) if dur > 0 else 0,
+                "distance_km": round(dist_m / 1000.0, 2) if dist_m > 0 else 0.0,
+                "calories": int(round(float(wd.get("calories") or 0))),
+                "avg_hr": int(round(float(wd.get("avg_hr") or 0))),
+                "max_hr": int(round(float(wd.get("max_hr") or 0))),
+            })
+    except Exception:
+        recent_workouts = []
+
     try:
         cached_budgets = cache_get("ai_ctx_category_budgets") if use_turso_cache else None
         if isinstance(cached_budgets, list):
@@ -1485,6 +1516,7 @@ def _load_ai_context(user_text: str = "") -> Dict[str, Any]:
         "today_activity_logs": today_activity_logs,
         "health_today": health_today,
         "recent_health_7d": recent_health_7d,
+        "recent_workouts": recent_workouts,
         "today_calendar_events": today_calendar_events,
         "upcoming_calendar_14d": trimmed_upcoming_cal,
         "weekly_free_hours": weekly_free_hours,
@@ -1725,6 +1757,7 @@ async def _handle_ai_message(chat_id: str, text: str) -> Tuple[str, bool, List[D
         f"- Today Remaining Free Slots: {ctx['today_free_slots']}\n"
         f"- Health Today: {ctx['health_today']}\n"
         f"- Recent Health 7d (Trend & Latest Sync): {ctx['recent_health_7d']}\n"
+        f"- Recent Workouts (Strava 14d): {ctx['recent_workouts']}\n"
         f"- Today's GPS Route & Distance: {ctx['today_location']}\n"
         f"- Live GPS & ETA to Saved Places: {ctx['live_eta']}\n"
         f"- Commute Live & Predictive ETA: {ctx['commute_live']}\n"

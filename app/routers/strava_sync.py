@@ -1,0 +1,321 @@
+import datetime
+import json
+import logging
+import time
+from typing import Any, Dict, List, Optional, Tuple
+
+import httpx
+
+from app.config import get_setting, invalidate_setting_cache
+from app.database import get_db_connection
+
+logger = logging.getLogger("life_hub.strava")
+VN_TZ = datetime.timezone(datetime.timedelta(hours=7))
+
+_TOKEN_CACHE: Dict[str, Any] = {"access_token": "", "expires_at": 0}
+
+
+def _get_strava_credentials() -> Tuple[str, str, str]:
+    client_id = get_setting("STRAVA_CLIENT_ID", "strava_client_id")
+    client_secret = get_setting("STRAVA_CLIENT_SECRET", "strava_client_secret")
+    # Prefer rotated refresh token in DB if present, else env STRAVA_REFRESH_TOKEN
+    refresh_token = ""
+    conn = get_db_connection()
+    try:
+        row = conn.execute("SELECT value FROM settings WHERE key = 'strava_refresh_token'").fetchone()
+        if row and str(row["value"] or "").strip():
+            refresh_token = str(row["value"]).strip()
+    except Exception:
+        pass
+    finally:
+        conn.close()
+    if not refresh_token:
+        refresh_token = get_setting("STRAVA_REFRESH_TOKEN", "strava_refresh_token")
+    return client_id, client_secret, refresh_token
+
+
+def is_strava_configured() -> bool:
+    cid, csec, rtok = _get_strava_credentials()
+    return bool(cid and csec and rtok)
+
+
+def format_duration_short(duration_sec: int) -> str:
+    sec = max(0, int(duration_sec or 0))
+    if sec <= 0:
+        return "0m"
+    if sec < 60:
+        return "<1m"
+    mins = int(round(sec / 60.0))
+    h = mins // 60
+    rem = mins % 60
+    if h > 0:
+        return f"{h}h {rem}m" if rem > 0 else f"{h}h"
+    return f"{mins}m"
+
+
+def get_strava_access_token(force_refresh: bool = False) -> Tuple[str, Optional[str]]:
+    now = int(time.time())
+    if not force_refresh and _TOKEN_CACHE.get("access_token") and int(_TOKEN_CACHE.get("expires_at") or 0) > (now + 120):
+        return str(_TOKEN_CACHE["access_token"]), None
+
+    if not force_refresh:
+        conn = get_db_connection()
+        try:
+            rows = conn.execute(
+                "SELECT key, value FROM settings WHERE key IN ('strava_access_token', 'strava_token_expires_at')"
+            ).fetchall()
+            kv = {str(r["key"]): str(r["value"] or "") for r in rows}
+            db_tok = kv.get("strava_access_token", "").strip()
+            db_exp = int(float(kv.get("strava_token_expires_at") or 0))
+            if db_tok and db_exp > (now + 120):
+                _TOKEN_CACHE["access_token"] = db_tok
+                _TOKEN_CACHE["expires_at"] = db_exp
+                return db_tok, None
+        except Exception:
+            pass
+        finally:
+            conn.close()
+
+    client_id, client_secret, refresh_token = _get_strava_credentials()
+    if not (client_id and client_secret and refresh_token):
+        return "", "Strava API credentials are not configured."
+
+    try:
+        with httpx.Client(timeout=15.0) as client:
+            resp = client.post(
+                "https://www.strava.com/oauth/token",
+                data={
+                    "client_id": client_id,
+                    "client_secret": client_secret,
+                    "grant_type": "refresh_token",
+                    "refresh_token": refresh_token,
+                },
+            )
+        if resp.status_code != 200:
+            return "", f"Strava token refresh failed ({resp.status_code}): {resp.text[:200]}"
+        payload = resp.json()
+        access_tok = str(payload.get("access_token") or "").strip()
+        new_refresh = str(payload.get("refresh_token") or refresh_token).strip()
+        expires_at = int(payload.get("expires_at") or (now + 18000))
+        if not access_tok:
+            return "", "Strava token response missing access_token."
+
+        _TOKEN_CACHE["access_token"] = access_tok
+        _TOKEN_CACHE["expires_at"] = expires_at
+
+        conn = get_db_connection()
+        try:
+            for k, v in (
+                ("strava_access_token", access_tok),
+                ("strava_token_expires_at", str(expires_at)),
+                ("strava_refresh_token", new_refresh),
+            ):
+                conn.execute(
+                    "INSERT INTO settings (key, value) VALUES (?, ?) ON CONFLICT(key) DO UPDATE SET value = excluded.value",
+                    (k, v),
+                )
+            conn.commit()
+            invalidate_setting_cache()
+        finally:
+            conn.close()
+        return access_tok, None
+    except Exception as exc:
+        logger.warning(f"[Strava] Token refresh error: {exc}")
+        return "", f"Strava token refresh error: {exc}"
+
+
+def _parse_strava_local_datetime(start_date_local: str) -> Tuple[str, str]:
+    raw = str(start_date_local or "").strip()
+    if not raw:
+        now_vn = datetime.datetime.now(VN_TZ)
+        return now_vn.strftime("%Y-%m-%d"), now_vn.strftime("%H:%M")
+    # Example: "2026-12-10T06:45:12Z"
+    date_part = raw[:10] if len(raw) >= 10 else ""
+    time_part = raw[11:16] if len(raw) >= 16 and "T" in raw else ""
+    return date_part, time_part
+
+
+def sync_strava_workouts(
+    per_page: int = 30,
+    enrich_details: bool = True,
+    max_detail_calls: int = 10,
+) -> Dict[str, Any]:
+    if not is_strava_configured():
+        return {"status": "skipped", "reason": "not_configured", "synced": 0, "inserted": 0, "updated": 0}
+
+    token, err = get_strava_access_token(force_refresh=False)
+    if err or not token:
+        return {"status": "error", "error": err or "Missing token", "synced": 0, "inserted": 0, "updated": 0}
+
+    activities: List[Dict[str, Any]] = []
+    with httpx.Client(timeout=20.0) as client:
+        resp = client.get(
+            "https://www.strava.com/api/v3/athlete/activities",
+            params={"per_page": max(1, min(100, int(per_page))), "page": 1},
+            headers={"Authorization": f"Bearer {token}"},
+        )
+        if resp.status_code == 401:
+            token, err = get_strava_access_token(force_refresh=True)
+            if err or not token:
+                return {"status": "error", "error": err or "Unauthorized", "synced": 0, "inserted": 0, "updated": 0}
+            resp = client.get(
+                "https://www.strava.com/api/v3/athlete/activities",
+                params={"per_page": max(1, min(100, int(per_page))), "page": 1},
+                headers={"Authorization": f"Bearer {token}"},
+            )
+        if resp.status_code != 200:
+            return {
+                "status": "error",
+                "error": f"Strava activities API failed ({resp.status_code}): {resp.text[:200]}",
+                "synced": 0,
+                "inserted": 0,
+                "updated": 0,
+            }
+        data = resp.json()
+        if isinstance(data, list):
+            activities = [a for a in data if isinstance(a, dict)]
+
+        inserted = 0
+        updated = 0
+        detail_calls = 0
+
+        conn = get_db_connection()
+        try:
+            for act in activities:
+                sid = str(act.get("id") or "").strip()
+                if not sid:
+                    continue
+                date_iso, start_hhmm = _parse_strava_local_datetime(str(act.get("start_date_local") or act.get("start_date") or ""))
+                sport_type = str(act.get("sport_type") or act.get("type") or "Workout").strip()
+                name = str(act.get("name") or sport_type).strip()
+                duration_sec = int(act.get("moving_time") or act.get("elapsed_time") or 0)
+                distance_m = float(act.get("distance") or 0.0)
+                avg_hr = float(act.get("average_heartrate") or 0.0)
+                max_hr = float(act.get("max_heartrate") or 0.0)
+                calories = float(act.get("calories") or 0.0)
+
+                existing = conn.execute(
+                    "SELECT id, calories, avg_hr, max_hr FROM health_workouts WHERE strava_id = ?",
+                    (sid,),
+                ).fetchone()
+
+                if existing and calories <= 0 and float(existing["calories"] or 0) > 0:
+                    calories = float(existing["calories"] or 0)
+
+                if enrich_details and calories <= 0 and detail_calls < max_detail_calls:
+                    try:
+                        d_resp = client.get(
+                            f"https://www.strava.com/api/v3/activities/{sid}",
+                            headers={"Authorization": f"Bearer {token}"},
+                        )
+                        detail_calls += 1
+                        if d_resp.status_code == 200:
+                            det = d_resp.json()
+                            if isinstance(det, dict):
+                                act = det
+                                calories = float(det.get("calories") or calories or 0.0)
+                                if avg_hr <= 0:
+                                    avg_hr = float(det.get("average_heartrate") or 0.0)
+                                if max_hr <= 0:
+                                    max_hr = float(det.get("max_heartrate") or 0.0)
+                    except Exception as det_err:
+                        logger.debug(f"[Strava] Detail enrich skipped for {sid}: {det_err}")
+
+                if calories <= 0 and float(act.get("kilojoules") or 0) > 0:
+                    calories = round(float(act.get("kilojoules") or 0), 1)
+
+                raw_str = json.dumps(act, ensure_ascii=False)
+                if existing:
+                    conn.execute(
+                        """
+                        UPDATE health_workouts
+                        SET date = ?, start_time = ?, sport_type = ?, name = ?,
+                            duration_sec = ?, distance_m = ?, calories = ?, avg_hr = ?, max_hr = ?,
+                            raw_json = ?, updated_at = CURRENT_TIMESTAMP
+                        WHERE strava_id = ?
+                        """,
+                        (date_iso, start_hhmm, sport_type, name, duration_sec, distance_m, calories, avg_hr, max_hr, raw_str, sid),
+                    )
+                    updated += 1
+                else:
+                    conn.execute(
+                        """
+                        INSERT INTO health_workouts
+                        (strava_id, date, start_time, sport_type, name, duration_sec, distance_m, calories, avg_hr, max_hr, source, raw_json)
+                        VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'strava', ?)
+                        """,
+                        (sid, date_iso, start_hhmm, sport_type, name, duration_sec, distance_m, calories, avg_hr, max_hr, raw_str),
+                    )
+                    inserted += 1
+            conn.commit()
+        finally:
+            conn.close()
+
+    return {
+        "status": "ok",
+        "synced": len(activities),
+        "inserted": inserted,
+        "updated": updated,
+        "detail_enriched": detail_calls,
+    }
+
+
+def get_workouts_summary(conn, limit: int = 30, days: int = 90) -> Dict[str, Any]:
+    today_vn = datetime.datetime.now(VN_TZ).date()
+    since_iso = (today_vn - datetime.timedelta(days=max(1, int(days)))).isoformat()
+    week_start = (today_vn - datetime.timedelta(days=6)).isoformat()
+    month_start = (today_vn - datetime.timedelta(days=29)).isoformat()
+
+    rows = conn.execute(
+        """
+        SELECT id, strava_id, date, start_time, sport_type, name,
+               duration_sec, distance_m, calories, avg_hr, max_hr, source
+        FROM health_workouts
+        WHERE date >= ?
+        ORDER BY date DESC, start_time DESC
+        LIMIT ?
+        """,
+        (since_iso, max(1, min(100, int(limit)))),
+    ).fetchall()
+
+    workouts: List[Dict[str, Any]] = []
+    for r in rows:
+        d = dict(r)
+        dur = int(d.get("duration_sec") or 0)
+        dist_m = float(d.get("distance_m") or 0.0)
+        d["duration_label"] = format_duration_short(dur)
+        d["duration_min"] = int(round(dur / 60.0)) if dur > 0 else 0
+        d["distance_km"] = round(dist_m / 1000.0, 2) if dist_m > 0 else 0.0
+        d["calories"] = int(round(float(d.get("calories") or 0)))
+        d["avg_hr"] = int(round(float(d.get("avg_hr") or 0)))
+        d["max_hr"] = int(round(float(d.get("max_hr") or 0)))
+        workouts.append(d)
+
+    agg_rows = conn.execute(
+        """
+        SELECT date, duration_sec, distance_m, calories
+        FROM health_workouts
+        WHERE date >= ?
+        """,
+        (month_start,),
+    ).fetchall()
+
+    def _agg(since_d: str) -> Dict[str, Any]:
+        sub = [dict(x) for x in agg_rows if str(x["date"] or "") >= since_d]
+        tot_sec = sum(int(x.get("duration_sec") or 0) for x in sub)
+        tot_dist = sum(float(x.get("distance_m") or 0.0) for x in sub)
+        tot_cal = sum(float(x.get("calories") or 0.0) for x in sub)
+        return {
+            "count": len(sub),
+            "duration_sec": tot_sec,
+            "duration_label": format_duration_short(tot_sec),
+            "distance_km": round(tot_dist / 1000.0, 2),
+            "calories": int(round(tot_cal)),
+        }
+
+    return {
+        "configured": is_strava_configured(),
+        "workouts": workouts,
+        "week_summary": _agg(week_start),
+        "month_summary": _agg(month_start),
+    }
