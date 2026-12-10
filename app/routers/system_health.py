@@ -1,0 +1,260 @@
+import datetime
+import os
+import time
+from typing import Any, Dict, List, Optional, Tuple
+
+from fastapi import APIRouter
+
+from app.database import get_db_connection, get_db_status, is_turso_enabled
+
+router = APIRouter()
+VN_TZ = datetime.timezone(datetime.timedelta(hours=7))
+
+_COUNT_TABLES: Tuple[str, ...] = (
+    "transactions",
+    "todos",
+    "habits",
+    "notes",
+    "subscriptions",
+    "location_points",
+    "health_metrics",
+    "commute_sessions",
+    "hust_exams",
+    "pending_actions",
+)
+
+
+def _safe_fetchone(conn: Any, sql: str, params: Tuple[Any, ...] = ()) -> Any:
+    try:
+        return conn.execute(sql, params).fetchone()
+    except Exception:
+        return None
+
+
+def _safe_fetchall(conn: Any, sql: str, params: Tuple[Any, ...] = ()) -> List[Any]:
+    try:
+        return conn.execute(sql, params).fetchall()
+    except Exception:
+        return []
+
+
+def compute_system_health(conn: Any = None) -> Dict[str, Any]:
+    """Compute a comprehensive system health snapshot across DB, integrations, and row counts."""
+    owned_conn = conn is None
+    if owned_conn:
+        conn = get_db_connection()
+
+    try:
+        now_vn = datetime.datetime.now(VN_TZ)
+        today_vn = now_vn.date()
+        db_info = get_db_status()
+        turso_on = is_turso_enabled()
+
+        # Settings lookup
+        settings_map: Dict[str, str] = {}
+        for row in _safe_fetchall(
+            conn,
+            "SELECT key, value FROM settings WHERE key IN ("
+            "'schema_version', 'sepay_last_sync', 'sepay_api_token', "
+            "'sepay_account_number', 'tomtom_api_key'"
+            ")",
+        ):
+            try:
+                settings_map[str(row[0])] = str(row[1] or "").strip()
+            except Exception:
+                continue
+
+        # OwnTracks latest GPS point
+        loc_row = _safe_fetchone(
+            conn,
+            "SELECT tst, date, time, place_name, batt FROM location_points ORDER BY tst DESC LIMIT 1",
+        )
+        owntracks: Dict[str, Any] = {
+            "ok": False,
+            "latest_tst": None,
+            "latest_date": "",
+            "latest_time": "",
+            "age_minutes": None,
+            "place_name": "",
+            "battery": None,
+        }
+        if loc_row is not None:
+            try:
+                tst_val = int(loc_row[0]) if loc_row[0] is not None else None
+                age_min = round(max(0.0, time.time() - tst_val) / 60.0, 1) if tst_val else None
+                batt_val = int(loc_row[4]) if loc_row[4] is not None and int(loc_row[4]) >= 0 else None
+                owntracks = {
+                    "ok": True,
+                    "latest_tst": tst_val,
+                    "latest_date": str(loc_row[1] or ""),
+                    "latest_time": str(loc_row[2] or ""),
+                    "age_minutes": age_min,
+                    "place_name": str(loc_row[3] or ""),
+                    "battery": batt_val,
+                }
+            except Exception:
+                pass
+
+        # Apple Health latest date
+        hm_row = _safe_fetchone(
+            conn,
+            "SELECT date, steps, sleep_minutes, updated_at FROM health_metrics ORDER BY date DESC LIMIT 1",
+        )
+        apple_health: Dict[str, Any] = {
+            "ok": False,
+            "latest_date": "",
+            "days_ago": None,
+            "steps": 0,
+            "sleep_minutes": 0,
+            "updated_at": "",
+        }
+        if hm_row is not None:
+            try:
+                latest_d = str(hm_row[0] or "")
+                days_ago: Optional[int] = None
+                if latest_d:
+                    try:
+                        d_obj = datetime.date.fromisoformat(latest_d[:10])
+                        days_ago = (today_vn - d_obj).days
+                    except Exception:
+                        days_ago = None
+                apple_health = {
+                    "ok": bool(latest_d),
+                    "latest_date": latest_d,
+                    "days_ago": days_ago,
+                    "steps": int(hm_row[1] or 0),
+                    "sleep_minutes": int(hm_row[2] or 0),
+                    "updated_at": str(hm_row[3] or ""),
+                }
+            except Exception:
+                pass
+
+        # SePay status
+        sepay_configured = bool(
+            os.environ.get("SEPAY_API_TOKEN", "").strip()
+            or settings_map.get("sepay_api_token", "")
+        )
+        sepay_last_sync = settings_map.get("sepay_last_sync", "")
+        sepay: Dict[str, Any] = {
+            "configured": sepay_configured,
+            "last_sync": sepay_last_sync,
+        }
+
+        # TomTom key configured
+        tomtom_configured = bool(
+            os.environ.get("TOMTOM_API_KEY", "").strip()
+            or settings_map.get("tomtom_api_key", "")
+        )
+        tomtom: Dict[str, Any] = {
+            "configured": tomtom_configured,
+        }
+
+        # Telegram webhook secret configured
+        tg_bot_configured = bool(os.environ.get("TELEGRAM_BOT_TOKEN", "").strip())
+        tg_secret_configured = bool(os.environ.get("TELEGRAM_WEBHOOK_SECRET", "").strip())
+        telegram: Dict[str, Any] = {
+            "bot_configured": tg_bot_configured,
+            "webhook_secret_configured": tg_secret_configured,
+        }
+
+        # Row counts
+        row_counts: Dict[str, int] = {}
+        for tbl in _COUNT_TABLES:
+            cnt_row = _safe_fetchone(conn, f"SELECT COUNT(*) FROM {tbl}")
+            row_counts[tbl] = int(cnt_row[0] or 0) if cnt_row is not None else 0
+
+        return {
+            "status": "ok",
+            "backend": db_info.get("backend", "sqlite"),
+            "timestamp": now_vn.isoformat(),
+            "database": {
+                "backend": db_info.get("backend", "sqlite"),
+                "turso_enabled": turso_on,
+                "turso_host": db_info.get("turso_host", ""),
+                "schema_version": settings_map.get("schema_version", ""),
+            },
+            "owntracks": owntracks,
+            "apple_health": apple_health,
+            "sepay": sepay,
+            "tomtom": tomtom,
+            "telegram": telegram,
+            "row_counts": row_counts,
+        }
+    finally:
+        if owned_conn:
+            conn.close()
+
+
+def _format_age_vn(age_minutes: Optional[float]) -> str:
+    if age_minutes is None:
+        return "không rõ"
+    if age_minutes < 1.0:
+        return "vừa xong"
+    if age_minutes < 60.0:
+        return f"{int(round(age_minutes))} phút trước"
+    hours = age_minutes / 60.0
+    if hours < 24.0:
+        return f"{hours:.1f} giờ trước"
+    days = hours / 24.0
+    return f"{days:.1f} ngày trước"
+
+
+def format_system_status_for_telegram(conn: Any = None) -> str:
+    """Format system health status as plain text for Telegram (no Markdown **)."""
+    health = compute_system_health(conn)
+    db = health.get("database", {})
+    ot = health.get("owntracks", {})
+    ah = health.get("apple_health", {})
+    sp = health.get("sepay", {})
+    tt = health.get("tomtom", {})
+    tg = health.get("telegram", {})
+    rc = health.get("row_counts", {})
+
+    backend_label = "Turso Cloud" if db.get("turso_enabled") else "Local SQLite"
+    host_suffix = f" ({db['turso_host']})" if db.get("turso_host") else ""
+    schema_ver = db.get("schema_version") or "chưa ghi"
+
+    if ot.get("ok"):
+        age_txt = _format_age_vn(ot.get("age_minutes"))
+        place_txt = f" | {ot['place_name']}" if ot.get("place_name") else ""
+        batt_txt = f" | Pin {ot['battery']}%" if ot.get("battery") is not None else ""
+        ot_line = f"{ot.get('latest_date', '')} {ot.get('latest_time', '')} ({age_txt}){place_txt}{batt_txt}".strip()
+    else:
+        ot_line = "Chưa có dữ liệu GPS"
+
+    if ah.get("ok"):
+        days_ago = ah.get("days_ago")
+        ago_txt = "hôm nay" if days_ago == 0 else (f"{days_ago} ngày trước" if days_ago is not None else "")
+        ago_part = f" ({ago_txt})" if ago_txt else ""
+        ah_line = f"{ah.get('latest_date', '')}{ago_part} | {ah.get('steps', 0):,} bước"
+    else:
+        ah_line = "Chưa có dữ liệu sức khỏe"
+
+    sepay_line = sp.get("last_sync") or ("Đã cấu hình, chưa đồng bộ" if sp.get("configured") else "Chưa cấu hình")
+    tomtom_line = "Đã cấu hình" if tt.get("configured") else "Chưa cấu hình (dùng OSRM fallback)"
+    tg_secret_line = "Đã bật xác thực" if tg.get("webhook_secret_configured") else "Chưa đặt TELEGRAM_WEBHOOK_SECRET"
+
+    lines = [
+        "Trạng thái hệ thống Life Hub OS",
+        f"- Database: {backend_label}{host_suffix} | Schema: {schema_ver}",
+        f"- OwnTracks GPS: {ot_line}",
+        f"- Apple Health: {ah_line}",
+        f"- SePay sync: {sepay_line}",
+        f"- TomTom Traffic: {tomtom_line}",
+        f"- Telegram Webhook Secret: {tg_secret_line}",
+        (
+            f"- Bản ghi: {rc.get('transactions', 0)} giao dịch, {rc.get('todos', 0)} todos, "
+            f"{rc.get('habits', 0)} thói quen, {rc.get('location_points', 0)} GPS, "
+            f"{rc.get('health_metrics', 0)} ngày sức khỏe, {rc.get('commute_sessions', 0)} chuyến bus"
+        ),
+    ]
+    return "\n".join(lines)
+
+
+@router.get("/api/system/health")
+def get_system_health() -> Dict[str, Any]:
+    conn = get_db_connection()
+    try:
+        return compute_system_health(conn)
+    finally:
+        conn.close()

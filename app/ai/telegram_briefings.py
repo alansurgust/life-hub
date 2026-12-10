@@ -2,6 +2,7 @@ import datetime
 import json
 import logging
 import os
+import re
 from typing import Any, Dict, List, Optional, Tuple
 
 from app.database import get_db_connection
@@ -247,6 +248,27 @@ async def build_morning_briefing() -> str:
     finally:
         conn.close()
 
+    try:
+        import app.ai.telegram_bot as _tb
+        w = _tb._fetch_hanoi_weather_cached()
+        if isinstance(w, dict) and w:
+            cond = str(w.get("condition") or "Có mây").strip()
+            temp_c = w.get("temp_c")
+            t_min = w.get("today_min_c")
+            t_max = w.get("today_max_c")
+            rain_prob = int(w.get("today_rain_prob_pct") or 0)
+            temp_part = f"{temp_c}°C" if temp_c is not None else ""
+            range_part = f" ({t_min}°C - {t_max}°C)" if (t_min is not None and t_max is not None) else ""
+            lines.append(
+                f"\n🌤️ Thời tiết Hà Nội: {cond}"
+                + (f", {temp_part}" if temp_part else "")
+                + f"{range_part} • Khả năng mưa: {rain_prob}%"
+            )
+            if rain_prob >= 50:
+                lines.append(f"☔ Cảnh báo mưa ({rain_prob}%): Nhớ mang theo ô hoặc áo mưa trước khi ra đường nhé!")
+    except Exception:
+        pass
+
     return "\n".join(lines)
 
 
@@ -326,16 +348,56 @@ async def check_and_send_daily_briefings() -> int:
         target_key = "tg_last_morning_brief"
     elif 21 * 60 + 30 <= mins < 22 * 60 + 30:
         target_key = "tg_last_evening_brief"
-    else:
-        return 0
 
-    conn = get_db_connection()
-    try:
-        row = conn.execute("SELECT value FROM settings WHERE key = ?", (target_key,)).fetchone()
-        if row and str(row["value"] or "").strip() == today_iso:
-            return 0
-    finally:
-        conn.close()
+    already_sent_brief = False
+    if target_key is not None:
+        conn = get_db_connection()
+        try:
+            row = conn.execute("SELECT value FROM settings WHERE key = ?", (target_key,)).fetchone()
+            if row and str(row["value"] or "").strip() == today_iso:
+                already_sent_brief = True
+        finally:
+            conn.close()
+
+    if target_key is None or already_sent_brief:
+        # 22:15 proactive sleep-habit reminder if sleep habit is still unchecked today
+        if 22 * 60 + 15 <= mins < 22 * 60 + 45:
+            conn_sl = get_db_connection()
+            try:
+                r_sl = conn_sl.execute("SELECT value FROM settings WHERE key = 'tg_last_sleep_reminder'").fetchone()
+                if r_sl and str(r_sl["value"] or "").strip() == today_iso:
+                    return 0
+                sleep_habits = conn_sl.execute(
+                    """
+                    SELECT h.id, h.name,
+                           (SELECT COUNT(*) FROM habit_logs hl WHERE hl.habit_id = h.id AND hl.date = ? AND hl.status = 1) AS done
+                    FROM habits h
+                    WHERE LOWER(h.name) LIKE '%ngủ%'
+                       OR LOWER(h.name) LIKE '%ngu%'
+                       OR LOWER(h.name) LIKE '%sleep%'
+                       OR LOWER(h.name) LIKE '%22:45%'
+                       OR LOWER(h.name) LIKE '%23:00%'
+                    """,
+                    (today_iso,),
+                ).fetchall()
+                if sleep_habits and any(not int(sh["done"] or 0) for sh in sleep_habits):
+                    sleep_msg = "😴 Nhắc ngủ sớm (22:15): Thói quen ngủ sớm hôm nay chưa được tick — thu xếp đi ngủ trước 22:45 nhé!"
+                    sent_sl = 0
+                    for cid in allowed:
+                        if await send_telegram_message(cid, sleep_msg):
+                            sent_sl += 1
+                    if sent_sl > 0:
+                        conn_sl.execute(
+                            "INSERT INTO settings (key, value) VALUES ('tg_last_sleep_reminder', ?) ON CONFLICT(key) DO UPDATE SET value = excluded.value",
+                            (today_iso,),
+                        )
+                        conn_sl.commit()
+                    return sent_sl
+            except Exception:
+                return 0
+            finally:
+                conn_sl.close()
+        return 0
 
     if target_key == "tg_last_morning_brief":
         text = await build_morning_briefing()
@@ -352,7 +414,30 @@ async def check_and_send_daily_briefings() -> int:
         from app.ai.telegram_bot import synthesize_and_save_daily_journal
         j_msg, _ = await synthesize_and_save_daily_journal(today_iso)
         text = f"{build_evening_summary()}\n\n{j_msg}"
-        # Sunday evening: append Weekly Life Score once per ISO week
+        # Remind user to sleep before 22:45 if sleep habit is unchecked today
+        try:
+            conn_sl = get_db_connection()
+            try:
+                sleep_habits = conn_sl.execute(
+                    """
+                    SELECT h.id, h.name,
+                           (SELECT COUNT(*) FROM habit_logs hl WHERE hl.habit_id = h.id AND hl.date = ? AND hl.status = 1) AS done
+                    FROM habits h
+                    WHERE LOWER(h.name) LIKE '%ngủ%'
+                       OR LOWER(h.name) LIKE '%ngu%'
+                       OR LOWER(h.name) LIKE '%sleep%'
+                       OR LOWER(h.name) LIKE '%22:45%'
+                       OR LOWER(h.name) LIKE '%23:00%'
+                    """,
+                    (today_iso,),
+                ).fetchall()
+                if sleep_habits and any(not int(sh["done"] or 0) for sh in sleep_habits):
+                    text = f"{text}\n\n😴 Nhắc ngủ sớm: Thói quen ngủ sớm hôm nay chưa được tick — thu xếp đi ngủ trước 22:45 nhé!"
+            finally:
+                conn_sl.close()
+        except Exception:
+            pass
+        # Sunday evening: append Weekly Life Score once per ISO week + trigger automatic encrypted backup
         if now_vn.weekday() == 6:
             iso_yr, iso_wk, _ = now_vn.date().isocalendar()
             wk_key = f"{iso_yr}-W{iso_wk:02d}"
@@ -372,6 +457,14 @@ async def check_and_send_daily_briefings() -> int:
                 pass
             finally:
                 conn_w.close()
+            try:
+                from app.main import export_sync_data
+                from app.routers.backup import run_encrypted_gdrive_backup
+                bk_res = await run_encrypted_gdrive_backup(export_sync_data)
+                if isinstance(bk_res, dict) and bk_res.get("ok"):
+                    text = f"{text}\n\n🔐 Sao lưu mã hóa cuối tuần: Đã tải lên Google Drive ({bk_res.get('filename', 'backup.enc')})."
+            except Exception as bk_err:
+                logger.debug(f"[WeeklyBackup] Skipped or failed: {bk_err}")
     delivered = False
     ev_markup = build_habits_checkin_keyboard() if target_key == "tg_last_evening_brief" else None
     for cid in allowed:
@@ -698,9 +791,8 @@ async def check_and_send_weekly_digest() -> int:
 
     text = build_weekly_digest()
     delivered = False
-    ev_markup = build_habits_checkin_keyboard() if target_key == "tg_last_evening_brief" else None
     for cid in allowed:
-        if await send_telegram_message(cid, text, reply_markup=ev_markup):
+        if await send_telegram_message(cid, text):
             delivered = True
     if delivered:
         conn = get_db_connection()
@@ -761,9 +853,8 @@ async def check_and_send_important_gmail(dry_run: bool = False) -> str | int:
 
     text = "📬 Email quan trọng mới:\n" + "\n".join(f"• {m.get('from')}\n  {m.get('subject')}" for _, m in new_msgs[:5])
     delivered = False
-    ev_markup = build_habits_checkin_keyboard() if target_key == "tg_last_evening_brief" else None
     for cid in allowed:
-        if await send_telegram_message(cid, text, reply_markup=ev_markup):
+        if await send_telegram_message(cid, text):
             delivered = True
     if delivered:
         for k, _ in new_msgs:

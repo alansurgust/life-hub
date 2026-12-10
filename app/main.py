@@ -11,7 +11,7 @@ import socket
 import logging
 import datetime
 import calendar
-from typing import Optional, List
+from typing import Any, Dict, List, Optional, Tuple
 import asyncio
 from pydantic import BaseModel
 from fastapi import FastAPI, UploadFile, File, Form, Query, HTTPException, Depends, WebSocket, WebSocketDisconnect, Request
@@ -26,7 +26,7 @@ from app.database import (
 )
 from app.models import (
     TransactionCreate, TransactionUpdate, SettingsUpdate, RawTextUpload, UserRuleCreate, CategoryUpdate,
-    TodoCreate, TodoUpdate, TodoStatusUpdate, HabitCreate, HabitUpdate, JournalEntryCreate, NoteCreate, NoteUpdate,
+    TodoCreate, TodoUpdate, TodoStatusUpdate, HabitCreate, HabitUpdate, JournalEntryCreate,
     PinLoginRequest, SePaySyncRequest
 )
 from app.parsers.csv_parser import parse_csv_statement
@@ -64,6 +64,9 @@ from app.routers.hust_academic import router as hust_academic_router
 from app.routers.location import router as location_router
 from app.routers.commute import router as commute_router
 from app.routers.health import router as health_router
+from app.routers.system_health import router as system_health_router
+from app.routers.planner import router as planner_router
+from app.routers.auth_utils import _hash_pin, _verify_pin
 
 app.include_router(budgets_router)
 app.include_router(backup_router)
@@ -76,11 +79,21 @@ app.include_router(hust_academic_router)
 app.include_router(location_router)
 app.include_router(commute_router)
 app.include_router(health_router)
+app.include_router(system_health_router)
+app.include_router(planner_router)
 
-# Enable CORS for flexibility
+# Enable CORS with explicit trusted origins
+_cors_origins = [
+    origin.strip()
+    for origin in os.environ.get(
+        "CORS_ALLOWED_ORIGINS",
+        "https://surgust.io.vn,http://localhost:8000,http://127.0.0.1:8000,http://localhost:3000",
+    ).split(",")
+    if origin.strip()
+]
 app.add_middleware(
     CORSMiddleware,
-    allow_origins=["*"],
+    allow_origins=_cors_origins,
     allow_credentials=True,
     allow_methods=["*"],
     allow_headers=["*"],
@@ -101,35 +114,10 @@ async def no_stale_cache_middleware(request, call_next):
 
 # ================= PIN LOCK SECURITY & HEALTHCHECK =================
 PIN_COOKIE_NAME = "lh_auth"
-_PIN_FAIL_LOG: dict[str, list[float]] = {}
+_PIN_FAIL_LOG: Dict[str, List[float]] = {}
 
 
-def _hash_pin(pin: str) -> str:
-    import secrets
-    salt = secrets.token_hex(16)
-    dk = hashlib.pbkdf2_hmac("sha256", pin.encode("utf-8"), bytes.fromhex(salt), 100_000).hex()
-    return f"pbkdf2_sha256${salt}${dk}"
-
-
-def _verify_pin(input_pin: str, stored_pin: str) -> bool:
-    inp = (input_pin or "").strip()
-    st = (stored_pin or "").strip()
-    if not st:
-        return True
-    if st.startswith("pbkdf2_sha256$"):
-        parts = st.split("$", 2)
-        if len(parts) != 3:
-            return False
-        _, salt_hex, expected_hex = parts
-        try:
-            dk = hashlib.pbkdf2_hmac("sha256", inp.encode("utf-8"), bytes.fromhex(salt_hex), 100_000).hex()
-            return hmac.compare_digest(dk, expected_hex)
-        except Exception:
-            return False
-    return hmac.compare_digest(inp, st)
-
-
-def _get_configured_pin() -> tuple[str, str]:
+def _get_configured_pin() -> Tuple[str, str]:
     env_pin = os.environ.get("APP_PIN", "").strip()
     if env_pin:
         return env_pin, "env"
@@ -681,7 +669,108 @@ def sync_todo_toggle_delta(payload: TodoToggleDelta):
 
 STATIC_DIR = os.path.join(os.path.dirname(os.path.dirname(__file__)), "static")
 
-# ----------------- STATS APIS -----------------
+# ----------------- BOOTSTRAP & STATS APIS -----------------
+
+@app.get("/api/bootstrap")
+def get_bootstrap_overview() -> Dict[str, Any]:
+    """Single-request Overview bundle combining todos, habits, health, exams, commute, and month finance."""
+    today_vn = get_vn_today()
+    today_iso = today_vn.isoformat()
+    curr_month = today_vn.strftime("%Y-%m")
+
+    conn = get_db_connection()
+    try:
+        c = conn.cursor()
+        stmts: List[Tuple[str, Tuple[Any, ...]]] = [
+            (
+                """
+                SELECT * FROM todos
+                WHERE due_date = ?
+                   OR (due_date < ? AND status != 'completed')
+                   OR (status = 'completed' AND (date(completed_at) = ? OR (completed_at IS NULL AND due_date = ?)))
+                ORDER BY
+                    CASE status WHEN 'completed' THEN 1 ELSE 0 END ASC,
+                    CASE priority WHEN 'urgent' THEN 0 WHEN 'high' THEN 1 WHEN 'normal' THEN 2 ELSE 3 END ASC,
+                    due_date ASC, id DESC
+                """,
+                (today_iso, today_iso, today_iso, today_iso),
+            ),
+            ("SELECT * FROM habits ORDER BY id ASC", ()),
+            ("SELECT habit_id FROM habit_logs WHERE date = ?", (today_iso,)),
+            ("SELECT * FROM health_metrics WHERE date = ? LIMIT 1", (today_iso,)),
+            (
+                "SELECT * FROM hust_exams WHERE date >= ? OR date = '' ORDER BY CASE WHEN date = '' THEN 1 ELSE 0 END, date ASC LIMIT 10",
+                (today_iso,),
+            ),
+            (
+                "SELECT * FROM commute_sessions WHERE status IN ('on_bus', 'walking') ORDER BY id DESC LIMIT 1",
+                (),
+            ),
+            (
+                "SELECT COALESCE(SUM(amount), 0) FROM transactions WHERE month = ? AND type = 'income' AND category != 'Refund / Excluded'",
+                (curr_month,),
+            ),
+            (
+                "SELECT COALESCE(SUM(amount), 0) FROM transactions WHERE month = ? AND type = 'income' AND category = 'Refund / Excluded'",
+                (curr_month,),
+            ),
+            (
+                "SELECT COALESCE(SUM(amount), 0) FROM transactions WHERE month = ? AND type = 'expense'",
+                (curr_month,),
+            ),
+            (
+                "SELECT COUNT(*) FROM transactions WHERE month = ?",
+                (curr_month,),
+            ),
+        ]
+
+        if hasattr(conn, "execute_batch_results"):
+            res_list = conn.execute_batch_results(stmts)
+        else:
+            res_list = [c.execute(s, p).fetchall() for s, p in stmts]
+
+        todos = [dict(r) for r in res_list[0]]
+        done_habit_ids = {r[0] for r in res_list[2]}
+        habits: List[Dict[str, Any]] = []
+        for r in res_list[1]:
+            hd = dict(r)
+            hd["completed_today"] = hd.get("id") in done_habit_ids
+            habits.append(hd)
+
+        health_today = dict(res_list[3][0]) if res_list[3] else None
+        hust_exams = [dict(r) for r in res_list[4]]
+        commute_active = dict(res_list[5][0]) if res_list[5] else None
+
+        total_income = float(res_list[6][0][0] or 0) if res_list[6] else 0.0
+        total_refund = float(res_list[7][0][0] or 0) if res_list[7] else 0.0
+        raw_expense = float(res_list[8][0][0] or 0) if res_list[8] else 0.0
+        total_expense = max(0.0, raw_expense - total_refund)
+        tx_count = int(res_list[9][0][0] or 0) if res_list[9] else 0
+        net_balance = total_income + total_refund - raw_expense
+
+        finance_summary: Dict[str, Any] = {
+            "month": curr_month,
+            "total_income": total_income,
+            "total_expense": total_expense,
+            "total_refund": total_refund,
+            "net_balance": net_balance,
+            "total_transactions": tx_count,
+        }
+
+        return {
+            "today": today_iso,
+            "todos": todos,
+            "habits": habits,
+            "health_today": health_today,
+            "hust_exams": hust_exams,
+            "upcoming_exams": hust_exams,
+            "commute_active": commute_active,
+            "finance_month_summary": finance_summary,
+            "finance_summary": finance_summary,
+        }
+    finally:
+        conn.close()
+
 
 @app.get("/api/stats/overview")
 def get_stats_overview(month: Optional[str] = Query(None)):
@@ -3153,104 +3242,8 @@ def delete_habit(habit_id: int):
 # =========================================================================
 # SECTION 5: NOTES & SECOND BRAIN (AppFlowy & Vikunja)
 # =========================================================================
-
-@app.get("/api/notes")
-def get_notes(category: Optional[str] = None, q: Optional[str] = None):
-    conn = get_db_connection()
-    c = conn.cursor()
-    query = "SELECT * FROM notes WHERE 1=1"
-    params = []
-
-    if category and category != "all":
-        query += " AND category = ?"
-        params.append(category)
-
-    if q:
-        query += " AND (title LIKE ? OR content LIKE ?)"
-        params.extend([f"%{q}%", f"%{q}%"])
-
-    query += " ORDER BY is_pinned DESC, updated_at DESC"
-    c.execute(query, params)
-    notes = [dict(row) for row in c.fetchall()]
-    conn.close()
-    return notes
-
-@app.post("/api/notes")
-def create_note(item: NoteCreate):
-    conn = get_db_connection()
-    c = conn.cursor()
-    c.execute("DELETE FROM deleted_records WHERE table_name = 'notes' AND record_uid = ?", (item.title,))
-    c.execute("""
-        INSERT INTO notes (title, content, category, is_pinned, color, updated_at)
-        VALUES (?, ?, ?, ?, ?, CURRENT_TIMESTAMP)
-    """, (item.title, item.content or "", item.category or "Ý tưởng", item.is_pinned or 0, item.color or "#FFF9F6"))
-    new_id = c.lastrowid
-    conn.commit()
-    c.execute("SELECT * FROM notes WHERE id = ?", (new_id,))
-    created = dict(c.fetchone())
-    conn.close()
-    sync_manager.broadcast({"event": "data_changed", "tab": "notes", "action": "create", "note_id": new_id, "timestamp": datetime.datetime.now().isoformat()})
-    return created
-
-@app.put("/api/notes/{note_id}")
-def update_note(note_id: int, item: NoteUpdate):
-    conn = get_db_connection()
-    c = conn.cursor()
-    c.execute("SELECT title FROM notes WHERE id = ?", (note_id,))
-    existing = c.fetchone()
-    if existing and item.title and item.title != existing["title"]:
-        c.execute("INSERT OR REPLACE INTO deleted_records (table_name, record_uid) VALUES ('notes', ?)", (existing["title"],))
-        c.execute("DELETE FROM deleted_records WHERE table_name = 'notes' AND record_uid = ?", (item.title,))
-    updates = []
-    params = []
-    for f, v in item.dict(exclude_unset=True).items():
-        updates.append(f"{f} = ?")
-        params.append(v)
-
-    if updates:
-        updates.append("updated_at = CURRENT_TIMESTAMP")
-        params.append(note_id)
-        c.execute(f"UPDATE notes SET {', '.join(updates)} WHERE id = ?", params)
-        conn.commit()
-
-    c.execute("SELECT * FROM notes WHERE id = ?", (note_id,))
-    row = c.fetchone()
-    conn.close()
-    if not row:
-        raise HTTPException(status_code=404, detail="Không tìm thấy ghi chú")
-    sync_manager.broadcast({"event": "data_changed", "tab": "notes", "action": "update", "note_id": note_id, "timestamp": datetime.datetime.now().isoformat()})
-    return dict(row)
-
-@app.patch("/api/notes/{note_id}/pin")
-def toggle_pin_note(note_id: int):
-    conn = get_db_connection()
-    c = conn.cursor()
-    c.execute("SELECT is_pinned FROM notes WHERE id = ?", (note_id,))
-    row = c.fetchone()
-    if not row:
-        conn.close()
-        raise HTTPException(status_code=404, detail="Không tìm thấy ghi chú")
-
-    new_pin = 0 if row["is_pinned"] == 1 else 1
-    c.execute("UPDATE notes SET is_pinned = ?, updated_at = CURRENT_TIMESTAMP WHERE id = ?", (new_pin, note_id))
-    conn.commit()
-    conn.close()
-    sync_manager.broadcast({"event": "data_changed", "tab": "notes", "action": "pin", "note_id": note_id, "timestamp": datetime.datetime.now().isoformat()})
-    return {"success": True, "note_id": note_id, "is_pinned": new_pin}
-
-@app.delete("/api/notes/{note_id}")
-def delete_note(note_id: int):
-    conn = get_db_connection()
-    c = conn.cursor()
-    c.execute("SELECT title FROM notes WHERE id = ?", (note_id,))
-    row = c.fetchone()
-    if row:
-        c.execute("INSERT OR REPLACE INTO deleted_records (table_name, record_uid) VALUES ('notes', ?)", (row['title'],))
-        c.execute("DELETE FROM notes WHERE id = ?", (note_id,))
-    conn.commit()
-    conn.close()
-    sync_manager.broadcast({"event": "data_changed", "tab": "notes", "action": "delete", "note_id": note_id, "timestamp": datetime.datetime.now().isoformat()})
-    return {"success": True}
+# Notes CRUD routes extracted to app/routers/planner.py
+# =========================================================================
 
 # =========================================================================
 # SECTION 6B: ENGLISH SPEAKING & VOCABULARY TRACKER (SpeakUp)

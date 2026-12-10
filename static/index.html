@@ -2181,6 +2181,18 @@
           </div>
         </div>
 
+        <!-- 4. SYSTEM HEALTH -->
+        <div class="bg-[#EEF1ED]/70 border border-[#CFD5CE] rounded-2xl p-3 space-y-2">
+          <div class="flex items-center justify-between">
+            <span class="font-extrabold text-[#3E5247] flex items-center gap-1.5">
+              <i data-lucide="activity" class="w-4 h-4 text-[#6F7C6B]"></i>
+              <span>System Health</span>
+            </span>
+            <button type="button" onclick="loadSystemHealthStatus()" class="px-2 py-0.5 text-[10px] font-bold rounded-lg bg-[#FFF9F6] text-[#3E5247] border border-[#BABDB2] hover:bg-[#F2E4DC] transition cursor-pointer">Refresh</button>
+          </div>
+          <div id="systemHealthPanel" class="text-[11px] text-[#6F7C6B]">Nhấn Refresh để kiểm tra trạng thái hệ thống.</div>
+        </div>
+
         <!-- Cloud Sync & Danger Zone -->
         <div class="pt-2 border-t border-[#BABDB2]/60 flex items-center justify-between gap-2 flex-wrap">
           <button type="button" onclick="triggerCloudSyncNow()" class="px-3 py-1.5 text-xs font-bold rounded-xl bg-[#F2E4DC] text-[#3E5247] hover:bg-[#E7D8CE] transition flex items-center gap-1.5 cursor-pointer">
@@ -2808,6 +2820,8 @@
   <script src="/static/js/exam_countdown.js?v=1.0.0"></script>
   <script src="/static/js/health_sync.js?v=2.5.0"></script>
   <script src="/static/js/english_tracker.js?v=3.6.0"></script>
+  <script src="/static/js/system_health.js"></script>
+  <script src="/static/js/overview_bootstrap.js"></script>
   <script>
     if ('serviceWorker' in navigator) {
       window.addEventListener('load', () => {

@@ -93,6 +93,38 @@
       const pts = data.points || [];
       const stops = data.stops || [];
 
+      // Traffic jam/heavy hotspots overlay
+      try {
+        const hsRes = await fetch('/api/commute/jams');
+        if (hsRes.ok) {
+          const hsData = await hsRes.json();
+          const hotspots = Array.isArray(hsData.jams)
+            ? hsData.jams
+            : (Array.isArray(hsData.hotspots) ? hsData.hotspots : []);
+          hotspots.forEach((h) => {
+            const hLat = Number(h.lat);
+            const hLon = Number(h.lon);
+            if (!Number.isFinite(hLat) || !Number.isFinite(hLon)) return;
+            const cnt = Number(h.count || 0);
+            const avgVel = Number(h.vel_kmh ?? h.avg_vel_kmh ?? 0).toFixed(1);
+            const road = escapeHtml(h.road_name || 'Chưa rõ tên đường');
+            const radius = Math.min(18, Math.max(8, 6 + cnt * 2));
+            L.circleMarker([hLat, hLon], {
+              radius,
+              color: '#DC2626',
+              weight: 1.5,
+              opacity: 0.7,
+              fillColor: '#EF4444',
+              fillOpacity: 0.35,
+            })
+              .bindPopup(`Đoạn hay tắc: ${road} (${cnt} lần, TB ${avgVel} km/h)`)
+              .addTo(routeLayerGroup);
+          });
+        }
+      } catch (_) {
+        // Non-blocking: route still renders if jams endpoint fails
+      }
+
       if (pts.length === 0) {
         routeMap.setView([21.0045, 105.8431], 13);
         return;

@@ -7,6 +7,8 @@ import unittest
 from unittest.mock import patch
 
 sys.path.insert(0, os.path.abspath(os.path.join(os.path.dirname(__file__), "..")))
+os.environ["TURSO_DATABASE_URL"] = ""
+os.environ["TURSO_AUTH_TOKEN"] = ""
 
 
 class _NoCloseConn:
@@ -230,15 +232,18 @@ class TestAssistantPersona(unittest.TestCase):
             "rain_advice": "Ít khả năng mưa",
         }
 
-        with (
-            patch.object(telegram_bot, "get_db_connection", return_value=_NoCloseConn(raw_conn)),
-            patch.object(telegram_bot, "_get_vn_today", return_value=today),
-            patch.object(telegram_bot, "_fetch_hanoi_weather_cached", return_value=fake_weather),
-            patch.object(telegram_bot, "_build_finance_summary", return_value="Mock summary"),
-            patch("app.routers.hust_academic.ensure_hust_seeded"),
-        ):
-            ctx = telegram_bot._load_ai_context()
-        raw_conn.close()
+        try:
+            with (
+                patch.object(telegram_bot, "get_db_connection", return_value=_NoCloseConn(raw_conn)),
+                patch.object(telegram_bot, "_get_vn_today", return_value=today),
+                patch.object(telegram_bot, "_fetch_hanoi_weather_cached", return_value=fake_weather),
+                patch.object(telegram_bot, "_build_finance_summary", return_value="Mock summary"),
+                patch.object(telegram_bot, "_call_gworkspace", return_value={"status": "ok", "items": []}),
+                patch("app.routers.hust_academic.ensure_hust_seeded"),
+            ):
+                ctx = telegram_bot._load_ai_context()
+        finally:
+            raw_conn.close()
 
         # Verify context covers every everyday personal assistant domain
         self.assertEqual(ctx["weekday_vn"], "Thứ Tư")
@@ -269,20 +274,22 @@ class TestAssistantPersona(unittest.TestCase):
             {"type": "delete_transaction", "match_description": "Cơm trưa"},
         ]
 
-        with (
-            patch.object(telegram_bot, "get_db_connection", return_value=_NoCloseConn(raw_conn)),
-            patch.object(telegram_bot, "_get_vn_today", return_value=today),
-        ):
-            mutated, notes = telegram_bot._execute_bot_actions(actions, user_text="sửa và dọn giúp tôi")
+        try:
+            with (
+                patch.object(telegram_bot, "get_db_connection", return_value=_NoCloseConn(raw_conn)),
+                patch.object(telegram_bot, "_get_vn_today", return_value=today),
+            ):
+                mutated, notes = telegram_bot._execute_bot_actions(actions, user_text="sửa và dọn giúp tôi")
 
-        self.assertTrue(mutated)
-        self.assertEqual(len(notes), 7)
-        self.assertEqual(raw_conn.execute("SELECT COUNT(*) FROM transactions").fetchone()[0], 0)
-        self.assertEqual(raw_conn.execute("SELECT COUNT(*) FROM todos").fetchone()[0], 0)
-        self.assertEqual(raw_conn.execute("SELECT COUNT(*) FROM habit_logs").fetchone()[0], 0)
-        self.assertEqual(raw_conn.execute("SELECT status FROM debts WHERE person = 'Minh'").fetchone()[0], "settled")
-        self.assertEqual(raw_conn.execute("SELECT amount FROM debts WHERE person = 'Hùng'").fetchone()[0], 120000.0)
-        raw_conn.close()
+            self.assertTrue(mutated)
+            self.assertEqual(len(notes), 7)
+            self.assertEqual(raw_conn.execute("SELECT COUNT(*) FROM transactions").fetchone()[0], 0)
+            self.assertEqual(raw_conn.execute("SELECT COUNT(*) FROM todos").fetchone()[0], 0)
+            self.assertEqual(raw_conn.execute("SELECT COUNT(*) FROM habit_logs").fetchone()[0], 0)
+            self.assertEqual(raw_conn.execute("SELECT status FROM debts WHERE person = 'Minh'").fetchone()[0], "settled")
+            self.assertEqual(raw_conn.execute("SELECT amount FROM debts WHERE person = 'Hùng'").fetchone()[0], 120000.0)
+        finally:
+            raw_conn.close()
 
     def test_handle_ai_message_persona_prompt_and_markdown_strip(self):
         from app.ai import telegram_bot
@@ -296,18 +303,20 @@ class TestAssistantPersona(unittest.TestCase):
             captured["user"] = user_p
             return {"reply": "**Chào bạn**, hôm nay Thứ Tư thời tiết 21.5°C rất dễ chịu!", "actions": []}
 
-        with (
-            patch.dict(os.environ, {"OPENROUTER_API_KEY": "test-key"}),
-            patch.object(telegram_bot, "get_db_connection", return_value=_NoCloseConn(raw_conn)),
-            patch.object(telegram_bot, "_get_vn_today", return_value=today),
-            patch.object(telegram_bot, "_fetch_hanoi_weather_cached", return_value={"temp_c": 21.5, "condition": "Ít mây"}),
-            patch.object(telegram_bot, "_build_finance_summary", return_value="Mock summary"),
-            patch("app.routers.hust_academic.ensure_hust_seeded"),
-            patch("app.ai.speaking_assessor._call_openrouter_json", side_effect=_fake_llm),
-        ):
-            reply, mutated, _, _ = asyncio.run(telegram_bot._handle_ai_message("999", "Hôm nay thứ mấy, thời tiết sao và nên làm gì tối nay?"))
-
-        raw_conn.close()
+        try:
+            with (
+                patch.dict(os.environ, {"OPENROUTER_API_KEY": "test-key"}),
+                patch.object(telegram_bot, "get_db_connection", return_value=_NoCloseConn(raw_conn)),
+                patch.object(telegram_bot, "_get_vn_today", return_value=today),
+                patch.object(telegram_bot, "_fetch_hanoi_weather_cached", return_value={"temp_c": 21.5, "condition": "Ít mây"}),
+                patch.object(telegram_bot, "_build_finance_summary", return_value="Mock summary"),
+                patch("app.routers.hust_academic.ensure_hust_seeded"),
+                patch("app.ai.speaking_assessor._call_openrouter_json", side_effect=_fake_llm),
+                patch.object(telegram_bot, "_call_gworkspace", return_value={"status": "ok", "items": []}),
+            ):
+                reply, mutated, _, _ = asyncio.run(telegram_bot._handle_ai_message("999", "Hôm nay thứ mấy, thời tiết sao và nên làm gì tối nay?"))
+        finally:
+            raw_conn.close()
         self.assertFalse(mutated)
         self.assertNotIn("**", reply)
         self.assertIn("Thứ Tư", captured["user"])

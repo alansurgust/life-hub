@@ -5,12 +5,20 @@ import json
 import logging
 import os
 import re
+import sqlite3
 import tempfile
 import time
-from typing import Any, Dict, List, Optional, Tuple
+from typing import Any, Dict, List, Optional, Set, Tuple
 
 import httpx
 
+from app.ai.telegram_actions import (
+    TODO_CATEGORY_ALIASES,
+    _GARBAGE_ACTIVITY_PATTERNS,
+    _execute_bot_actions,
+    _normalize_todo_category,
+    is_garbage_activity_log,
+)
 from app.database import DEFAULT_CATEGORIES, get_db_connection
 from app.parsers.normalizer import parse_vietnamese_date
 
@@ -18,35 +26,6 @@ logger = logging.getLogger("life_hub.telegram_bot")
 
 VN_TZ = datetime.timezone(datetime.timedelta(hours=7))
 VALID_FINANCE_CATEGORIES = {c["name"]: c["type"] for c in DEFAULT_CATEGORIES}
-
-TODO_CATEGORY_ALIASES = {
-    "study": ("Học tập", "Học tập (Study)"),
-    "học tập": ("Học tập", "Học tập (Study)"),
-    "hoc tap": ("Học tập", "Học tập (Study)"),
-    "học": ("Học tập", "Học tập (Study)"),
-    "work": ("Công việc", "Công việc (Work)"),
-    "công việc": ("Công việc", "Công việc (Work)"),
-    "cong viec": ("Công việc", "Công việc (Work)"),
-    "health": ("Sức khỏe", "Sức khỏe (Health)"),
-    "sức khỏe": ("Sức khỏe", "Sức khỏe (Health)"),
-    "suc khoe": ("Sức khỏe", "Sức khỏe (Health)"),
-    "finance": ("Tài chính", "Tài chính (Finance)"),
-    "tài chính": ("Tài chính", "Tài chính (Finance)"),
-    "tai chinh": ("Tài chính", "Tài chính (Finance)"),
-    "personal": ("Cá nhân", "Cá nhân (Personal)"),
-    "cá nhân": ("Cá nhân", "Cá nhân (Personal)"),
-    "ca nhan": ("Cá nhân", "Cá nhân (Personal)"),
-}
-
-
-def _normalize_todo_category(raw: str) -> Tuple[str, str]:
-    key = (raw or "").strip().lower()
-    if key in TODO_CATEGORY_ALIASES:
-        return TODO_CATEGORY_ALIASES[key]
-    for alias, pair in TODO_CATEGORY_ALIASES.items():
-        if alias in key:
-            return pair
-    return ("Cá nhân", "Cá nhân (Personal)")
 
 
 def _get_vn_today() -> datetime.date:
@@ -57,7 +36,7 @@ def _get_bot_token() -> str:
     return os.environ.get("TELEGRAM_BOT_TOKEN", "").strip()
 
 
-def _get_allowed_chat_ids() -> set[str]:
+def _get_allowed_chat_ids() -> Set[str]:
     raw = os.environ.get("TELEGRAM_ALLOWED_CHAT_ID", "").strip()
     return {x.strip() for x in raw.split(",") if x.strip()}
 
@@ -828,7 +807,37 @@ def _compute_weekly_free_hours(
     }
 
 
-def _load_ai_context() -> Dict[str, Any]:
+_FINANCE_INTENT_KWS: Tuple[str, ...] = (
+    "chi", "tiêu", "tieu", "tiền", "tien", "thu", "giao dịch", "giao dich",
+    "ngân sách", "ngan sach", "budget", "finance", "tài chính", "tai chinh",
+    "số dư", "so du", "hóa đơn", "hoa don", "mua", "trả", "tra", "nợ", "vay",
+    "lương", "luong", "vnd", "đồng", "dong", "triệu", "trieu", "học phí", "hoc phi",
+    "subscription", "gói", "goi", "gia hạn", "gia han", "spend", "expense", "income",
+    "refund", "hoàn", "hoan", "chuyển", "chuyen", "tổng", "tong",
+    "tổng chi", "tong chi", "đánh giá", "danh gia",
+    "tổng quan", "tong quan", "review",
+)
+
+_SCHEDULE_INTENT_KWS: Tuple[str, ...] = (
+    "lịch", "lich", "thi", "exam", "rảnh", "ranh", "free", "tuần", "tuan",
+    "calendar", "học", "hoc", "môn", "mon", "schedule", "thời khóa biểu",
+    "thoi khoa bieu", "tkb", "họp", "hop", "hẹn", "hen", "sự kiện", "su kien",
+    "ngày mai", "ngay mai", "tuần tới", "tuan toi", "tuần sau", "tuan sau",
+    "ôn", "on", "kỳ thi", "ky thi",
+)
+
+
+def _has_finance_intent(user_text: str) -> bool:
+    low = (user_text or "").strip().lower()
+    return any(k in low for k in _FINANCE_INTENT_KWS)
+
+
+def _has_schedule_intent(user_text: str) -> bool:
+    low = (user_text or "").strip().lower()
+    return any(k in low for k in _SCHEDULE_INTENT_KWS)
+
+
+def _load_ai_context(user_text: str = "") -> Dict[str, Any]:
     today = _get_vn_today()
     today_str = today.isoformat()
     month_str = today.strftime("%Y-%m")
@@ -836,6 +845,14 @@ def _load_ai_context() -> Dict[str, Any]:
     next_14d_str = (today + datetime.timedelta(days=14)).isoformat()
     conn = get_db_connection()
     c = conn.cursor()
+
+    from app.database import cache_get, cache_set, is_turso_enabled
+    use_turso_cache = (
+        is_turso_enabled()
+        and not isinstance(conn, sqlite3.Connection)
+        and not isinstance(getattr(conn, "_conn", None), sqlite3.Connection)
+        and not isinstance(getattr(conn, "_inner", None), sqlite3.Connection)
+    )
 
     c.execute(
         "SELECT id, title, due_date, priority, category FROM todos WHERE status != 'completed' ORDER BY due_date ASC, id ASC LIMIT 15"
@@ -878,8 +895,14 @@ def _load_ai_context() -> Dict[str, Any]:
         else:
             habits_pending_today.append({"id": h_item["id"], "name": h_item["name"]})
 
-    c.execute("SELECT title, content, category FROM notes ORDER BY is_pinned DESC, updated_at DESC LIMIT 15")
-    notes = [dict(r) for r in c.fetchall()]
+    cached_notes = cache_get("ai_ctx_notes") if use_turso_cache else None
+    if isinstance(cached_notes, list):
+        notes = list(cached_notes)
+    else:
+        c.execute("SELECT title, content, category FROM notes ORDER BY is_pinned DESC, updated_at DESC LIMIT 15")
+        notes = [dict(r) for r in c.fetchall()]
+        if use_turso_cache:
+            cache_set("ai_ctx_notes", notes, ttl_sec=20.0)
 
     try:
         from app.routers.location import compute_day_route_summary, compute_live_eta_to_places
@@ -903,10 +926,16 @@ def _load_ai_context() -> Dict[str, Any]:
         live_eta = {"now_time": datetime.datetime.now(VN_TZ).strftime("%H:%M"), "eta_to_places": []}
 
     try:
-        hp_row = c.execute(
-            "SELECT student_name, student_id, class_name, cohort, program_name, school_name, student_email, admission_year, high_school, hometown FROM hust_profile WHERE id = 1"
-        ).fetchone()
-        hust_profile_ctx = dict(hp_row) if hp_row else {}
+        cached_hp = cache_get("ai_ctx_hust_profile") if use_turso_cache else None
+        if isinstance(cached_hp, dict):
+            hust_profile_ctx = dict(cached_hp)
+        else:
+            hp_row = c.execute(
+                "SELECT student_name, student_id, class_name, cohort, program_name, school_name, student_email, admission_year, high_school, hometown FROM hust_profile WHERE id = 1"
+            ).fetchone()
+            hust_profile_ctx = dict(hp_row) if hp_row else {}
+            if use_turso_cache:
+                cache_set("ai_ctx_hust_profile", hust_profile_ctx, ttl_sec=20.0)
     except Exception:
         hust_profile_ctx = {}
 
@@ -1064,8 +1093,7 @@ def _load_ai_context() -> Dict[str, Any]:
         commute_live = {"active_status": "idle"}
 
     try:
-        from app.database import cache_get, cache_set, is_turso_enabled
-        use_ha_cache = is_turso_enabled()
+        use_ha_cache = use_turso_cache
         cached_ha = cache_get("hust_academic_ctx") if use_ha_cache else None
         if isinstance(cached_ha, dict):
             hust_academic = cached_ha
@@ -1132,37 +1160,44 @@ def _load_ai_context() -> Dict[str, Any]:
     active_subscriptions: List[Dict[str, Any]] = []
     active_subscriptions_monthly_total = 0
     try:
-        c.execute(
-            """
-            SELECT name, amount, billing_cycle, category, start_date, end_date, notes
-            FROM subscriptions
-            WHERE LOWER(status) = 'active'
-            ORDER BY amount DESC, id ASC
-            """
-        )
-        monthly_sub_sum = 0.0
-        for r in c.fetchall():
-            sub_item = dict(r)
-            end_d_str = str(sub_item.get("end_date") or "").strip()[:10]
-            if len(end_d_str) == 10:
-                try:
-                    sub_item["days_until_renewal"] = (datetime.date.fromisoformat(end_d_str) - today).days
-                except Exception:
+        sub_cache_key = f"ai_ctx_active_subs_{today_str}"
+        cached_subs = cache_get(sub_cache_key) if use_turso_cache else None
+        if isinstance(cached_subs, tuple) and len(cached_subs) == 2:
+            active_subscriptions, active_subscriptions_monthly_total = list(cached_subs[0]), int(cached_subs[1])
+        else:
+            c.execute(
+                """
+                SELECT name, amount, billing_cycle, category, start_date, end_date, notes
+                FROM subscriptions
+                WHERE LOWER(status) = 'active'
+                ORDER BY amount DESC, id ASC
+                """
+            )
+            monthly_sub_sum = 0.0
+            for r in c.fetchall():
+                sub_item = dict(r)
+                end_d_str = str(sub_item.get("end_date") or "").strip()[:10]
+                if len(end_d_str) == 10:
+                    try:
+                        sub_item["days_until_renewal"] = (datetime.date.fromisoformat(end_d_str) - today).days
+                    except Exception:
+                        sub_item["days_until_renewal"] = None
+                else:
                     sub_item["days_until_renewal"] = None
-            else:
-                sub_item["days_until_renewal"] = None
-            active_subscriptions.append(sub_item)
-            amt = float(sub_item.get("amount") or 0)
-            cyc = str(sub_item.get("billing_cycle") or "monthly").strip().lower()
-            if cyc == "yearly":
-                monthly_sub_sum += amt / 12.0
-            elif cyc == "quarterly":
-                monthly_sub_sum += amt / 3.0
-            elif cyc == "weekly":
-                monthly_sub_sum += amt * 4.33
-            else:
-                monthly_sub_sum += amt
-        active_subscriptions_monthly_total = int(round(monthly_sub_sum))
+                active_subscriptions.append(sub_item)
+                amt = float(sub_item.get("amount") or 0)
+                cyc = str(sub_item.get("billing_cycle") or "monthly").strip().lower()
+                if cyc == "yearly":
+                    monthly_sub_sum += amt / 12.0
+                elif cyc == "quarterly":
+                    monthly_sub_sum += amt / 3.0
+                elif cyc == "weekly":
+                    monthly_sub_sum += amt * 4.33
+                else:
+                    monthly_sub_sum += amt
+            active_subscriptions_monthly_total = int(round(monthly_sub_sum))
+            if use_turso_cache:
+                cache_set(sub_cache_key, (active_subscriptions, active_subscriptions_monthly_total), ttl_sec=20.0)
     except Exception:
         active_subscriptions = []
         active_subscriptions_monthly_total = 0
@@ -1188,7 +1223,13 @@ def _load_ai_context() -> Dict[str, Any]:
         recent_health_7d = {"days": [], "latest_health": None, "avg_sleep_hours_7d": 0.0, "avg_steps_7d": 0}
 
     try:
-        b_rows = c.execute("SELECT category, monthly_limit FROM category_budgets").fetchall()
+        cached_budgets = cache_get("ai_ctx_category_budgets") if use_turso_cache else None
+        if isinstance(cached_budgets, list):
+            b_rows = list(cached_budgets)
+        else:
+            b_rows = [dict(r) for r in c.execute("SELECT category, monthly_limit FROM category_budgets").fetchall()]
+            if use_turso_cache:
+                cache_set("ai_ctx_category_budgets", b_rows, ttl_sec=20.0)
         spent_by_cat: Dict[str, float] = {}
         for tx in month_transactions:
             if tx.get("type") == "expense":
@@ -1317,6 +1358,20 @@ def _load_ai_context() -> Dict[str, Any]:
     weather_today = _fetch_hanoi_weather_cached()
     conn.close()
 
+    trimmed_month_tx = month_transactions
+    trimmed_recent_tx = recent_transactions
+    trimmed_upcoming_cal = upcoming_calendar_14d
+    if (user_text or "").strip():
+        if not _has_finance_intent(user_text):
+            trimmed_month_tx = []
+            trimmed_recent_tx = recent_transactions[:8]
+        if not _has_schedule_intent(user_text):
+            next_3d_str = (today + datetime.timedelta(days=3)).isoformat()
+            trimmed_upcoming_cal = [
+                ev for ev in upcoming_calendar_14d
+                if str(ev.get("date") or "")[:10] <= next_3d_str
+            ]
+
     return {
         "today": today_str,
         "weekday_vn": weekday_vn,
@@ -1339,7 +1394,7 @@ def _load_ai_context() -> Dict[str, Any]:
         "health_today": health_today,
         "recent_health_7d": recent_health_7d,
         "today_calendar_events": today_calendar_events,
-        "upcoming_calendar_14d": upcoming_calendar_14d,
+        "upcoming_calendar_14d": trimmed_upcoming_cal,
         "weekly_free_hours": weekly_free_hours,
         "upcoming_exams": upcoming_exams,
         "upcoming_birthdays_30d": upcoming_birthdays_30d,
@@ -1350,8 +1405,8 @@ def _load_ai_context() -> Dict[str, Any]:
         "today_income": today_income,
         "today_expense_by_category": today_expense_by_category,
         "today_transactions": today_transactions,
-        "month_transactions": month_transactions,
-        "recent_transactions": recent_transactions,
+        "month_transactions": trimmed_month_tx,
+        "recent_transactions": trimmed_recent_tx,
         "active_subscriptions": active_subscriptions,
         "active_subscriptions_monthly_total": active_subscriptions_monthly_total,
         "category_budgets_status": category_budgets_status,
@@ -1411,447 +1466,6 @@ def _append_chat_history(chat_id: str, user_text: str, bot_reply: str) -> None:
         conn.close()
 
 
-_GARBAGE_ACTIVITY_PATTERNS = (
-    "user asked",
-    "user queried",
-    "user checked",
-    "user requested",
-    "logged gps",
-    "checked route",
-    "checked finance",
-    "checked habit",
-    "checked schedule",
-    "checked calendar",
-    "checked exam",
-    "asked about",
-    "queried ",
-)
-
-
-def is_garbage_activity_log(content: str) -> bool:
-    """Return True if an activity log entry is empty or an English AI meta-log."""
-    low = (content or "").strip().lower()
-    if not low:
-        return True
-    return any(pat in low for pat in _GARBAGE_ACTIVITY_PATTERNS)
-
-
-def _execute_bot_actions(
-    actions: List[Dict[str, Any]],
-    created_expenses_out: Optional[List[Dict[str, Any]]] = None,
-    created_todos_out: Optional[List[Dict[str, Any]]] = None,
-    user_text: str = "",
-) -> Tuple[bool, List[str]]:
-    """Execute validated assistant actions in SQLite. Returns (mutated, action_notes)."""
-    if not isinstance(actions, list) or not actions:
-        return False, []
-
-    today_str = _get_vn_today().isoformat()
-    conn = get_db_connection()
-    c = conn.cursor()
-    mutated = False
-    notes_out: List[str] = []
-
-    try:
-        for act in actions:
-            if not isinstance(act, dict):
-                continue
-            atype = str(act.get("type") or "").strip().lower()
-
-            if atype == "add_todo":
-                title = str(act.get("title") or "").strip()
-                if not title:
-                    continue
-                due_date = str(act.get("due_date") or today_str).strip() or today_str
-                priority = str(act.get("priority") or "normal").strip().lower()
-                if priority not in ("urgent", "high", "normal", "low"):
-                    priority = "normal"
-                db_cat, cat_label = _normalize_todo_category(str(act.get("category") or "Personal"))
-                c.execute(
-                    """
-                    INSERT INTO todos (title, description, due_date, priority, status, category, pomodoro_est, updated_at)
-                    VALUES (?, ?, ?, ?, 'pending', ?, 1, CURRENT_TIMESTAMP)
-                    """,
-                    (title, str(act.get("description") or "").strip(), due_date, priority, db_cat),
-                )
-                new_id = c.lastrowid
-                mutated = True
-                notes_out.append(f"+ Task #{new_id}: {title} ({due_date}) • Phân loại: {cat_label}")
-                if created_todos_out is not None and new_id:
-                    created_todos_out.append({
-                        "id": int(new_id),
-                        "title": title,
-                        "due_date": due_date,
-                        "category": db_cat,
-                    })
-
-            elif atype == "update_todo":
-                todo_id = act.get("todo_id")
-                target_row = None
-                if todo_id is not None:
-                    target_row = c.execute("SELECT * FROM todos WHERE id = ?", (int(todo_id),)).fetchone()
-                if not target_row and act.get("title"):
-                    target_row = c.execute(
-                        "SELECT * FROM todos WHERE title LIKE ? ORDER BY id DESC LIMIT 1",
-                        (f"%{str(act.get('title')).strip()}%",),
-                    ).fetchone()
-                if not target_row:
-                    continue
-
-                tid = target_row["id"]
-                new_title = str(act.get("new_title") or act.get("title") or target_row["title"]).strip() or target_row["title"]
-                new_due = str(act.get("due_date") or target_row["due_date"]).strip() or target_row["due_date"]
-                new_prio = str(act.get("priority") or target_row["priority"]).strip().lower()
-                if new_prio not in ("urgent", "high", "normal", "low"):
-                    new_prio = target_row["priority"]
-                new_status = str(act.get("status") or target_row["status"]).strip().lower()
-                if new_status not in ("pending", "in_progress", "completed"):
-                    new_status = target_row["status"]
-                raw_cat = str(act.get("category") or target_row["category"] or "Personal")
-                db_cat, cat_label = _normalize_todo_category(raw_cat)
-
-                c.execute(
-                    """
-                    UPDATE todos
-                    SET title = ?, due_date = ?, priority = ?, status = ?, category = ?, updated_at = CURRENT_TIMESTAMP
-                    WHERE id = ?
-                    """,
-                    (new_title, new_due, new_prio, new_status, db_cat, tid),
-                )
-                mutated = True
-                notes_out.append(f"✓ Đã cập nhật Task #{tid}: {new_title} • Phân loại: {cat_label}")
-
-            elif atype == "complete_todo":
-                todo_id = act.get("todo_id")
-                if todo_id is None and act.get("title"):
-                    row_td = c.execute(
-                        "SELECT id FROM todos WHERE status != 'completed' AND title LIKE ? ORDER BY id DESC LIMIT 1",
-                        (f"%{str(act.get('title')).strip()}%",),
-                    ).fetchone()
-                    if row_td:
-                        todo_id = row_td["id"]
-                if todo_id is None:
-                    continue
-                c.execute(
-                    "UPDATE todos SET status = 'completed', completed_at = CURRENT_TIMESTAMP, updated_at = CURRENT_TIMESTAMP WHERE id = ?",
-                    (int(todo_id),),
-                )
-                if c.rowcount > 0:
-                    mutated = True
-                    notes_out.append(f"Completed task #{todo_id}")
-
-            elif atype == "delete_todo":
-                todo_id = act.get("todo_id")
-                if todo_id is None and act.get("title"):
-                    row_td = c.execute(
-                        "SELECT id FROM todos WHERE title LIKE ? ORDER BY id DESC LIMIT 1",
-                        (f"%{str(act.get('title')).strip()}%",),
-                    ).fetchone()
-                    if row_td:
-                        todo_id = row_td["id"]
-                if todo_id is None:
-                    continue
-                c.execute("DELETE FROM todos WHERE id = ?", (int(todo_id),))
-                if c.rowcount > 0:
-                    mutated = True
-                    notes_out.append(f"Đã xóa task #{todo_id}")
-
-            elif atype == "checkin_habit":
-                habit_id = act.get("habit_id")
-                if habit_id is None:
-                    continue
-                hid = int(habit_id)
-                c.execute("DELETE FROM deleted_records WHERE table_name = 'habit_logs' AND record_uid LIKE ?", (f"%||{today_str}",))
-                c.execute("INSERT OR IGNORE INTO habit_logs (habit_id, date, status) VALUES (?, ?, 1)", (hid, today_str))
-                if c.rowcount > 0:
-                    c.execute("UPDATE habits SET streak = streak + 1, best_streak = MAX(best_streak, streak + 1), updated_at = CURRENT_TIMESTAMP WHERE id = ?", (hid,))
-                    mutated = True
-                    notes_out.append(f"Checked in habit #{hid}")
-
-            elif atype == "uncheck_habit":
-                hid = act.get("habit_id")
-                if hid is None and act.get("habit_name"):
-                    hrow = c.execute(
-                        "SELECT id FROM habits WHERE name LIKE ? ORDER BY id ASC LIMIT 1",
-                        (f"%{str(act.get('habit_name')).strip()}%",),
-                    ).fetchone()
-                    if hrow:
-                        hid = hrow["id"]
-                if hid is None:
-                    continue
-                c.execute("DELETE FROM habit_logs WHERE habit_id = ? AND date = ?", (int(hid), today_str))
-                if c.rowcount > 0:
-                    c.execute("UPDATE habits SET streak = MAX(0, streak - 1), updated_at = CURRENT_TIMESTAMP WHERE id = ?", (int(hid),))
-                    mutated = True
-                    notes_out.append(f"Đã bỏ tick thói quen #{int(hid)}")
-
-            elif atype == "add_transaction":
-                amt = float(act.get("amount") or 0)
-                if amt <= 0:
-                    continue
-                cat = str(act.get("category") or "Other").strip()
-                if cat not in VALID_FINANCE_CATEGORIES:
-                    cat = "Other"
-                tx_type = str(act.get("tx_type") or VALID_FINANCE_CATEGORIES.get(cat, "expense")).strip().lower()
-                if tx_type not in ("expense", "income"):
-                    tx_type = "expense"
-                date_raw = str(act.get("date") or today_str).strip() or today_str
-                date_iso, month_iso, week_iso = parse_vietnamese_date(date_raw)
-                desc = str(act.get("description") or cat).strip()
-                created_at_vn = f"{date_iso} {datetime.datetime.now(VN_TZ).strftime('%H:%M:%S')}"
-                c.execute(
-                    """
-                    INSERT INTO transactions (
-                        date, month, week, type, amount, category, description, raw_description,
-                        ai_confidence, is_manual_category, created_at, updated_at
-                    ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, 1.0, 1, ?, CURRENT_TIMESTAMP)
-                    """,
-                    (date_iso, month_iso, week_iso, tx_type, amt, cat, desc, desc, created_at_vn),
-                )
-                tx_id = c.lastrowid
-                mutated = True
-                notes_out.append(f"+ {tx_type}: {int(amt):,} VND ({cat})")
-                if tx_type in ("expense", "income") and created_expenses_out is not None and tx_id:
-                    created_expenses_out.append({
-                        "id": int(tx_id),
-                        "tx_type": tx_type,
-                        "amount": amt,
-                        "description": desc,
-                        "category": cat,
-                        "date": date_iso,
-                    })
-
-            elif atype == "save_memory":
-                title = str(act.get("title") or "").strip()
-                content = str(act.get("content") or "").strip()
-                if not title or not content:
-                    continue
-                category = str(act.get("category") or "Personal").strip() or "Personal"
-                c.execute("SELECT id FROM notes WHERE title = ?", (title,))
-                existing = c.fetchone()
-                if existing:
-                    c.execute(
-                        "UPDATE notes SET content = ?, category = ?, is_pinned = 1, updated_at = CURRENT_TIMESTAMP WHERE id = ?",
-                        (content, category, existing["id"]),
-                    )
-                else:
-                    c.execute(
-                        "INSERT INTO notes (title, content, category, is_pinned, color, updated_at) VALUES (?, ?, ?, 1, '#3E5247', CURRENT_TIMESTAMP)",
-                        (title, content, category),
-                    )
-                mutated = True
-                notes_out.append(f"Saved memory: {title}")
-
-            elif atype == "log_activity":
-                content = str(act.get("content") or "").strip()
-                if not content or is_garbage_activity_log(content):
-                    continue
-                now_vn = datetime.datetime.now(VN_TZ)
-                has_explicit_time = bool(re.search(r"\b\d{1,2}[:h]\d{0,2}\b|\blúc\s+\d{1,2}\b", user_text or "", re.I))
-                raw_time = str(act.get("time") or "").strip()[:5]
-                if has_explicit_time and re.match(r"^\d{2}:\d{2}$", raw_time):
-                    log_time = raw_time
-                else:
-                    log_time = now_vn.strftime("%H:%M")
-                c.execute(
-                    "INSERT INTO daily_activity_logs (date, time, content, source) VALUES (?, ?, ?, 'telegram')",
-                    (today_str, log_time, content),
-                )
-                mutated = True
-                notes_out.append(f"📝 Đã ghi nhật ký lúc {log_time}: {content}")
-
-            elif atype == "add_voice_vocab":
-                w_term = str(act.get("wrong") or act.get("term") or "").strip()
-                r_term = str(act.get("right") or "").strip()
-                if w_term:
-                    from app.ai.voice_stt import add_voice_vocab_entry
-                    saved_entry = add_voice_vocab_entry(w_term, r_term)
-                    notes_out.append(f"🎙️ Đã học quy tắc STT mới: {saved_entry}")
-
-            elif atype == "add_exam":
-                course_name = str(act.get("course_name") or "").strip()
-                if not course_name:
-                    continue
-                course_code = str(act.get("course_code") or "").strip().upper()
-                raw_type = str(act.get("exam_type") or "midterm").strip().lower()
-                if any(k in raw_type for k in ("cuối", "cuoi", "final", "ck")):
-                    exam_type = "final"
-                    type_label = "Cuối kì"
-                elif any(k in raw_type for k in ("kiểm tra", "kiem tra", "quiz", "kt", "test")):
-                    exam_type = "quiz"
-                    type_label = "Kiểm tra"
-                else:
-                    exam_type = "midterm"
-                    type_label = "Giữa kì"
-
-                date_raw = str(act.get("date") or "").strip()
-                date_str = ""
-                if date_raw:
-                    if re.match(r"^\d{4}-\d{2}-\d{2}$", date_raw[:10]):
-                        date_str = date_raw[:10]
-                    else:
-                        d_iso, _, _ = parse_vietnamese_date(date_raw)
-                        date_str = d_iso
-                start_time = str(act.get("start_time") or "").strip()[:5]
-                end_time = str(act.get("end_time") or "").strip()[:5]
-                location = str(act.get("location") or "").strip()
-                topics = str(act.get("topics") or "").strip()
-                notes_val = str(act.get("notes") or "").strip()
-
-                existing_ex = c.execute(
-                    "SELECT id FROM hust_exams WHERE LOWER(course_name) = LOWER(?) AND exam_type = ? AND date = ?",
-                    (course_name, exam_type, date_str),
-                ).fetchone()
-                if existing_ex:
-                    c.execute(
-                        """
-                        UPDATE hust_exams
-                        SET course_code = CASE WHEN ? != '' THEN ? ELSE course_code END,
-                            start_time = CASE WHEN ? != '' THEN ? ELSE start_time END,
-                            end_time = CASE WHEN ? != '' THEN ? ELSE end_time END,
-                            location = CASE WHEN ? != '' THEN ? ELSE location END,
-                            topics = CASE WHEN ? != '' THEN ? ELSE topics END,
-                            notes = CASE WHEN ? != '' THEN ? ELSE notes END,
-                            updated_at = CURRENT_TIMESTAMP
-                        WHERE id = ?
-                        """,
-                        (
-                            course_code, course_code,
-                            start_time, start_time,
-                            end_time, end_time,
-                            location, location,
-                            topics, topics,
-                            notes_val, notes_val,
-                            existing_ex["id"],
-                        ),
-                    )
-                else:
-                    c.execute(
-                        """
-                        INSERT INTO hust_exams (
-                            course_code, course_name, exam_type, date, start_time, end_time,
-                            location, topics, notes, source
-                        ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, 'telegram')
-                        """,
-                        (course_code, course_name, exam_type, date_str, start_time, end_time, location, topics, notes_val),
-                    )
-
-                if len(date_str) == 10:
-                    try:
-                        datetime.date.fromisoformat(date_str)
-                        cal_title = f"Thi {type_label}: {course_name}" + (f" ({course_code})" if course_code else "")
-                        ex_cal = c.execute(
-                            "SELECT id FROM calendar_events WHERE date = ? AND title = ?",
-                            (date_str, cal_title),
-                        ).fetchone()
-                        if not ex_cal:
-                            cal_desc = f"Lịch thi {type_label}" + (f". Kiến thức: {topics}" if topics else "")
-                            c.execute(
-                                """
-                                INSERT INTO calendar_events (title, description, date, start_time, end_time, location, category, color, is_all_day, reminder_minutes)
-                                VALUES (?, ?, ?, ?, ?, ?, 'Study', '#B34E06', ?, 30)
-                                """,
-                                (cal_title, cal_desc, date_str, start_time or "08:00", end_time or start_time or "09:30", location, 0 if start_time else 1),
-                            )
-                    except Exception:
-                        pass
-
-                mutated = True
-                date_disp = f"{date_str[8:10]}/{date_str[5:7]}/{date_str[:4]}" if len(date_str) == 10 else "Chưa rõ ngày"
-                time_disp = f" {start_time}" + (f"-{end_time}" if end_time else "") if start_time else ""
-                loc_disp = f" • Phòng {location}" if location else ""
-                topic_disp = f" • Kiến thức: {topics}" if topics else ""
-                notes_out.append(f"📝 Đã lưu lịch thi {type_label}: {course_name} ({date_disp}{time_disp}){loc_disp}{topic_disp}")
-
-            elif atype == "update_transaction":
-                tx_id = act.get("tx_id")
-                target_tx = None
-                if tx_id is not None:
-                    target_tx = c.execute("SELECT * FROM transactions WHERE id = ?", (int(tx_id),)).fetchone()
-                if not target_tx and act.get("match_description"):
-                    target_tx = c.execute(
-                        "SELECT * FROM transactions WHERE description LIKE ? ORDER BY id DESC LIMIT 1",
-                        (f"%{str(act.get('match_description')).strip()}%",),
-                    ).fetchone()
-                if not target_tx:
-                    target_tx = c.execute("SELECT * FROM transactions ORDER BY id DESC LIMIT 1").fetchone()
-                if not target_tx:
-                    continue
-                new_amt = float(act.get("amount") or target_tx["amount"] or 0)
-                new_cat = str(act.get("category") or target_tx["category"] or "Other").strip()
-                if new_cat not in VALID_FINANCE_CATEGORIES:
-                    new_cat = str(target_tx["category"] or "Other")
-                new_desc = str(act.get("description") or target_tx["description"] or "").strip()
-                new_type = str(act.get("tx_type") or target_tx["type"] or "expense").strip().lower()
-                if new_type not in ("expense", "income"):
-                    new_type = str(target_tx["type"] or "expense")
-                c.execute(
-                    "UPDATE transactions SET amount = ?, category = ?, description = ?, type = ?, is_manual_category = 1, updated_at = CURRENT_TIMESTAMP WHERE id = ?",
-                    (new_amt, new_cat, new_desc, new_type, target_tx["id"]),
-                )
-                mutated = True
-                notes_out.append(f"✓ Đã sửa giao dịch #{target_tx['id']}: {int(new_amt):,} VND ({new_cat}) - {new_desc}")
-
-            elif atype == "delete_transaction":
-                tx_id = act.get("tx_id")
-                target_tx = None
-                if tx_id is not None:
-                    target_tx = c.execute("SELECT * FROM transactions WHERE id = ?", (int(tx_id),)).fetchone()
-                if not target_tx and act.get("match_description"):
-                    target_tx = c.execute(
-                        "SELECT * FROM transactions WHERE description LIKE ? ORDER BY id DESC LIMIT 1",
-                        (f"%{str(act.get('match_description')).strip()}%",),
-                    ).fetchone()
-                if not target_tx:
-                    continue
-                c.execute("DELETE FROM transactions WHERE id = ?", (target_tx["id"],))
-                if c.rowcount > 0:
-                    mutated = True
-                    notes_out.append(f"Đã xóa giao dịch #{target_tx['id']}: {int(float(target_tx['amount'] or 0)):,} VND")
-
-            elif atype == "add_debt":
-                person = str(act.get("person") or "").strip()
-                amt = float(act.get("amount") or 0)
-                if not person or amt <= 0:
-                    continue
-                direction = str(act.get("direction") or "owed_to_me").strip().lower()
-                if direction not in ("owed_to_me", "i_owe"):
-                    direction = "owed_to_me"
-                due_d = str(act.get("due_date") or "").strip()
-                note_d = str(act.get("note") or "").strip()
-                c.execute(
-                    "INSERT INTO debts (person, amount, direction, note, due_date, status) VALUES (?, ?, ?, ?, ?, 'open')",
-                    (person, amt, direction, note_d, due_d),
-                )
-                did = c.lastrowid
-                mutated = True
-                verb = "nợ mình" if direction == "owed_to_me" else "mình nợ"
-                notes_out.append(f"+ Khoản vay/nợ #{did}: {person} ({verb}) {int(amt):,} VND")
-
-            elif atype == "settle_debt":
-                did = act.get("debt_id")
-                if did is None and act.get("person"):
-                    drow = c.execute(
-                        "SELECT id FROM debts WHERE status = 'open' AND person LIKE ? ORDER BY id DESC LIMIT 1",
-                        (f"%{str(act.get('person')).strip()}%",),
-                    ).fetchone()
-                    if drow:
-                        did = drow["id"]
-                if did is None:
-                    continue
-                c.execute("UPDATE debts SET status = 'settled', settled_at = CURRENT_TIMESTAMP, updated_at = CURRENT_TIMESTAMP WHERE id = ?", (int(did),))
-                if c.rowcount > 0:
-                    mutated = True
-                    notes_out.append(f"✓ Đã tất toán khoản nợ #{int(did)}")
-
-        if mutated:
-            conn.commit()
-    finally:
-        conn.close()
-
-    return mutated, notes_out
-
-
 async def _handle_ai_message(chat_id: str, text: str) -> Tuple[str, bool, List[Dict[str, Any]], List[Dict[str, Any]]]:
     openrouter_key = os.environ.get("OPENROUTER_API_KEY", "").strip()
     if not openrouter_key:
@@ -1863,7 +1477,7 @@ async def _handle_ai_message(chat_id: str, text: str) -> Tuple[str, bool, List[D
             [],
         )
 
-    ctx = await asyncio.to_thread(_load_ai_context)
+    ctx = await asyncio.to_thread(_load_ai_context, user_text=text)
     gw_url, _ = _get_gworkspace_config()
     cal_events_ctx: Any = "Not connected"
     gmail_ctx: Any = "Not connected"
@@ -2496,7 +2110,9 @@ async def _extract_receipt_from_photo(file_id: str) -> Tuple[Optional[Dict[str, 
 
 _PENDING_OCR_TX: Dict[str, Dict[str, Any]] = {}
 _PENDING_SUB_RENEWALS: Dict[str, Dict[str, Any]] = {}
-_SEEN_UPDATE_IDS: Dict[int, float] = {}
+_PROCESSED_UPDATE_IDS: Dict[int, float] = {}
+_SEEN_UPDATE_IDS = _PROCESSED_UPDATE_IDS
+_MAX_PROCESSED_UPDATE_IDS = 300
 
 
 async def notify_subscription_renewal_candidate(cand: Dict[str, Any]) -> None:
@@ -2562,12 +2178,12 @@ def _is_duplicate_update(update_id: Any) -> bool:
         uid = int(update_id)
     except Exception:
         return False
-    now = time.monotonic()
-    for k in [k for k, ts in _SEEN_UPDATE_IDS.items() if now - ts > 300.0]:
-        _SEEN_UPDATE_IDS.pop(k, None)
-    if uid in _SEEN_UPDATE_IDS:
+    if uid in _PROCESSED_UPDATE_IDS:
         return True
-    _SEEN_UPDATE_IDS[uid] = now
+    _PROCESSED_UPDATE_IDS[uid] = time.monotonic()
+    while len(_PROCESSED_UPDATE_IDS) > _MAX_PROCESSED_UPDATE_IDS:
+        oldest_uid = next(iter(_PROCESSED_UPDATE_IDS))
+        _PROCESSED_UPDATE_IDS.pop(oldest_uid, None)
     return False
 
 
@@ -3167,6 +2783,7 @@ async def handle_telegram_update(update: Dict[str, Any]) -> bool:
             f"/addstt <sai = đúng> - Dạy bot sửa từ nghe nhầm khi ghi âm\n"
             f"/lifescore - Chấm điểm Life Score tuần (0-100)\n"
             f"/health - Xem sức khỏe (bước chân, giấc ngủ, nhịp tim)\n"
+            f"/status - Kiểm tra tình trạng hệ thống (Turso, GPS, Health, SePay)\n"
             f"/weekly - 7-day Weekly Digest\n"
             f"/hust - HUST K70 transcript, GPA/CPA & schedule\n"
             f"/importantmail - Important unread Gmail digest\n"
@@ -3285,6 +2902,18 @@ async def handle_telegram_update(update: Dict[str, Any]) -> bool:
         finally:
             conn.close()
         await send_telegram_message(chat_id, health_msg)
+        return False
+    if cmd == "/status":
+        def _do_status() -> str:
+            from app.routers.system_health import format_system_status_for_telegram
+            conn = get_db_connection()
+            try:
+                return format_system_status_for_telegram(conn)
+            finally:
+                conn.close()
+
+        status_msg = await asyncio.to_thread(_do_status)
+        await send_telegram_message(chat_id, status_msg)
         return False
     if cmd in ("/find", "/nearby"):
         q_arg = text[len(text.split()[0]):].strip() or "quán ăn gần tôi"

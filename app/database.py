@@ -2,10 +2,12 @@ import os
 import sqlite3
 import threading
 import time
-from typing import List, Dict, Any, Optional
+from typing import Any, Dict, List, Optional, Tuple
 
 
-_TTL_CACHE: Dict[str, tuple[float, Any]] = {}
+CURRENT_SCHEMA_VERSION = "2026-12-10-v1"
+
+_TTL_CACHE: Dict[str, Tuple[float, Any]] = {}
 _TTL_LOCK = threading.Lock()
 
 
@@ -372,6 +374,17 @@ def init_db():
     conn = get_db_connection()
     cursor = conn.cursor()
 
+    if is_turso_enabled() and not isinstance(conn, sqlite3.Connection):
+        try:
+            row = cursor.execute(
+                "SELECT value FROM settings WHERE key = 'schema_version'"
+            ).fetchone()
+            if row and str(row[0] or "").strip() == CURRENT_SCHEMA_VERSION:
+                conn.close()
+                return
+        except Exception:
+            pass
+
     schema_stmts = [
         ("""
         CREATE TABLE IF NOT EXISTS statements (
@@ -710,7 +723,7 @@ def init_db():
         ("""
         CREATE TABLE IF NOT EXISTS telegram_chat_history (
             id INTEGER PRIMARY KEY AUTOINCREMENT,
-            chat_id TEXT NOT NULL,
+            chat_id TEXT DEFAULT '',
             user_text TEXT NOT NULL,
             bot_reply TEXT NOT NULL,
             created_at DATETIME DEFAULT CURRENT_TIMESTAMP
@@ -819,6 +832,17 @@ def init_db():
             UNIQUE(direction, stop_type)
         )
         """, ()),
+        ("""
+        CREATE TABLE IF NOT EXISTS pending_actions (
+            token TEXT PRIMARY KEY,
+            kind TEXT NOT NULL,
+            chat_id TEXT DEFAULT '',
+            payload_json TEXT NOT NULL,
+            expires_at REAL NOT NULL,
+            created_at DATETIME DEFAULT CURRENT_TIMESTAMP
+        )
+        """, ()),
+        ("CREATE INDEX IF NOT EXISTS idx_pending_actions_expires ON pending_actions(expires_at)", ()),
     ]
 
     if hasattr(conn, "execute_batch"):
@@ -932,6 +956,15 @@ def init_db():
     ensure_opening_balance(conn)
     ensure_initial_subscriptions(conn)
     ensure_default_budgets(conn)
+
+    try:
+        cursor.execute(
+            "INSERT INTO settings (key, value) VALUES ('schema_version', ?) "
+            "ON CONFLICT(key) DO UPDATE SET value = excluded.value",
+            (CURRENT_SCHEMA_VERSION,),
+        )
+    except Exception:
+        pass
 
     conn.commit()
     conn.close()

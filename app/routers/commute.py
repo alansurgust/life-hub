@@ -984,3 +984,75 @@ def get_commute_stats():
         }
     finally:
         conn.close()
+
+
+def _query_jam_hotspots(conn, limit: int) -> List[Dict[str, Any]]:
+    rows = conn.execute(
+        """
+        SELECT
+            ROUND(lat, 3) AS lat_bucket,
+            ROUND(lon, 3) AS lon_bucket,
+            AVG(lat) AS avg_lat,
+            AVG(lon) AS avg_lon,
+            MAX(CASE WHEN road_name IS NOT NULL AND TRIM(road_name) != '' THEN TRIM(road_name) ELSE '' END) AS road_name,
+            COUNT(*) AS cnt,
+            AVG(vel_kmh) AS avg_vel,
+            MAX(CASE WHEN traffic_level = 'jam' THEN 'jam' ELSE 'heavy' END) AS worst_level,
+            MAX(tst) AS latest_tst
+        FROM commute_samples
+        WHERE traffic_level IN ('jam', 'heavy')
+          AND lat IS NOT NULL
+          AND lon IS NOT NULL
+          AND (lat != 0 OR lon != 0)
+        GROUP BY ROUND(lat, 3), ROUND(lon, 3)
+        ORDER BY cnt DESC, latest_tst DESC, avg_vel ASC
+        LIMIT ?
+        """,
+        (limit,),
+    ).fetchall()
+    items: List[Dict[str, Any]] = []
+    for r in rows:
+        items.append(
+            {
+                "lat": round(float(r["avg_lat"] if r["avg_lat"] is not None else r["lat_bucket"]), 5),
+                "lon": round(float(r["avg_lon"] if r["avg_lon"] is not None else r["lon_bucket"]), 5),
+                "road_name": str(r["road_name"] or "").strip(),
+                "count": int(r["cnt"] or 0),
+                "avg_vel_kmh": round(float(r["avg_vel"] or 0.0), 1),
+                "vel_kmh": round(float(r["avg_vel"] or 0.0), 1),
+                "traffic_level": str(r["worst_level"] or "heavy"),
+            }
+        )
+    return items
+
+
+@router.get("/api/commute/hotspots")
+def get_commute_hotspots(limit: int = Query(30, ge=1, le=200)) -> Dict[str, Any]:
+    """Return clustered traffic jam/heavy hotspots from commute_samples."""
+    conn = get_db_connection()
+    try:
+        hotspots = _query_jam_hotspots(conn, limit)
+        return {"hotspots": hotspots}
+    finally:
+        conn.close()
+
+
+@router.get("/api/commute/jams")
+def get_commute_jams(limit: int = Query(50, ge=1, le=200)) -> Dict[str, Any]:
+    """Return recent jam/heavy GPS hotspots (lat, lon, road_name, vel_kmh, count)."""
+    conn = get_db_connection()
+    try:
+        jams = [
+            {
+                "lat": item["lat"],
+                "lon": item["lon"],
+                "road_name": item["road_name"],
+                "vel_kmh": item["vel_kmh"],
+                "count": item["count"],
+                "traffic_level": item["traffic_level"],
+            }
+            for item in _query_jam_hotspots(conn, limit)
+        ]
+        return {"jams": jams, "count": len(jams)}
+    finally:
+        conn.close()

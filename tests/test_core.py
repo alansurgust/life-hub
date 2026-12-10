@@ -8,6 +8,8 @@ import unittest
 
 sys.path.insert(0, r"D:\app\finance")
 os.chdir(r"D:\app\finance")
+os.environ["TURSO_DATABASE_URL"] = ""
+os.environ["TURSO_AUTH_TOKEN"] = ""
 
 from fastapi import HTTPException
 
@@ -711,6 +713,7 @@ class TestLifeHubCore(unittest.TestCase):
         with (
             patch.object(telegram_bot, "get_db_connection", return_value=_NoCloseConn(raw_conn)),
             patch.object(telegram_bot, "_get_vn_today", return_value=today),
+            patch.object(telegram_bot, "_fetch_hanoi_weather_cached", return_value={"temp_c": 22.0, "condition": "Ít mây"}),
             patch("app.routers.hust_academic.ensure_hust_seeded"),
             patch.object(telegram_bot, "_build_finance_summary", return_value="Mock summary"),
         ):
@@ -976,7 +979,10 @@ class TestLifeHubCore(unittest.TestCase):
         self.assertGreater(eta_idle["bus_eta_min"], 35.0)
 
         # Now start active on_bus session & simulate 2 walking-speed points near learned stop (>= 120s apart)
-        with patch.object(commute, "query_route_traffic", return_value={"distance_m": 9000.0, "duration_min": 25.0, "traffic_delay_min": 0.0, "traffic_level": "clear", "provider": "osrm"}):
+        with (
+            patch.object(commute, "query_route_traffic", return_value={"distance_m": 9000.0, "duration_min": 25.0, "traffic_delay_min": 0.0, "traffic_level": "clear", "provider": "osrm"}),
+            patch.object(commute, "_reverse_road_name", return_value="Đường Lý Thánh Tông"),
+        ):
             st = commute.start_bus_trip(conn, now_vn=t_wed, direction_override="hust_to_home")
             self.assertTrue(st["ok"])
             t_w1 = t_wed + datetime.timedelta(minutes=20)
@@ -1089,34 +1095,37 @@ class TestLifeHubCore(unittest.TestCase):
             return True
 
         from app.routers import location as loc_mod
-        with (
-            patch.object(telegram_bot, "get_db_connection", side_effect=lambda: _NoClose(conn)),
-            patch.object(telegram_bot, "_get_allowed_chat_ids", return_value=["999"]),
-            patch.object(telegram_bot, "send_telegram_message", side_effect=_fake_send),
-            patch.object(loc_mod, "get_db_connection", side_effect=lambda: _NoClose(conn)),
-            patch.object(loc_mod, "is_turso_enabled", return_value=False),
-            patch.object(commute, "is_turso_enabled", return_value=False),
-            patch.object(commute, "query_route_traffic", return_value={"distance_m": 8000.0, "duration_min": 22.0, "traffic_delay_min": 0.0, "traffic_level": "clear", "provider": "osrm"}),
-        ):
-            ok_board = asyncio.run(telegram_bot.handle_telegram_update({"message": {"chat": {"id": 999}, "text": "lên bus"}}))
-            self.assertTrue(ok_board)
-            self.assertIn("Đã ghi nhận lên xe buýt", sent_msgs[-1][1])
+        try:
+            with (
+                patch.object(telegram_bot, "get_db_connection", side_effect=lambda: _NoClose(conn)),
+                patch.object(telegram_bot, "_get_allowed_chat_ids", return_value=["999"]),
+                patch.object(telegram_bot, "send_telegram_message", side_effect=_fake_send),
+                patch.object(loc_mod, "get_db_connection", side_effect=lambda: _NoClose(conn)),
+                patch.object(loc_mod, "is_turso_enabled", return_value=False),
+                patch.object(commute, "is_turso_enabled", return_value=False),
+                patch.object(commute, "_reverse_road_name", return_value=""),
+                patch.object(commute, "query_route_traffic", return_value={"distance_m": 8000.0, "duration_min": 22.0, "traffic_delay_min": 0.0, "traffic_level": "clear", "provider": "osrm"}),
+            ):
+                ok_board = asyncio.run(telegram_bot.handle_telegram_update({"message": {"chat": {"id": 999}, "text": "lên bus"}}))
+                self.assertTrue(ok_board)
+                self.assertIn("Đã ghi nhận lên xe buýt", sent_msgs[-1][1])
 
-            client = TestClient(app)
-            resp = client.post(
-                "/api/webhook/location?secret=testsec",
-                json={"_type": "location", "lat": 21.001, "lon": 105.89, "tst": 1796810300, "vel": 25, "acc": 8},
-            )
-            self.assertEqual(resp.status_code, 200)
+                client = TestClient(app)
+                resp = client.post(
+                    "/api/webhook/location?secret=testsec",
+                    json={"_type": "location", "lat": 21.001, "lon": 105.89, "tst": 1796810300, "vel": 25, "acc": 8},
+                )
+                self.assertEqual(resp.status_code, 200)
 
-            ok_alight = asyncio.run(telegram_bot.handle_telegram_update({"message": {"chat": {"id": 999}, "text": "xuống xe"}}))
-            self.assertTrue(ok_alight)
-            self.assertIn("Đã ghi nhận xuống xe", sent_msgs[-1][1])
+                ok_alight = asyncio.run(telegram_bot.handle_telegram_update({"message": {"chat": {"id": 999}, "text": "xuống xe"}}))
+                self.assertTrue(ok_alight)
+                self.assertIn("Đã ghi nhận xuống xe", sent_msgs[-1][1])
 
-            ok_cancel = asyncio.run(telegram_bot.handle_telegram_update({"message": {"chat": {"id": 999}, "text": "hủy bus"}}))
-            self.assertTrue(ok_cancel)
-            self.assertIn("Đã hủy chuyến", sent_msgs[-1][1])
-        conn.close()
+                ok_cancel = asyncio.run(telegram_bot.handle_telegram_update({"message": {"chat": {"id": 999}, "text": "hủy bus"}}))
+                self.assertTrue(ok_cancel)
+                self.assertIn("Đã hủy chuyến", sent_msgs[-1][1])
+        finally:
+            conn.close()
 
     def test_route_planner_parse_confirm_and_bus_transfer(self):
         import asyncio
@@ -1170,39 +1179,355 @@ class TestLifeHubCore(unittest.TestCase):
                 return {"name": "Đại học Bách khoa Hà Nội (HUST)", "lat": 21.0045, "lon": 105.8431, "source": "saved_place"}
             return {"name": "Hồ Hoàn Kiếm (Hồ Gươm)", "lat": 21.0285, "lon": 105.8525, "source": "nominatim"}
 
-        with (
-            patch.object(telegram_bot, "_get_allowed_chat_ids", return_value=["999"]),
-            patch.object(telegram_bot, "send_telegram_message", side_effect=_fake_send),
-            patch.object(telegram_bot, "edit_telegram_message", side_effect=_fake_edit),
-            patch.object(telegram_bot, "answer_callback_query", side_effect=_fake_ans),
-            patch.object(route_planner, "resolve_place_location", side_effect=_fake_resolve),
-            patch.object(route_planner, "_query_road_route", return_value={"distance_km": 4.2, "duration_min": 22, "delay_min": 0, "provider": "osrm"}),
-            patch.object(route_planner, "find_hanoi_bus_routes_overpass", return_value=matched),
-        ):
-            asyncio.run(telegram_bot.handle_telegram_update({"message": {"chat": {"id": 999}, "text": "Đi từ Bách Khoa đến Hồ Gươm"}}))
-            self.assertEqual(len(sent), 1)
-            self.assertIn("Điểm đi (A)", sent[0][1])
-            self.assertIn("Điểm đến (B)", sent[0][1])
-            row_modes = sent[0][2]["inline_keyboard"][0]
-            self.assertEqual(len(row_modes), 3)
-            self.assertTrue(row_modes[0]["callback_data"].endswith(":motorbike"))
-            self.assertTrue(row_modes[1]["callback_data"].endswith(":car"))
-            self.assertTrue(row_modes[2]["callback_data"].endswith(":bus"))
-            cb_data = row_modes[2]["callback_data"]
-
-            asyncio.run(
-                telegram_bot.handle_telegram_update({
-                    "callback_query": {
-                        "id": "cb1",
-                        "data": cb_data,
-                        "message": {"message_id": 77, "chat": {"id": 999}},
-                    }
-                })
+        route_conn = sqlite3.connect(":memory:", check_same_thread=False)
+        route_conn.row_factory = sqlite3.Row
+        route_conn.execute(
+            """
+            CREATE TABLE pending_actions (
+                token TEXT PRIMARY KEY,
+                kind TEXT NOT NULL,
+                chat_id TEXT DEFAULT '',
+                payload_json TEXT NOT NULL,
+                expires_at REAL NOT NULL,
+                created_at DATETIME DEFAULT CURRENT_TIMESTAMP
             )
-            self.assertEqual(len(edited), 1)
-            self.assertIn("Tuyến 08A -> Tuyến 09A", edited[0][2])
-            self.assertIn("Ga Hà Nội", edited[0][2])
-            self.assertIn("travelmode=transit", edited[0][2])
+            """
+        )
+
+        class _NoCloseRoute:
+            def __init__(self, inner):
+                self._inner = inner
+
+            def __getattr__(self, name):
+                return getattr(self._inner, name)
+
+            def close(self):
+                pass
+
+        try:
+            with (
+                patch.object(route_planner, "get_db_connection", side_effect=lambda: _NoCloseRoute(route_conn)),
+                patch.object(telegram_bot, "_get_allowed_chat_ids", return_value=["999"]),
+                patch.object(telegram_bot, "send_telegram_message", side_effect=_fake_send),
+                patch.object(telegram_bot, "edit_telegram_message", side_effect=_fake_edit),
+                patch.object(telegram_bot, "answer_callback_query", side_effect=_fake_ans),
+                patch.object(route_planner, "resolve_place_location", side_effect=_fake_resolve),
+                patch.object(route_planner, "_query_road_route", return_value={"distance_km": 4.2, "duration_min": 22, "delay_min": 0, "provider": "osrm"}),
+                patch.object(route_planner, "find_hanoi_bus_routes_overpass", return_value=matched),
+            ):
+                asyncio.run(telegram_bot.handle_telegram_update({"message": {"chat": {"id": 999}, "text": "Đi từ Bách Khoa đến Hồ Gươm"}}))
+                self.assertEqual(len(sent), 1)
+                self.assertIn("Điểm đi (A)", sent[0][1])
+                self.assertIn("Điểm đến (B)", sent[0][1])
+                row_modes = sent[0][2]["inline_keyboard"][0]
+                self.assertEqual(len(row_modes), 3)
+                self.assertTrue(row_modes[0]["callback_data"].endswith(":motorbike"))
+                self.assertTrue(row_modes[1]["callback_data"].endswith(":car"))
+                self.assertTrue(row_modes[2]["callback_data"].endswith(":bus"))
+                cb_data = row_modes[2]["callback_data"]
+
+                asyncio.run(
+                    telegram_bot.handle_telegram_update({
+                        "callback_query": {
+                            "id": "cb1",
+                            "data": cb_data,
+                            "message": {"message_id": 77, "chat": {"id": 999}},
+                        }
+                    })
+                )
+                self.assertEqual(len(edited), 1)
+                self.assertIn("Tuyến 08A -> Tuyến 09A", edited[0][2])
+                self.assertIn("Ga Hà Nội", edited[0][2])
+                self.assertIn("travelmode=transit", edited[0][2])
+        finally:
+            route_conn.close()
+
+    def test_system_health_bootstrap_hotspots_dedup_and_pending_actions(self):
+        import asyncio
+        from unittest.mock import patch
+        from fastapi.testclient import TestClient
+        from app import main as main_mod
+        from app.ai import route_planner, telegram_bot
+        from app.routers import commute, system_health
+
+        conn = sqlite3.connect(":memory:", check_same_thread=False)
+        conn.row_factory = sqlite3.Row
+        conn.executescript(
+            """
+            CREATE TABLE settings (key TEXT PRIMARY KEY, value TEXT);
+            CREATE TABLE pending_actions (
+                token TEXT PRIMARY KEY,
+                kind TEXT NOT NULL,
+                chat_id TEXT NOT NULL,
+                payload_json TEXT NOT NULL,
+                expires_at REAL NOT NULL,
+                created_at DATETIME DEFAULT CURRENT_TIMESTAMP
+            );
+            CREATE TABLE todos (id INTEGER PRIMARY KEY AUTOINCREMENT, title TEXT, due_date TEXT, priority TEXT, status TEXT, category TEXT, completed_at DATETIME);
+            CREATE TABLE habits (id INTEGER PRIMARY KEY AUTOINCREMENT, name TEXT, streak INTEGER DEFAULT 0, best_streak INTEGER DEFAULT 0);
+            CREATE TABLE habit_logs (id INTEGER PRIMARY KEY AUTOINCREMENT, habit_id INTEGER, date TEXT, status INTEGER);
+            CREATE TABLE health_metrics (id INTEGER PRIMARY KEY AUTOINCREMENT, date TEXT UNIQUE, steps INTEGER DEFAULT 0, sleep_minutes INTEGER DEFAULT 0, bed_time TEXT DEFAULT '', wake_time TEXT DEFAULT '', resting_hr INTEGER DEFAULT 0, active_calories REAL DEFAULT 0, updated_at TEXT DEFAULT '');
+            CREATE TABLE hust_exams (id INTEGER PRIMARY KEY AUTOINCREMENT, course_code TEXT, course_name TEXT, exam_type TEXT, date TEXT, start_time TEXT, end_time TEXT, location TEXT);
+            CREATE TABLE transactions (id INTEGER PRIMARY KEY AUTOINCREMENT, date TEXT, month TEXT, type TEXT, amount REAL, category TEXT, description TEXT);
+            CREATE TABLE location_points (id INTEGER PRIMARY KEY AUTOINCREMENT, tst INTEGER, date TEXT, time TEXT, lat REAL, lon REAL, vel INTEGER DEFAULT 0, batt INTEGER DEFAULT 80, place_name TEXT DEFAULT '');
+            CREATE TABLE commute_sessions (id INTEGER PRIMARY KEY AUTOINCREMENT, date TEXT, direction TEXT, status TEXT, board_time TEXT DEFAULT '', board_tst INTEGER DEFAULT 0, board_lat REAL DEFAULT 0, board_lon REAL DEFAULT 0, board_place TEXT DEFAULT '', alight_time TEXT DEFAULT '', alight_tst INTEGER DEFAULT 0, alight_lat REAL DEFAULT 0, alight_lon REAL DEFAULT 0, alight_place TEXT DEFAULT '', arrive_time TEXT DEFAULT '', arrive_tst INTEGER DEFAULT 0, arrive_lat REAL DEFAULT 0, arrive_lon REAL DEFAULT 0, arrive_place TEXT DEFAULT '', bus_duration_min REAL DEFAULT 0, bus_distance_km REAL DEFAULT 0, bus_avg_speed_kmh REAL DEFAULT 0, jam_minutes REAL DEFAULT 0, traffic_level TEXT DEFAULT 'unknown', traffic_delay_min REAL DEFAULT 0, traffic_summary TEXT DEFAULT '', walk_duration_min REAL DEFAULT 0, walk_distance_m REAL DEFAULT 0, walk_avg_speed_kmh REAL DEFAULT 0, total_duration_min REAL DEFAULT 0, day_of_week INTEGER DEFAULT 0, hour_slot TEXT DEFAULT '', sample_count INTEGER DEFAULT 0, notes TEXT DEFAULT '');
+            CREATE TABLE commute_samples (id INTEGER PRIMARY KEY AUTOINCREMENT, session_id INTEGER, phase TEXT, tst INTEGER, time TEXT, lat REAL, lon REAL, vel_kmh REAL, acc INTEGER, dist_to_dest_m REAL, traffic_level TEXT, traffic_delay_min REAL, map_eta_min REAL, road_name TEXT);
+            CREATE TABLE saved_places (id INTEGER PRIMARY KEY AUTOINCREMENT, name TEXT UNIQUE, lat REAL, lon REAL, radius_m INTEGER DEFAULT 150);
+            INSERT INTO commute_samples (session_id, phase, tst, time, lat, lon, vel_kmh, acc, dist_to_dest_m, traffic_level, traffic_delay_min, map_eta_min, road_name)
+            VALUES (1, 'on_bus', 1796810000, '17:30', 21.0012, 105.8911, 6.5, 8, 2000, 'jam', 8.0, 20.0, 'Cầu Vĩnh Tuy');
+            INSERT INTO commute_samples (session_id, phase, tst, time, lat, lon, vel_kmh, acc, dist_to_dest_m, traffic_level, traffic_delay_min, map_eta_min, road_name)
+            VALUES (1, 'on_bus', 1796810120, '17:32', 21.0013, 105.8912, 8.5, 8, 1900, 'heavy', 5.0, 18.0, 'Cầu Vĩnh Tuy');
+            """
+        )
+
+        class _NoClose:
+            def __init__(self, inner):
+                self._inner = inner
+
+            def __getattr__(self, name):
+                return getattr(self._inner, name)
+
+            def close(self):
+                pass
+
+        client = TestClient(main_mod.app)
+        client = TestClient(main_mod.app)
+        try:
+            with (
+                patch.object(system_health, "get_db_connection", side_effect=lambda: _NoClose(conn)),
+                patch.object(main_mod, "get_db_connection", side_effect=lambda: _NoClose(conn)),
+                patch.object(commute, "get_db_connection", side_effect=lambda: _NoClose(conn)),
+                patch.object(main_mod, "_get_configured_pin", return_value=("", "")),
+            ):
+                r_health = client.get("/api/system/health")
+                self.assertEqual(r_health.status_code, 200)
+                h_data = r_health.json()
+                self.assertIn("backend", h_data)
+                self.assertIn("row_counts", h_data)
+
+                r_boot = client.get("/api/bootstrap")
+                self.assertEqual(r_boot.status_code, 200)
+                b_data = r_boot.json()
+                for key in ("today", "todos", "habits", "health_today", "hust_exams", "commute_active", "finance_month_summary", "finance_summary", "upcoming_exams"):
+                    self.assertIn(key, b_data)
+
+                r_hot = client.get("/api/commute/hotspots")
+                self.assertEqual(r_hot.status_code, 200)
+                hotspots = r_hot.json().get("hotspots") or []
+                self.assertEqual(len(hotspots), 1)
+                self.assertEqual(hotspots[0]["road_name"], "Cầu Vĩnh Tuy")
+                self.assertEqual(hotspots[0]["count"], 2)
+
+                r_jams = client.get("/api/commute/jams")
+                self.assertEqual(r_jams.status_code, 200)
+                j_data = r_jams.json()
+                jams = j_data.get("jams") or []
+                self.assertEqual(j_data.get("count"), 1)
+                self.assertEqual(len(jams), 1)
+                self.assertEqual(jams[0]["road_name"], "Cầu Vĩnh Tuy")
+                self.assertIn("lat", jams[0])
+                self.assertIn("lon", jams[0])
+                self.assertIn("vel_kmh", jams[0])
+
+            # Verify update_id deduplication in handle_telegram_update
+            sent = []
+
+            async def _fake_send(cid, txt, reply_markup=None):
+                sent.append((cid, txt))
+                return True
+
+            telegram_bot._PROCESSED_UPDATE_IDS.clear()
+            with (
+                patch.object(telegram_bot, "_get_allowed_chat_ids", return_value=["999"]),
+                patch.object(telegram_bot, "send_telegram_message", side_effect=_fake_send),
+            ):
+                upd = {"update_id": 888001, "message": {"chat": {"id": 999}, "text": "/help"}}
+                asyncio.run(telegram_bot.handle_telegram_update(upd))
+                asyncio.run(telegram_bot.handle_telegram_update(upd))
+                self.assertEqual(len(sent), 1)
+                asyncio.run(telegram_bot.handle_telegram_update({"update_id": 888002, "message": {"chat": {"id": 999}, "text": "/help"}}))
+                self.assertEqual(len(sent), 2)
+
+            # Verify pending_actions persistence in route_planner across in-memory cache clear
+            def _fake_resolve(q):
+                if "hust" in q.lower() or "bách khoa" in q.lower():
+                    return {"name": "HUST", "lat": 21.0045, "lon": 105.8431, "source": "saved_place"}
+                return {"name": "Home", "lat": 20.9951, "lon": 105.9453, "source": "saved_place"}
+
+            with (
+                patch.object(route_planner, "get_db_connection", side_effect=lambda: _NoClose(conn)),
+                patch.object(route_planner, "resolve_place_location", side_effect=_fake_resolve),
+            ):
+                created = route_planner.create_pending_route("999", "Đi từ HUST đến Home")
+                self.assertTrue(created.get("ok"))
+                tok = created["token"]
+                route_planner._PENDING_ROUTE_QUERIES.clear()
+                loaded = route_planner._load_pending_route_from_db(tok)
+                self.assertIsNotNone(loaded)
+                self.assertEqual(loaded["origin"]["name"], "HUST")
+                by_chat = route_planner.get_pending_route_for_chat("999")
+                self.assertIsNotNone(by_chat)
+                self.assertEqual(by_chat[0], tok)
+        finally:
+            conn.close()
+
+    def test_init_db_schema_version_skip_and_pending_actions_table(self):
+        from unittest.mock import patch
+        from app import database
+
+        mem = sqlite3.connect(":memory:")
+        mem.row_factory = sqlite3.Row
+
+        class _NoCloseMem:
+            def __init__(self, inner):
+                self._inner = inner
+
+            def __getattr__(self, name):
+                return getattr(self._inner, name)
+
+            def close(self):
+                pass
+
+        try:
+            with (
+                patch.object(database, "get_db_connection", side_effect=lambda: _NoCloseMem(mem)),
+                patch.object(database, "is_turso_enabled", return_value=False),
+            ):
+                database.init_db()
+
+            tbl = mem.execute("SELECT name FROM sqlite_master WHERE type='table' AND name='pending_actions'").fetchone()
+            self.assertIsNotNone(tbl)
+            idx = mem.execute("SELECT name FROM sqlite_master WHERE type='index' AND name='idx_pending_actions_expires'").fetchone()
+            self.assertIsNotNone(idx)
+        finally:
+            mem.close()
+
+        # Verify Turso schema_version fast-skip path using a non-sqlite3 proxy connection
+        turso_mem = sqlite3.connect(":memory:")
+        turso_mem.row_factory = sqlite3.Row
+
+        class _FakeTursoCursor:
+            def __init__(self, inner_cur, log_list):
+                self._cur = inner_cur
+                self._log = log_list
+
+            def execute(self, sql, params=()):
+                self._log.append(sql.strip())
+                return self._cur.execute(sql, params)
+
+            def fetchone(self):
+                return self._cur.fetchone()
+
+            def fetchall(self):
+                return self._cur.fetchall()
+
+            @property
+            def lastrowid(self):
+                return self._cur.lastrowid
+
+        class _FakeTursoConn:
+            def __init__(self, inner):
+                self._inner = inner
+                self.executed_sql = []
+
+            def cursor(self):
+                return _FakeTursoCursor(self._inner.cursor(), self.executed_sql)
+
+            def commit(self):
+                self._inner.commit()
+
+            def close(self):
+                pass
+
+        fake_turso = _FakeTursoConn(turso_mem)
+        try:
+            with (
+                patch.object(database, "get_db_connection", return_value=fake_turso),
+                patch.object(database, "is_turso_enabled", return_value=True),
+            ):
+                database.init_db()
+                ver_row = turso_mem.execute("SELECT value FROM settings WHERE key = 'schema_version'").fetchone()
+                self.assertIsNotNone(ver_row)
+                self.assertEqual(ver_row[0], database.CURRENT_SCHEMA_VERSION)
+                first_pass_count = len(fake_turso.executed_sql)
+                self.assertGreater(first_pass_count, 5)
+
+                fake_turso.executed_sql.clear()
+                database.init_db()
+                self.assertEqual(len(fake_turso.executed_sql), 1)
+                self.assertIn("schema_version", fake_turso.executed_sql[0])
+        finally:
+            turso_mem.close()
+
+    def test_intent_based_load_ai_context(self):
+        import datetime
+        from unittest.mock import patch
+        from app.ai import telegram_bot
+
+        conn = sqlite3.connect(":memory:")
+        conn.row_factory = sqlite3.Row
+        conn.executescript(
+            """
+            CREATE TABLE settings (key TEXT PRIMARY KEY, value TEXT);
+            CREATE TABLE todos (id INTEGER PRIMARY KEY AUTOINCREMENT, title TEXT, due_date TEXT, priority TEXT, status TEXT, category TEXT, completed_at DATETIME);
+            CREATE TABLE habits (id INTEGER PRIMARY KEY AUTOINCREMENT, name TEXT, streak INTEGER DEFAULT 0, best_streak INTEGER DEFAULT 0);
+            CREATE TABLE habit_logs (id INTEGER PRIMARY KEY AUTOINCREMENT, habit_id INTEGER, date TEXT, status INTEGER);
+            CREATE TABLE notes (id INTEGER PRIMARY KEY AUTOINCREMENT, title TEXT, content TEXT, category TEXT, is_pinned INTEGER DEFAULT 0, updated_at DATETIME DEFAULT CURRENT_TIMESTAMP);
+            CREATE TABLE transactions (id INTEGER PRIMARY KEY AUTOINCREMENT, date TEXT, month TEXT, type TEXT, amount REAL, category TEXT, description TEXT);
+            CREATE TABLE category_budgets (category TEXT PRIMARY KEY, monthly_limit REAL);
+            CREATE TABLE subscriptions (id INTEGER PRIMARY KEY AUTOINCREMENT, name TEXT, amount REAL, billing_cycle TEXT, end_date TEXT, status TEXT);
+            CREATE TABLE debts (id INTEGER PRIMARY KEY AUTOINCREMENT, person TEXT, amount REAL, direction TEXT, note TEXT, due_date TEXT, status TEXT);
+            CREATE TABLE calendar_events (id TEXT PRIMARY KEY, date TEXT, start_time TEXT, end_time TEXT, title TEXT, location TEXT DEFAULT '', description TEXT DEFAULT '');
+            CREATE TABLE health_metrics (id INTEGER PRIMARY KEY AUTOINCREMENT, date TEXT UNIQUE, steps INTEGER DEFAULT 0, sleep_minutes INTEGER DEFAULT 0, bed_time TEXT DEFAULT '', wake_time TEXT DEFAULT '', resting_hr INTEGER DEFAULT 0, active_calories REAL DEFAULT 0);
+            CREATE TABLE hust_exams (id INTEGER PRIMARY KEY AUTOINCREMENT, course_code TEXT, course_name TEXT, exam_type TEXT, date TEXT, start_time TEXT, end_time TEXT, location TEXT);
+            CREATE TABLE hust_courses (id INTEGER PRIMARY KEY AUTOINCREMENT, code TEXT, name TEXT, credits INTEGER DEFAULT 3, status TEXT DEFAULT 'completed', letter_grade TEXT DEFAULT 'A', grade_point REAL DEFAULT 4.0, semester TEXT DEFAULT '20251');
+            CREATE TABLE hust_profile (id INTEGER PRIMARY KEY, student_name TEXT DEFAULT 'Test', student_id TEXT DEFAULT '1', class_name TEXT DEFAULT 'A', cohort TEXT DEFAULT 'K70', program_name TEXT DEFAULT 'ME', school_name TEXT DEFAULT 'SME', target_cpa REAL DEFAULT 3.6, total_required_credits INTEGER DEFAULT 132);
+            CREATE TABLE english_sessions (id TEXT PRIMARY KEY, date TEXT, topic TEXT DEFAULT '');
+            CREATE TABLE daily_activity_logs (id INTEGER PRIMARY KEY AUTOINCREMENT, date TEXT, time TEXT, content TEXT, source TEXT DEFAULT 'telegram');
+            CREATE TABLE saved_places (id INTEGER PRIMARY KEY AUTOINCREMENT, name TEXT UNIQUE, lat REAL, lon REAL, radius_m INTEGER DEFAULT 150);
+            CREATE TABLE location_points (id INTEGER PRIMARY KEY AUTOINCREMENT, tst INTEGER, date TEXT, time TEXT, lat REAL, lon REAL, acc INTEGER DEFAULT 0, vel INTEGER DEFAULT 0, place_name TEXT DEFAULT '');
+            CREATE TABLE commute_sessions (id INTEGER PRIMARY KEY AUTOINCREMENT, date TEXT, direction TEXT, status TEXT, board_time TEXT DEFAULT '', board_tst INTEGER DEFAULT 0, board_lat REAL DEFAULT 0, board_lon REAL DEFAULT 0, board_place TEXT DEFAULT '', alight_time TEXT DEFAULT '', alight_tst INTEGER DEFAULT 0, alight_lat REAL DEFAULT 0, alight_lon REAL DEFAULT 0, alight_place TEXT DEFAULT '', arrive_time TEXT DEFAULT '', arrive_tst INTEGER DEFAULT 0, arrive_lat REAL DEFAULT 0, arrive_lon REAL DEFAULT 0, arrive_place TEXT DEFAULT '', bus_duration_min REAL DEFAULT 0, bus_distance_km REAL DEFAULT 0, bus_avg_speed_kmh REAL DEFAULT 0, jam_minutes REAL DEFAULT 0, traffic_level TEXT DEFAULT 'unknown', traffic_delay_min REAL DEFAULT 0, traffic_summary TEXT DEFAULT '', walk_duration_min REAL DEFAULT 0, walk_distance_m REAL DEFAULT 0, walk_avg_speed_kmh REAL DEFAULT 0, total_duration_min REAL DEFAULT 0, day_of_week INTEGER DEFAULT 0, hour_slot TEXT DEFAULT '', sample_count INTEGER DEFAULT 0, notes TEXT DEFAULT '');
+            CREATE TABLE commute_stops (id INTEGER PRIMARY KEY AUTOINCREMENT, direction TEXT, stop_type TEXT, name TEXT DEFAULT '', lat REAL, lon REAL, sample_count INTEGER DEFAULT 1, avg_walk_m REAL DEFAULT 0, avg_walk_min REAL DEFAULT 0);
+            """
+        )
+        conn.execute("INSERT INTO hust_profile (id) VALUES (1)")
+        conn.execute("INSERT INTO transactions (date, month, type, amount, category, description) VALUES ('2026-12-09', '2026-12', 'expense', 50000, 'Food', 'Bún chả')")
+        conn.execute("INSERT INTO calendar_events (id, date, start_time, end_time, title) VALUES ('c1', '2026-12-10', '08:00', '10:00', 'Học sáng')")
+        conn.execute("INSERT INTO calendar_events (id, date, start_time, end_time, title) VALUES ('c2', '2026-12-16', '08:00', '10:00', 'Thi cuối kỳ')")
+        conn.commit()
+
+        class _NoCloseCtx:
+            def __init__(self, inner):
+                self._inner = inner
+
+            def __getattr__(self, name):
+                return getattr(self._inner, name)
+
+            def close(self):
+                pass
+
+        today = datetime.date(2026, 12, 9)
+        try:
+            with (
+                patch.object(telegram_bot, "get_db_connection", side_effect=lambda: _NoCloseCtx(conn)),
+                patch.object(telegram_bot, "_get_vn_today", return_value=today),
+                patch.object(telegram_bot, "_fetch_hanoi_weather_cached", return_value={"temp_c": 22.0, "condition": "Ít mây"}),
+                patch.object(telegram_bot, "_build_finance_summary", return_value="Mock summary"),
+                patch("app.routers.hust_academic.ensure_hust_seeded"),
+            ):
+                ctx_default = telegram_bot._load_ai_context()
+                self.assertEqual(len(ctx_default["month_transactions"]), 1)
+                self.assertEqual(len(ctx_default["upcoming_calendar_14d"]), 2)
+
+                ctx_fin = telegram_bot._load_ai_context(user_text="Hôm nay tôi chi bao nhiêu tiền?")
+                self.assertEqual(len(ctx_fin["month_transactions"]), 1)
+                self.assertEqual([e["title"] for e in ctx_fin["upcoming_calendar_14d"]], ["Học sáng"])
+
+                ctx_sched = telegram_bot._load_ai_context(user_text="Tuần này có lịch thi gì không?")
+                self.assertEqual(ctx_sched["month_transactions"], [])
+                self.assertEqual(len(ctx_sched["upcoming_calendar_14d"]), 2)
+        finally:
+            conn.close()
 
 
 if __name__ == "__main__":

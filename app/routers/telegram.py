@@ -1,20 +1,22 @@
 import datetime
 import hmac
+import os
+from typing import Any, Dict, List, Optional, Tuple
 from fastapi import APIRouter, HTTPException, Query, Request
 
 router = APIRouter()
 
 
 @router.post("/api/webhook/telegram")
-async def telegram_webhook(request: Request):
-    from app.ai.telegram_bot import get_webhook_secret, handle_telegram_update
-    from app.main import sync_manager
-
-    secret = get_webhook_secret()
+async def telegram_webhook(request: Request) -> Dict[str, Any]:
+    secret = os.environ.get("TELEGRAM_WEBHOOK_SECRET", "").strip()
     if secret:
         provided = (request.headers.get("X-Telegram-Bot-Api-Secret-Token") or "").strip()
         if not provided or not hmac.compare_digest(provided, secret):
             raise HTTPException(status_code=401, detail="Invalid Telegram webhook secret")
+
+    from app.ai.telegram_bot import handle_telegram_update
+    from app.main import sync_manager
 
     try:
         update = await request.json()
