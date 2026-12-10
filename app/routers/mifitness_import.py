@@ -181,6 +181,26 @@ def import_mifitness_zip(
                         wake_dt = datetime.datetime.fromtimestamp(wake_ts, VN_TZ)
                         w_date = wake_dt.strftime("%Y-%m-%d")
                         _ensure_day(w_date)
+                        state_map = {2: "deep", 3: "light", 4: "rem", 5: "awake"}
+                        segs_parsed: List[Dict[str, Any]] = []
+                        raw_items = obj.get("items")
+                        if isinstance(raw_items, list):
+                            for it in raw_items:
+                                if not isinstance(it, dict):
+                                    continue
+                                st_name = state_map.get(_safe_int(it.get("state")))
+                                s_ts = _safe_int(it.get("start_time"))
+                                e_ts = _safe_int(it.get("end_time"))
+                                if not st_name or s_ts <= 0 or e_ts <= s_ts:
+                                    continue
+                                segs_parsed.append({
+                                    "stage": st_name,
+                                    "start": datetime.datetime.fromtimestamp(s_ts, VN_TZ).strftime("%H:%M"),
+                                    "end": datetime.datetime.fromtimestamp(e_ts, VN_TZ).strftime("%H:%M"),
+                                    "duration_min": max(1, int(round((e_ts - s_ts) / 60.0))),
+                                    "start_ts": s_ts,
+                                    "end_ts": e_ts,
+                                })
                         sleep_by_date.setdefault(w_date, []).append(
                             {
                                 "bed_ts": bed_ts,
@@ -190,7 +210,8 @@ def import_mifitness_zip(
                                 "light": _safe_int(obj.get("sleep_light_duration")),
                                 "rem": _safe_int(obj.get("sleep_rem_duration")),
                                 "awake": _safe_int(obj.get("sleep_awake_duration")),
-                                "has_stage": bool(obj.get("has_stage")),
+                                "has_stage": bool(obj.get("has_stage") or segs_parsed),
+                                "segments": segs_parsed,
                             }
                         )
 
@@ -249,6 +270,7 @@ def import_mifitness_zip(
                 if wake_candidates
                 else ""
             )
+            main_seg = max(chosen, key=lambda x: len(x.get("segments") or []))
             daily[d_iso]["sleep_minutes"] = int(total_sleep)
             daily[d_iso]["bed_time"] = bed_str
             daily[d_iso]["wake_time"] = wake_str
@@ -257,6 +279,7 @@ def import_mifitness_zip(
                 "light": int(light),
                 "rem": int(rem),
                 "awake": int(awake),
+                "segments": list(main_seg.get("segments") or []),
             }
 
         # 2. Official daily_report totals from aggregated CSV
@@ -450,6 +473,16 @@ def import_mifitness_zip(
                     merged_st_s = st_json or str(ex.get("steps_series") or "")
                     merged_cal_s = cal_json or str(ex.get("calories_series") or "")
                     merged_stages = stages_json or str(ex.get("sleep_stages") or "")
+                    if stages_json and ex.get("sleep_stages"):
+                        try:
+                            inc_st = json.loads(stages_json)
+                            ex_st = json.loads(str(ex.get("sleep_stages") or "{}"))
+                            if isinstance(inc_st, dict) and isinstance(ex_st, dict):
+                                if not inc_st.get("segments") and ex_st.get("segments"):
+                                    inc_st["segments"] = ex_st["segments"]
+                                    merged_stages = json.dumps(inc_st, ensure_ascii=False)
+                        except Exception:
+                            pass
 
                     db.execute(
                         """

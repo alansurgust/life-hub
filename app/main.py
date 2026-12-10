@@ -2882,115 +2882,134 @@ def delete_todo(todo_id: int):
     sync_manager.broadcast({"event": "data_changed", "tab": "todos", "action": "delete", "todo_id": todo_id, "timestamp": datetime.datetime.now().isoformat()})
     return {"success": True, "message": "Đã xóa việc thành công"}
 
+def _ts_to_vn_date(ts_val: Any) -> str:
+    """Convert SQLite UTC timestamp ('YYYY-MM-DD HH:MM:SS' or ISO) to VN_TZ YYYY-MM-DD."""
+    s = str(ts_val or "").strip()
+    if not s:
+        return ""
+    try:
+        if "T" in s or "+" in s or s.endswith("Z"):
+            dt = datetime.datetime.fromisoformat(s.replace("Z", "+00:00"))
+        elif len(s) >= 19:
+            dt = datetime.datetime.strptime(s[:19], "%Y-%m-%d %H:%M:%S").replace(tzinfo=datetime.timezone.utc)
+        else:
+            return s[:10]
+        if dt.tzinfo is None:
+            dt = dt.replace(tzinfo=datetime.timezone.utc)
+        return dt.astimezone(VN_TZ).date().isoformat()
+    except Exception:
+        return s[:10]
+
+
 @app.get("/api/todos/stats")
 def get_todo_stats():
     conn = get_db_connection()
     try:
-        c = conn.cursor()
-        today = datetime.date.today()
-        today_str = today.isoformat()
-
-        # 1. Completed today: tasks marked completed today
-        c.execute("""
-            SELECT COUNT(*) FROM todos 
-            WHERE status = 'completed' 
-              AND (date(completed_at) = ? OR (completed_at IS NULL AND due_date = ?))
-        """, (today_str, today_str))
-        today_completed = c.fetchone()[0]
-
-        # 2. Pending today: tasks due today OR uncompleted tasks rolled over from past
-        c.execute("SELECT COUNT(*) FROM todos WHERE due_date <= ? AND status != 'completed'", (today_str,))
-        today_pending = c.fetchone()[0]
-
-        # 3. Rollover from previous days (uncompleted from before today)
-        c.execute("SELECT COUNT(*) FROM todos WHERE due_date < ? AND status != 'completed'", (today_str,))
-        rollover_count = c.fetchone()[0]
-
-        # 4. Planned specifically for today
-        c.execute("SELECT COUNT(*) FROM todos WHERE due_date = ?", (today_str,))
-        today_planned = c.fetchone()[0]
-
-        # Today's active total workload:
-        today_total = today_completed + today_pending
-        today_rate = round((today_completed / today_total * 100), 1) if today_total > 0 else 0
-
-        c.execute("SELECT COUNT(*) FROM todos WHERE priority = 'urgent' AND status != 'completed'")
-        urgent_count = c.fetchone()[0]
-
-        seven_days_ago = (today - datetime.timedelta(days=6)).isoformat()
-        c.execute("""
-            SELECT COUNT(*) FROM todos 
-            WHERE status = 'completed' 
-              AND (date(completed_at) >= ? OR (completed_at IS NULL AND due_date >= ?))
-        """, (seven_days_ago, seven_days_ago))
-        week_completed = c.fetchone()[0]
-
-        daily_labels = []
-        completed_series = []
-        backlog_series = []
-        new_series = []
-        created_series = []
-        day_names = ["T2", "T3", "T4", "T5", "T6", "T7", "CN"]
-
-        for i in range(6, -1, -1):
-            d = today - datetime.timedelta(days=i)
-            d_str = d.isoformat()
-            day_label = f"{day_names[d.weekday()]} ({d.strftime('%d/%m')})"
-            daily_labels.append(day_label)
-
-            # 1. Đã hoàn thành trong ngày d: việc có completed_at vào ngày d
-            c.execute("""
-                SELECT COUNT(*) FROM todos 
-                WHERE status = 'completed' 
-                  AND (date(completed_at) = ? OR (completed_at IS NULL AND due_date = ?))
-            """, (d_str, d_str))
-            completed_series.append(c.fetchone()[0])
-
-            # 2. Tồn đọng cũ từ hôm trước: việc có hạn trước ngày d, và chưa hoàn thành trước ngày d
-            c.execute("""
-                SELECT COUNT(*) FROM todos 
-                WHERE due_date < ?
-                  AND (date(created_at) <= ? OR created_at IS NULL)
-                  AND (completed_at IS NULL OR date(completed_at) >= ?)
-            """, (d_str, d_str, d_str))
-            backlog_count = c.fetchone()[0]
-            backlog_series.append(backlog_count)
-
-            # 3. Mới trong ngày d: việc có hạn vào đúng ngày d
-            c.execute("""
-                SELECT COUNT(*) FROM todos 
-                WHERE due_date = ?
-                  AND (date(created_at) <= ? OR created_at IS NULL)
-            """, (d_str, d_str))
-            new_count = c.fetchone()[0]
-            new_series.append(new_count)
-
-            # Gộp tổng khối lượng cần làm của ngày (Cũ + Mới)
-            created_series.append(backlog_count + new_count)
-
-        c.execute("SELECT category, COUNT(*) as count FROM todos GROUP BY category ORDER BY count DESC")
-        categories_breakdown = [{"category": row["category"], "count": row["count"]} for row in c.fetchall()]
-
-        return {
-            "today_total": today_total,
-            "today_completed": today_completed,
-            "today_pending": today_pending,
-            "today_planned": today_planned,
-            "rollover_count": rollover_count,
-            "today_rate": today_rate,
-            "urgent_count": urgent_count,
-            "week_completed": week_completed,
-            "chart": {
-                "labels": daily_labels,
-                "completed": completed_series,
-                "backlog": backlog_series,
-                "new_tasks": new_series,
-                "created": created_series
-            },
-            "categories": categories_breakdown
-        }
+        rows = conn.execute(
+            "SELECT id, due_date, priority, status, category, created_at, completed_at FROM todos"
+        ).fetchall()
     finally:
         conn.close()
+
+    today = get_vn_today()
+    today_str = today.isoformat()
+    seven_days_ago = (today - datetime.timedelta(days=6)).isoformat()
+
+    parsed_rows: List[Dict[str, str]] = []
+    cat_counts: Dict[str, int] = {}
+    today_completed = 0
+    today_pending = 0
+    rollover_count = 0
+    today_planned = 0
+    urgent_count = 0
+    week_completed = 0
+
+    for r in rows:
+        due = str(r["due_date"] or "")[:10]
+        st = str(r["status"] or "pending")
+        pri = str(r["priority"] or "normal")
+        cat = str(r["category"] or "Personal")
+        c_vn = _ts_to_vn_date(r["created_at"])
+        comp_vn = _ts_to_vn_date(r["completed_at"])
+        parsed_rows.append({"due": due, "status": st, "c_vn": c_vn, "comp_vn": comp_vn})
+
+        cat_counts[cat] = cat_counts.get(cat, 0) + 1
+        if pri == "urgent" and st != "completed":
+            urgent_count += 1
+
+        is_comp_today = (st == "completed") and (comp_vn == today_str or (not comp_vn and due == today_str))
+        if is_comp_today:
+            today_completed += 1
+
+        if due and due <= today_str and st != "completed":
+            today_pending += 1
+        if due and due < today_str and st != "completed":
+            rollover_count += 1
+        if due == today_str and not (st == "completed" and comp_vn and comp_vn < today_str):
+            today_planned += 1
+
+        if st == "completed" and ((comp_vn and comp_vn >= seven_days_ago) or (not comp_vn and due >= seven_days_ago)):
+            week_completed += 1
+
+    today_total = today_completed + today_pending
+    today_rate = round((today_completed / today_total * 100), 1) if today_total > 0 else 0
+
+    daily_labels: List[str] = []
+    completed_series: List[int] = []
+    backlog_series: List[int] = []
+    new_series: List[int] = []
+    created_series: List[int] = []
+    day_names = ["T2", "T3", "T4", "T5", "T6", "T7", "CN"]
+
+    for i in range(6, -1, -1):
+        d = today - datetime.timedelta(days=i)
+        d_str = d.isoformat()
+        daily_labels.append(f"{day_names[d.weekday()]} ({d.strftime('%d/%m')})")
+
+        comp_cnt = 0
+        back_cnt = 0
+        new_cnt = 0
+        for item in parsed_rows:
+            due = item["due"]
+            st = item["status"]
+            c_vn = item["c_vn"]
+            comp_vn = item["comp_vn"]
+
+            if st == "completed" and (comp_vn == d_str or (not comp_vn and due == d_str)):
+                comp_cnt += 1
+            if due and due < d_str and (not c_vn or c_vn <= d_str) and (st != "completed" or not comp_vn or comp_vn >= d_str):
+                back_cnt += 1
+            if due == d_str and (not c_vn or c_vn <= d_str) and not (st == "completed" and comp_vn and comp_vn < d_str):
+                new_cnt += 1
+
+        completed_series.append(comp_cnt)
+        backlog_series.append(back_cnt)
+        new_series.append(new_cnt)
+        created_series.append(back_cnt + new_cnt)
+
+    categories_breakdown = [
+        {"category": k, "count": v}
+        for k, v in sorted(cat_counts.items(), key=lambda kv: -kv[1])
+    ]
+
+    return {
+        "today_total": today_total,
+        "today_completed": today_completed,
+        "today_pending": today_pending,
+        "today_planned": today_planned,
+        "rollover_count": rollover_count,
+        "today_rate": today_rate,
+        "urgent_count": urgent_count,
+        "week_completed": week_completed,
+        "chart": {
+            "labels": daily_labels,
+            "completed": completed_series,
+            "backlog": backlog_series,
+            "new_tasks": new_series,
+            "created": created_series,
+        },
+        "categories": categories_breakdown,
+    }
 
 # =========================================================================
 # SECTION 3: HABITS & STREAKS (Habitica)

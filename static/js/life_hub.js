@@ -1390,6 +1390,11 @@ function renderTodoCharts(stats) {
   }
 }
 
+function getLocalTodayIso() {
+  const d = new Date();
+  return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`;
+}
+
 function renderTodos() {
   renderTodoList();
 }
@@ -1417,7 +1422,7 @@ function renderTodoList() {
     low: { label: 'Low', bg: 'bg-[#F2E4DC]', text: 'text-[#6F7C6B]', border: 'border-[#BABDB2]' }
   };
 
-  const todayStr = new Date().toISOString().split('T')[0];
+  const todayStr = getLocalTodayIso();
 
   container.innerHTML = lifeState.todos.map(t => {
     const isDone = t.status === 'completed';
@@ -1584,7 +1589,7 @@ async function quickAddTodo(e) {
     title: title,
     priority: priSelect ? priSelect.value : 'normal',
     category: catSelect ? catSelect.value : 'Công việc',
-    due_date: (dateInput && dateInput.value) ? dateInput.value : new Date().toISOString().split('T')[0],
+    due_date: (dateInput && dateInput.value) ? dateInput.value : getLocalTodayIso(),
     pomodoro_est: 1
   };
 
@@ -1715,7 +1720,7 @@ function openTodoModal(todoId = null) {
     if (header) header.textContent = 'Edit Task';
     if (title) title.value = todo.title;
     if (desc) desc.value = todo.description || '';
-    if (due) due.value = todo.due_date || new Date().toISOString().split('T')[0];
+    if (due) due.value = todo.due_date || getLocalTodayIso();
     if (priority) priority.value = todo.priority || 'normal';
     if (cat) cat.value = todo.category || 'Công việc';
     if (rec) rec.value = todo.recurrence || 'none';
@@ -1725,7 +1730,7 @@ function openTodoModal(todoId = null) {
     if (header) header.textContent = 'New Task';
     if (title) title.value = '';
     if (desc) desc.value = '';
-    if (due) due.value = new Date().toISOString().split('T')[0];
+    if (due) due.value = getLocalTodayIso();
     if (priority) priority.value = 'normal';
     if (cat) cat.value = 'Công việc';
     if (rec) rec.value = 'none';
@@ -2408,7 +2413,7 @@ function stepJournalDate(delta) {
 }
 
 function jumpJournalToday() {
-  const todayStr = new Date().toISOString().split('T')[0];
+  const todayStr = getLocalTodayIso();
   loadJournal(todayStr);
 }
 
@@ -2494,7 +2499,7 @@ async function saveCurrentJournal() {
 
     loadJournalHistory();
 
-    const todayStr = new Date().toISOString().split('T')[0];
+    const todayStr = getLocalTodayIso();
     if (lifeState.currentJournalDate === todayStr) {
       loadDashboard();
     }
