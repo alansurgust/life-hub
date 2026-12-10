@@ -375,9 +375,9 @@
 
     if (legendEl) {
       legendEl.innerHTML = `
-        <span class="inline-flex items-center gap-1.5"><span class="w-2.5 h-2.5 rounded-full bg-[#2D35B8]"></span>Deep ${deepM > 0 ? deepM + 'm' : ''}</span>
-        <span class="inline-flex items-center gap-1.5"><span class="w-2.5 h-2.5 rounded-full bg-[#4B83F2]"></span>Light ${lightM > 0 ? lightM + 'm' : ''}</span>
-        <span class="inline-flex items-center gap-1.5"><span class="w-2.5 h-2.5 rounded-full bg-[#59C1F7]"></span>REM ${remM > 0 ? remM + 'm' : ''}</span>
+        <span class="inline-flex items-center gap-1.5"><span class="w-2.5 h-2.5 rounded-full bg-[#2A3B31]"></span>Deep ${deepM > 0 ? deepM + 'm' : ''}</span>
+        <span class="inline-flex items-center gap-1.5"><span class="w-2.5 h-2.5 rounded-full bg-[#567061]"></span>Light ${lightM > 0 ? lightM + 'm' : ''}</span>
+        <span class="inline-flex items-center gap-1.5"><span class="w-2.5 h-2.5 rounded-full bg-[#8FA899]"></span>REM ${remM > 0 ? remM + 'm' : ''}</span>
         ${awakeM > 0 ? `<span class="inline-flex items-center gap-1.5"><span class="w-2.5 h-2.5 rounded-full bg-[#D05D0A]"></span>Awake ${awakeM}m</span>` : ''}
       `;
     }
@@ -398,15 +398,15 @@
       ctx.fillStyle = '#9BA59D';
       ctx.font = '600 11px sans-serif';
       ctx.textAlign = 'center';
-      ctx.fillText('No sleep stage timeline for this day (use Import Data).', w / 2, h / 2);
+      ctx.fillText('No sleep stage timeline for this day.', w / 2, h / 2);
       return;
     }
 
     const STAGE_STYLE = {
       awake: { label: 'Awake', color: '#D05D0A', topPct: 0.08, botPct: 0.24 },
-      rem:   { label: 'REM',   color: '#59C1F7', topPct: 0.22, botPct: 0.44 },
-      light: { label: 'Light', color: '#4B83F2', topPct: 0.46, botPct: 0.72 },
-      deep:  { label: 'Deep',  color: '#2D35B8', topPct: 0.74, botPct: 0.94 },
+      rem:   { label: 'REM',   color: '#8FA899', topPct: 0.22, botPct: 0.44 },
+      light: { label: 'Light', color: '#567061', topPct: 0.46, botPct: 0.72 },
+      deep:  { label: 'Deep',  color: '#2A3B31', topPct: 0.74, botPct: 0.94 },
     };
 
     const padX = 8;
@@ -911,6 +911,20 @@
     renderPeriodChart('steps');
     renderPeriodChart('sleep');
     renderPeriodChart('calories');
+  };
+
+  window.shiftSelectedHealthDay = function (delta) {
+    const sel = document.getElementById('dashHealthDateSelect');
+    if (!sel || !sel.options || sel.options.length === 0) return;
+    // Options are sorted newest-first (index 0 = latest), so delta < 0 (prev/older) => index + 1
+    const curIdx = sel.selectedIndex >= 0 ? sel.selectedIndex : 0;
+    const nextIdx = delta < 0
+      ? Math.min(sel.options.length - 1, curIdx + 1)
+      : Math.max(0, curIdx - 1);
+    if (nextIdx !== curIdx) {
+      sel.selectedIndex = nextIdx;
+      window.renderSelectedHealthDay();
+    }
   };
 
   window.loadHealthSummary = async function () {
@@ -1637,49 +1651,6 @@
         btn.innerHTML = origHtml;
         if (window.lucide) lucide.createIcons({ root: btn });
       }
-    }
-  };
-
-  window.openHealthBulkImportModal = function () {
-    const m = document.getElementById('healthBulkImportModal');
-    const resBox = document.getElementById('healthImportResultBox');
-    if (resBox) { resBox.classList.add('hidden'); resBox.textContent = ''; }
-    if (m) m.classList.remove('hidden');
-    if (window.lucide && m) lucide.createIcons({ root: m });
-  };
-
-  window.closeHealthBulkImportModal = function () {
-    const m = document.getElementById('healthBulkImportModal');
-    if (m) m.classList.add('hidden');
-  };
-
-  window.submitHealthBulkImport = async function () {
-    const fileInp = document.getElementById('healthImportFileInput');
-    const pwdInp = document.getElementById('healthImportPasswordInput');
-    const btn = document.getElementById('healthImportSubmitBtn');
-    const resBox = document.getElementById('healthImportResultBox');
-    const file = fileInp && fileInp.files ? fileInp.files[0] : null;
-    if (!file) {
-      if (typeof showToast === 'function') showToast('Please choose a .zip, .csv, or .json file.', 'error');
-      return;
-    }
-    const fd = new FormData();
-    fd.append('file', file);
-    fd.append('password', pwdInp ? String(pwdInp.value || '').trim() : '');
-    if (btn) { btn.disabled = true; btn.textContent = 'Importing...'; }
-    try {
-      const res = await fetch('/api/health-metrics/import-bulk', { method: 'POST', body: fd });
-      const data = await res.json().catch(() => ({}));
-      if (!res.ok) throw new Error(data.detail || `HTTP ${res.status}`);
-      const msg = `Processed ${data.days_processed} days: ${data.days_inserted} new, ${data.days_filled} backfilled, ${data.sleep_stages_backfilled} sleep stage timelines added.`;
-      if (resBox) { resBox.textContent = msg; resBox.classList.remove('hidden'); }
-      if (typeof showToast === 'function') showToast('Health data backfilled!', 'success');
-      await window.loadHealthSummary();
-    } catch (e) {
-      if (resBox) { resBox.textContent = e.message || 'Import failed'; resBox.classList.remove('hidden'); }
-      if (typeof showToast === 'function') showToast(e.message || 'Import failed', 'error');
-    } finally {
-      if (btn) { btn.disabled = false; btn.textContent = 'Upload & Backfill'; }
     }
   };
 
