@@ -1262,7 +1262,7 @@ def format_health_summary_for_telegram(conn) -> str:
 
 
 @router.get("/api/health/workouts")
-def get_health_workouts(limit: int = Query(30, ge=1, le=100), days: int = Query(90, ge=1, le=365)):
+def get_health_workouts(limit: int = Query(200, ge=1, le=300), days: int = Query(365, ge=1, le=730)):
     from app.routers.strava_sync import get_workouts_summary
     conn = get_db_connection()
     try:
@@ -1279,7 +1279,7 @@ async def post_sync_health_workouts(per_page: int = Query(30, ge=1, le=100)):
         raise HTTPException(status_code=502, detail=sync_res.get("error") or "Strava sync failed")
     conn = get_db_connection()
     try:
-        summary = get_workouts_summary(conn, limit=30, days=90)
+        summary = get_workouts_summary(conn, limit=200, days=365)
     finally:
         conn.close()
     return {"sync": sync_res, **summary}

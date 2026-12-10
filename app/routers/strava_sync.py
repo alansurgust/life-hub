@@ -260,7 +260,16 @@ def sync_strava_workouts(
     }
 
 
-def get_workouts_summary(conn, limit: int = 30, days: int = 90) -> Dict[str, Any]:
+def _format_pace_label(avg_speed_mps: float) -> str:
+    if avg_speed_mps <= 0.1:
+        return ""
+    sec_per_km = int(round(1000.0 / avg_speed_mps))
+    mins = sec_per_km // 60
+    secs = sec_per_km % 60
+    return f"{mins}:{secs:02d} /km"
+
+
+def get_workouts_summary(conn, limit: int = 200, days: int = 365) -> Dict[str, Any]:
     today_vn = datetime.datetime.now(VN_TZ).date()
     since_iso = (today_vn - datetime.timedelta(days=max(1, int(days)))).isoformat()
     week_start = (today_vn - datetime.timedelta(days=6)).isoformat()
@@ -269,26 +278,62 @@ def get_workouts_summary(conn, limit: int = 30, days: int = 90) -> Dict[str, Any
     rows = conn.execute(
         """
         SELECT id, strava_id, date, start_time, sport_type, name,
-               duration_sec, distance_m, calories, avg_hr, max_hr, source
+               duration_sec, distance_m, calories, avg_hr, max_hr, source, raw_json
         FROM health_workouts
         WHERE date >= ?
         ORDER BY date DESC, start_time DESC
         LIMIT ?
         """,
-        (since_iso, max(1, min(100, int(limit)))),
+        (since_iso, max(1, min(300, int(limit)))),
     ).fetchall()
 
     workouts: List[Dict[str, Any]] = []
     for r in rows:
         d = dict(r)
+        raw_obj: Dict[str, Any] = {}
+        try:
+            parsed_raw = json.loads(str(d.pop("raw_json", "") or "{}"))
+            if isinstance(parsed_raw, dict):
+                raw_obj = parsed_raw
+        except Exception:
+            raw_obj = {}
+
         dur = int(d.get("duration_sec") or 0)
+        elapsed_sec = int(raw_obj.get("elapsed_time") or dur or 0)
         dist_m = float(d.get("distance_m") or 0.0)
+        avg_spd = float(raw_obj.get("average_speed") or 0.0)
+        max_spd = float(raw_obj.get("max_speed") or 0.0)
+        if avg_spd <= 0 and dur > 0 and dist_m > 0:
+            avg_spd = dist_m / float(dur)
+
+        map_obj = raw_obj.get("map") if isinstance(raw_obj.get("map"), dict) else {}
+        summary_poly = str(map_obj.get("summary_polyline") or map_obj.get("polyline") or "").strip()
+        start_ll = raw_obj.get("start_latlng") if isinstance(raw_obj.get("start_latlng"), list) else []
+        end_ll = raw_obj.get("end_latlng") if isinstance(raw_obj.get("end_latlng"), list) else []
+
         d["duration_label"] = format_duration_short(dur)
         d["duration_min"] = int(round(dur / 60.0)) if dur > 0 else 0
+        d["elapsed_sec"] = elapsed_sec
+        d["elapsed_label"] = format_duration_short(elapsed_sec)
         d["distance_km"] = round(dist_m / 1000.0, 2) if dist_m > 0 else 0.0
         d["calories"] = int(round(float(d.get("calories") or 0)))
         d["avg_hr"] = int(round(float(d.get("avg_hr") or 0)))
         d["max_hr"] = int(round(float(d.get("max_hr") or 0)))
+        d["has_heartrate"] = bool(raw_obj.get("has_heartrate") or d["avg_hr"] > 0 or d["max_hr"] > 0)
+        d["average_speed"] = round(avg_spd, 2)
+        d["max_speed"] = round(max_spd, 2)
+        d["avg_speed_kmh"] = round(avg_spd * 3.6, 1) if avg_spd > 0 else 0.0
+        d["max_speed_kmh"] = round(max_spd * 3.6, 1) if max_spd > 0 else 0.0
+        d["pace_label"] = _format_pace_label(avg_spd) if dist_m > 0 else ""
+        d["total_elevation_gain"] = round(float(raw_obj.get("total_elevation_gain") or 0.0), 1)
+        d["elev_high"] = round(float(raw_obj.get("elev_high") or 0.0), 1) if raw_obj.get("elev_high") is not None else None
+        d["elev_low"] = round(float(raw_obj.get("elev_low") or 0.0), 1) if raw_obj.get("elev_low") is not None else None
+        d["start_latlng"] = start_ll[:2] if len(start_ll) >= 2 else []
+        d["end_latlng"] = end_ll[:2] if len(end_ll) >= 2 else []
+        d["summary_polyline"] = summary_poly
+        d["trainer"] = bool(raw_obj.get("trainer"))
+        d["device_name"] = str(raw_obj.get("device_name") or "").strip()
+        d["strava_url"] = f"https://www.strava.com/activities/{d.get('strava_id')}" if d.get("strava_id") else ""
         workouts.append(d)
 
     agg_rows = conn.execute(

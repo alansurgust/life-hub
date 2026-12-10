@@ -1917,6 +1917,10 @@ class TestLifeHubCore(unittest.TestCase):
                 self.assertTrue(g_data["configured"])
                 self.assertEqual(len(g_data["workouts"]), 1)
                 self.assertEqual(g_data["workouts"][0]["calories"], 365)
+                self.assertEqual(g_data["workouts"][0]["elapsed_sec"], 1800)
+                self.assertTrue(bool(g_data["workouts"][0]["pace_label"]))
+                self.assertIn("strava.com/activities/1001", g_data["workouts"][0]["strava_url"])
+                self.assertTrue(g_data["workouts"][0]["has_heartrate"])
                 self.assertEqual(g_data["week_summary"]["count"], 1)
 
                 p_resp = client.post("/api/health/workouts/sync")

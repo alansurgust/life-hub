@@ -819,6 +819,14 @@
     }
   };
 
+  let _workoutsAll = [];
+  let _workoutsCalMonth = '';
+  let _workoutsSelectedDate = '';
+  let _workoutsSelectedId = '';
+  let _workoutsConfigured = true;
+  let _workoutLeafletMap = null;
+  let _workoutLeafletLoading = null;
+
   function sportIconName(sportType) {
     const s = String(sportType || '').toLowerCase();
     if (s.includes('run')) return 'zap';
@@ -836,6 +844,357 @@
       .replace(/"/g, '&quot;');
   }
 
+  function decodeGooglePolyline(encoded) {
+    if (!encoded) return [];
+    const pts = [];
+    let idx = 0;
+    let lat = 0;
+    let lng = 0;
+    while (idx < encoded.length) {
+      let b = 0;
+      let shift = 0;
+      let result = 0;
+      do {
+        b = encoded.charCodeAt(idx++) - 63;
+        result |= (b & 0x1f) << shift;
+        shift += 5;
+      } while (b >= 0x20);
+      lat += (result & 1) ? ~(result >> 1) : (result >> 1);
+      shift = 0;
+      result = 0;
+      do {
+        b = encoded.charCodeAt(idx++) - 63;
+        result |= (b & 0x1f) << shift;
+        shift += 5;
+      } while (b >= 0x20);
+      lng += (result & 1) ? ~(result >> 1) : (result >> 1);
+      pts.push([lat / 1e5, lng / 1e5]);
+    }
+    return pts;
+  }
+
+  function ensureWorkoutLeaflet() {
+    if (window.L) return Promise.resolve(window.L);
+    if (_workoutLeafletLoading) return _workoutLeafletLoading;
+    _workoutLeafletLoading = new Promise((resolve, reject) => {
+      if (!document.getElementById('leaflet-css')) {
+        const link = document.createElement('link');
+        link.id = 'leaflet-css';
+        link.rel = 'stylesheet';
+        link.href = '/static/vendor/leaflet/leaflet.css';
+        link.onerror = () => { link.href = 'https://unpkg.com/leaflet@1.9.4/dist/leaflet.css'; };
+        document.head.appendChild(link);
+      }
+      if (document.getElementById('leaflet-js')) {
+        const wait = setInterval(() => {
+          if (window.L) { clearInterval(wait); resolve(window.L); }
+        }, 60);
+        setTimeout(() => { clearInterval(wait); reject(new Error('Leaflet load timeout')); }, 8000);
+        return;
+      }
+      const script = document.createElement('script');
+      script.id = 'leaflet-js';
+      script.src = '/static/vendor/leaflet/leaflet.js';
+      script.onload = () => resolve(window.L);
+      script.onerror = () => {
+        const fb = document.createElement('script');
+        fb.src = 'https://unpkg.com/leaflet@1.9.4/dist/leaflet.js';
+        fb.onload = () => resolve(window.L);
+        fb.onerror = reject;
+        document.head.appendChild(fb);
+      };
+      document.head.appendChild(script);
+    });
+    return _workoutLeafletLoading;
+  }
+
+  function renderWorkoutsCalendar() {
+    const grid = document.getElementById('healthWorkoutsCalGrid');
+    const label = document.getElementById('healthWorkoutsCalMonthLabel');
+    if (!grid) return;
+
+    const now = new Date();
+    const targetMonth = _workoutsCalMonth || `${now.getFullYear()}-${String(now.getMonth() + 1).padStart(2, '0')}`;
+    _workoutsCalMonth = targetMonth;
+    const parts = targetMonth.split('-');
+    const year = parseInt(parts[0], 10);
+    const month = parseInt(parts[1], 10);
+    if (label) label.textContent = `${String(month).padStart(2, '0')}/${year}`;
+
+    const byDate = {};
+    _workoutsAll.forEach((w) => {
+      const dk = String(w.date || '').slice(0, 10);
+      if (!dk) return;
+      if (!byDate[dk]) byDate[dk] = [];
+      byDate[dk].push(w);
+    });
+
+    const firstDay = new Date(year, month - 1, 1);
+    const startOffset = (firstDay.getDay() + 6) % 7;
+    const daysInMonth = new Date(year, month, 0).getDate();
+    const todayKey = toIsoDate(new Date());
+
+    let html = '';
+    for (let i = 0; i < startOffset; i++) {
+      html += '<div class="h-11 rounded-xl bg-transparent"></div>';
+    }
+
+    for (let d = 1; d <= daysInMonth; d++) {
+      const dd = String(d).padStart(2, '0');
+      const dateKey = `${year}-${String(month).padStart(2, '0')}-${dd}`;
+      const list = byDate[dateKey] || [];
+      const count = list.length;
+      const isSelected = _workoutsSelectedDate === dateKey;
+      const isToday = todayKey === dateKey;
+
+      let cellClass = 'bg-[#FFF9F6] border-[#BABDB2]/50 text-[#352116] hover:bg-[#F2E4DC]';
+      let inlineStyle = '';
+      let isDark = false;
+
+      if (count > 0) {
+        const ratio = Math.min(1, Math.max(0.28, count / 3.0));
+        const r = Math.round(255 + (62 - 255) * ratio);
+        const g = Math.round(255 + (82 - 255) * ratio);
+        const b = Math.round(255 + (71 - 255) * ratio);
+        isDark = ratio >= 0.55;
+        inlineStyle = `style="background-color: rgb(${r}, ${g}, ${b});"`;
+        cellClass = isDark
+          ? 'border-[#3E5247] text-[#FFF9F6] hover:opacity-95'
+          : 'border-[#BABDB2] text-[#352116] hover:border-[#3E5247]';
+      } else if (isToday) {
+        cellClass = 'bg-[#EEF1ED] border-[#3E5247] text-[#352116] font-extrabold';
+      }
+
+      if (isSelected) {
+        cellClass += ' ring-2 ring-[#D05D0A] ring-offset-1 shadow-xs';
+      }
+
+      const countBadge = count > 0
+        ? `<span class="text-[9px] font-extrabold ${isDark ? 'text-[#FFF0E9]' : 'text-[#3E5247]'} leading-none">${count}</span>`
+        : '<span class="text-[9px] text-transparent leading-none">0</span>';
+
+      html += `
+        <button type="button" ${inlineStyle} onclick="selectWorkoutDate('${dateKey}')"
+          class="h-11 rounded-xl border ${cellClass} flex flex-col items-center justify-center gap-0.5 transition cursor-pointer">
+          <span class="text-[11px] font-bold leading-none tabular-nums">${d}</span>
+          ${countBadge}
+        </button>
+      `;
+    }
+
+    grid.innerHTML = html;
+  }
+
+  function renderSelectedDayWorkouts() {
+    const headerEl = document.getElementById('healthWorkoutsDayHeader');
+    const countEl = document.getElementById('healthWorkoutsDayCount');
+    const listEl = document.getElementById('healthWorkoutsDayList');
+    if (!listEl) return;
+
+    if (headerEl) headerEl.textContent = _workoutsSelectedDate ? _workoutsSelectedDate : 'All recent';
+    const dayItems = _workoutsSelectedDate
+      ? _workoutsAll.filter((w) => String(w.date || '').slice(0, 10) === _workoutsSelectedDate)
+      : _workoutsAll.slice(0, 10);
+
+    if (countEl) countEl.textContent = `${dayItems.length} session${dayItems.length === 1 ? '' : 's'}`;
+
+    if (!dayItems.length) {
+      const msg = !_workoutsConfigured
+        ? 'Strava is not configured yet.'
+        : (_workoutsSelectedDate ? `No workouts on ${_workoutsSelectedDate}.` : 'No workouts synced yet.');
+      listEl.innerHTML = `<div class="py-3 text-xs text-[#9BA59D] text-center">${escapeHtmlStr(msg)}</div>`;
+      return;
+    }
+
+    listEl.innerHTML = dayItems.map((w) => {
+      const sid = String(w.strava_id || '');
+      const active = sid === String(_workoutsSelectedId || '');
+      const icon = sportIconName(w.sport_type);
+      const cls = active
+        ? 'bg-[#3E5247] text-[#FFF9F6] border-[#3E5247] shadow-xs'
+        : 'bg-[#FFF9F6] text-[#352116] border-[#BABDB2]/70 hover:bg-[#FFF0E9]';
+      const subCls = active ? 'text-[#DCE5DF]' : 'text-[#6F7C6B]';
+      const subParts = [w.start_time || '--', w.duration_label || '0m'];
+      if (Number(w.distance_km || 0) > 0) subParts.push(`${Number(w.distance_km).toFixed(2)} km`);
+      if (Number(w.calories || 0) > 0) subParts.push(`${Math.round(Number(w.calories))} kcal`);
+      return `
+        <button type="button" onclick="selectWorkoutItem('${escapeHtmlStr(sid)}')"
+          class="w-full text-left px-3 py-2 rounded-xl border ${cls} flex items-center justify-between gap-2.5 transition cursor-pointer">
+          <div class="flex items-center gap-2 min-w-0">
+            <i data-lucide="${icon}" class="w-3.5 h-3.5 shrink-0"></i>
+            <div class="min-w-0">
+              <div class="text-xs font-extrabold truncate">${escapeHtmlStr(w.name || w.sport_type || 'Workout')}</div>
+              <div class="text-[10px] ${subCls} truncate">${escapeHtmlStr(subParts.join(' · '))}</div>
+            </div>
+          </div>
+          <span class="text-[10px] font-bold shrink-0 ${subCls}">${escapeHtmlStr(w.sport_type || 'Workout')}</span>
+        </button>
+      `;
+    }).join('');
+
+    if (window.lucide) {
+      lucide.createIcons({ root: listEl });
+    }
+  }
+
+  function renderWorkoutDetail(w) {
+    const panel = document.getElementById('healthWorkoutDetailPanel');
+    if (!panel) return;
+    if (_workoutLeafletMap) {
+      try { _workoutLeafletMap.remove(); } catch (_) {}
+      _workoutLeafletMap = null;
+    }
+
+    if (!w) {
+      panel.innerHTML = '<div class="h-full min-h-[260px] flex items-center justify-center text-xs text-[#9BA59D]">Select a day and workout session on the left to inspect full details.</div>';
+      return;
+    }
+
+    const icon = sportIconName(w.sport_type);
+    const hasDist = Number(w.distance_km || 0) > 0;
+    const hasElev = Number(w.total_elevation_gain || 0) > 0 || w.elev_high !== null || w.elev_low !== null;
+    const hasHr = Number(w.avg_hr || 0) > 0 || Number(w.max_hr || 0) > 0;
+    const poly = String(w.summary_polyline || '').trim();
+    const startLl = Array.isArray(w.start_latlng) && w.start_latlng.length >= 2 ? w.start_latlng : null;
+    const endLl = Array.isArray(w.end_latlng) && w.end_latlng.length >= 2 ? w.end_latlng : null;
+    const hasMap = Boolean(poly || startLl);
+
+    const metricCard = (lbl, val, sub) => `
+      <div class="rounded-xl border border-[#BABDB2]/60 bg-[#FFF0E9]/35 p-3">
+        <div class="text-[10px] font-semibold text-[#6F7C6B]">${escapeHtmlStr(lbl)}</div>
+        <div class="text-base font-extrabold text-[#352116] tabular-nums mt-0.5">${escapeHtmlStr(val)}</div>
+        ${sub ? `<div class="text-[10px] text-[#6F7C6B] mt-0.5 tabular-nums">${escapeHtmlStr(sub)}</div>` : ''}
+      </div>
+    `;
+
+    const hrVal = Number(w.avg_hr || 0) > 0 ? `${Math.round(Number(w.avg_hr))} bpm` : '--';
+    const hrSub = Number(w.max_hr || 0) > 0 ? `Max ${Math.round(Number(w.max_hr))} bpm` : 'No HR from Strava';
+
+    let html = `
+      <div class="flex flex-wrap items-start justify-between gap-3 border-b border-[#BABDB2]/50 pb-3">
+        <div class="flex items-center gap-2.5 min-w-0">
+          <div class="w-9 h-9 rounded-xl bg-[#EEF1ED] text-[#3E5247] flex items-center justify-center shrink-0">
+            <i data-lucide="${icon}" class="w-4 h-4"></i>
+          </div>
+          <div class="min-w-0">
+            <h5 class="text-base font-extrabold text-[#352116] truncate">${escapeHtmlStr(w.name || w.sport_type || 'Workout')}</h5>
+            <div class="text-xs text-[#6F7C6B] flex items-center gap-2 flex-wrap">
+              <span class="font-bold text-[#3E5247]">${escapeHtmlStr(w.sport_type || 'Workout')}</span>
+              <span>·</span>
+              <span>${escapeHtmlStr([w.date, w.start_time].filter(Boolean).join(' at ') || '--')}</span>
+            </div>
+          </div>
+        </div>
+        ${w.strava_url ? `<a href="${escapeHtmlStr(w.strava_url)}" target="_blank" rel="noopener" class="px-2.5 py-1 rounded-xl border border-[#BABDB2] text-[11px] font-bold text-[#D05D0A] hover:bg-[#FCF0E3] transition shrink-0">Strava ↗</a>` : ''}
+      </div>
+
+      <div class="grid grid-cols-2 sm:grid-cols-3 gap-2.5">
+        ${metricCard('Moving Time', w.duration_label || '0m', `${Number(w.duration_sec || 0).toLocaleString('en-US')}s`)}
+        ${metricCard('Total Elapsed', w.elapsed_label || w.duration_label || '0m', `${Number(w.elapsed_sec || w.duration_sec || 0).toLocaleString('en-US')}s`)}
+        ${metricCard('Calories', Number(w.calories || 0) > 0 ? `${Math.round(Number(w.calories))} kcal` : '--', 'Active burn')}
+        ${metricCard('Distance', hasDist ? `${Number(w.distance_km).toFixed(2)} km` : '--', hasDist ? `${Math.round(Number(w.distance_m || 0)).toLocaleString('en-US')} m` : 'Indoor / stationary')}
+        ${metricCard('Pace / Speed', w.pace_label || '--', Number(w.avg_speed_kmh || 0) > 0 ? `Avg ${w.avg_speed_kmh} km/h · Max ${w.max_speed_kmh || 0} km/h` : '')}
+        ${metricCard('Heart Rate', hrVal, hrSub)}
+      </div>
+    `;
+
+    if (hasElev) {
+      html += `
+        <div class="rounded-xl border border-[#BABDB2]/60 bg-[#FFF0E9]/25 p-3 space-y-1.5">
+          <div class="text-[11px] font-extrabold text-[#352116]">Elevation</div>
+          <div class="grid grid-cols-3 gap-2 text-xs">
+            <div><span class="text-[#6F7C6B] text-[10px] block">Gain</span><strong class="tabular-nums">${Number(w.total_elevation_gain || 0)} m</strong></div>
+            <div><span class="text-[#6F7C6B] text-[10px] block">High</span><strong class="tabular-nums">${w.elev_high !== null && w.elev_high !== undefined ? `${w.elev_high} m` : '--'}</strong></div>
+            <div><span class="text-[#6F7C6B] text-[10px] block">Low</span><strong class="tabular-nums">${w.elev_low !== null && w.elev_low !== undefined ? `${w.elev_low} m` : '--'}</strong></div>
+          </div>
+        </div>
+      `;
+    }
+
+    if (hasMap) {
+      const startTxt = startLl ? `${Number(startLl[0]).toFixed(5)}, ${Number(startLl[1]).toFixed(5)}` : '--';
+      const endTxt = endLl ? `${Number(endLl[0]).toFixed(5)}, ${Number(endLl[1]).toFixed(5)}` : '--';
+      const gmapsHref = startLl ? `https://maps.google.com/?q=${startLl[0]},${startLl[1]}` : '';
+      html += `
+        <div class="rounded-xl border border-[#BABDB2]/70 bg-[#FFF0E9]/20 p-3 space-y-2">
+          <div class="flex items-center justify-between text-[11px]">
+            <span class="font-extrabold text-[#352116]">Route Map & Coordinates</span>
+            ${gmapsHref ? `<a href="${escapeHtmlStr(gmapsHref)}" target="_blank" rel="noopener" class="font-bold text-[#3E5247] hover:underline">Google Maps ↗</a>` : ''}
+          </div>
+          <div id="healthWorkoutRouteMap" class="w-full h-48 rounded-xl border border-[#BABDB2]/60 overflow-hidden bg-[#EEF1ED]"></div>
+          <div class="grid grid-cols-1 sm:grid-cols-2 gap-2 text-[11px] text-[#6F7C6B] tabular-nums">
+            <div>Start: <span class="font-bold text-[#352116]">${escapeHtmlStr(startTxt)}</span></div>
+            <div>End: <span class="font-bold text-[#352116]">${escapeHtmlStr(endTxt)}</span></div>
+          </div>
+        </div>
+      `;
+    }
+
+    html += `
+      <div class="pt-2 border-t border-[#BABDB2]/40 flex flex-wrap items-center justify-between gap-2 text-[11px] text-[#6F7C6B]">
+        <span>Environment: <strong class="text-[#352116]">${w.trainer ? 'Indoor / Trainer' : 'Outdoor / Standard'}</strong></span>
+        <span>Source: <strong class="text-[#352116]">${escapeHtmlStr(w.source || 'strava')}${w.device_name ? ` · ${escapeHtmlStr(w.device_name)}` : ''}</strong></span>
+        <span>ID: <strong class="text-[#352116] tabular-nums">${escapeHtmlStr(w.strava_id || '--')}</strong></span>
+      </div>
+    `;
+
+    panel.innerHTML = html;
+    if (window.lucide) lucide.createIcons({ root: panel });
+
+    if (hasMap) {
+      const pts = poly ? decodeGooglePolyline(poly) : [];
+      ensureWorkoutLeaflet().then((L) => {
+        const mapEl = document.getElementById('healthWorkoutRouteMap');
+        if (!mapEl || !L) return;
+        const center = pts.length ? pts[0] : [Number(startLl[0]), Number(startLl[1])];
+        const map = L.map(mapEl, { zoomControl: true, attributionControl: false }).setView(center, 15);
+        _workoutLeafletMap = map;
+        L.tileLayer('https://{s}.tile.openstreetmap.org/{z}/{x}/{y}.png', { maxZoom: 19 }).addTo(map);
+        if (pts.length > 1) {
+          const line = L.polyline(pts, { color: '#D05D0A', weight: 4, opacity: 0.9 }).addTo(map);
+          L.circleMarker(pts[0], { radius: 5, color: '#3E5247', fillColor: '#3E5247', fillOpacity: 1 }).addTo(map);
+          L.circleMarker(pts[pts.length - 1], { radius: 5, color: '#D05D0A', fillColor: '#D05D0A', fillOpacity: 1 }).addTo(map);
+          map.fitBounds(line.getBounds(), { padding: [18, 18] });
+        } else if (startLl) {
+          L.circleMarker([Number(startLl[0]), Number(startLl[1])], { radius: 6, color: '#D05D0A', fillColor: '#D05D0A', fillOpacity: 1 }).addTo(map);
+        }
+        setTimeout(() => { try { map.invalidateSize(); } catch (_) {} }, 120);
+      }).catch((err) => {
+        console.debug('Workout Leaflet map skipped:', err);
+      });
+    }
+  }
+
+  window.shiftWorkoutsCalMonth = function (delta) {
+    const base = _workoutsCalMonth || toIsoDate(new Date()).slice(0, 7);
+    const parts = base.split('-');
+    const dt = new Date(parseInt(parts[0], 10), parseInt(parts[1], 10) - 1 + Number(delta || 0), 1);
+    _workoutsCalMonth = `${dt.getFullYear()}-${String(dt.getMonth() + 1).padStart(2, '0')}`;
+    renderWorkoutsCalendar();
+  };
+
+  window.selectWorkoutDate = function (dateIso) {
+    _workoutsSelectedDate = dateIso;
+    const dayItems = _workoutsAll.filter((w) => String(w.date || '').slice(0, 10) === dateIso);
+    const first = dayItems[0] || null;
+    _workoutsSelectedId = first ? String(first.strava_id || '') : '';
+    renderWorkoutsCalendar();
+    renderSelectedDayWorkouts();
+    renderWorkoutDetail(first);
+  };
+
+  window.selectWorkoutItem = function (stravaId) {
+    _workoutsSelectedId = String(stravaId || '');
+    const found = _workoutsAll.find((w) => String(w.strava_id || '') === _workoutsSelectedId) || null;
+    if (found && found.date) {
+      _workoutsSelectedDate = String(found.date).slice(0, 10);
+      _workoutsCalMonth = _workoutsSelectedDate.slice(0, 7);
+    }
+    renderWorkoutsCalendar();
+    renderSelectedDayWorkouts();
+    renderWorkoutDetail(found);
+  };
+
   function renderHealthWorkoutsPayload(data) {
     const wk = (data && data.week_summary) || {};
     const mo = (data && data.month_summary) || {};
@@ -848,43 +1207,27 @@
     if (moCountEl) moCountEl.textContent = `${Number(mo.count || 0)} sessions`;
     if (moDurEl) moDurEl.textContent = mo.duration_label || '0m';
 
-    const listEl = document.getElementById('healthWorkoutsList');
-    if (!listEl) return;
-    const items = (data && Array.isArray(data.workouts)) ? data.workouts : [];
-    if (!items.length) {
-      const msg = (data && data.configured === false)
-        ? 'Strava is not configured yet.'
-        : 'No workouts synced yet. Click "Sync Strava" to import.';
-      listEl.innerHTML = `<div class="py-3 text-xs text-[#9BA59D]">${msg}</div>`;
+    _workoutsConfigured = !(data && data.configured === false);
+    _workoutsAll = (data && Array.isArray(data.workouts)) ? data.workouts : [];
+
+    if (_workoutsAll.length) {
+      const currentFound = _workoutsAll.find((w) => String(w.strava_id || '') === String(_workoutsSelectedId || ''));
+      const chosen = currentFound || _workoutsAll[0];
+      if (!_workoutsSelectedDate || !currentFound) {
+        _workoutsSelectedDate = String(chosen.date || '').slice(0, 10);
+        _workoutsCalMonth = _workoutsSelectedDate.slice(0, 7);
+        _workoutsSelectedId = String(chosen.strava_id || '');
+      }
+      renderWorkoutsCalendar();
+      renderSelectedDayWorkouts();
+      renderWorkoutDetail(chosen);
     } else {
-      listEl.innerHTML = items.slice(0, 10).map((w) => {
-        const icon = sportIconName(w.sport_type);
-        const dtTxt = [w.date, w.start_time].filter(Boolean).join(' · ');
-        const metaParts = [w.duration_label || '0m'];
-        if (Number(w.distance_km || 0) > 0) metaParts.push(`${Number(w.distance_km).toFixed(2)} km`);
-        if (Number(w.avg_hr || 0) > 0) metaParts.push(`${Math.round(Number(w.avg_hr))} bpm`);
-        if (Number(w.calories || 0) > 0) metaParts.push(`${Math.round(Number(w.calories))} kcal`);
-        return `
-          <div class="py-2.5 flex items-center justify-between gap-3 text-xs">
-            <div class="flex items-center gap-2.5 min-w-0">
-              <div class="w-7 h-7 rounded-xl bg-[#EEF1ED] text-[#3E5247] flex items-center justify-center shrink-0">
-                <i data-lucide="${icon}" class="w-3.5 h-3.5"></i>
-              </div>
-              <div class="min-w-0">
-                <div class="font-extrabold text-[#352116] truncate">${escapeHtmlStr(w.name || w.sport_type || 'Workout')}</div>
-                <div class="text-[11px] text-[#6F7C6B] flex items-center gap-1.5 flex-wrap">
-                  <span class="font-semibold text-[#3E5247]">${escapeHtmlStr(w.sport_type || 'Workout')}</span>
-                  <span>·</span>
-                  <span>${escapeHtmlStr(dtTxt || '--')}</span>
-                </div>
-              </div>
-            </div>
-            <div class="text-right font-bold text-[#352116] tabular-nums shrink-0">
-              ${escapeHtmlStr(metaParts.join(' · '))}
-            </div>
-          </div>
-        `;
-      }).join('');
+      const todayKey = toIsoDate(new Date());
+      if (!_workoutsCalMonth) _workoutsCalMonth = todayKey.slice(0, 7);
+      if (!_workoutsSelectedDate) _workoutsSelectedDate = todayKey;
+      renderWorkoutsCalendar();
+      renderSelectedDayWorkouts();
+      renderWorkoutDetail(null);
     }
 
     if (window.lucide) {

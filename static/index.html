@@ -1468,15 +1468,19 @@
 
       </div>
 
-      <!-- WORKOUTS (STRAVA) CARD -->
+      <!-- WORKOUTS (STRAVA) CARD: Calendar + Day Sessions (Left) & Scrollable Detail (Right) -->
       <div id="healthCardWorkouts" class="bg-[#FFF9F6] p-5 rounded-2xl border border-[#BABDB2] shadow-2xs space-y-4">
-        <div class="flex flex-wrap items-center justify-between gap-2">
-          <div class="flex items-center gap-2">
+        <div class="flex flex-wrap items-center justify-between gap-3">
+          <div class="flex flex-wrap items-center gap-2.5">
             <div class="w-7 h-7 rounded-xl bg-[#FCF0E3] text-[#D05D0A] flex items-center justify-center">
               <i data-lucide="dumbbell" class="w-3.5 h-3.5"></i>
             </div>
             <h4 class="font-extrabold text-sm text-[#352116]">Workouts</h4>
             <span class="text-[11px] font-bold px-2.5 py-0.5 rounded-full bg-[#FCF0E3] text-[#D05D0A]">Strava</span>
+            <div class="hidden sm:flex items-center gap-3 ml-2 pl-3 border-l border-[#BABDB2]/60 text-[11px]">
+              <span class="text-[#6F7C6B] font-semibold">Week: <strong id="healthWorkoutsWeekCount" class="text-[#352116] tabular-nums">--</strong> (<span id="healthWorkoutsWeekDur" class="text-[#3E5247] font-bold tabular-nums">--</span>)</span>
+              <span class="text-[#6F7C6B] font-semibold">Month: <strong id="healthWorkoutsMonthCount" class="text-[#352116] tabular-nums">--</strong> (<span id="healthWorkoutsMonthDur" class="text-[#D05D0A] font-bold tabular-nums">--</span>)</span>
+            </div>
           </div>
           <button type="button" id="healthStravaSyncBtn" onclick="syncStravaWorkoutsNow()" class="px-3 py-1.5 rounded-xl bg-[#3E5247] hover:bg-[#314238] text-[#FFF9F6] text-xs font-bold flex items-center gap-1.5 cursor-pointer shadow-xs transition-colors">
             <i data-lucide="refresh-cw" class="w-3.5 h-3.5"></i>
@@ -1484,25 +1488,44 @@
           </button>
         </div>
 
-        <div class="grid grid-cols-2 gap-3 border-b border-[#BABDB2]/35 pb-3 text-xs">
-          <div>
-            <div class="text-[10px] text-[#6F7C6B] font-semibold">This Week</div>
-            <div class="flex items-baseline gap-2 mt-0.5">
-              <span id="healthWorkoutsWeekCount" class="text-lg font-extrabold text-[#352116] tabular-nums">--</span>
-              <span id="healthWorkoutsWeekDur" class="text-xs font-bold text-[#3E5247] tabular-nums">--</span>
+        <div class="grid grid-cols-1 lg:grid-cols-12 gap-4 items-start">
+          <!-- LEFT COLUMN: Monthly Calendar + Scrollable Selected-Day Workouts -->
+          <div class="lg:col-span-5 flex flex-col gap-3">
+            <!-- Calendar Box -->
+            <div class="rounded-2xl border border-[#BABDB2]/80 bg-[#FFF0E9]/35 p-3.5 space-y-2.5">
+              <div class="flex items-center justify-between">
+                <button type="button" onclick="shiftWorkoutsCalMonth(-1)" class="px-2 py-1 rounded-lg hover:bg-[#FFF0E9] text-xs font-bold text-[#352116] cursor-pointer">‹</button>
+                <span id="healthWorkoutsCalMonthLabel" class="text-xs font-extrabold text-[#352116] tabular-nums">--/--</span>
+                <button type="button" onclick="shiftWorkoutsCalMonth(1)" class="px-2 py-1 rounded-lg hover:bg-[#FFF0E9] text-xs font-bold text-[#352116] cursor-pointer">›</button>
+              </div>
+              <div class="grid grid-cols-7 gap-1 text-center text-[10px] font-extrabold text-[#6F7C6B] uppercase tracking-wider">
+                <div class="py-0.5">Mon</div>
+                <div class="py-0.5">Tue</div>
+                <div class="py-0.5">Wed</div>
+                <div class="py-0.5">Thu</div>
+                <div class="py-0.5">Fri</div>
+                <div class="py-0.5 text-[#D05D0A]">Sat</div>
+                <div class="py-0.5 text-[#D05D0A]">Sun</div>
+              </div>
+              <div id="healthWorkoutsCalGrid" class="grid grid-cols-7 gap-1"></div>
             </div>
-          </div>
-          <div>
-            <div class="text-[10px] text-[#6F7C6B] font-semibold">This Month</div>
-            <div class="flex items-baseline gap-2 mt-0.5">
-              <span id="healthWorkoutsMonthCount" class="text-lg font-extrabold text-[#352116] tabular-nums">--</span>
-              <span id="healthWorkoutsMonthDur" class="text-xs font-bold text-[#D05D0A] tabular-nums">--</span>
-            </div>
-          </div>
-        </div>
 
-        <div id="healthWorkoutsList" class="divide-y divide-[#BABDB2]/30">
-          <div class="py-3 text-xs text-[#9BA59D]">Loading workouts...</div>
+            <!-- Selected Day Sessions Box (Scrollable Stacked Cards) -->
+            <div class="rounded-2xl border border-[#BABDB2]/80 bg-[#FFF0E9]/25 p-3 space-y-2">
+              <div class="flex items-center justify-between text-[11px]">
+                <span id="healthWorkoutsDayHeader" class="font-extrabold text-[#352116]">Select a day</span>
+                <span id="healthWorkoutsDayCount" class="font-bold text-[#6F7C6B] tabular-nums"></span>
+              </div>
+              <div id="healthWorkoutsDayList" class="max-h-48 overflow-y-auto space-y-1.5 pr-1">
+                <div class="py-2 text-xs text-[#9BA59D]">Loading workouts...</div>
+              </div>
+            </div>
+          </div>
+
+          <!-- RIGHT COLUMN: Tall Scrollable Workout Detail Box -->
+          <div id="healthWorkoutDetailPanel" class="lg:col-span-7 rounded-2xl border border-[#BABDB2]/80 bg-[#FFF9F6] p-4 sm:p-5 lg:h-[520px] overflow-y-auto space-y-4">
+            <div class="h-full flex items-center justify-center text-xs text-[#9BA59D]">Select a workout to view full details.</div>
+          </div>
         </div>
       </div>
 
