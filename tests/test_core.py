@@ -1119,7 +1119,7 @@ class TestLifeHubCore(unittest.TestCase):
 
                 ok_alight = asyncio.run(telegram_bot.handle_telegram_update({"message": {"chat": {"id": 999}, "text": "xuống xe"}}))
                 self.assertTrue(ok_alight)
-                self.assertIn("Đã ghi nhận xuống xe", sent_msgs[-1][1])
+                self.assertIn("Đã ghi nhận xuống", sent_msgs[-1][1])
 
                 ok_cancel = asyncio.run(telegram_bot.handle_telegram_update({"message": {"chat": {"id": 999}, "text": "hủy bus"}}))
                 self.assertTrue(ok_cancel)
@@ -1132,9 +1132,11 @@ class TestLifeHubCore(unittest.TestCase):
         from unittest.mock import patch
         from app.ai import route_planner, telegram_bot
 
-        # 1. Parser checks for car, motorbike, bus
+        # 1. Parser checks for car, motorbike, bus (and false-positive exclusions)
         self.assertTrue(route_planner.is_route_query("Đi từ Bách Khoa đến Hồ Gươm bằng xe buýt"))
         self.assertFalse(route_planner.is_route_query("lên bus"))
+        self.assertFalse(route_planner.is_route_query("từ đầu tháng đến giờ t tiêu bao nhiêu tiền và cho những khoản nào"))
+        self.assertFalse(route_planner.is_route_query("lưu lại để tôi về tôi sửa, lúc đi là tôi đi xe e03 từ điểm A đến điểm B"))
         p_bus = route_planner.parse_route_query("Đi từ Bách Khoa đến Hồ Gươm bằng xe buýt")
         self.assertEqual(p_bus["mode"], "bus")
         self.assertEqual(p_bus["origin_raw"], "Bách Khoa")
@@ -1526,6 +1528,99 @@ class TestLifeHubCore(unittest.TestCase):
                 ctx_sched = telegram_bot._load_ai_context(user_text="Tuần này có lịch thi gì không?")
                 self.assertEqual(ctx_sched["month_transactions"], [])
                 self.assertEqual(len(ctx_sched["upcoming_calendar_14d"]), 2)
+        finally:
+            conn.close()
+
+    def test_commute_multi_leg_transfer_and_line_boarding(self):
+        import asyncio
+        import datetime
+        from unittest.mock import patch
+        from app.ai import telegram_bot
+        from app.routers import commute
+
+        conn = sqlite3.connect(":memory:", check_same_thread=False)
+        conn.row_factory = sqlite3.Row
+        conn.executescript(
+            """
+            CREATE TABLE settings (key TEXT PRIMARY KEY, value TEXT);
+            CREATE TABLE saved_places (id INTEGER PRIMARY KEY AUTOINCREMENT, name TEXT NOT NULL UNIQUE, lat REAL NOT NULL, lon REAL NOT NULL, radius_m INTEGER DEFAULT 150);
+            CREATE TABLE location_points (id INTEGER PRIMARY KEY AUTOINCREMENT, tst INTEGER NOT NULL, date TEXT NOT NULL, time TEXT NOT NULL, lat REAL NOT NULL, lon REAL NOT NULL, acc INTEGER DEFAULT 0, vel INTEGER DEFAULT 0, place_name TEXT DEFAULT '');
+            CREATE TABLE commute_sessions (
+                id INTEGER PRIMARY KEY AUTOINCREMENT, date TEXT NOT NULL, direction TEXT NOT NULL, status TEXT NOT NULL DEFAULT 'on_bus',
+                board_time TEXT DEFAULT '', board_tst INTEGER DEFAULT 0, board_lat REAL DEFAULT 0, board_lon REAL DEFAULT 0, board_place TEXT DEFAULT '',
+                alight_time TEXT DEFAULT '', alight_tst INTEGER DEFAULT 0, alight_lat REAL DEFAULT 0, alight_lon REAL DEFAULT 0, alight_place TEXT DEFAULT '',
+                arrive_time TEXT DEFAULT '', arrive_tst INTEGER DEFAULT 0, arrive_lat REAL DEFAULT 0, arrive_lon REAL DEFAULT 0, arrive_place TEXT DEFAULT '',
+                bus_duration_min REAL DEFAULT 0, bus_distance_km REAL DEFAULT 0, bus_avg_speed_kmh REAL DEFAULT 0, jam_minutes REAL DEFAULT 0,
+                traffic_level TEXT DEFAULT 'unknown', traffic_delay_min REAL DEFAULT 0, traffic_summary TEXT DEFAULT '',
+                walk_duration_min REAL DEFAULT 0, walk_distance_m REAL DEFAULT 0, walk_avg_speed_kmh REAL DEFAULT 0, total_duration_min REAL DEFAULT 0,
+                day_of_week INTEGER DEFAULT 0, hour_slot TEXT DEFAULT '', sample_count INTEGER DEFAULT 0, notes TEXT DEFAULT '',
+                created_at DATETIME DEFAULT CURRENT_TIMESTAMP, updated_at DATETIME DEFAULT CURRENT_TIMESTAMP
+            );
+            CREATE TABLE commute_samples (
+                id INTEGER PRIMARY KEY AUTOINCREMENT, session_id INTEGER NOT NULL, phase TEXT NOT NULL DEFAULT 'on_bus',
+                tst INTEGER NOT NULL, time TEXT DEFAULT '', lat REAL NOT NULL, lon REAL NOT NULL, vel_kmh REAL DEFAULT 0, acc INTEGER DEFAULT 0,
+                dist_to_dest_m REAL DEFAULT 0, traffic_level TEXT DEFAULT 'clear', traffic_delay_min REAL DEFAULT 0, map_eta_min REAL DEFAULT 0,
+                road_name TEXT DEFAULT '', created_at DATETIME DEFAULT CURRENT_TIMESTAMP
+            );
+            CREATE TABLE commute_stops (
+                id INTEGER PRIMARY KEY AUTOINCREMENT, direction TEXT NOT NULL, stop_type TEXT NOT NULL, name TEXT DEFAULT '',
+                lat REAL NOT NULL, lon REAL NOT NULL, sample_count INTEGER DEFAULT 1, avg_walk_m REAL DEFAULT 0, avg_walk_min REAL DEFAULT 0,
+                updated_at DATETIME DEFAULT CURRENT_TIMESTAMP, UNIQUE(direction, stop_type)
+            );
+            INSERT INTO saved_places (name, lat, lon, radius_m) VALUES ('Đại học Bách khoa Hà Nội (HUST)', 21.0045, 105.8431, 350);
+            INSERT INTO saved_places (name, lat, lon, radius_m) VALUES ('Home', 20.9951, 105.9453, 300);
+            """
+        )
+
+        class _NoClose:
+            def __init__(self, inner): self._inner = inner
+            def __getattr__(self, name): return getattr(self._inner, name)
+            def close(self): pass
+
+        vn_tz = datetime.timezone(datetime.timedelta(hours=7))
+        t0 = datetime.datetime.now(vn_tz) - datetime.timedelta(minutes=35)
+        conn.execute(
+            "INSERT INTO location_points (tst, date, time, lat, lon, acc, vel, place_name) VALUES (?, ?, ?, 21.0045, 105.8431, 8, 0, 'Đại học Bách khoa Hà Nội (HUST)')",
+            (int(t0.timestamp()), t0.date().isoformat(), t0.strftime("%H:%M")),
+        )
+        conn.commit()
+
+        sent_msgs = []
+        async def _fake_send(cid, txt, reply_markup=None):
+            sent_msgs.append(txt)
+            return True
+
+        mock_route = {"distance_m": 6800.0, "duration_min": 20.0, "traffic_delay_min": 0.0, "traffic_level": "clear", "provider": "osrm"}
+        try:
+            with (
+                patch.object(telegram_bot, "get_db_connection", side_effect=lambda: _NoClose(conn)),
+                patch.object(telegram_bot, "_get_allowed_chat_ids", return_value=["999"]),
+                patch.object(telegram_bot, "send_telegram_message", side_effect=_fake_send),
+                patch.object(commute, "is_turso_enabled", return_value=False),
+                patch.object(commute, "query_route_traffic", return_value=mock_route),
+                patch.object(commute, "_reverse_road_name", return_value="Phố Lê Thanh Nghị, Hai Bà Trưng"),
+            ):
+                # Leg 1: board at HUST
+                self.assertTrue(asyncio.run(telegram_bot.handle_telegram_update({"message": {"chat": {"id": 999}, "text": "lên bus"}})))
+
+                # Transfer stop ~6.8km from Home (Aeon Mall Long Bien) -> should NOT show 85-min walk or corrupt commute_stops
+                t_xfer = t0 + datetime.timedelta(minutes=27)
+                conn.execute(
+                    "INSERT INTO location_points (tst, date, time, lat, lon, acc, vel, place_name) VALUES (?, ?, ?, 21.0265, 105.8990, 8, 5, '')",
+                    (int(t_xfer.timestamp()), t_xfer.date().isoformat(), t_xfer.strftime("%H:%M")),
+                )
+                conn.commit()
+                res_al1 = commute.alight_bus_trip(conn, now_vn=t_xfer)
+                self.assertTrue(res_al1["ok"])
+                self.assertIn("điểm chuyển tuyến", res_al1["reply_text"])
+                self.assertNotIn("85.5", res_al1["reply_text"])
+                self.assertIsNone(conn.execute("SELECT * FROM commute_stops WHERE stop_type = 'alight'").fetchone())
+
+                # Leg 2: natural "tôi vừa lên e01" resumes the same session seamlessly
+                self.assertTrue(asyncio.run(telegram_bot.handle_telegram_update({"message": {"chat": {"id": 999}, "text": "tôi vừa lên e01"}})))
+                self.assertIn("chặng xe buýt tiếp theo (E01)", sent_msgs[-1])
+                self.assertEqual(conn.execute("SELECT COUNT(*) FROM commute_sessions").fetchone()[0], 1)
+                self.assertEqual(conn.execute("SELECT status FROM commute_sessions").fetchone()[0], "on_bus")
         finally:
             conn.close()
 

@@ -2944,12 +2944,20 @@ async def handle_telegram_update(update: Dict[str, Any]) -> bool:
         return False
 
     low_nl = (text or "").strip().lower()
-    if low_nl in ("lên bus", "len bus", "lên xe bus", "len xe bus", "lên xe buýt", "len xe buyt", "lên xe", "len xe"):
+    m_board_line = re.match(
+        r"^(?:tôi\s+|mình\s+)?(?:mới\s+|vừa\s+)?lên\s+(?:xe\s+)?(?:buýt|buyt|bus|(?:tuyến\s+)?(e\d{1,2}|\d{2,3}[a-z]?))(?:\s+(e\d{1,2}|\d{2,3}[a-z]?))?$",
+        low_nl,
+    )
+    if low_nl in ("lên bus", "len bus", "lên xe bus", "len xe bus", "lên xe buýt", "len xe buyt", "lên xe", "len xe") or m_board_line:
+        detected_line = ""
+        if m_board_line:
+            detected_line = (m_board_line.group(1) or m_board_line.group(2) or "").strip().upper()
+
         def _do_board():
             from app.routers.commute import start_bus_trip
             conn = get_db_connection()
             try:
-                return start_bus_trip(conn)
+                return start_bus_trip(conn, bus_line=detected_line)
             finally:
                 conn.close()
 

@@ -318,16 +318,86 @@ def start_bus_trip(
     conn,
     now_vn: Optional[datetime.datetime] = None,
     direction_override: Optional[str] = None,
+    bus_line: str = "",
 ) -> Dict[str, Any]:
     now = _now_vn(now_vn)
     auto_close_stale_trips(conn, now)
 
+    bus_line_clean = (bus_line or "").strip().upper()
     existing = conn.execute(
-        "SELECT id, direction, status, board_time FROM commute_sessions WHERE status IN ('on_bus', 'walking') ORDER BY id DESC LIMIT 1"
+        "SELECT id, direction, status, board_time, board_tst, notes FROM commute_sessions WHERE status IN ('on_bus', 'walking') ORDER BY id DESC LIMIT 1"
     ).fetchone()
     if existing:
         ex = dict(existing)
         lbl = _direction_label(str(ex["direction"]))
+        if str(ex["status"]) == "walking":
+            # Multi-leg bus transfer: resume the same session back to on_bus
+            session_id = int(ex["id"])
+            direction = str(ex["direction"])
+            places = _ensure_default_places(conn)
+            dest = _get_destination_place(places, direction)
+            latest_pt = conn.execute(
+                "SELECT tst, lat, lon, vel, acc FROM location_points ORDER BY tst DESC LIMIT 1"
+            ).fetchone()
+            lat = float(latest_pt["lat"]) if latest_pt else 0.0
+            lon = float(latest_pt["lon"]) if latest_pt else 0.0
+            vel = float(latest_pt["vel"] or 0) if latest_pt else 0.0
+            acc = int(latest_pt["acc"] or 0) if latest_pt else 0
+            leg_tst = int(now.timestamp())
+            leg_time = now.strftime("%H:%M")
+            tomtom_key = _get_tomtom_api_key(conn)
+            init_traffic = {"traffic_level": "unknown", "traffic_delay_min": 0.0, "duration_min": 0.0}
+            if dest and (lat != 0.0 or lon != 0.0):
+                init_traffic = query_route_traffic(lat, lon, float(dest["lat"]), float(dest["lon"]), mode="bus", tomtom_key=tomtom_key)
+            prev_notes = str(ex.get("notes") or "").strip()
+            leg_tag = f"leg_board:{bus_line_clean or 'bus'}:{leg_tst}"
+            new_notes = f"{prev_notes};{leg_tag}".strip(";")
+            conn.execute(
+                "UPDATE commute_sessions SET status = 'on_bus', notes = ?, traffic_level = ?, updated_at = CURRENT_TIMESTAMP WHERE id = ?",
+                (new_notes, init_traffic.get("traffic_level", "unknown"), session_id),
+            )
+            if lat != 0.0 or lon != 0.0:
+                dist_dest = _haversine_m(lat, lon, float(dest["lat"]), float(dest["lon"])) if dest else 0.0
+                conn.execute(
+                    """
+                    INSERT INTO commute_samples (
+                        session_id, phase, tst, time, lat, lon, vel_kmh, acc, dist_to_dest_m, traffic_level, traffic_delay_min, map_eta_min
+                    ) VALUES (?, 'on_bus', ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+                    """,
+                    (
+                        session_id, leg_tst, leg_time, lat, lon, vel, acc,
+                        round(dist_dest, 1),
+                        init_traffic.get("traffic_level", "clear"),
+                        float(init_traffic.get("traffic_delay_min") or 0.0),
+                        float(init_traffic.get("duration_min") or 0.0),
+                    ),
+                )
+            conn.commit()
+            eta_info = compute_commute_eta(conn, target_direction=direction, now_vn=now)
+            traffic_vi = {
+                "clear": "Thông thoáng",
+                "moderate": "Hơi đông",
+                "heavy": "Đông / chậm",
+                "jam": "Đang tắc đường",
+            }.get(str(init_traffic.get("traffic_level")), "Đang theo dõi qua GPS")
+            line_disp = f" ({bus_line_clean})" if bus_line_clean else ""
+            reply = (
+                f"Đã ghi nhận lên chặng xe buýt tiếp theo{line_disp} ({lbl}) lúc {leg_time}.\n"
+                f"• Giao thông hiện tại: {traffic_vi}\n"
+                f"• Ước tính tổng thời gian còn lại: ~{eta_info['total_eta_min']} phút (dự kiến tới nơi {eta_info['eta_clock']})\n"
+                f"Khi xuống trạm cuối nhắn 'xuống xe' nhé."
+            )
+            return {
+                "ok": True,
+                "resumed_leg": True,
+                "session_id": session_id,
+                "direction": direction,
+                "direction_label": lbl,
+                "board_time": leg_time,
+                "eta": eta_info,
+                "reply_text": reply,
+            }
+
         return {
             "ok": False,
             "already_active": True,
@@ -498,17 +568,18 @@ def alight_bus_trip(conn, now_vn: Optional[datetime.datetime] = None) -> Dict[st
             else:
                 dt_min = 1.0
             jam_min += dt_min
-            rn = str(s.get("road_name") or "").strip()
+            rn_raw = str(s.get("road_name") or "").strip()
+            rn = rn_raw.split(",")[0].strip() if "," in rn_raw else rn_raw
             if rn and rn not in jam_roads:
                 jam_roads.append(rn)
     jam_min = round(jam_min, 1)
 
     if jam_min >= 5.0:
         t_level = "jam"
-        t_summary = f"Tắc/chậm {jam_min:.0f} phút" + (f" ({', '.join(jam_roads[:2])})" if jam_roads else "")
+        t_summary = f"Tắc/chậm {jam_min:.0f} phút" + (f" ({' • '.join(jam_roads[:3])})" if jam_roads else "")
     elif jam_min >= 1.5:
         t_level = "moderate"
-        t_summary = f"Hơi chậm {jam_min:.0f} phút" + (f" ({', '.join(jam_roads[:2])})" if jam_roads else "")
+        t_summary = f"Hơi chậm {jam_min:.0f} phút" + (f" ({' • '.join(jam_roads[:3])})" if jam_roads else "")
     else:
         t_level = "clear"
         t_summary = "Đường khá thông thoáng"
@@ -547,29 +618,39 @@ def alight_bus_trip(conn, now_vn: Optional[datetime.datetime] = None) -> Dict[st
         ),
     )
 
+    dist_to_dest = 0.0
     if lat != 0.0 or lon != 0.0:
-        dist_dest = _haversine_m(lat, lon, float(dest["lat"]), float(dest["lon"])) if dest else 0.0
+        dist_to_dest = _haversine_m(lat, lon, float(dest["lat"]), float(dest["lon"])) if dest else 0.0
         conn.execute(
             """
             INSERT INTO commute_samples (
                 session_id, phase, tst, time, lat, lon, vel_kmh, acc, dist_to_dest_m, traffic_level
             ) VALUES (?, 'walking', ?, ?, ?, ?, 4.8, 0, ?, 'clear')
             """,
-            (session_id, alight_tst, alight_time, lat, lon, round(dist_dest, 1)),
+            (session_id, alight_tst, alight_time, lat, lon, round(dist_to_dest, 1)),
         )
-        _update_learned_stop(conn, direction, "alight", lat, lon, name=alight_place)
+        if dist_to_dest <= 2000.0:
+            _update_learned_stop(conn, direction, "alight", lat, lon, name=alight_place)
     conn.commit()
 
     eta_info = compute_commute_eta(conn, target_direction=direction, now_vn=now)
     lbl = _direction_label(direction)
     dest_name = "HUST" if direction == "home_to_hust" else "nhà"
-    reply = (
-        f"Đã ghi nhận xuống xe ({lbl}) lúc {alight_time}.\n"
-        f"• Chặng xe buýt: {bus_dur_min:.0f} phút ({bus_dist_km} km, TB {bus_avg_speed} km/h)\n"
-        f"• Tình trạng đường: {t_summary}\n"
-        f"• Đi bộ về {dest_name}: ước tính ~{eta_info['walk_eta_min']} phút (~{eta_info['walk_distance_m_est']}m, tới nơi ~{eta_info['eta_clock']})\n"
-        f"OwnTracks sẽ tự chốt chuyến khi bạn vào tới {dest_name}."
-    )
+    if dist_to_dest > 2000.0:
+        reply = (
+            f"Đã ghi nhận xuống chặng xe buýt ({lbl}) lúc {alight_time}.\n"
+            f"• Chặng xe buýt: {bus_dur_min:.0f} phút ({bus_dist_km} km, TB {bus_avg_speed} km/h)\n"
+            f"• Tình trạng đường: {t_summary}\n"
+            f"• Bạn còn cách {dest_name} ~{dist_to_dest / 1000.0:.1f} km (điểm chuyển tuyến) — khi lên tuyến buýt tiếp theo (vd: E01/E03/E10) hãy nhắn 'lên bus' hoặc 'lên e01' nhé."
+        )
+    else:
+        reply = (
+            f"Đã ghi nhận xuống xe ({lbl}) lúc {alight_time}.\n"
+            f"• Chặng xe buýt: {bus_dur_min:.0f} phút ({bus_dist_km} km, TB {bus_avg_speed} km/h)\n"
+            f"• Tình trạng đường: {t_summary}\n"
+            f"• Đi bộ về {dest_name}: ước tính ~{eta_info['walk_eta_min']} phút (~{eta_info['walk_distance_m_est']}m, tới nơi ~{eta_info['eta_clock']})\n"
+            f"OwnTracks sẽ tự chốt chuyến khi bạn vào tới {dest_name}."
+        )
     return {
         "ok": True,
         "session_id": session_id,
@@ -746,7 +827,7 @@ def process_location_point_for_commute(
             """,
             (time_str, tst, lat, lon, dest_name, walk_min, walk_m, walk_speed, total_min, session_id),
         )
-        if float(sess.get("alight_lat") or 0) != 0.0:
+        if float(sess.get("alight_lat") or 0) != 0.0 and 100.0 <= walk_m <= 2500.0 and walk_speed <= 8.5:
             _update_learned_stop(
                 conn,
                 direction,

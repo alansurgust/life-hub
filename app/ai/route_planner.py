@@ -279,10 +279,19 @@ def lookup_curated_hanoi_bus_routes(origin_name: str, dest_name: str) -> List[Di
 
 
 def is_route_query(text: str) -> bool:
-    low = (text or "").strip().lower()
-    if not low or len(low) < 8:
+    raw = text or ""
+    low = raw.strip().lower()
+    if not low or len(low) < 8 or "\n" in raw or len(low) > 140:
         return False
     if low in ("lên bus", "len bus", "xuống xe", "xuong xe", "hủy bus", "huy bus"):
+        return False
+    non_route_phrases = (
+        "đầu tháng", "đến giờ", "tới giờ", "hôm qua", "tuần trước", "tháng trước",
+        "bao nhiêu tiền", "bao tiền", "tiêu hết", "chi tiêu", "khoản nào", "tổng chi",
+        "giao dịch", "từ lúc", "từ sáng", "từ tối",
+        "lưu lại", "ghi nhớ", "nhớ giúp", "note lại", "ghi chú",
+    )
+    if any(p in low for p in non_route_phrases):
         return False
     has_from_to = bool(
         re.search(
@@ -292,8 +301,12 @@ def is_route_query(text: str) -> bool:
     )
     if not has_from_to:
         return False
-    route_hints = ("đi từ", "tìm đường", "chỉ đường", "tuyến", "ô tô", "o to", "xe máy", "xe may", "xe buýt", "xe buyt", "xe bus", "bus")
-    return any(h in low for h in route_hints) or has_from_to
+    route_hints = (
+        "đi từ", "tìm đường", "chỉ đường", "cách đi", "lộ trình", "tuyến đường",
+        "muốn đi từ", "bằng xe máy", "bằng ô tô", "bằng xe buýt", "bằng bus",
+        "đi xe buýt", "đi xe máy", "đi ô tô",
+    )
+    return any(h in low for h in route_hints)
 
 
 def _detect_mode(text: str) -> str:
