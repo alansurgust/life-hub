@@ -915,3 +915,37 @@ async def check_and_send_debt_reminders() -> int:
         return sent
     finally:
         conn.close()
+
+
+async def check_and_send_quick_reminders() -> int:
+    """Send due chat-created quick reminders from telegram_reminders."""
+    token = _get_bot_token()
+    if not token:
+        return 0
+    now_tst = int(datetime.datetime.now(VN_TZ).timestamp())
+    conn = get_db_connection()
+    try:
+        rows = conn.execute(
+            "SELECT id, chat_id, content, remind_time_str FROM telegram_reminders WHERE status = 'pending' AND remind_at_tst <= ? ORDER BY remind_at_tst ASC LIMIT 20",
+            (now_tst,),
+        ).fetchall()
+        if not rows:
+            return 0
+        allowed = _get_allowed_chat_ids()
+        sent = 0
+        for r in rows:
+            target_cid = str(r["chat_id"] or "").strip() or (str(allowed[0]) if allowed else "")
+            if not target_cid:
+                continue
+            msg = f"⏰ Nhắc nhở ({r['remind_time_str'] or 'đến giờ'}):\n• {r['content']}"
+            if await send_telegram_message(target_cid, msg):
+                conn.execute("UPDATE telegram_reminders SET status = 'sent' WHERE id = ?", (r["id"],))
+                sent += 1
+        if sent > 0:
+            conn.commit()
+        return sent
+    except Exception as e:
+        logger.debug(f"[QuickReminders] Error: {e}")
+        return 0
+    finally:
+        conn.close()

@@ -5,7 +5,7 @@ import time
 from typing import Any, Dict, List, Optional, Tuple
 
 
-CURRENT_SCHEMA_VERSION = "2026-12-10-v1"
+CURRENT_SCHEMA_VERSION = "2026-12-10-v2"
 
 _TTL_CACHE: Dict[str, Tuple[float, Any]] = {}
 _TTL_LOCK = threading.Lock()
@@ -843,6 +843,18 @@ def init_db():
         )
         """, ()),
         ("CREATE INDEX IF NOT EXISTS idx_pending_actions_expires ON pending_actions(expires_at)", ()),
+        ("""
+        CREATE TABLE IF NOT EXISTS telegram_reminders (
+            id INTEGER PRIMARY KEY AUTOINCREMENT,
+            chat_id TEXT NOT NULL,
+            content TEXT NOT NULL,
+            remind_at_tst INTEGER NOT NULL,
+            remind_time_str TEXT DEFAULT '',
+            status TEXT NOT NULL DEFAULT 'pending',
+            created_at DATETIME DEFAULT CURRENT_TIMESTAMP
+        )
+        """, ()),
+        ("CREATE INDEX IF NOT EXISTS idx_tg_reminders_status ON telegram_reminders(status, remind_at_tst)", ()),
     ]
 
     if hasattr(conn, "execute_batch"):

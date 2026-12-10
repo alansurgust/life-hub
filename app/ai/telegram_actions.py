@@ -62,6 +62,8 @@ def _execute_bot_actions(
     created_expenses_out: Optional[List[Dict[str, Any]]] = None,
     created_todos_out: Optional[List[Dict[str, Any]]] = None,
     user_text: str = "",
+    undo_ops_out: Optional[List[Dict[str, Any]]] = None,
+    chat_id: str = "",
 ) -> Tuple[bool, List[str]]:
     """Execute validated assistant actions in SQLite/Turso. Returns (mutated, action_notes)."""
     if not isinstance(actions, list) or not actions:
@@ -74,6 +76,10 @@ def _execute_bot_actions(
     c = conn.cursor()
     mutated = False
     notes_out: List[str] = []
+
+    def _push_undo(op: Dict[str, Any]) -> None:
+        if undo_ops_out is not None:
+            undo_ops_out.append(op)
 
     try:
         for act in actions:
@@ -100,6 +106,8 @@ def _execute_bot_actions(
                 new_id = c.lastrowid
                 mutated = True
                 notes_out.append(f"+ Task #{new_id}: {title} ({due_date}) • Phân loại: {cat_label}")
+                if new_id:
+                    _push_undo({"op": "delete_todo", "id": int(new_id), "label": title})
                 if created_todos_out is not None and new_id:
                     created_todos_out.append({
                         "id": int(new_id),
@@ -162,6 +170,7 @@ def _execute_bot_actions(
                 if c.rowcount > 0:
                     mutated = True
                     notes_out.append(f"Completed task #{todo_id}")
+                    _push_undo({"op": "reopen_todo", "id": int(todo_id), "label": f"Task #{todo_id}"})
 
             elif atype == "delete_todo":
                 todo_id = act.get("todo_id")
@@ -450,6 +459,54 @@ def _execute_bot_actions(
                 mutated = True
                 verb = "nợ mình" if direction == "owed_to_me" else "mình nợ"
                 notes_out.append(f"+ Khoản vay/nợ #{did}: {person} ({verb}) {int(amt):,} VND")
+                if did:
+                    _push_undo({"op": "delete_debt", "id": int(did), "label": f"Khoản nợ {person}"})
+
+            elif atype == "add_reminder":
+                rem_content = str(act.get("content") or act.get("title") or "").strip()
+                if not rem_content:
+                    continue
+                now_vn = datetime.datetime.now(_tb.VN_TZ)
+                mins_from_now = act.get("minutes_from_now")
+                remind_at_raw = str(act.get("remind_at") or "").strip()
+                target_dt = None
+                if mins_from_now is not None:
+                    try:
+                        target_dt = now_vn + datetime.timedelta(minutes=max(1, int(float(mins_from_now))))
+                    except Exception:
+                        target_dt = None
+                if target_dt is None and remind_at_raw:
+                    try:
+                        if "T" in remind_at_raw or "-" in remind_at_raw:
+                            dt_parsed = datetime.datetime.fromisoformat(remind_at_raw.replace("Z", "+00:00"))
+                            target_dt = dt_parsed.astimezone(_tb.VN_TZ) if dt_parsed.tzinfo else dt_parsed.replace(tzinfo=_tb.VN_TZ)
+                        elif ":" in remind_at_raw:
+                            hh, mm = [int(x) for x in remind_at_raw[:5].split(":")]
+                            target_dt = now_vn.replace(hour=hh, minute=mm, second=0, microsecond=0)
+                            if target_dt <= now_vn:
+                                target_dt = target_dt + datetime.timedelta(days=1)
+                    except Exception:
+                        target_dt = None
+                if target_dt is None:
+                    target_dt = now_vn + datetime.timedelta(minutes=15)
+                rem_tst = int(target_dt.timestamp())
+                rem_str = target_dt.strftime("%H:%M %d/%m")
+                rem_chat = str(act.get("chat_id") or chat_id or "").strip()
+                if not rem_chat:
+                    try:
+                        allowed = _tb._get_allowed_chat_ids()
+                        rem_chat = str(allowed[0]) if allowed else ""
+                    except Exception:
+                        rem_chat = ""
+                c.execute(
+                    "INSERT INTO telegram_reminders (chat_id, content, remind_at_tst, remind_time_str, status) VALUES (?, ?, ?, ?, 'pending')",
+                    (rem_chat, rem_content, rem_tst, rem_str),
+                )
+                rid = c.lastrowid
+                mutated = True
+                notes_out.append(f"⏰ Đã đặt nhắc nhở #{rid} lúc {rem_str}: {rem_content}")
+                if rid:
+                    _push_undo({"op": "delete_reminder", "id": int(rid), "label": rem_content})
 
             elif atype == "settle_debt":
                 did = act.get("debt_id")
@@ -473,3 +530,39 @@ def _execute_bot_actions(
         conn.close()
 
     return mutated, notes_out
+
+
+def execute_undo_ops(undo_ops: List[Dict[str, Any]]) -> str:
+    """Reverse recorded bot actions in DB and return plain-text Vietnamese summary."""
+    if not undo_ops:
+        return "Không có thao tác nào để hoàn tác."
+    import app.ai.telegram_bot as _tb
+
+    conn = _tb.get_db_connection()
+    reverted: List[str] = []
+    try:
+        for item in reversed(undo_ops):
+            op = str(item.get("op") or "")
+            oid = item.get("id")
+            lbl = str(item.get("label") or f"#{oid}")
+            if op == "delete_todo" and oid is not None:
+                conn.execute("DELETE FROM todos WHERE id = ?", (int(oid),))
+                reverted.append(f"Đã hủy task: {lbl}")
+            elif op == "reopen_todo" and oid is not None:
+                conn.execute("UPDATE todos SET status = 'pending', completed_at = NULL WHERE id = ?", (int(oid),))
+                reverted.append(f"Đã mở lại: {lbl}")
+            elif op == "delete_transaction" and oid is not None:
+                conn.execute("DELETE FROM transactions WHERE id = ?", (int(oid),))
+                reverted.append(f"Đã xóa giao dịch #{oid}")
+            elif op == "delete_debt" and oid is not None:
+                conn.execute("DELETE FROM debts WHERE id = ?", (int(oid),))
+                reverted.append(f"Đã xóa {lbl}")
+            elif op == "delete_reminder" and oid is not None:
+                conn.execute("DELETE FROM telegram_reminders WHERE id = ?", (int(oid),))
+                reverted.append(f"Đã hủy nhắc nhở: {lbl}")
+        conn.commit()
+    finally:
+        conn.close()
+    if not reverted:
+        return "Không có thay đổi nào được hoàn tác."
+    return "↩️ Đã hoàn tác:\n• " + "\n• ".join(reverted)

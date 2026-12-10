@@ -81,7 +81,7 @@ class TestLifeHubCore(unittest.TestCase):
         _clear_pin_failures(ip)
 
     def test_location_jitter_and_overnight_stitching(self):
-        conn = sqlite3.connect(":memory:")
+        conn = sqlite3.connect(":memory:", check_same_thread=False)
         conn.row_factory = sqlite3.Row
         conn.execute(
             """
@@ -195,7 +195,7 @@ class TestLifeHubCore(unittest.TestCase):
         self.assertEqual(missing, [], f"Missing typing imports for Python 3.11: {missing}")
 
     def test_monthly_forecast_and_weekly_life_score(self):
-        conn = sqlite3.connect(":memory:")
+        conn = sqlite3.connect(":memory:", check_same_thread=False)
         conn.row_factory = sqlite3.Row
         conn.executescript(
             """
@@ -272,7 +272,7 @@ class TestLifeHubCore(unittest.TestCase):
     def test_health_upsert_and_autotick(self):
         from app.routers.health import upsert_health_metrics
 
-        conn = sqlite3.connect(":memory:")
+        conn = sqlite3.connect(":memory:", check_same_thread=False)
         conn.row_factory = sqlite3.Row
         conn.executescript(
             """
@@ -481,7 +481,7 @@ class TestLifeHubCore(unittest.TestCase):
     def test_subscription_renewal_history_and_sepay_match(self):
         from app.routers.subscriptions import find_subscription_renewal_candidates, confirm_subscription_renewal
 
-        conn = sqlite3.connect(":memory:")
+        conn = sqlite3.connect(":memory:", check_same_thread=False)
         conn.row_factory = sqlite3.Row
         conn.executescript(
             """
@@ -569,7 +569,7 @@ class TestLifeHubCore(unittest.TestCase):
         import datetime
         from app.routers.location import compute_live_eta_to_places
 
-        conn = sqlite3.connect(":memory:")
+        conn = sqlite3.connect(":memory:", check_same_thread=False)
         conn.row_factory = sqlite3.Row
         conn.executescript(
             """
@@ -746,7 +746,7 @@ class TestLifeHubCore(unittest.TestCase):
         from unittest.mock import patch
         from app.routers import commute
 
-        conn = sqlite3.connect(":memory:")
+        conn = sqlite3.connect(":memory:", check_same_thread=False)
         conn.row_factory = sqlite3.Row
         conn.executescript(
             """
@@ -928,7 +928,7 @@ class TestLifeHubCore(unittest.TestCase):
         self.assertEqual(r1["distance_m"], r2["distance_m"])
 
         # Weighted time-of-day + weekday/weekend ETA & forgot-alight detection
-        conn = sqlite3.connect(":memory:")
+        conn = sqlite3.connect(":memory:", check_same_thread=False)
         conn.row_factory = sqlite3.Row
         conn.executescript(
             """
@@ -997,7 +997,7 @@ class TestLifeHubCore(unittest.TestCase):
         from unittest.mock import patch
         from app.routers import location
 
-        conn = sqlite3.connect(":memory:")
+        conn = sqlite3.connect(":memory:", check_same_thread=False)
         conn.row_factory = sqlite3.Row
         conn.executescript(
             """
@@ -1466,7 +1466,7 @@ class TestLifeHubCore(unittest.TestCase):
         from unittest.mock import patch
         from app.ai import telegram_bot
 
-        conn = sqlite3.connect(":memory:")
+        conn = sqlite3.connect(":memory:", check_same_thread=False)
         conn.row_factory = sqlite3.Row
         conn.executescript(
             """
@@ -1621,6 +1621,182 @@ class TestLifeHubCore(unittest.TestCase):
                 self.assertIn("chặng xe buýt tiếp theo (E01)", sent_msgs[-1])
                 self.assertEqual(conn.execute("SELECT COUNT(*) FROM commute_sessions").fetchone()[0], 1)
                 self.assertEqual(conn.execute("SELECT status FROM commute_sessions").fetchone()[0], "on_bus")
+        finally:
+            conn.close()
+
+    def test_telegram_15_upgrades_and_hanoi_bus_directory(self):
+        import asyncio
+        import collections
+        import sqlite3
+        from unittest.mock import patch
+        from app.ai import telegram_bot, telegram_actions, telegram_briefings, hanoi_bus_data
+        from app.routers import commute
+        from app import database
+
+        conn = sqlite3.connect(":memory:", check_same_thread=False)
+        conn.row_factory = sqlite3.Row
+        conn.executescript(
+            """
+            CREATE TABLE todos (
+                id INTEGER PRIMARY KEY AUTOINCREMENT, title TEXT NOT NULL, description TEXT DEFAULT '', due_date TEXT DEFAULT '',
+                priority TEXT DEFAULT 'normal', status TEXT DEFAULT 'pending', category TEXT DEFAULT 'Personal',
+                pomodoro_est INTEGER DEFAULT 1, completed_at DATETIME, updated_at DATETIME DEFAULT CURRENT_TIMESTAMP
+            );
+            CREATE TABLE telegram_chat_history (
+                id INTEGER PRIMARY KEY AUTOINCREMENT, chat_id TEXT NOT NULL, user_text TEXT NOT NULL, bot_reply TEXT NOT NULL
+            );
+            CREATE TABLE telegram_reminders (
+                id INTEGER PRIMARY KEY AUTOINCREMENT, chat_id TEXT DEFAULT '', content TEXT NOT NULL,
+                remind_at_tst INTEGER NOT NULL, remind_time_str TEXT DEFAULT '', status TEXT DEFAULT 'pending',
+                sent_at DATETIME DEFAULT NULL, created_at DATETIME DEFAULT CURRENT_TIMESTAMP
+            );
+            CREATE TABLE pending_actions (
+                kind TEXT NOT NULL, key TEXT NOT NULL, payload TEXT NOT NULL,
+                created_at DATETIME DEFAULT CURRENT_TIMESTAMP, PRIMARY KEY(kind, key)
+            );
+            CREATE TABLE saved_places (
+                id INTEGER PRIMARY KEY AUTOINCREMENT, name TEXT NOT NULL, lat REAL NOT NULL, lon REAL NOT NULL, radius_m REAL DEFAULT 250
+            );
+            CREATE TABLE location_points (
+                id INTEGER PRIMARY KEY AUTOINCREMENT, tst INTEGER NOT NULL, date TEXT NOT NULL, time TEXT NOT NULL,
+                lat REAL NOT NULL, lon REAL NOT NULL, acc INTEGER DEFAULT 0, vel REAL DEFAULT 0, place_name TEXT DEFAULT ''
+            );
+            CREATE TABLE commute_sessions (
+                id INTEGER PRIMARY KEY AUTOINCREMENT, date TEXT NOT NULL, direction TEXT NOT NULL, status TEXT NOT NULL DEFAULT 'on_bus',
+                board_time TEXT DEFAULT '', board_tst INTEGER DEFAULT 0, board_lat REAL DEFAULT 0, board_lon REAL DEFAULT 0, board_place TEXT DEFAULT '',
+                alight_time TEXT DEFAULT '', alight_tst INTEGER DEFAULT 0, alight_lat REAL DEFAULT 0, alight_lon REAL DEFAULT 0, alight_place TEXT DEFAULT '',
+                arrive_time TEXT DEFAULT '', arrive_tst INTEGER DEFAULT 0, arrive_lat REAL DEFAULT 0, arrive_lon REAL DEFAULT 0, arrive_place TEXT DEFAULT '',
+                bus_duration_min REAL DEFAULT 0, bus_distance_km REAL DEFAULT 0, bus_avg_speed_kmh REAL DEFAULT 0, jam_minutes REAL DEFAULT 0,
+                traffic_level TEXT DEFAULT 'unknown', traffic_delay_min REAL DEFAULT 0, traffic_summary TEXT DEFAULT '',
+                walk_duration_min REAL DEFAULT 0, walk_distance_m REAL DEFAULT 0, walk_avg_speed_kmh REAL DEFAULT 0, total_duration_min REAL DEFAULT 0,
+                day_of_week INTEGER DEFAULT 0, hour_slot TEXT DEFAULT '', sample_count INTEGER DEFAULT 0, notes TEXT DEFAULT '',
+                created_at DATETIME DEFAULT CURRENT_TIMESTAMP, updated_at DATETIME DEFAULT CURRENT_TIMESTAMP
+            );
+            CREATE TABLE commute_legs (
+                id INTEGER PRIMARY KEY AUTOINCREMENT, session_id INTEGER NOT NULL, leg_order INTEGER NOT NULL DEFAULT 1,
+                mode TEXT NOT NULL DEFAULT 'bus', bus_line TEXT DEFAULT '', started_at INTEGER NOT NULL, ended_at INTEGER DEFAULT NULL,
+                duration_min REAL DEFAULT NULL, start_lat REAL DEFAULT NULL, start_lon REAL DEFAULT NULL,
+                end_lat REAL DEFAULT NULL, end_lon REAL DEFAULT NULL, distance_m REAL DEFAULT NULL,
+                traffic_level TEXT DEFAULT 'clear', notes TEXT DEFAULT ''
+            );
+            CREATE TABLE commute_samples (
+                id INTEGER PRIMARY KEY AUTOINCREMENT, session_id INTEGER NOT NULL, phase TEXT NOT NULL DEFAULT 'on_bus',
+                tst INTEGER NOT NULL, time TEXT DEFAULT '', lat REAL NOT NULL, lon REAL NOT NULL, vel_kmh REAL DEFAULT 0, acc INTEGER DEFAULT 0,
+                dist_to_dest_m REAL DEFAULT 0, traffic_level TEXT DEFAULT 'clear', traffic_delay_min REAL DEFAULT 0, map_eta_min REAL DEFAULT 0,
+                road_name TEXT DEFAULT '', created_at DATETIME DEFAULT CURRENT_TIMESTAMP
+            );
+            CREATE TABLE commute_stops (
+                id INTEGER PRIMARY KEY AUTOINCREMENT, direction TEXT NOT NULL, stop_type TEXT NOT NULL, name TEXT DEFAULT '',
+                lat REAL NOT NULL, lon REAL NOT NULL, sample_count INTEGER DEFAULT 1, avg_walk_m REAL DEFAULT 0, avg_walk_min REAL DEFAULT 0,
+                updated_at DATETIME DEFAULT CURRENT_TIMESTAMP, UNIQUE(direction, stop_type)
+            );
+            INSERT INTO saved_places (name, lat, lon, radius_m) VALUES ('Đại học Bách khoa Hà Nội (HUST)', 21.0045, 105.8431, 350);
+            INSERT INTO saved_places (name, lat, lon, radius_m) VALUES ('Home', 20.9951, 105.9453, 300);
+            """
+        )
+
+        class _NoClose:
+            def __init__(self, inner): self._inner = inner
+            def __getattr__(self, name): return getattr(self._inner, name)
+            def close(self): pass
+
+        try:
+            # 1. Long message chunking <= 4000 chars
+            long_msg = ("Dòng thông tin kiểm tra hệ thống.\n" * 200).strip()
+            chunks = telegram_bot._split_telegram_text(long_msg, limit=4000)
+            self.assertGreaterEqual(len(chunks), 2)
+            self.assertTrue(all(len(c) <= 4000 for c in chunks))
+
+            # 2. Spare-change auto-rounding detection
+            self.assertTrue(telegram_bot._is_spare_change_rounding_tx("MBVCB.12345.CHUYEN TIEN LE LAM TRON"))
+            self.assertFalse(telegram_bot._is_spare_change_rounding_tx("MBVCB.12345.HIGHLANDS COFFEE"))
+
+            # 3. Hanoi Bus Route Directory lookup (47B)
+            bus_info = hanoi_bus_data.get_bus_line_info("47B", fetch_live_stops=False)
+            self.assertTrue(bus_info.get("found"))
+            self.assertEqual(bus_info.get("line"), "47B")
+            summary = hanoi_bus_data.format_bus_line_summary("47B", compact=True)
+            self.assertIn("47B", summary)
+
+            sent_msgs = []
+            sent_markups = []
+
+            async def fake_send_msg(cid, text, reply_markup=None, **kwargs):
+                sent_msgs.append(text)
+                sent_markups.append(reply_markup)
+                return True
+
+            async def fake_chat_action(*args, **kwargs):
+                return True
+
+            captured_prompts = []
+
+            def fake_llm(sys_p, user_p, api_key):
+                captured_prompts.append(user_p)
+                return {"reply": "Đã hiểu ngữ cảnh reply và forward.", "actions": []}
+
+            with (
+                patch.dict(os.environ, {"OPENROUTER_API_KEY": "test-key"}),
+                patch.object(database, "get_db_connection", side_effect=lambda: _NoClose(conn)),
+                patch.object(telegram_briefings, "get_db_connection", side_effect=lambda: _NoClose(conn)),
+                patch.object(telegram_briefings, "_get_bot_token", return_value="test-token"),
+                patch.object(telegram_briefings, "send_telegram_message", side_effect=fake_send_msg),
+                patch.object(telegram_bot, "get_db_connection", side_effect=lambda: _NoClose(conn)),
+                patch.object(telegram_bot, "_get_allowed_chat_ids", return_value=["999"]),
+                patch.object(telegram_bot, "send_telegram_message", side_effect=fake_send_msg),
+                patch.object(telegram_bot, "send_chat_action", side_effect=fake_chat_action),
+                patch.object(telegram_bot, "_load_ai_context", return_value=collections.defaultdict(list, {
+                    "today": "2026-12-09", "weekday_vn": "Thứ Tư", "now_vn_time": "12:00", "month": "2026-12",
+                    "today_income": 0, "today_expense": 0, "month_income": 0, "month_expense": 0, "balance": 0,
+                    "active_subscriptions_monthly_total": 0, "finance_summary": "Mock summary",
+                })),
+                patch.object(telegram_bot, "_call_gworkspace", return_value={"status": "ok", "items": []}),
+                patch("app.ai.speaking_assessor._call_openrouter_json", side_effect=fake_llm),
+                patch.object(commute, "is_turso_enabled", return_value=False),
+                patch.object(commute, "query_route_traffic", return_value={"distance_m": 6800.0, "duration_min": 20.0, "traffic_delay_min": 0.0, "traffic_level": "clear", "provider": "osrm"}),
+                patch.object(commute, "_reverse_road_name", return_value="Phố Lê Thanh Nghị"),
+            ):
+                # 4. Undo ops for add_todo + add_reminder + execute_undo_ops
+                undo_ops = []
+                mutated, notes = telegram_bot._execute_bot_actions(
+                    [
+                        {"type": "add_todo", "title": "Mua ve thang xe buyt", "category": "Personal", "priority": "High"},
+                        {"type": "add_reminder", "content": "Nop bai tap HUST", "remind_at": "2026-12-01T08:00:00"},
+                    ],
+                    undo_ops_out=undo_ops,
+                    chat_id="999",
+                )
+                self.assertTrue(mutated)
+                self.assertTrue(any("Mua ve thang xe buyt" in n for n in notes))
+                self.assertEqual(conn.execute("SELECT COUNT(*) FROM todos WHERE title='Mua ve thang xe buyt'").fetchone()[0], 1)
+                self.assertEqual(conn.execute("SELECT COUNT(*) FROM telegram_reminders WHERE content='Nop bai tap HUST'").fetchone()[0], 1)
+
+                # 5. Quick reminders due check
+                due_count = asyncio.run(telegram_bot.check_and_send_quick_reminders())
+                self.assertEqual(due_count, 1)
+                self.assertIn("Nop bai tap HUST", sent_msgs[-1])
+
+                # Undo created todo & reminder
+                undo_msg = telegram_actions.execute_undo_ops(undo_ops)
+                self.assertIn("Đã hoàn tác", undo_msg)
+                self.assertEqual(conn.execute("SELECT COUNT(*) FROM todos WHERE title='Mua ve thang xe buyt'").fetchone()[0], 0)
+                self.assertEqual(conn.execute("SELECT COUNT(*) FROM telegram_reminders WHERE content='Nop bai tap HUST'").fetchone()[0], 0)
+
+                # 6. Boarding "tôi vừa lên bus 47b" shows bus directory info + inline buttons
+                self.assertTrue(asyncio.run(telegram_bot.handle_telegram_update({"message": {"chat": {"id": 999}, "text": "tôi vừa lên bus 47b"}})))
+                self.assertIn("47B", sent_msgs[-1])
+                self.assertIsNotNone(sent_markups[-1])
+
+                # 7. Reply-to & Forwarded origin context extraction
+                self.assertFalse(asyncio.run(telegram_bot.handle_telegram_update({
+                    "message": {
+                        "chat": {"id": 999},
+                        "text": "Ghi nhớ giúp tôi",
+                        "reply_to_message": {"text": "Lịch thi Giải tích 1 ngày 10/01"},
+                        "forward_origin": {"type": "chat", "sender_chat": {"title": "Phòng Đào tạo HUST"}},
+                    }
+                })))
+                self.assertTrue(any("Lịch thi Giải tích 1 ngày 10/01" in p and "Phòng Đào tạo HUST" in p for p in captured_prompts))
         finally:
             conn.close()
 

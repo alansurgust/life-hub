@@ -500,7 +500,8 @@ async def startup_cloud_listener():
                             logger.debug(f"[NightlyBackup] Loop error: {bkp_err}")
 
                         try:
-                            from app.ai.telegram_bot import check_and_send_vocab_review, check_and_send_weekly_digest, check_and_send_important_gmail, check_and_send_debt_reminders
+                            from app.ai.telegram_bot import check_and_send_vocab_review, check_and_send_weekly_digest, check_and_send_important_gmail, check_and_send_debt_reminders, check_and_send_quick_reminders
+                            await check_and_send_quick_reminders()
                             await check_and_send_vocab_review()
                             await check_and_send_weekly_digest()
                             await check_and_send_debt_reminders()

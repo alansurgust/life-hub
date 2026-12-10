@@ -381,12 +381,26 @@ def start_bus_trip(
                 "jam": "Đang tắc đường",
             }.get(str(init_traffic.get("traffic_level")), "Đang theo dõi qua GPS")
             line_disp = f" ({bus_line_clean})" if bus_line_clean else ""
+            bus_info_block = ""
+            if bus_line_clean:
+                try:
+                    from app.ai.hanoi_bus_data import format_bus_line_summary
+                    bus_info_block = "\n" + format_bus_line_summary(bus_line_clean, compact=True)
+                except Exception:
+                    bus_info_block = ""
             reply = (
                 f"Đã ghi nhận lên chặng xe buýt tiếp theo{line_disp} ({lbl}) lúc {leg_time}.\n"
                 f"• Giao thông hiện tại: {traffic_vi}\n"
-                f"• Ước tính tổng thời gian còn lại: ~{eta_info['total_eta_min']} phút (dự kiến tới nơi {eta_info['eta_clock']})\n"
-                f"Khi xuống trạm cuối nhắn 'xuống xe' nhé."
+                f"• Ước tính tổng thời gian còn lại: ~{eta_info['total_eta_min']} phút (dự kiến tới nơi {eta_info['eta_clock']})"
+                f"{bus_info_block}\n"
+                f"Khi xuống trạm cuối nhắn 'xuống xe' hoặc bấm nút bên dưới."
             )
+            kb_bus = {
+                "inline_keyboard": [[
+                    {"text": "🚏 Đã xuống xe", "callback_data": f"commute_alight:{session_id}"},
+                    {"text": "⏱️ Xem ETA", "callback_data": f"commute_eta:{session_id}"},
+                ]]
+            }
             return {
                 "ok": True,
                 "resumed_leg": True,
@@ -396,6 +410,7 @@ def start_bus_trip(
                 "board_time": leg_time,
                 "eta": eta_info,
                 "reply_text": reply,
+                "reply_markup": kb_bus,
             }
 
         return {
@@ -499,12 +514,27 @@ def start_bus_trip(
         "jam": "Đang tắc đường",
     }.get(str(init_traffic.get("traffic_level")), "Đang theo dõi qua GPS")
 
+    line_disp = f" ({bus_line_clean})" if bus_line_clean else ""
+    bus_info_block = ""
+    if bus_line_clean:
+        try:
+            from app.ai.hanoi_bus_data import format_bus_line_summary
+            bus_info_block = "\n" + format_bus_line_summary(bus_line_clean, compact=True)
+        except Exception:
+            bus_info_block = ""
     reply = (
-        f"Đã ghi nhận lên xe buýt ({lbl}) lúc {board_time}.\n"
+        f"Đã ghi nhận lên xe buýt{line_disp} ({lbl}) lúc {board_time}.\n"
         f"• Giao thông hiện tại: {traffic_vi}\n"
-        f"• Ước tính tổng thời gian còn lại: ~{eta_info['total_eta_min']} phút (dự kiến tới nơi {eta_info['eta_clock']})\n"
-        f"Bạn cứ chat bình thường, khi xuống trạm nhắn 'xuống xe' nhé."
+        f"• Ước tính tổng thời gian còn lại: ~{eta_info['total_eta_min']} phút (dự kiến tới nơi {eta_info['eta_clock']})"
+        f"{bus_info_block}\n"
+        f"Bạn cứ chat bình thường, khi xuống trạm nhắn 'xuống xe' hoặc bấm nút bên dưới."
     )
+    kb_bus = {
+        "inline_keyboard": [[
+            {"text": "🚏 Đã xuống xe", "callback_data": f"commute_alight:{session_id}"},
+            {"text": "⏱️ Xem ETA", "callback_data": f"commute_eta:{session_id}"},
+        ]]
+    }
     return {
         "ok": True,
         "session_id": session_id,
@@ -513,6 +543,7 @@ def start_bus_trip(
         "board_time": board_time,
         "eta": eta_info,
         "reply_text": reply,
+        "reply_markup": kb_bus,
     }
 
 

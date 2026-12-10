@@ -127,46 +127,92 @@ async def _build_gmail_summary() -> str:
     return "\n".join(lines)
 
 
+def _split_telegram_text(text: str, limit: int = 4000) -> List[str]:
+    """Split long plain-text replies cleanly at newline boundaries (<= limit chars)."""
+    msg = (text or "").strip() or "Done."
+    if len(msg) <= limit:
+        return [msg]
+    chunks: List[str] = []
+    cur = ""
+    for line in msg.split("\n"):
+        if len(line) > limit:
+            if cur:
+                chunks.append(cur)
+                cur = ""
+            for i in range(0, len(line), limit):
+                chunks.append(line[i : i + limit])
+            continue
+        cand = f"{cur}\n{line}" if cur else line
+        if len(cand) <= limit:
+            cur = cand
+        else:
+            if cur:
+                chunks.append(cur)
+            cur = line
+    if cur:
+        chunks.append(cur)
+    return chunks or [msg[:limit]]
+
+
+async def send_chat_action(chat_id: int | str, action: str = "typing") -> None:
+    """Send Telegram typing/upload action indicator so the user sees immediate responsiveness."""
+    token = _get_bot_token()
+    if not token or not chat_id:
+        return
+    try:
+        async with httpx.AsyncClient(timeout=5.0) as client:
+            await client.post(
+                f"https://api.telegram.org/bot{token}/sendChatAction",
+                json={"chat_id": chat_id, "action": action},
+            )
+    except Exception:
+        pass
+
+
 async def send_telegram_message(
     chat_id: int | str,
     text: str,
     reply_markup: Optional[Dict[str, Any]] = None,
 ) -> bool:
-    """Send a plain text message to a Telegram chat, optionally with inline keyboard."""
+    """Send a plain text message to a Telegram chat, chunking long replies and optionally attaching inline keyboard."""
     token = _get_bot_token()
     if not token:
         logger.warning("[Telegram] TELEGRAM_BOT_TOKEN not configured.")
         return False
-    msg = (text or "").strip() or "Done."
-    if len(msg) > 4000:
-        msg = msg[:3997] + "..."
-    payload: Dict[str, Any] = {"chat_id": chat_id, "text": msg}
-    if reply_markup:
-        payload["reply_markup"] = reply_markup
-    for attempt in range(2):
-        try:
-            async with httpx.AsyncClient(timeout=15.0) as client:
-                res = await client.post(
-                    f"https://api.telegram.org/bot{token}/sendMessage",
-                    json=payload,
-                )
-                if res.status_code == 200:
-                    return True
-                logger.warning(f"[Telegram] sendMessage HTTP {res.status_code}: {res.text[:200]}")
-                if res.status_code >= 500 and attempt == 0:
+    chunks = _split_telegram_text(text, limit=4000)
+    all_ok = True
+    for idx, chunk in enumerate(chunks):
+        payload: Dict[str, Any] = {"chat_id": chat_id, "text": chunk}
+        if reply_markup and idx == len(chunks) - 1:
+            payload["reply_markup"] = reply_markup
+        sent_this = False
+        for attempt in range(2):
+            try:
+                async with httpx.AsyncClient(timeout=15.0) as client:
+                    res = await client.post(
+                        f"https://api.telegram.org/bot{token}/sendMessage",
+                        json=payload,
+                    )
+                    if res.status_code == 200:
+                        sent_this = True
+                        break
+                    logger.warning(f"[Telegram] sendMessage HTTP {res.status_code}: {res.text[:200]}")
+                    if res.status_code >= 500 and attempt == 0:
+                        await asyncio.sleep(1.5)
+                        continue
+                    break
+            except (httpx.TimeoutException, httpx.RequestError) as e:
+                logger.warning(f"[Telegram] sendMessage transient error (attempt {attempt + 1}): {e}")
+                if attempt == 0:
                     await asyncio.sleep(1.5)
                     continue
-                return False
-        except (httpx.TimeoutException, httpx.RequestError) as e:
-            logger.warning(f"[Telegram] sendMessage transient error (attempt {attempt + 1}): {e}")
-            if attempt == 0:
-                await asyncio.sleep(1.5)
-                continue
-            return False
-        except Exception as e:
-            logger.warning(f"[Telegram] sendMessage error: {e}")
-            return False
-    return False
+                break
+            except Exception as e:
+                logger.warning(f"[Telegram] sendMessage error: {e}")
+                break
+        if not sent_this:
+            all_ok = False
+    return all_ok
 
 
 async def answer_callback_query(callback_query_id: str, text: str = "") -> None:
@@ -315,6 +361,20 @@ def build_income_category_keyboard(tx_id: int, current_cat: str = "") -> Dict[st
     }
 
 
+def _is_spare_change_rounding_tx(description: str) -> bool:
+    """Return True for bank auto-rounding spare-change micro-transfers (avoid Telegram button spam)."""
+    up = (description or "").upper()
+    return any(
+        k in up
+        for k in (
+            "CHUYEN TIEN LE LAM TRON",
+            "LAM TRON SAU GIAO DICH",
+            "GOM TIET KIEM TIEN LE",
+            "TIET KIEM TIEN LE",
+        )
+    )
+
+
 async def notify_new_transaction_to_telegram(
     tx_id: int,
     tx_type: str,
@@ -324,6 +384,8 @@ async def notify_new_transaction_to_telegram(
     date_iso: str,
 ) -> int:
     """Send a balance movement notification (income or expense) with inline category picker buttons."""
+    if _is_spare_change_rounding_tx(description):
+        return 0
     token = _get_bot_token()
     allowed = _get_allowed_chat_ids()
     if not token or not allowed:
@@ -411,11 +473,41 @@ def build_tasks_complete_keyboard() -> Optional[Dict[str, Any]]:
     return {"inline_keyboard": rows}
 
 
+async def register_telegram_commands() -> bool:
+    """Register clean Vietnamese slash-command menu with Telegram Bot API (setMyCommands)."""
+    token = _get_bot_token()
+    if not token:
+        return False
+    commands = [
+        {"command": "today", "description": "Tổng quan hôm nay (tài chính, việc, thói quen)"},
+        {"command": "finance", "description": "Thu chi tháng này & ngân sách"},
+        {"command": "tasks", "description": "Danh sách việc cần làm"},
+        {"command": "habits", "description": "Check-in thói quen hôm nay"},
+        {"command": "health", "description": "Sức khỏe (bước chân, giấc ngủ, nhịp tim)"},
+        {"command": "hust", "description": "Bảng điểm, CPA & lịch thi HUST"},
+        {"command": "route", "description": "Lộ trình GPS & hành trình xe buýt"},
+        {"command": "bus", "description": "Tra cứu tuyến & trạm xe buýt Hà Nội"},
+        {"command": "status", "description": "Kiểm tra tình trạng kết nối hệ thống"},
+        {"command": "speak", "description": "Luyện nói Tiếng Anh (SpeakUp)"},
+        {"command": "journal", "description": "Tổng hợp nhật ký cuối ngày"},
+    ]
+    try:
+        async with httpx.AsyncClient(timeout=10.0) as client:
+            res = await client.post(
+                f"https://api.telegram.org/bot{token}/setMyCommands",
+                json={"commands": commands},
+            )
+            return res.status_code == 200
+    except Exception:
+        return False
+
+
 async def register_telegram_webhook() -> Dict[str, Any]:
     """Register /api/webhook/telegram with Telegram Bot API."""
     token = _get_bot_token()
     if not token:
         return {"ok": False, "error": "TELEGRAM_BOT_TOKEN not configured"}
+    await register_telegram_commands()
     webhook_url = f"{_get_public_base_url()}/api/webhook/telegram"
     payload: Dict[str, Any] = {
         "url": webhook_url,
@@ -1441,12 +1533,12 @@ def _load_chat_history(chat_id: str, limit: int = 6) -> List[Tuple[str, str]]:
 
 def _append_chat_history(chat_id: str, user_text: str, bot_reply: str) -> None:
     cid = str(chat_id)
-    u_short = (user_text or "").strip()[:400]
-    b_short = (bot_reply or "").strip()[:300]
-    hist = _load_chat_history(cid, limit=6)
+    u_short = (user_text or "").strip()[:500]
+    b_short = (bot_reply or "").strip()[:600]
+    hist = _load_chat_history(cid, limit=10)
     hist.append((u_short, b_short))
-    if len(hist) > 6:
-        del hist[:-6]
+    if len(hist) > 10:
+        del hist[:-10]
     _CHAT_HISTORY[cid] = hist
     conn = get_db_connection()
     try:
@@ -1456,7 +1548,7 @@ def _append_chat_history(chat_id: str, user_text: str, bot_reply: str) -> None:
         )
         conn.execute(
             "DELETE FROM telegram_chat_history WHERE chat_id = ? AND id NOT IN ("
-            "SELECT id FROM telegram_chat_history WHERE chat_id = ? ORDER BY id DESC LIMIT 15)",
+            "SELECT id FROM telegram_chat_history WHERE chat_id = ? ORDER BY id DESC LIMIT 20)",
             (cid, cid),
         )
         conn.commit()
@@ -1464,6 +1556,49 @@ def _append_chat_history(chat_id: str, user_text: str, bot_reply: str) -> None:
         pass
     finally:
         conn.close()
+
+
+def _save_pending_action_db(token: str, kind: str, chat_id: str, payload: Dict[str, Any], ttl_sec: float = 3600.0) -> None:
+    try:
+        conn = get_db_connection()
+        try:
+            conn.execute(
+                """
+                INSERT INTO pending_actions (token, kind, chat_id, payload_json, expires_at)
+                VALUES (?, ?, ?, ?, ?)
+                ON CONFLICT(token) DO UPDATE SET
+                    chat_id = excluded.chat_id,
+                    payload_json = excluded.payload_json,
+                    expires_at = excluded.expires_at
+                """,
+                (token, kind, str(chat_id), json.dumps(payload, ensure_ascii=False), time.time() + ttl_sec),
+            )
+            conn.commit()
+        finally:
+            conn.close()
+    except Exception:
+        pass
+
+
+def _pop_pending_action_db(token: str, kind: str) -> Optional[Dict[str, Any]]:
+    try:
+        conn = get_db_connection()
+        try:
+            row = conn.execute(
+                "SELECT payload_json, expires_at FROM pending_actions WHERE token = ? AND kind = ?",
+                (token, kind),
+            ).fetchone()
+            if not row:
+                return None
+            conn.execute("DELETE FROM pending_actions WHERE token = ? AND kind = ?", (token, kind))
+            conn.commit()
+            if float(row["expires_at"] or 0) < time.time():
+                return None
+            return json.loads(str(row["payload_json"] or "{}"))
+        finally:
+            conn.close()
+    except Exception:
+        return None
 
 
 async def _handle_ai_message(chat_id: str, text: str) -> Tuple[str, bool, List[Dict[str, Any]], List[Dict[str, Any]]]:
@@ -1527,6 +1662,7 @@ async def _handle_ai_message(chat_id: str, text: str) -> Tuple[str, bool, List[D
         "- {\"type\": \"delete_transaction\", \"tx_id\": 123, \"match_description\": \"optional\"}\n"
         "- {\"type\": \"add_debt\", \"person\": \"Tên\", \"amount\": 200000, \"direction\": \"owed_to_me|i_owe\", \"note\": \"...\", \"due_date\": \"YYYY-MM-DD\"}\n"
         "- {\"type\": \"settle_debt\", \"debt_id\": 12, \"person\": \"optional fuzzy name\"}\n"
+        "- {\"type\": \"add_reminder\", \"content\": \"Nội dung nhắc\", \"minutes_from_now\": 20, \"remind_at\": \"HH:MM or ISO optional\"}\n"
         "- {\"type\": \"save_memory\", \"title\": \"Short Title\", \"content\": \"Fact to remember about health/family/personal\", \"category\": \"Health|Family|Personal\"}\n"
         "- {\"type\": \"log_activity\", \"content\": \"Short Vietnamese timestamped log of a real-life activity/update the user explicitly reported\", \"time\": \"HH:MM\"}\n"
         "- {\"type\": \"add_voice_vocab\", \"wrong\": \"misheard phrase\", \"right\": \"intended term\"}\n"
@@ -1570,9 +1706,10 @@ async def _handle_ai_message(chat_id: str, text: str) -> Tuple[str, bool, List[D
         "19. PROACTIVE DAILY & FREE-SLOT PLANNING: When asked 'hôm nay rảnh lúc nào', 'hôm nay thứ mấy', or 'nên làm gì bây giờ / tối nay', synthesize `Today Weekday`, `Today Remaining Free Slots` (`today_free_slots`), `Pending Todos`, `Habits Pending Today`, `HUST Upcoming Exams`, `Hanoi Weather` (`weather_today`), and `Recent Health 7d` into a crisp, realistic 2-3 bullet recommendation.\n"
         "20. WEATHER, BUDGETS, DEBTS, HEALTH TREND & BIRTHDAYS: Use `Hanoi Weather` (`weather_today`) for weather/rain/outfit/commute advice; `Category Budgets Burn` (`category_budgets_status`) for budget limit & remaining questions; `Open Debts` (`open_debts`) for loans/debts; `Upcoming Birthdays` (`upcoming_birthdays_30d`) for birthday countdowns; `Active Subscriptions` (`days_until_renewal`) for renewal countdowns; and `Recent Health 7d` (`recent_health_7d`) for sleep/steps/HR trends (NEVER claim health data is missing if `recent_health_7d.latest_health` has yesterday's sync!).\n"
         "21. CORRECTIONS, UNDO & DELETE: When the user corrects a just-logged expense/todo or asks to delete/undo something ('nhập nhầm', 'sửa lại thành...', 'xóa giao dịch vừa rồi', 'bỏ tick habit'), IMMEDIATELY emit `update_transaction`, `delete_transaction`, `delete_todo`, or `uncheck_habit` instead of claiming you cannot edit or delete.\n"
-        "Use actions ONLY when the user asks to add/edit/delete/schedule/complete/log/remember/settle something. Otherwise return actions: []."
+        "22. GENERAL KNOWLEDGE & NATURAL CHAT: If the user asks a general knowledge question (e.g. 'vevo là gì', 'HTTP 502 là gì', tech/study concepts) that is not in their personal database, answer concisely, accurately, and naturally in Vietnamese using your general knowledge — NEVER refuse with 'thuật ngữ này không có trong hệ thống'. Also use `add_reminder` whenever the user says 'nhắc tôi X phút nữa...' or 'nhắc tôi lúc HH:MM...'.\n"
+        "Use actions ONLY when the user asks to add/edit/delete/schedule/complete/log/remember/settle/remind something. Otherwise return actions: []."
     )
-    history = _load_chat_history(str(chat_id), limit=4)
+    history = _load_chat_history(str(chat_id), limit=8)
     history_str = "\n".join(f"User: {u}\nAssistant: {a}" for u, a in history) if history else "None"
     user_prompt = (
         f"Context:\n"
@@ -1624,12 +1761,23 @@ async def _handle_ai_message(chat_id: str, text: str) -> Tuple[str, bool, List[D
         actions = res.get("actions") or []
         created_expenses: List[Dict[str, Any]] = []
         created_todos: List[Dict[str, Any]] = []
+        undo_ops: List[Dict[str, Any]] = []
         mutated, action_notes = _execute_bot_actions(
             actions,
             created_expenses_out=created_expenses,
             created_todos_out=created_todos,
             user_text=text,
+            undo_ops_out=undo_ops,
+            chat_id=str(chat_id),
         )
+        if undo_ops:
+            import secrets as _sec_undo
+            utok = _sec_undo.token_hex(5)
+            _LAST_UNDO_BY_CHAT[str(chat_id)] = utok
+            _PENDING_UNDO[utok] = undo_ops
+            _save_pending_action_db(utok, "undo_ops", str(chat_id), {"ops": undo_ops}, ttl_sec=1800.0)
+        else:
+            _LAST_UNDO_BY_CHAT.pop(str(chat_id), None)
 
         # Handle Google Calendar creation actions asynchronously
         for act in actions:
@@ -1698,6 +1846,8 @@ async def _handle_ai_message(chat_id: str, text: str) -> Tuple[str, bool, List[D
 
 _SPEAK_MODE: Dict[str, Dict[str, Any]] = {}
 _LAST_SPEAK_WORDS: Dict[str, List[Dict[str, str]]] = {}
+_PENDING_UNDO: Dict[str, List[Dict[str, Any]]] = {}
+_LAST_UNDO_BY_CHAT: Dict[str, str] = {}
 
 
 def _get_speak_mode(chat_id: str) -> Dict[str, Any]:
@@ -2115,6 +2265,99 @@ _SEEN_UPDATE_IDS = _PROCESSED_UPDATE_IDS
 _MAX_PROCESSED_UPDATE_IDS = 300
 
 
+async def _analyze_general_photo(file_id: str, caption: str = "") -> str:
+    """Analyze any non-receipt photo (exam schedule, slide, timetable, note) via OpenRouter Vision."""
+    token = _get_bot_token()
+    openrouter_key = os.environ.get("OPENROUTER_API_KEY", "").strip()
+    if not token or not openrouter_key:
+        return "Thiếu TELEGRAM_BOT_TOKEN hoặc OPENROUTER_API_KEY để đọc ảnh."
+    try:
+        async with httpx.AsyncClient(timeout=30.0) as client:
+            meta_res = await client.get(f"https://api.telegram.org/bot{token}/getFile", params={"file_id": file_id})
+            if meta_res.status_code != 200:
+                return "Không tải được metadata ảnh."
+            file_path = (meta_res.json().get("result") or {}).get("file_path") or ""
+            if not file_path:
+                return "Không tìm thấy file ảnh trên Telegram."
+            img_res = await client.get(f"https://api.telegram.org/file/bot{token}/{file_path}")
+            if img_res.status_code != 200 or not img_res.content:
+                return "Không tải được nội dung ảnh."
+            b64 = base64.b64encode(img_res.content).decode("ascii")
+            img_ext = (os.path.splitext(file_path)[1] or ".jpg").lower()
+            img_mime = "image/png" if img_ext == ".png" else ("image/webp" if img_ext == ".webp" else "image/jpeg")
+            user_q = (caption or "").strip() or "Hãy đọc và tóm tắt ngắn gọn, rõ ràng nội dung chính trong ảnh này bằng tiếng Việt."
+            prompt = (
+                f"{user_q}\n\n"
+                "Trả lời bằng tiếng Việt thuần văn bản (KHÔNG dùng dấu ** hay markdown), trình bày gọn gàng với dấu gạch đầu dòng •."
+            )
+            for model in ("google/gemini-2.5-flash-lite", "openai/gpt-4o-mini"):
+                res = await client.post(
+                    "https://openrouter.ai/api/v1/chat/completions",
+                    headers={
+                        "Authorization": f"Bearer {openrouter_key}",
+                        "Content-Type": "application/json",
+                        "HTTP-Referer": "https://surgust.io.vn",
+                    },
+                    json={
+                        "model": model,
+                        "temperature": 0.2,
+                        "messages": [{
+                            "role": "user",
+                            "content": [
+                                {"type": "text", "text": prompt},
+                                {"type": "image_url", "image_url": {"url": f"data:{img_mime};base64,{b64}"}},
+                            ],
+                        }],
+                    },
+                )
+                if res.status_code == 200:
+                    ans = ((((res.json().get("choices") or [{}])[0]).get("message") or {}).get("content") or "").strip()
+                    if ans:
+                        return ans.replace("**", "")
+        return "Không đọc được nội dung từ ảnh này."
+    except Exception as e:
+        return f"Lỗi phân tích ảnh: {e}"
+
+
+async def _extract_document_text(doc_obj: Dict[str, Any]) -> Tuple[str, str]:
+    """Download Telegram PDF/TXT document and extract clean text excerpt (up to 6000 chars)."""
+    token = _get_bot_token()
+    if not token:
+        return "", "Thiếu TELEGRAM_BOT_TOKEN."
+    fid = str(doc_obj.get("file_id") or "").strip()
+    fname = str(doc_obj.get("file_name") or "file").strip()
+    fsize = int(doc_obj.get("file_size") or 0)
+    if fsize > 10 * 1024 * 1024:
+        return "", "File vượt quá giới hạn 10MB."
+    ext = (os.path.splitext(fname)[1] or "").lower()
+    if ext not in (".pdf", ".txt", ".md", ".csv"):
+        return "", f"Hiện chỉ hỗ trợ đọc file PDF/TXT/CSV (file của bạn: {fname})."
+    try:
+        async with httpx.AsyncClient(timeout=30.0) as client:
+            meta_res = await client.get(f"https://api.telegram.org/bot{token}/getFile", params={"file_id": fid})
+            if meta_res.status_code != 200:
+                return "", "Không tải được metadata file."
+            file_path = (meta_res.json().get("result") or {}).get("file_path") or ""
+            if not file_path:
+                return "", "Không tìm thấy file trên Telegram."
+            f_res = await client.get(f"https://api.telegram.org/file/bot{token}/{file_path}")
+            if f_res.status_code != 200 or not f_res.content:
+                return "", "Không tải được nội dung file."
+            if ext == ".pdf":
+                import fitz  # PyMuPDF
+                doc = fitz.open(stream=f_res.content, filetype="pdf")
+                parts = [page.get_text() for page in doc[:15]]
+                doc.close()
+                txt = "\n".join(parts).strip()
+            else:
+                txt = f_res.content.decode("utf-8", errors="ignore").strip()
+            if not txt:
+                return "", "File không có nội dung chữ để đọc."
+            return txt[:6000], ""
+    except Exception as e:
+        return "", f"Lỗi đọc file {fname}: {e}"
+
+
 async def notify_subscription_renewal_candidate(cand: Dict[str, Any]) -> None:
     """Send an interactive Telegram confirmation message when an MB/SePay expense matches a subscription renewal."""
     import uuid
@@ -2261,6 +2504,8 @@ async def handle_telegram_update(update: Dict[str, Any]) -> bool:
         if cb_data.startswith("ocrsave:") or cb_data.startswith("ocrcancel:"):
             pid = cb_data.split(":", 1)[1].strip()
             item = _PENDING_OCR_TX.pop(pid, None)
+            if item is None:
+                item = _pop_pending_action_db(pid, "ocr_tx")
             if cb_data.startswith("ocrcancel:"):
                 await answer_callback_query(cb_id, "Đã bỏ qua hóa đơn")
                 if cb_msg_id:
@@ -2644,6 +2889,69 @@ async def handle_telegram_update(update: Dict[str, Any]) -> bool:
                     reply_markup={"inline_keyboard": []},
                 )
             return False
+        if cb_data.startswith("commute_eta:"):
+            def _do_cb_eta() -> str:
+                from app.routers.commute import compute_commute_eta
+                c_eta = get_db_connection()
+                try:
+                    e = compute_commute_eta(c_eta)
+                finally:
+                    c_eta.close()
+                return (
+                    f"⏱️ Dự đoán hành trình ({e['direction_label']}):\n"
+                    f"• Trạng thái: {e['active_status']} | Tốc độ: {e['current_speed_kmh']} km/h\n"
+                    f"• Bus còn: ~{e['bus_eta_min']} phút | Đi bộ: ~{e['walk_eta_min']} phút (~{e['walk_distance_m_est']}m)\n"
+                    f"• Tổng còn lại: ~{e['total_eta_min']} phút (dự kiến tới {e['eta_clock']})"
+                )
+
+            eta_msg = await asyncio.to_thread(_do_cb_eta)
+            await answer_callback_query(cb_id, "Đã cập nhật ETA")
+            await send_telegram_message(cb_chat_id, eta_msg)
+            return False
+        if cb_data.startswith("undo:"):
+            utok = cb_data.split(":", 1)[1].strip()
+            ops = _PENDING_UNDO.pop(utok, None)
+            if ops is None:
+                db_u = _pop_pending_action_db(utok, "undo_ops")
+                if isinstance(db_u, dict):
+                    ops = db_u.get("ops")
+            from app.ai.telegram_actions import execute_undo_ops
+            undo_msg = await asyncio.to_thread(execute_undo_ops, ops or [])
+            await answer_callback_query(cb_id, "Đã hoàn tác")
+            if cb_msg_id:
+                await edit_telegram_message(
+                    cb_chat_id,
+                    int(cb_msg_id),
+                    undo_msg,
+                    reply_markup={"inline_keyboard": []},
+                )
+            return True
+        if cb_data.startswith("quick:"):
+            qkind = cb_data.split(":", 1)[1].strip()
+            await answer_callback_query(cb_id, "Đang tải...")
+            if qkind == "habits":
+                await send_telegram_message(cb_chat_id, _build_habits_list(), reply_markup=build_habits_checkin_keyboard())
+            elif qkind == "journal":
+                j_msg, _ = await synthesize_and_save_daily_journal()
+                await send_telegram_message(cb_chat_id, j_msg)
+            elif qkind == "budgets":
+                ctx_b = await asyncio.to_thread(_load_ai_context, user_text="ngân sách")
+                b_lines = ["📊 Ngân sách tháng này:"]
+                for b in (ctx_b.get("category_budgets_status") or [])[:8]:
+                    b_lines.append(f"• {b['category']}: {b['spent']:,} / {b['monthly_limit']:,}đ ({b['pct_used']}%)")
+                await send_telegram_message(cb_chat_id, "\n".join(b_lines))
+            elif qkind == "debts":
+                ctx_d = await asyncio.to_thread(_load_ai_context, user_text="nợ")
+                debts = ctx_d.get("open_debts") or []
+                if not debts:
+                    await send_telegram_message(cb_chat_id, "🤝 Hiện không có khoản vay/nợ nào đang mở.")
+                else:
+                    d_lines = ["🤝 Các khoản vay/nợ đang mở:"]
+                    for d in debts:
+                        verb = "nợ bạn" if d["direction"] == "owed_to_me" else "bạn nợ"
+                        d_lines.append(f"• {d['person']} ({verb}): {int(float(d['amount'] or 0)):,}đ")
+                    await send_telegram_message(cb_chat_id, "\n".join(d_lines))
+            return False
         return False
 
     msg = update.get("message") or update.get("edited_message")
@@ -2662,16 +2970,44 @@ async def handle_telegram_update(update: Dict[str, Any]) -> bool:
         return False
 
     text = str(msg.get("text") or "").strip()
+    caption_raw = str(msg.get("caption") or "").strip()
     voice_prefix = ""
+
+    # Preserve reply_to_message & forward_origin context for natural multi-turn references (#3, #9)
+    reply_ctx_prefix = ""
+    reply_msg = msg.get("reply_to_message")
+    if isinstance(reply_msg, dict):
+        r_txt = str(reply_msg.get("text") or reply_msg.get("caption") or "").strip()
+        if r_txt:
+            reply_ctx_prefix += f"[Đang trả lời tin nhắn trước: \"{r_txt[:350]}\"]\n"
+    fwd_name = ""
+    if isinstance(msg.get("forward_origin"), dict):
+        fo = msg["forward_origin"]
+        fwd_name = str((fo.get("sender_chat") or fo.get("chat") or fo.get("sender_user") or {}).get("title") or (fo.get("sender_user") or {}).get("first_name") or fo.get("sender_user_name") or "").strip()
+    elif isinstance(msg.get("forward_from_chat"), dict):
+        fwd_name = str(msg["forward_from_chat"].get("title") or "").strip()
+    elif isinstance(msg.get("forward_from"), dict):
+        fwd_name = str(msg["forward_from"].get("first_name") or "").strip()
+    elif msg.get("forward_sender_name"):
+        fwd_name = str(msg.get("forward_sender_name") or "").strip()
+    if fwd_name:
+        reply_ctx_prefix += f"[Tin nhắn được chuyển tiếp từ: {fwd_name}]\n"
+
     if not text:
         photos = msg.get("photo")
         if isinstance(photos, list) and photos:
+            await send_chat_action(chat_id, "typing")
             best_photo = photos[-1] if isinstance(photos[-1], dict) else {}
             fid = str(best_photo.get("file_id") or "")
             if fid:
+                if caption_raw:
+                    ans_photo = await _analyze_general_photo(fid, caption_raw)
+                    await send_telegram_message(chat_id, ans_photo)
+                    return False
                 parsed, err = await _extract_receipt_from_photo(fid)
                 if err or not parsed:
-                    await send_telegram_message(chat_id, err or "Không đọc được hóa đơn.")
+                    ans_photo = await _analyze_general_photo(fid, caption_raw)
+                    await send_telegram_message(chat_id, ans_photo)
                     return False
                 amt = float(parsed.get("amount") or 0)
                 cat = str(parsed.get("category") or "Other").strip()
@@ -2684,7 +3020,7 @@ async def handle_telegram_update(update: Dict[str, Any]) -> bool:
                 desc = str(parsed.get("description") or cat).strip()
                 import secrets as _sec
                 pid = _sec.token_hex(6)
-                _PENDING_OCR_TX[pid] = {
+                ocr_payload = {
                     "date_iso": date_iso,
                     "month_iso": month_iso,
                     "week_iso": week_iso,
@@ -2693,6 +3029,8 @@ async def handle_telegram_update(update: Dict[str, Any]) -> bool:
                     "cat": cat,
                     "desc": desc,
                 }
+                _PENDING_OCR_TX[pid] = ocr_payload
+                _save_pending_action_db(pid, "ocr_tx", str(chat_id), ocr_payload, ttl_sec=3600.0)
                 preview_txt = (
                     f"🧾 Nhận diện hóa đơn (chờ bạn xác nhận):\n"
                     f"• Số tiền: {int(amt):,} VND ({'Chi' if tx_type == 'expense' else 'Thu'})\n"
@@ -2710,7 +3048,19 @@ async def handle_telegram_update(update: Dict[str, Any]) -> bool:
                 await send_telegram_message(chat_id, preview_txt, reply_markup=kb)
                 return False
 
-        voice_obj = msg.get("voice") or msg.get("audio")
+        doc_obj = msg.get("document")
+        if isinstance(doc_obj, dict) and doc_obj.get("file_id"):
+            await send_chat_action(chat_id, "typing")
+            doc_txt, doc_err = await _extract_document_text(doc_obj)
+            if doc_err:
+                await send_telegram_message(chat_id, doc_err)
+                return False
+            fname = str(doc_obj.get("file_name") or "tài liệu")
+            q_doc = caption_raw or f"Hãy tóm tắt ngắn gọn nội dung chính của tài liệu {fname} này và trích xuất các mốc thời gian/hạn chót/lịch thi quan trọng nếu có."
+            text = f"{reply_ctx_prefix}[Nội dung file {fname}]:\n{doc_txt}\n\nYêu cầu: {q_doc}"
+            reply_ctx_prefix = ""
+        else:
+            voice_obj = msg.get("voice") or msg.get("audio")
         loc_obj = msg.get("location")
         if isinstance(loc_obj, dict) and loc_obj.get("latitude") is not None and loc_obj.get("longitude") is not None:
             lat = float(loc_obj["latitude"])
@@ -2801,7 +3151,13 @@ async def handle_telegram_update(update: Dict[str, Any]) -> bool:
         return False
 
     if cmd in ("/today", "/summary"):
-        await send_telegram_message(chat_id, _build_today_summary())
+        kb_today = {
+            "inline_keyboard": [[
+                {"text": "✅ Tick thói quen", "callback_data": "quick:habits"},
+                {"text": "📝 Tạo Journal", "callback_data": "quick:journal"},
+            ]]
+        }
+        await send_telegram_message(chat_id, _build_today_summary(), reply_markup=kb_today)
         return False
     if cmd == "/morning":
         await send_telegram_message(chat_id, await build_morning_briefing())
@@ -2838,7 +3194,19 @@ async def handle_telegram_update(update: Dict[str, Any]) -> bool:
         await send_telegram_message(chat_id, _build_habits_list(), reply_markup=build_habits_checkin_keyboard())
         return False
     if cmd == "/finance":
-        await send_telegram_message(chat_id, _build_finance_summary())
+        kb_fin = {
+            "inline_keyboard": [[
+                {"text": "📊 Ngân sách", "callback_data": "quick:budgets"},
+                {"text": "🤝 Vay / Nợ", "callback_data": "quick:debts"},
+            ]]
+        }
+        await send_telegram_message(chat_id, _build_finance_summary(), reply_markup=kb_fin)
+        return False
+    if cmd == "/bus":
+        bus_arg = text[len(text.split()[0]):].strip()
+        from app.ai.hanoi_bus_data import format_bus_line_summary
+        bus_info = await asyncio.to_thread(format_bus_line_summary, bus_arg, False)
+        await send_telegram_message(chat_id, bus_info)
         return False
     if cmd in ("/route", "/km", "/location"):
         await send_telegram_message(chat_id, _build_route_summary())
@@ -2962,7 +3330,7 @@ async def handle_telegram_update(update: Dict[str, Any]) -> bool:
                 conn.close()
 
         res_bus = await asyncio.to_thread(_do_board)
-        await send_telegram_message(chat_id, f"{voice_prefix}{res_bus['reply_text']}")
+        await send_telegram_message(chat_id, f"{voice_prefix}{res_bus['reply_text']}", reply_markup=res_bus.get("reply_markup"))
         return bool(res_bus.get("ok"))
     if low_nl in ("xuống xe", "xuong xe", "xuống bus", "xuong bus", "xuống xe buýt", "xuong xe buyt", "xuống xe bus", "xuong xe bus"):
         def _do_alight():
@@ -3035,7 +3403,10 @@ async def handle_telegram_update(update: Dict[str, Any]) -> bool:
         await send_telegram_message(chat_id, f"{voice_prefix}{place_reply}")
         return False
 
-    reply, mutated, created_expenses, created_todos = await _handle_ai_message(str(chat_id), text)
+    await send_chat_action(chat_id, "typing")
+    ai_input = f"{reply_ctx_prefix}{text}" if reply_ctx_prefix else text
+    reply, mutated, created_expenses, created_todos = await _handle_ai_message(str(chat_id), ai_input)
+    utok = _LAST_UNDO_BY_CHAT.pop(str(chat_id), "")
     if len(created_expenses) == 1 and len(created_todos) == 0:
         exp = created_expenses[0]
         kb = build_income_category_keyboard(exp["id"], exp["category"]) if exp.get("tx_type") == "income" else build_expense_category_keyboard(exp["id"], exp["category"])
@@ -3045,7 +3416,8 @@ async def handle_telegram_update(update: Dict[str, Any]) -> bool:
         kb = build_todo_category_keyboard(td["id"], td["category"])
         await send_telegram_message(chat_id, f"{voice_prefix}{reply}\n\nChọn mục bên dưới nếu muốn đổi phân loại:", reply_markup=kb)
     else:
-        await send_telegram_message(chat_id, f"{voice_prefix}{reply}")
+        kb_undo = {"inline_keyboard": [[{"text": "↩️ Hoàn tác", "callback_data": f"undo:{utok}"}]]} if utok else None
+        await send_telegram_message(chat_id, f"{voice_prefix}{reply}", reply_markup=kb_undo)
         for exp in created_expenses[:5]:
             await notify_new_transaction_to_telegram(exp["id"], exp.get("tx_type", "expense"), exp["amount"], exp["description"], exp["category"], exp["date"])
     return mutated
@@ -3058,6 +3430,7 @@ from app.ai.telegram_briefings import (  # noqa: E402, F401
     check_and_send_daily_briefings,
     check_and_send_debt_reminders,
     check_and_send_important_gmail,
+    check_and_send_quick_reminders,
     check_and_send_subscription_reminders,
     check_and_send_vocab_review,
     check_and_send_weekly_digest,
