@@ -1,0 +1,634 @@
+import csv
+import datetime
+import io
+import json
+import logging
+import zipfile
+from typing import Any, Dict, List, Optional, Tuple, Union
+
+from app.database import get_db_connection
+
+logger = logging.getLogger("life_hub.mifitness")
+VN_TZ = datetime.timezone(datetime.timedelta(hours=7))
+
+_SPORT_MAP: Dict[str, Tuple[str, str]] = {
+    "outdoor_running": ("Run", "Outdoor Run"),
+    "indoor_running": ("Run", "Indoor Run"),
+    "outdoor_walking": ("Walk", "Outdoor Walk"),
+    "outdoor_riding": ("Ride", "Outdoor Ride"),
+    "pool_swimming": ("Swim", "Pool Swim"),
+    "fancy_swimming": ("Swim", "Swimming"),
+    "badminton": ("Badminton", "Badminton"),
+    "free_training": ("Workout", "Free Training"),
+    "rope_skipping": ("Workout", "Rope Skipping"),
+    "climbing": ("Hike", "Climbing"),
+    "outdoor_hiking": ("Hike", "Hiking"),
+    "indoor_skating": ("IceSkate", "Indoor Skating"),
+    "board_game": ("Workout", "Board Game"),
+}
+
+
+def _find_member(zf: zipfile.ZipFile, suffix: str) -> Optional[str]:
+    for name in zf.namelist():
+        if name.lower().endswith(suffix.lower()):
+            return name
+    return None
+
+
+def _hhmm_to_minutes(hhmm: str) -> Optional[int]:
+    if not hhmm or ":" not in hhmm:
+        return None
+    try:
+        parts = hhmm.split(":", 1)
+        return int(parts[0]) * 60 + int(parts[1])
+    except Exception:
+        return None
+
+
+def _map_sport(key: str) -> Tuple[str, str]:
+    k = (key or "").strip().lower()
+    if k in _SPORT_MAP:
+        return _SPORT_MAP[k]
+    pretty = k.replace("_", " ").strip().title() if k else "Workout"
+    return ("Workout", pretty or "Workout")
+
+
+def _safe_int(val: Any, default: int = 0) -> int:
+    try:
+        if val is None or val == "":
+            return default
+        return int(round(float(val)))
+    except Exception:
+        return default
+
+
+def _safe_float(val: Any, default: float = 0.0) -> float:
+    try:
+        if val is None or val == "":
+            return default
+        return float(val)
+    except Exception:
+        return default
+
+
+def import_mifitness_zip(
+    zip_source: Union[str, bytes],
+    password: str = "",
+    conn: Optional[Any] = None,
+) -> Dict[str, Any]:
+    """
+    Parse a Mi Fitness full-export ZIP archive and idempotently upsert daily health
+    metrics (steps, calories, HR, sleep + stages) and workouts into the database.
+    """
+    pwd_bytes = password.encode("utf-8") if password else None
+    src_obj: Any = zip_source if isinstance(zip_source, str) else io.BytesIO(zip_source)
+
+    daily: Dict[str, Dict[str, Any]] = {}
+    hr_buckets: Dict[str, Dict[int, List[int]]] = {}
+    step_buckets: Dict[str, Dict[int, int]] = {}
+    cal_buckets: Dict[str, Dict[int, float]] = {}
+    sleep_by_date: Dict[str, List[Dict[str, Any]]] = {}
+    workouts_parsed: List[Dict[str, Any]] = []
+    workout_mins_by_date: Dict[str, int] = {}
+
+    def _ensure_day(d_iso: str) -> Dict[str, Any]:
+        if d_iso not in daily:
+            daily[d_iso] = {
+                "steps": 0,
+                "distance_km": 0.0,
+                "active_calories": 0.0,
+                "resting_hr": 0,
+                "avg_hr": 0,
+                "sleep_minutes": 0,
+                "bed_time": "",
+                "wake_time": "",
+                "sleep_stages": {"deep": 0, "light": 0, "rem": 0, "awake": 0},
+                "workout_minutes": 0,
+            }
+        return daily[d_iso]
+
+    with zipfile.ZipFile(src_obj) as zf:
+        fitness_member = _find_member(zf, "_hlth_center_fitness_data.csv")
+        agg_member = _find_member(zf, "_hlth_center_aggregated_fitness_data.csv")
+        sport_member = _find_member(zf, "_hlth_center_sport_record.csv")
+
+        if not (fitness_member or agg_member or sport_member):
+            raise ValueError("No Mi Fitness CSV data files found in ZIP archive.")
+
+        # 1. Minute-level fitness data (HR, steps, calories, sleep + stages)
+        if fitness_member:
+            with zf.open(fitness_member, pwd=pwd_bytes) as f:
+                reader = csv.DictReader(io.TextIOWrapper(f, encoding="utf-8", errors="replace"))
+                for row in reader:
+                    key = (row.get("Key") or "").strip()
+                    if key not in ("heart_rate", "resting_heart_rate", "steps", "calories", "sleep"):
+                        continue
+                    raw_val = row.get("Value") or ""
+                    if not raw_val:
+                        continue
+                    try:
+                        obj = json.loads(raw_val)
+                    except Exception:
+                        continue
+
+                    if key == "heart_rate":
+                        ts = _safe_int(obj.get("time") or row.get("Time"))
+                        bpm = _safe_int(obj.get("bpm"))
+                        if ts > 0 and 25 <= bpm <= 240:
+                            dt = datetime.datetime.fromtimestamp(ts, VN_TZ)
+                            d_iso = dt.strftime("%Y-%m-%d")
+                            _ensure_day(d_iso)
+                            hr_buckets.setdefault(d_iso, {}).setdefault(dt.hour, []).append(bpm)
+
+                    elif key == "resting_heart_rate":
+                        ts = _safe_int(obj.get("date_time") or row.get("Time"))
+                        bpm = _safe_int(obj.get("bpm"))
+                        if ts > 0 and 25 <= bpm <= 200:
+                            d_iso = datetime.datetime.fromtimestamp(ts, VN_TZ).strftime("%Y-%m-%d")
+                            _ensure_day(d_iso)["resting_hr"] = bpm
+
+                    elif key == "steps":
+                        ts = _safe_int(obj.get("time") or row.get("Time"))
+                        st = _safe_int(obj.get("steps"))
+                        dist_m = _safe_float(obj.get("distance"))
+                        if ts > 0 and st >= 0:
+                            dt = datetime.datetime.fromtimestamp(ts, VN_TZ)
+                            d_iso = dt.strftime("%Y-%m-%d")
+                            day = _ensure_day(d_iso)
+                            day["steps"] += st
+                            day["distance_km"] += dist_m / 1000.0
+                            step_buckets.setdefault(d_iso, {})[dt.hour] = (
+                                step_buckets.get(d_iso, {}).get(dt.hour, 0) + st
+                            )
+
+                    elif key == "calories":
+                        ts = _safe_int(obj.get("time") or row.get("Time"))
+                        cal = _safe_float(obj.get("calories"))
+                        if ts > 0 and cal >= 0:
+                            dt = datetime.datetime.fromtimestamp(ts, VN_TZ)
+                            d_iso = dt.strftime("%Y-%m-%d")
+                            day = _ensure_day(d_iso)
+                            day["active_calories"] += cal
+                            cal_buckets.setdefault(d_iso, {})[dt.hour] = (
+                                cal_buckets.get(d_iso, {}).get(dt.hour, 0.0) + cal
+                            )
+
+                    elif key == "sleep":
+                        wake_ts = _safe_int(obj.get("wake_up_time") or row.get("Time"))
+                        bed_ts = _safe_int(obj.get("bedtime") or obj.get("device_bedtime"))
+                        if wake_ts <= 0:
+                            continue
+                        wake_dt = datetime.datetime.fromtimestamp(wake_ts, VN_TZ)
+                        w_date = wake_dt.strftime("%Y-%m-%d")
+                        _ensure_day(w_date)
+                        sleep_by_date.setdefault(w_date, []).append(
+                            {
+                                "bed_ts": bed_ts,
+                                "wake_ts": wake_ts,
+                                "duration": _safe_int(obj.get("duration")),
+                                "deep": _safe_int(obj.get("sleep_deep_duration")),
+                                "light": _safe_int(obj.get("sleep_light_duration")),
+                                "rem": _safe_int(obj.get("sleep_rem_duration")),
+                                "awake": _safe_int(obj.get("sleep_awake_duration")),
+                                "has_stage": bool(obj.get("has_stage")),
+                            }
+                        )
+
+        # Aggregate hourly HR, steps, calories & sleep per day
+        for d_iso, buckets in hr_buckets.items():
+            all_bpms: List[int] = []
+            series: List[Dict[str, Any]] = []
+            for h in sorted(buckets.keys()):
+                vals = buckets[h]
+                all_bpms.extend(vals)
+                series.append(
+                    {
+                        "t": f"{h:02d}:00",
+                        "min": min(vals),
+                        "max": max(vals),
+                        "bpm": int(round(sum(vals) / len(vals))),
+                    }
+                )
+            daily[d_iso]["hr_series"] = series
+            if all_bpms and daily[d_iso]["avg_hr"] <= 0:
+                daily[d_iso]["avg_hr"] = int(round(sum(all_bpms) / len(all_bpms)))
+
+        for d_iso, buckets in step_buckets.items():
+            daily[d_iso]["steps_series"] = [
+                {"hour": h, "time": f"{h:02d}:00", "value": int(buckets[h])}
+                for h in sorted(buckets.keys())
+                if buckets[h] > 0
+            ]
+
+        for d_iso, buckets in cal_buckets.items():
+            daily[d_iso]["calories_series"] = [
+                {"hour": h, "time": f"{h:02d}:00", "value": round(float(buckets[h]), 1)}
+                for h in sorted(buckets.keys())
+                if buckets[h] > 0
+            ]
+
+        for d_iso, segs in sleep_by_date.items():
+            main_segs = [s for s in segs if s["has_stage"] or s["duration"] >= 120]
+            chosen = main_segs if main_segs else [max(segs, key=lambda x: x["duration"])]
+            deep = sum(s["deep"] for s in chosen)
+            light = sum(s["light"] for s in chosen)
+            rem = sum(s["rem"] for s in chosen)
+            awake = sum(s["awake"] for s in chosen)
+            dur_sum = sum(s["duration"] for s in chosen)
+            total_sleep = dur_sum if dur_sum > 0 else (deep + light + rem)
+
+            bed_candidates = [s["bed_ts"] for s in chosen if s["bed_ts"] > 0]
+            wake_candidates = [s["wake_ts"] for s in chosen if s["wake_ts"] > 0]
+            bed_str = (
+                datetime.datetime.fromtimestamp(min(bed_candidates), VN_TZ).strftime("%H:%M")
+                if bed_candidates
+                else ""
+            )
+            wake_str = (
+                datetime.datetime.fromtimestamp(max(wake_candidates), VN_TZ).strftime("%H:%M")
+                if wake_candidates
+                else ""
+            )
+            daily[d_iso]["sleep_minutes"] = int(total_sleep)
+            daily[d_iso]["bed_time"] = bed_str
+            daily[d_iso]["wake_time"] = wake_str
+            daily[d_iso]["sleep_stages"] = {
+                "deep": int(deep),
+                "light": int(light),
+                "rem": int(rem),
+                "awake": int(awake),
+            }
+
+        # 2. Official daily_report totals from aggregated CSV
+        if agg_member:
+            with zf.open(agg_member, pwd=pwd_bytes) as f:
+                reader = csv.DictReader(io.TextIOWrapper(f, encoding="utf-8", errors="replace"))
+                for row in reader:
+                    if (row.get("Tag") or "").strip() != "daily_report":
+                        continue
+                    key = (row.get("Key") or "").strip()
+                    if key not in ("steps", "calories", "heart_rate"):
+                        continue
+                    ts = _safe_int(row.get("Time"))
+                    if ts <= 0:
+                        continue
+                    d_iso = datetime.datetime.fromtimestamp(ts, VN_TZ).strftime("%Y-%m-%d")
+                    try:
+                        obj = json.loads(row.get("Value") or "{}")
+                    except Exception:
+                        continue
+                    day = _ensure_day(d_iso)
+                    if key == "steps":
+                        st = _safe_int(obj.get("steps"))
+                        dist_m = _safe_float(obj.get("distance"))
+                        if st > 0:
+                            day["steps"] = st
+                        if dist_m > 0:
+                            day["distance_km"] = round(dist_m / 1000.0, 2)
+                    elif key == "calories":
+                        cal = _safe_float(obj.get("calories"))
+                        if cal > 0:
+                            day["active_calories"] = round(cal, 1)
+                    elif key == "heart_rate":
+                        avg_hr = _safe_int(obj.get("avg_hr"))
+                        avg_rhr = _safe_int(obj.get("avg_rhr"))
+                        if avg_hr > 0:
+                            day["avg_hr"] = avg_hr
+                        if day["resting_hr"] <= 0 and avg_rhr > 0:
+                            day["resting_hr"] = avg_rhr
+
+        # 3. Sport / Workout records
+        if sport_member:
+            with zf.open(sport_member, pwd=pwd_bytes) as f:
+                reader = csv.DictReader(io.TextIOWrapper(f, encoding="utf-8", errors="replace"))
+                for row in reader:
+                    raw_val = row.get("Value") or ""
+                    if not raw_val:
+                        continue
+                    try:
+                        obj = json.loads(raw_val)
+                    except Exception:
+                        continue
+                    start_ts = _safe_int(obj.get("start_time") or obj.get("time") or row.get("Time"))
+                    if start_ts <= 0:
+                        continue
+                    dt = datetime.datetime.fromtimestamp(start_ts, VN_TZ)
+                    d_iso = dt.strftime("%Y-%m-%d")
+                    start_hhmm = dt.strftime("%H:%M")
+                    sport_type, sport_name = _map_sport(row.get("Key") or "")
+                    duration_sec = _safe_int(obj.get("duration"))
+                    distance_m = round(_safe_float(obj.get("distance")), 1)
+                    calories = round(_safe_float(obj.get("calories") or obj.get("total_cal")), 1)
+                    avg_hr = round(_safe_float(obj.get("avg_hrm")), 1)
+                    max_hr = round(_safe_float(obj.get("max_hrm")), 1)
+                    if duration_sec > 0:
+                        workout_mins_by_date[d_iso] = workout_mins_by_date.get(d_iso, 0) + max(
+                            1, int(round(duration_sec / 60.0))
+                        )
+                    workouts_parsed.append(
+                        {
+                            "strava_id": f"mifit:{start_ts}",
+                            "date": d_iso,
+                            "start_time": start_hhmm,
+                            "sport_type": sport_type,
+                            "name": sport_name,
+                            "duration_sec": duration_sec,
+                            "distance_m": distance_m,
+                            "calories": calories,
+                            "avg_hr": avg_hr,
+                            "max_hr": max_hr,
+                            "raw_json": json.dumps(obj, ensure_ascii=False),
+                        }
+                    )
+
+    for d_iso, w_mins in workout_mins_by_date.items():
+        _ensure_day(d_iso)["workout_minutes"] = w_mins
+
+    # 4. Smart deduplication & upsert into DB
+    owns_conn = conn is None
+    db = conn if conn is not None else get_db_connection()
+
+    days_inserted = 0
+    days_updated = 0
+    days_skipped_unchanged = 0
+    days_with_sleep_stages = 0
+
+    workouts_inserted = 0
+    workouts_updated = 0
+    workouts_enriched_strava = 0
+    workouts_skipped_unchanged = 0
+
+    try:
+        existing_days: Dict[str, Dict[str, Any]] = {}
+        for r in db.execute(
+            "SELECT date, steps, sleep_minutes, bed_time, wake_time, resting_hr, avg_hr, "
+            "active_calories, distance_km, workout_minutes, hr_series, steps_series, calories_series, sleep_stages "
+            "FROM health_metrics"
+        ).fetchall():
+            existing_days[str(r["date"])] = dict(r)
+
+        pending_ops = 0
+        for d_iso in sorted(daily.keys()):
+            d = daily[d_iso]
+            stages = d["sleep_stages"]
+            has_stages = any(int(stages.get(k) or 0) > 0 for k in ("deep", "light", "rem", "awake"))
+            if has_stages:
+                days_with_sleep_stages += 1
+            stages_json = json.dumps(stages, ensure_ascii=False) if has_stages else ""
+            hr_json = json.dumps(d.get("hr_series") or [], ensure_ascii=False) if d.get("hr_series") else ""
+            st_json = json.dumps(d.get("steps_series") or [], ensure_ascii=False) if d.get("steps_series") else ""
+            cal_json = json.dumps(d.get("calories_series") or [], ensure_ascii=False) if d.get("calories_series") else ""
+            dist_km = round(float(d.get("distance_km") or 0.0), 2)
+            act_cal = round(float(d.get("active_calories") or 0.0), 1)
+
+            ex = existing_days.get(d_iso)
+            if ex is None:
+                db.execute(
+                    """
+                    INSERT INTO health_metrics
+                    (date, steps, sleep_minutes, bed_time, wake_time, resting_hr, avg_hr,
+                     active_calories, distance_km, workout_minutes,
+                     hr_series, steps_series, calories_series, sleep_stages, source, updated_at)
+                    VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'mi_fitness', CURRENT_TIMESTAMP)
+                    """,
+                    (
+                        d_iso,
+                        int(d["steps"]),
+                        int(d["sleep_minutes"]),
+                        d["bed_time"],
+                        d["wake_time"],
+                        int(d["resting_hr"]),
+                        int(d["avg_hr"]),
+                        act_cal,
+                        dist_km,
+                        int(d["workout_minutes"]),
+                        hr_json,
+                        st_json,
+                        cal_json,
+                        stages_json,
+                    ),
+                )
+                days_inserted += 1
+                pending_ops += 1
+            else:
+                new_sig = (
+                    int(d["steps"]),
+                    int(d["sleep_minutes"]),
+                    d["bed_time"],
+                    d["wake_time"],
+                    int(d["resting_hr"]),
+                    int(d["avg_hr"]),
+                    round(act_cal),
+                    stages_json,
+                    bool(hr_json),
+                )
+                old_sig = (
+                    int(ex.get("steps") or 0),
+                    int(ex.get("sleep_minutes") or 0),
+                    str(ex.get("bed_time") or ""),
+                    str(ex.get("wake_time") or ""),
+                    int(ex.get("resting_hr") or 0),
+                    int(ex.get("avg_hr") or 0),
+                    round(float(ex.get("active_calories") or 0.0)),
+                    str(ex.get("sleep_stages") or ""),
+                    bool(str(ex.get("hr_series") or "").strip()),
+                )
+                if new_sig == old_sig:
+                    days_skipped_unchanged += 1
+                else:
+                    # Preserve existing non-empty fields if Mi Fitness row had 0; never overwrite ai_review/water_ml
+                    merged_steps = int(d["steps"]) if int(d["steps"]) > 0 else int(ex.get("steps") or 0)
+                    merged_sleep = int(d["sleep_minutes"]) if int(d["sleep_minutes"]) > 0 else int(ex.get("sleep_minutes") or 0)
+                    merged_bed = d["bed_time"] or str(ex.get("bed_time") or "")
+                    merged_wake = d["wake_time"] or str(ex.get("wake_time") or "")
+                    merged_rhr = int(d["resting_hr"]) if int(d["resting_hr"]) > 0 else int(ex.get("resting_hr") or 0)
+                    merged_ahr = int(d["avg_hr"]) if int(d["avg_hr"]) > 0 else int(ex.get("avg_hr") or 0)
+                    merged_cal = act_cal if act_cal > 0 else float(ex.get("active_calories") or 0.0)
+                    merged_dist = dist_km if dist_km > 0 else float(ex.get("distance_km") or 0.0)
+                    merged_wmin = int(d["workout_minutes"]) if int(d["workout_minutes"]) > 0 else int(ex.get("workout_minutes") or 0)
+                    merged_hr_s = hr_json or str(ex.get("hr_series") or "")
+                    merged_st_s = st_json or str(ex.get("steps_series") or "")
+                    merged_cal_s = cal_json or str(ex.get("calories_series") or "")
+                    merged_stages = stages_json or str(ex.get("sleep_stages") or "")
+
+                    db.execute(
+                        """
+                        UPDATE health_metrics SET
+                            steps = ?, sleep_minutes = ?, bed_time = ?, wake_time = ?,
+                            resting_hr = ?, avg_hr = ?, active_calories = ?, distance_km = ?,
+                            workout_minutes = ?, hr_series = ?, steps_series = ?, calories_series = ?,
+                            sleep_stages = ?, updated_at = CURRENT_TIMESTAMP
+                        WHERE date = ?
+                        """,
+                        (
+                            merged_steps,
+                            merged_sleep,
+                            merged_bed,
+                            merged_wake,
+                            merged_rhr,
+                            merged_ahr,
+                            merged_cal,
+                            merged_dist,
+                            merged_wmin,
+                            merged_hr_s,
+                            merged_st_s,
+                            merged_cal_s,
+                            merged_stages,
+                            d_iso,
+                        ),
+                    )
+                    days_updated += 1
+                    pending_ops += 1
+
+            if pending_ops >= 40:
+                db.commit()
+                pending_ops = 0
+
+        # Workouts deduplication & Strava enrichment
+        existing_workouts = [
+            dict(r)
+            for r in db.execute(
+                "SELECT id, strava_id, date, start_time, sport_type, duration_sec, distance_m, calories, avg_hr, max_hr, source "
+                "FROM health_workouts"
+            ).fetchall()
+        ]
+        by_strava_id = {str(w["strava_id"]): w for w in existing_workouts}
+        non_mifit_by_date: Dict[str, List[Dict[str, Any]]] = {}
+        for w in existing_workouts:
+            if not str(w["strava_id"]).startswith("mifit:"):
+                non_mifit_by_date.setdefault(str(w["date"]), []).append(w)
+
+        for w in workouts_parsed:
+            sid = w["strava_id"]
+            if sid in by_strava_id:
+                exw = by_strava_id[sid]
+                new_wsig = (
+                    int(w["duration_sec"]),
+                    round(float(w["distance_m"])),
+                    round(float(w["calories"])),
+                    round(float(w["avg_hr"])),
+                )
+                old_wsig = (
+                    int(exw.get("duration_sec") or 0),
+                    round(float(exw.get("distance_m") or 0.0)),
+                    round(float(exw.get("calories") or 0.0)),
+                    round(float(exw.get("avg_hr") or 0.0)),
+                )
+                if new_wsig == old_wsig:
+                    workouts_skipped_unchanged += 1
+                else:
+                    db.execute(
+                        """
+                        UPDATE health_workouts SET
+                            sport_type = ?, name = ?, duration_sec = ?, distance_m = ?,
+                            calories = ?, avg_hr = ?, max_hr = ?, raw_json = ?, updated_at = CURRENT_TIMESTAMP
+                        WHERE strava_id = ?
+                        """,
+                        (
+                            w["sport_type"],
+                            w["name"],
+                            w["duration_sec"],
+                            w["distance_m"],
+                            w["calories"],
+                            w["avg_hr"],
+                            w["max_hr"],
+                            w["raw_json"],
+                            sid,
+                        ),
+                    )
+                    workouts_updated += 1
+                    pending_ops += 1
+            else:
+                # Check if a Strava workout already exists at roughly the same time & duration
+                w_min = _hhmm_to_minutes(w["start_time"])
+                matched_strava: Optional[Dict[str, Any]] = None
+                for cand in non_mifit_by_date.get(w["date"], []):
+                    c_min = _hhmm_to_minutes(str(cand.get("start_time") or ""))
+                    if w_min is None or c_min is None or abs(w_min - c_min) > 10:
+                        continue
+                    ex_dur = int(cand.get("duration_sec") or 0)
+                    tol = max(300.0, ex_dur * 0.25)
+                    if abs(w["duration_sec"] - ex_dur) <= tol:
+                        matched_strava = cand
+                        break
+
+                if matched_strava is not None:
+                    new_cal = float(matched_strava.get("calories") or 0.0)
+                    new_ahr = float(matched_strava.get("avg_hr") or 0.0)
+                    new_mhr = float(matched_strava.get("max_hr") or 0.0)
+                    new_dist = float(matched_strava.get("distance_m") or 0.0)
+                    need_enrich = (
+                        (new_cal <= 0 and w["calories"] > 0)
+                        or (new_ahr <= 0 and w["avg_hr"] > 0)
+                        or (new_mhr <= 0 and w["max_hr"] > 0)
+                        or (new_dist <= 0 and w["distance_m"] > 0)
+                    )
+                    if need_enrich:
+                        db.execute(
+                            """
+                            UPDATE health_workouts SET
+                                calories = ?, avg_hr = ?, max_hr = ?, distance_m = ?, updated_at = CURRENT_TIMESTAMP
+                            WHERE id = ?
+                            """,
+                            (
+                                w["calories"] if new_cal <= 0 else new_cal,
+                                w["avg_hr"] if new_ahr <= 0 else new_ahr,
+                                w["max_hr"] if new_mhr <= 0 else new_mhr,
+                                w["distance_m"] if new_dist <= 0 else new_dist,
+                                matched_strava["id"],
+                            ),
+                        )
+                        workouts_enriched_strava += 1
+                        pending_ops += 1
+                    else:
+                        workouts_skipped_unchanged += 1
+                else:
+                    db.execute(
+                        """
+                        INSERT INTO health_workouts
+                        (strava_id, date, start_time, sport_type, name, duration_sec, distance_m,
+                         calories, avg_hr, max_hr, source, raw_json, updated_at)
+                        VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'mi_fitness', ?, CURRENT_TIMESTAMP)
+                        """,
+                        (
+                            sid,
+                            w["date"],
+                            w["start_time"],
+                            w["sport_type"],
+                            w["name"],
+                            w["duration_sec"],
+                            w["distance_m"],
+                            w["calories"],
+                            w["avg_hr"],
+                            w["max_hr"],
+                            w["raw_json"],
+                        ),
+                    )
+                    workouts_inserted += 1
+                    pending_ops += 1
+
+            if pending_ops >= 40:
+                db.commit()
+                pending_ops = 0
+
+        db.commit()
+    finally:
+        if owns_conn:
+            db.close()
+
+    sorted_dates = sorted(daily.keys())
+    return {
+        "status": "ok",
+        "date_min": sorted_dates[0] if sorted_dates else "",
+        "date_max": sorted_dates[-1] if sorted_dates else "",
+        "days_total_parsed": len(daily),
+        "days_inserted": days_inserted,
+        "days_updated": days_updated,
+        "days_skipped_unchanged": days_skipped_unchanged,
+        "days_with_sleep_stages": days_with_sleep_stages,
+        "workouts_total_parsed": len(workouts_parsed),
+        "workouts_inserted": workouts_inserted,
+        "workouts_updated": workouts_updated,
+        "workouts_enriched_strava": workouts_enriched_strava,
+        "workouts_skipped_unchanged": workouts_skipped_unchanged,
+    }

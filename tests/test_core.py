@@ -1973,6 +1973,114 @@ class TestLifeHubCore(unittest.TestCase):
         finally:
             conn.close()
 
+    def test_mifitness_zip_import_and_deduplication(self):
+        import datetime
+        import io
+        import json
+        import sqlite3
+        import zipfile
+        from app.routers.mifitness_import import import_mifitness_zip
+
+        conn = sqlite3.connect(":memory:", check_same_thread=False)
+        conn.row_factory = sqlite3.Row
+        conn.executescript(
+            """
+            CREATE TABLE health_metrics (
+                id INTEGER PRIMARY KEY AUTOINCREMENT, date TEXT NOT NULL UNIQUE, steps INTEGER DEFAULT 0,
+                sleep_minutes INTEGER DEFAULT 0, bed_time TEXT DEFAULT '', wake_time TEXT DEFAULT '',
+                resting_hr INTEGER DEFAULT 0, avg_hr INTEGER DEFAULT 0, active_calories REAL DEFAULT 0,
+                distance_km REAL DEFAULT 0, workout_minutes INTEGER DEFAULT 0, water_ml INTEGER DEFAULT 0,
+                hr_series TEXT DEFAULT '', steps_series TEXT DEFAULT '', calories_series TEXT DEFAULT '',
+                sleep_stages TEXT DEFAULT '', ai_review TEXT DEFAULT '', source TEXT DEFAULT 'apple_health',
+                raw_json TEXT DEFAULT '', updated_at DATETIME DEFAULT CURRENT_TIMESTAMP
+            );
+            CREATE TABLE health_workouts (
+                id INTEGER PRIMARY KEY AUTOINCREMENT, strava_id TEXT UNIQUE NOT NULL, date TEXT NOT NULL,
+                start_time TEXT DEFAULT '', sport_type TEXT DEFAULT 'Workout', name TEXT DEFAULT '',
+                duration_sec INTEGER DEFAULT 0, distance_m REAL DEFAULT 0, calories REAL DEFAULT 0,
+                avg_hr REAL DEFAULT 0, max_hr REAL DEFAULT 0, source TEXT DEFAULT 'strava',
+                raw_json TEXT DEFAULT '{}', streams_json TEXT DEFAULT '',
+                created_at DATETIME DEFAULT CURRENT_TIMESTAMP, updated_at DATETIME DEFAULT CURRENT_TIMESTAMP
+            );
+            """
+        )
+
+        vn_tz = datetime.timezone(datetime.timedelta(hours=7))
+        dt_day = datetime.datetime(2026, 12, 8, 8, 0, tzinfo=vn_tz)
+        ts_day = int(dt_day.timestamp())
+        bed_ts = int(datetime.datetime(2026, 12, 7, 23, 0, tzinfo=vn_tz).timestamp())
+        wake_ts = int(datetime.datetime(2026, 12, 8, 6, 30, tzinfo=vn_tz).timestamp())
+        w1_ts = int(datetime.datetime(2026, 12, 8, 17, 30, tzinfo=vn_tz).timestamp())
+        w2_ts = int(datetime.datetime(2026, 12, 8, 19, 0, tzinfo=vn_tz).timestamp())
+
+        # Pre-seed a Strava workout matching w1_ts (17:32, 1800s) with missing calories & HR
+        conn.execute(
+            "INSERT INTO health_workouts (strava_id, date, start_time, sport_type, name, duration_sec, distance_m, calories, avg_hr, max_hr, source) "
+            "VALUES ('999001', '2026-12-08', '17:32', 'Run', 'Afternoon Run', 1800, 4200, 0, 0, 0, 'strava')"
+        )
+        conn.commit()
+
+        buf = io.BytesIO()
+        with zipfile.ZipFile(buf, "w", compression=zipfile.ZIP_DEFLATED) as zf:
+            fitness_rows = [
+                "Uid,Sid,Key,Time,Value,UpdateTime",
+                f'1,1,heart_rate,{ts_day},"{json.dumps({"time": ts_day, "bpm": 72}).replace(chr(34), chr(34)*2)}",{ts_day}',
+                f'1,1,resting_heart_rate,{ts_day},"{json.dumps({"date_time": ts_day, "bpm": 56}).replace(chr(34), chr(34)*2)}",{ts_day}',
+                f'1,1,steps,{ts_day},"{json.dumps({"time": ts_day, "steps": 1200, "distance": 900, "calories": 45}).replace(chr(34), chr(34)*2)}",{ts_day}',
+                f'1,1,calories,{ts_day},"{json.dumps({"time": ts_day, "calories": 50}).replace(chr(34), chr(34)*2)}",{ts_day}',
+                f'1,1,sleep,{wake_ts},"{json.dumps({"bedtime": bed_ts, "wake_up_time": wake_ts, "duration": 450, "has_stage": True, "sleep_deep_duration": 110, "sleep_light_duration": 230, "sleep_rem_duration": 95, "sleep_awake_duration": 15}).replace(chr(34), chr(34)*2)}",{wake_ts}',
+            ]
+            zf.writestr("20261210_1_MiFitness_hlth_center_fitness_data.csv", "\n".join(fitness_rows))
+
+            agg_rows = [
+                "Uid,Sid,Tag,Key,Time,Value,UpdateTime",
+                f'1,1,daily_report,steps,{ts_day},"{json.dumps({"steps": 9876, "distance": 7100}).replace(chr(34), chr(34)*2)}",{ts_day}',
+                f'1,1,daily_report,calories,{ts_day},"{json.dumps({"calories": 610}).replace(chr(34), chr(34)*2)}",{ts_day}',
+                f'1,1,daily_report,heart_rate,{ts_day},"{json.dumps({"avg_hr": 74, "avg_rhr": 56}).replace(chr(34), chr(34)*2)}",{ts_day}',
+            ]
+            zf.writestr("20261210_1_MiFitness_hlth_center_aggregated_fitness_data.csv", "\n".join(agg_rows))
+
+            sport_rows = [
+                "Uid,Sid,Key,Time,Category,Value,UpdateTime",
+                f'1,1,outdoor_running,{w1_ts},run,"{json.dumps({"start_time": w1_ts, "duration": 1820, "distance": 4250, "calories": 320, "avg_hrm": 152, "max_hrm": 175}).replace(chr(34), chr(34)*2)}",{w1_ts}',
+                f'1,1,badminton,{w2_ts},other,"{json.dumps({"start_time": w2_ts, "duration": 3600, "distance": 0, "calories": 480, "avg_hrm": 141, "max_hrm": 168}).replace(chr(34), chr(34)*2)}",{w2_ts}',
+            ]
+            zf.writestr("20261210_1_MiFitness_hlth_center_sport_record.csv", "\n".join(sport_rows))
+
+        zip_bytes = buf.getvalue()
+        try:
+            res1 = import_mifitness_zip(zip_bytes, conn=conn)
+            self.assertEqual(res1["days_inserted"], 1)
+            self.assertEqual(res1["days_with_sleep_stages"], 1)
+            self.assertEqual(res1["workouts_enriched_strava"], 1)
+            self.assertEqual(res1["workouts_inserted"], 1)
+
+            hm = conn.execute("SELECT * FROM health_metrics WHERE date = '2026-12-08'").fetchone()
+            self.assertEqual(hm["steps"], 9876)
+            self.assertEqual(hm["sleep_minutes"], 450)
+            self.assertEqual(hm["bed_time"], "23:00")
+            self.assertEqual(hm["wake_time"], "06:30")
+            stages = json.loads(hm["sleep_stages"])
+            self.assertEqual(stages["deep"], 110)
+            self.assertEqual(stages["rem"], 95)
+
+            # Should have 2 workouts total (enriched Strava + 1 new badminton), NOT 3
+            self.assertEqual(conn.execute("SELECT COUNT(*) FROM health_workouts").fetchone()[0], 2)
+            strava_row = conn.execute("SELECT calories, avg_hr FROM health_workouts WHERE strava_id = '999001'").fetchone()
+            self.assertEqual(strava_row["calories"], 320.0)
+            self.assertEqual(strava_row["avg_hr"], 152.0)
+
+            # Second import of the exact same archive must skip everything cleanly
+            res2 = import_mifitness_zip(zip_bytes, conn=conn)
+            self.assertEqual(res2["days_inserted"], 0)
+            self.assertEqual(res2["days_updated"], 0)
+            self.assertEqual(res2["days_skipped_unchanged"], 1)
+            self.assertEqual(res2["workouts_inserted"], 0)
+            self.assertEqual(res2["workouts_enriched_strava"], 0)
+            self.assertEqual(res2["workouts_skipped_unchanged"], 2)
+        finally:
+            conn.close()
+
 
 if __name__ == "__main__":
     unittest.main()

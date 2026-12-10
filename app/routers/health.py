@@ -8,7 +8,7 @@ import re
 import secrets
 from typing import Any, Dict, List, Optional, Tuple
 
-from fastapi import APIRouter, HTTPException, Query, Request
+from fastapi import APIRouter, File, Form, HTTPException, Query, Request, UploadFile
 from pydantic import BaseModel
 
 from app.database import get_db_connection
@@ -1289,3 +1289,20 @@ async def post_sync_health_workouts(per_page: int = Query(30, ge=1, le=100)):
 async def get_health_workout_streams(strava_id: str):
     from app.routers.strava_sync import get_or_fetch_workout_streams
     return await asyncio.to_thread(get_or_fetch_workout_streams, strava_id)
+
+
+@router.post("/api/health/import/mifitness")
+async def post_import_mifitness_zip(
+    file: UploadFile = File(...),
+    password: str = Form(""),
+):
+    from app.routers.mifitness_import import import_mifitness_zip
+    raw_bytes = await file.read()
+    if not raw_bytes:
+        raise HTTPException(status_code=400, detail="Uploaded file is empty")
+    try:
+        return await asyncio.to_thread(import_mifitness_zip, raw_bytes, password)
+    except RuntimeError as e:
+        raise HTTPException(status_code=400, detail=f"Invalid ZIP password or archive: {e}")
+    except Exception as e:
+        raise HTTPException(status_code=400, detail=f"Mi Fitness import failed: {e}")
