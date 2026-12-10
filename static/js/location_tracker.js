@@ -241,8 +241,8 @@
 
   window.shiftRoutesDay = function (delta) {
     const base = currentRouteDate || getTodayIsoVN();
-    const d = new Date(`${base}T00:00:00`);
-    d.setDate(d.getDate() + delta);
+    const parts = base.split('-').map(Number);
+    const d = new Date(Date.UTC(parts[0], parts[1] - 1, parts[2] + Number(delta || 0)));
     const nextIso = d.toISOString().slice(0, 10);
     window.loadRoutesDay(nextIso);
   };

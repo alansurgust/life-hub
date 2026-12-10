@@ -316,9 +316,13 @@
 
             <!-- 5. Routes Tab Controls -->
             <div id="headerRoutesControls" class="hidden flex items-center gap-1.5">
-              <button type="button" onclick="shiftRoutesDay(-1)" class="px-2.5 py-1.5 rounded-xl bg-[#F2E4DC] hover:bg-[#E2E5DE] text-[#352116] text-xs font-bold cursor-pointer" title="Ngày trước">‹</button>
-              <input type="date" id="routesDateInput" onchange="loadRoutesDay(this.value)" class="px-3 py-1.5 rounded-xl bg-[#FFF9F6] border border-[#BABDB2] text-xs font-bold text-[#352116]" />
-              <button type="button" onclick="shiftRoutesDay(1)" class="px-2.5 py-1.5 rounded-xl bg-[#F2E4DC] hover:bg-[#E2E5DE] text-[#352116] text-xs font-bold cursor-pointer" title="Ngày sau">›</button>
+              <button type="button" onclick="shiftRoutesDay(-1)" class="w-8 h-8 flex items-center justify-center rounded-xl bg-[#FFF9F6] hover:bg-[#F2E4DC] border border-[#BABDB2] text-[#352116] shadow-2xs transition cursor-pointer" title="Ngày trước">
+                <i data-lucide="chevron-left" class="w-4 h-4"></i>
+              </button>
+              <input type="date" id="routesDateInput" onchange="loadRoutesDay(this.value)" class="h-8 text-xs font-bold px-3 rounded-xl bg-[#FFF9F6] border border-[#BABDB2] text-[#352116] shadow-2xs cursor-pointer" />
+              <button type="button" onclick="shiftRoutesDay(1)" class="w-8 h-8 flex items-center justify-center rounded-xl bg-[#FFF9F6] hover:bg-[#F2E4DC] border border-[#BABDB2] text-[#352116] shadow-2xs transition cursor-pointer" title="Ngày sau">
+                <i data-lucide="chevron-right" class="w-4 h-4"></i>
+              </button>
             </div>
 
             <!-- 6. Health Tab Controls -->
