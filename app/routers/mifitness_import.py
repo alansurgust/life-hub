@@ -488,7 +488,7 @@ def import_mifitness_zip(
         existing_workouts = [
             dict(r)
             for r in db.execute(
-                "SELECT id, strava_id, date, start_time, sport_type, duration_sec, distance_m, calories, avg_hr, max_hr, source "
+                "SELECT id, strava_id, date, start_time, sport_type, duration_sec, distance_m, calories, avg_hr, max_hr, source, raw_json "
                 "FROM health_workouts"
             ).fetchall()
         ]
@@ -557,17 +557,34 @@ def import_mifitness_zip(
                     new_ahr = float(matched_strava.get("avg_hr") or 0.0)
                     new_mhr = float(matched_strava.get("max_hr") or 0.0)
                     new_dist = float(matched_strava.get("distance_m") or 0.0)
+                    try:
+                        strava_raw = json.loads(str(matched_strava.get("raw_json") or "{}"))
+                        if not isinstance(strava_raw, dict):
+                            strava_raw = {}
+                    except Exception:
+                        strava_raw = {}
+                    try:
+                        mifit_raw = json.loads(str(w.get("raw_json") or "{}"))
+                        if not isinstance(mifit_raw, dict):
+                            mifit_raw = {}
+                    except Exception:
+                        mifit_raw = {}
+                    need_embed_mifit = bool(mifit_raw) and ("mi_fitness" not in strava_raw or matched_strava.get("source") != "strava+mi_fitness")
                     need_enrich = (
-                        (new_cal <= 0 and w["calories"] > 0)
+                        need_embed_mifit
+                        or (new_cal <= 0 and w["calories"] > 0)
                         or (new_ahr <= 0 and w["avg_hr"] > 0)
                         or (new_mhr <= 0 and w["max_hr"] > 0)
                         or (new_dist <= 0 and w["distance_m"] > 0)
                     )
                     if need_enrich:
+                        if mifit_raw:
+                            strava_raw["mi_fitness"] = mifit_raw
                         db.execute(
                             """
                             UPDATE health_workouts SET
-                                calories = ?, avg_hr = ?, max_hr = ?, distance_m = ?, updated_at = CURRENT_TIMESTAMP
+                                calories = ?, avg_hr = ?, max_hr = ?, distance_m = ?,
+                                source = 'strava+mi_fitness', raw_json = ?, updated_at = CURRENT_TIMESTAMP
                             WHERE id = ?
                             """,
                             (
@@ -575,6 +592,7 @@ def import_mifitness_zip(
                                 w["avg_hr"] if new_ahr <= 0 else new_ahr,
                                 w["max_hr"] if new_mhr <= 0 else new_mhr,
                                 w["distance_m"] if new_dist <= 0 else new_dist,
+                                json.dumps(strava_raw, ensure_ascii=False),
                                 matched_strava["id"],
                             ),
                         )

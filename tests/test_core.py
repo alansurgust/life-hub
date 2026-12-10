@@ -2066,9 +2066,11 @@ class TestLifeHubCore(unittest.TestCase):
 
             # Should have 2 workouts total (enriched Strava + 1 new badminton), NOT 3
             self.assertEqual(conn.execute("SELECT COUNT(*) FROM health_workouts").fetchone()[0], 2)
-            strava_row = conn.execute("SELECT calories, avg_hr FROM health_workouts WHERE strava_id = '999001'").fetchone()
+            strava_row = conn.execute("SELECT calories, avg_hr, source, raw_json FROM health_workouts WHERE strava_id = '999001'").fetchone()
             self.assertEqual(strava_row["calories"], 320.0)
             self.assertEqual(strava_row["avg_hr"], 152.0)
+            self.assertEqual(strava_row["source"], "strava+mi_fitness")
+            self.assertIn("mi_fitness", json.loads(strava_row["raw_json"]))
 
             # Second import of the exact same archive must skip everything cleanly
             res2 = import_mifitness_zip(zip_bytes, conn=conn)

@@ -333,12 +333,12 @@
   }
 
   let _hypnoRenderedRects = [];
-  let _hypnoHoverX = null;
+  let _hypnoResizeObs = null;
 
   function renderSleepHypnogram(targetDateIso) {
     const barWrap = document.getElementById('healthSleepBarChartWrap');
     const hypnoWrap = document.getElementById('healthSleepHypnogramWrap');
-    const canvas = document.getElementById('healthSleepHypnoCanvas');
+    const svg = document.getElementById('healthSleepHypnoSvg');
     const box = document.getElementById('healthSleepHypnoBox');
     const tooltip = document.getElementById('healthSleepHypnoTooltip');
     const legendEl = document.getElementById('healthSleepHypnoLegend');
@@ -382,23 +382,24 @@
       `;
     }
 
-    if (!canvas || !box) return;
-    const dpr = window.devicePixelRatio || 1;
-    const w = box.clientWidth || 320;
+    if (!svg || !box) return;
+    box.dataset.currentDate = targetDateIso;
+    const w = box.clientWidth;
     const h = box.clientHeight || 160;
-    canvas.width = w * dpr;
-    canvas.height = h * dpr;
-    const ctx = canvas.getContext('2d');
-    ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
-    ctx.clearRect(0, 0, w, h);
+    if (!w || w < 20) {
+      requestAnimationFrame(() => {
+        if ((box.clientWidth || 0) >= 20) renderSleepHypnogram(box.dataset.currentDate || targetDateIso);
+      });
+    }
+    const vw = Math.max(300, w || 520);
+    const vh = Math.max(140, h);
+    svg.setAttribute('viewBox', `0 0 ${vw} ${vh}`);
+    svg.setAttribute('preserveAspectRatio', 'none');
     _hypnoRenderedRects = [];
 
     if (!segs.length) {
       if (tooltip) tooltip.classList.add('hidden');
-      ctx.fillStyle = '#9BA59D';
-      ctx.font = '600 11px sans-serif';
-      ctx.textAlign = 'center';
-      ctx.fillText('No sleep stage timeline for this day.', w / 2, h / 2);
+      svg.innerHTML = `<text x="${vw / 2}" y="${vh / 2}" text-anchor="middle" fill="#9BA59D" font-size="11" font-weight="600">No sleep stage timeline for this day.</text>`;
       return;
     }
 
@@ -410,25 +411,17 @@
     };
 
     const padX = 8;
-    const drawW = Math.max(40, w - padX * 2);
+    const drawW = Math.max(40, vw - padX * 2);
     const totMin = segs.reduce((acc, s) => acc + Math.max(1, Number(s.duration_min || 1)), 0);
     const hasTs = segs.every((s) => Number(s.start_ts || 0) > 0 && Number(s.end_ts || 0) > Number(s.start_ts || 0));
     const minTs = hasTs ? Number(segs[0].start_ts) : 0;
     const maxTs = hasTs ? Math.max(minTs + 60, Number(segs[segs.length - 1].end_ts)) : totMin;
 
-    // Subtle dashed horizontal tier guidelines
-    ctx.save();
-    ctx.setLineDash([3, 3]);
-    ctx.strokeStyle = 'rgba(186, 189, 178, 0.45)';
-    ctx.lineWidth = 1;
+    const parts = [];
     [0.24, 0.46, 0.74].forEach((pct) => {
-      const yy = Math.round(h * pct) + 0.5;
-      ctx.beginPath();
-      ctx.moveTo(padX, yy);
-      ctx.lineTo(w - padX, yy);
-      ctx.stroke();
+      const yy = Math.round(vh * pct) + 0.5;
+      parts.push(`<line x1="${padX}" y1="${yy}" x2="${vw - padX}" y2="${yy}" stroke="rgba(186,189,178,0.5)" stroke-width="1" stroke-dasharray="3 3" shape-rendering="crispEdges" />`);
     });
-    ctx.restore();
 
     let curMin = 0;
     let prevRect = null;
@@ -444,57 +437,51 @@
         curMin += dur;
         x2 = padX + (curMin / totMin) * drawW;
       }
-      const bw = Math.max(2, x2 - x1);
-      const y1 = Math.round(h * st.topPct);
-      const y2 = Math.round(h * st.botPct);
+      const rx1 = Math.round(x1 * 10) / 10;
+      const bw = Math.max(2, Math.round((x2 - x1) * 10) / 10);
+      const y1 = Math.round(vh * st.topPct);
+      const y2 = Math.round(vh * st.botPct);
       const bh = Math.max(6, y2 - y1);
 
       if (prevRect) {
-        const cx = x1;
         const cyTop = Math.min(prevRect.y1, y1);
         const cyBot = Math.max(prevRect.y2, y2);
-        ctx.fillStyle = st.color;
-        ctx.globalAlpha = 0.45;
-        ctx.fillRect(cx - 1, cyTop, 2, Math.max(2, cyBot - cyTop));
-        ctx.globalAlpha = 1.0;
+        parts.push(`<line x1="${rx1}" y1="${cyTop}" x2="${rx1}" y2="${cyBot}" stroke="${st.color}" stroke-opacity="0.45" stroke-width="1.5" />`);
       }
 
-      ctx.fillStyle = st.color;
-      ctx.beginPath();
-      if (ctx.roundRect) {
-        ctx.roundRect(x1, y1, bw, bh, 3);
-      } else {
-        ctx.rect(x1, y1, bw, bh);
-      }
-      ctx.fill();
-
-      const rectInfo = { x1, x2: x1 + bw, y1, y2, seg, style: st };
+      parts.push(`<rect x="${rx1}" y="${y1}" width="${bw}" height="${bh}" rx="3" ry="3" fill="${st.color}" />`);
+      const rectInfo = { x1: rx1, x2: rx1 + bw, y1, y2, seg, style: st };
       _hypnoRenderedRects.push(rectInfo);
       prevRect = rectInfo;
     });
 
-    if (_hypnoHoverX !== null) {
-      ctx.save();
-      ctx.strokeStyle = 'rgba(53, 33, 22, 0.45)';
-      ctx.lineWidth = 1;
-      ctx.beginPath();
-      ctx.moveTo(_hypnoHoverX, 4);
-      ctx.lineTo(_hypnoHoverX, h - 4);
-      ctx.stroke();
-      ctx.restore();
-    }
+    parts.push(`<line id="hypnoHoverLine" x1="0" y1="4" x2="0" y2="${vh - 4}" stroke="rgba(53,33,22,0.45)" stroke-width="1" style="display:none" />`);
+    svg.innerHTML = parts.join('');
 
     if (!box.dataset.hypnoBound) {
       box.dataset.hypnoBound = '1';
+      if (typeof ResizeObserver !== 'undefined' && !_hypnoResizeObs) {
+        _hypnoResizeObs = new ResizeObserver(() => {
+          if (_periods.sleep === 'day' && (box.clientWidth || 0) >= 20 && box.dataset.currentDate) {
+            renderSleepHypnogram(box.dataset.currentDate);
+          }
+        });
+        _hypnoResizeObs.observe(box);
+      }
       const handleMove = (clientX) => {
         if (!_hypnoRenderedRects.length) return;
         const bRect = box.getBoundingClientRect();
+        if (!bRect.width) return;
         const relX = Math.max(0, Math.min(bRect.width, clientX - bRect.left));
         const hit = _hypnoRenderedRects.find((r) => relX >= r.x1 && relX <= r.x2)
           || _hypnoRenderedRects.reduce((best, r) => (Math.abs((r.x1 + r.x2) / 2 - relX) < Math.abs((best.x1 + best.x2) / 2 - relX) ? r : best), _hypnoRenderedRects[0]);
         if (!hit) return;
-        _hypnoHoverX = relX;
-        renderSleepHypnogram(box.dataset.currentDate || targetDateIso);
+        const hLine = document.getElementById('hypnoHoverLine');
+        if (hLine) {
+          hLine.setAttribute('x1', relX.toFixed(1));
+          hLine.setAttribute('x2', relX.toFixed(1));
+          hLine.style.display = 'block';
+        }
         if (tooltip) {
           tooltip.innerHTML = `
             <div class="flex items-center gap-1.5 font-extrabold">
@@ -515,12 +502,11 @@
         if (ev.touches && ev.touches[0]) handleMove(ev.touches[0].clientX);
       }, { passive: true });
       box.addEventListener('mouseleave', () => {
-        _hypnoHoverX = null;
+        const hLine = document.getElementById('hypnoHoverLine');
+        if (hLine) hLine.style.display = 'none';
         if (tooltip) tooltip.classList.add('hidden');
-        renderSleepHypnogram(box.dataset.currentDate || targetDateIso);
       });
     }
-    box.dataset.currentDate = targetDateIso;
   }
 
   function renderPeriodChart(metric) {
@@ -1425,7 +1411,16 @@
     `;
 
     const hrVal = Number(w.avg_hr || 0) > 0 ? `${Math.round(Number(w.avg_hr))} bpm` : '--';
-    const hrSub = Number(w.max_hr || 0) > 0 ? `Max ${Math.round(Number(w.max_hr))} bpm` : 'No HR from Strava';
+    const hrSubParts = [];
+    if (Number(w.min_hr || 0) > 0) hrSubParts.push(`Min ${Math.round(Number(w.min_hr))}`);
+    if (Number(w.max_hr || 0) > 0) hrSubParts.push(`Max ${Math.round(Number(w.max_hr))}`);
+    const hrSub = hrSubParts.length ? `${hrSubParts.join(' · ')} bpm` : 'No HR recorded';
+
+    const srcLabel = w.source === 'strava+mi_fitness'
+      ? 'Strava + Mi Fitness'
+      : (w.source === 'mi_fitness' ? 'Mi Fitness' : 'Strava');
+    const sid = String(w.strava_id || '');
+    const isStravaStreamEligible = Boolean(sid && !sid.startsWith('mifit_') && !sid.startsWith('mifit:'));
 
     let html = `
       <div class="flex flex-wrap items-start justify-between gap-3 border-b border-[#BABDB2]/50 pb-3">
@@ -1439,6 +1434,7 @@
               <span class="font-bold text-[#3E5247]">${escapeHtmlStr(w.sport_type || 'Workout')}</span>
               <span>·</span>
               <span>${escapeHtmlStr([w.date, w.start_time].filter(Boolean).join(' at ') || '--')}</span>
+              <span class="px-2 py-0.5 rounded-full bg-[#EEF1ED] text-[#3E5247] text-[10px] font-bold">${escapeHtmlStr(srcLabel)}</span>
             </div>
           </div>
         </div>
@@ -1448,16 +1444,70 @@
       <div class="grid grid-cols-2 sm:grid-cols-3 gap-2.5">
         ${metricCard('Moving Time', w.duration_label || '0m', `${Number(w.duration_sec || 0).toLocaleString('en-US')}s`)}
         ${metricCard('Total Elapsed', w.elapsed_label || w.duration_label || '0m', `${Number(w.elapsed_sec || w.duration_sec || 0).toLocaleString('en-US')}s`)}
-        ${metricCard('Calories', Number(w.calories || 0) > 0 ? `${Math.round(Number(w.calories))} kcal` : '--', 'Active burn')}
-        ${metricCard('Distance', hasDist ? `${Number(w.distance_km).toFixed(2)} km` : '--', hasDist ? `${Math.round(Number(w.distance_m || 0)).toLocaleString('en-US')} m` : 'Indoor / stationary')}
+        ${metricCard('Calories', Number(w.calories || 0) > 0 ? `${Math.round(Number(w.calories))} kcal` : '--', Number(w.total_calories || 0) > 0 ? `Total ${w.total_calories} kcal` : 'Active burn')}
+        ${metricCard('Distance', hasDist ? `${Number(w.distance_km).toFixed(2)} km` : '--', hasDist ? `${Math.round(Number(w.distance_m || 0)).toLocaleString('en-US')} m` : (Number(w.steps || 0) > 0 ? `${w.steps.toLocaleString('en-US')} steps` : 'Indoor / stationary'))}
         ${metricCard('Pace / Speed', w.pace_label || '--', Number(w.avg_speed_kmh || 0) > 0 ? `Avg ${w.avg_speed_kmh} km/h · Max ${w.max_speed_kmh || 0} km/h` : '')}
         ${metricCard('Heart Rate', hrVal, hrSub)}
       </div>
 
+      ${isStravaStreamEligible ? `
       <div id="healthWorkoutChartsSection" class="space-y-3">
         <div class="rounded-xl border border-[#BABDB2]/60 bg-[#FFF0E9]/25 p-3 text-[11px] text-[#6F7C6B]">Loading Strava charts...</div>
-      </div>
+      </div>` : ''}
     `;
+
+    if (w.hr_zones) {
+      const z = w.hr_zones;
+      const zList = [
+        { label: 'Warm-up', sec: Number(z.warm_up || 0), color: '#8FA899' },
+        { label: 'Fat-burning', sec: Number(z.fat_burning || 0), color: '#567061' },
+        { label: 'Aerobic', sec: Number(z.aerobic || 0), color: '#3E5247' },
+        { label: 'Anaerobic', sec: Number(z.anaerobic || 0), color: '#E7A366' },
+        { label: 'Extreme', sec: Number(z.extreme || 0), color: '#D05D0A' },
+      ];
+      const zTot = Math.max(1, zList.reduce((acc, it) => acc + it.sec, 0));
+      html += `
+        <div class="rounded-xl border border-[#BABDB2]/70 bg-[#FFF0E9]/20 p-3 space-y-2">
+          <div class="flex items-center justify-between text-[11px]">
+            <span class="font-extrabold text-[#352116]">Heart Rate Zones</span>
+            <span class="text-[#6F7C6B] font-semibold">Mi Fitness</span>
+          </div>
+          <div class="space-y-1.5">
+            ${zList.map((it) => {
+              const pct = Math.round((it.sec / zTot) * 100);
+              const mins = Math.round(it.sec / 60);
+              const barPct = it.sec > 0 ? Math.max(4, pct) : 0;
+              return `
+                <div class="grid grid-cols-12 items-center gap-2 text-[11px] tabular-nums">
+                  <div class="col-span-4 font-semibold text-[#352116] flex items-center gap-1.5">
+                    <span class="w-2 h-2 rounded-full shrink-0" style="background:${it.color}"></span>
+                    <span>${it.label}</span>
+                  </div>
+                  <div class="col-span-5 h-2 rounded-full bg-[#BABDB2]/30 overflow-hidden">
+                    <div class="h-full rounded-full" style="width:${barPct}%; background:${it.color}"></div>
+                  </div>
+                  <div class="col-span-3 text-right font-bold text-[#6F7C6B]">${mins}m (${pct}%)</div>
+                </div>
+              `;
+            }).join('')}
+          </div>
+        </div>
+      `;
+    }
+
+    if (Number(w.train_effect || 0) > 0 || Number(w.train_load || 0) > 0 || Number(w.recover_time_hr || 0) > 0) {
+      html += `
+        <div class="rounded-xl border border-[#BABDB2]/60 bg-[#FFF0E9]/25 p-3 space-y-1.5">
+          <div class="text-[11px] font-extrabold text-[#352116]">Training Analysis (Mi Fitness)</div>
+          <div class="grid grid-cols-2 sm:grid-cols-4 gap-2 text-xs">
+            <div><span class="text-[#6F7C6B] text-[10px] block">Training Effect</span><strong class="tabular-nums">${w.train_effect || '--'}</strong></div>
+            <div><span class="text-[#6F7C6B] text-[10px] block">Training Load</span><strong class="tabular-nums">${w.train_load || '--'}</strong></div>
+            <div><span class="text-[#6F7C6B] text-[10px] block">Recovery</span><strong class="tabular-nums">${w.recover_time_hr ? `${w.recover_time_hr}h` : '--'}</strong></div>
+            <div><span class="text-[#6F7C6B] text-[10px] block">Vitality</span><strong class="tabular-nums">${w.vitality ? `+${w.vitality}` : '--'}</strong></div>
+          </div>
+        </div>
+      `;
+    }
 
     if (hasElev) {
       html += `
@@ -1502,8 +1552,7 @@
     panel.innerHTML = html;
     if (window.lucide) lucide.createIcons({ root: panel });
 
-    const sid = String(w.strava_id || '');
-    if (sid) {
+    if (isStravaStreamEligible) {
       if (_workoutStreamsCache[sid]) {
         renderWorkoutStreamsCharts(_workoutStreamsCache[sid], sid);
       } else {
