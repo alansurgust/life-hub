@@ -2862,6 +2862,26 @@ async def handle_telegram_update(update: Dict[str, Any]) -> bool:
                 except Exception:
                     pass
                 return True
+        if cb_data.startswith("journal_mood:"):
+            parts_jm = cb_data.split(":", 2)
+            jm_date = parts_jm[1] if len(parts_jm) > 1 else datetime.datetime.now(VN_TZ).date().isoformat()
+            jm_mood = parts_jm[2] if len(parts_jm) > 2 else "good"
+            mood_labels = {
+                "great": "😄 Great",
+                "good": "😊 Good",
+                "neutral": "😐 Okay",
+                "tired": "🥱 Tired",
+                "stressed": "😰 Stressed",
+            }
+            j_msg, _ = await synthesize_and_save_daily_journal(jm_date, override_mood=jm_mood)
+            await answer_callback_query(cb_id, f"Đã lưu tâm trạng {mood_labels.get(jm_mood, jm_mood)}!")
+            if cb_msg_id:
+                await edit_telegram_message(
+                    cb_chat_id,
+                    int(cb_msg_id),
+                    f"✨ Tâm trạng hôm nay: {mood_labels.get(jm_mood, jm_mood)}\n\n{j_msg}",
+                )
+            return True
         if cb_data.startswith("commute_alight:"):
             def _do_cb_alight():
                 from app.routers.commute import alight_bus_trip
@@ -3346,7 +3366,7 @@ async def handle_telegram_update(update: Dict[str, Any]) -> bool:
 
     low_nl = (text or "").strip().lower()
     m_board_line = re.match(
-        r"^(?:tôi\s+|mình\s+)?(?:mới\s+|vừa\s+)?lên\s+(?:xe\s+)?(?:buýt|buyt|bus|(?:tuyến\s+)?(e\d{1,2}|\d{2,3}[a-z]?))(?:\s+(e\d{1,2}|\d{2,3}[a-z]?))?$",
+        r"^(?:tôi\s+|mình\s+)?(?:(?:mới\s+|vừa\s+)?lên\s+(?:xe\s+)?(?:buýt|buyt|bus|tuyến)?\s*(e\d{1,2}|\d{2,3}[a-z]?)?|(?:xe\s+)?(?:buýt|buyt|bus)\s+(e\d{1,2}|\d{2,3}[a-z]?))$",
         low_nl,
     )
     if low_nl in ("lên bus", "len bus", "lên xe bus", "len xe bus", "lên xe buýt", "len xe buyt", "lên xe", "len xe") or m_board_line:
@@ -3365,7 +3385,11 @@ async def handle_telegram_update(update: Dict[str, Any]) -> bool:
         res_bus = await asyncio.to_thread(_do_board)
         await send_telegram_message(chat_id, f"{voice_prefix}{res_bus['reply_text']}", reply_markup=res_bus.get("reply_markup"))
         return bool(res_bus.get("ok"))
-    if low_nl in ("xuống xe", "xuong xe", "xuống bus", "xuong bus", "xuống xe buýt", "xuong xe buyt", "xuống xe bus", "xuong xe bus"):
+    if low_nl in (
+        "xuống xe", "xuong xe", "đã xuống", "da xuong", "đã xuống xe", "da xuong xe",
+        "xuống rồi", "xuong roi", "xuống bus", "xuong bus", "xuống xe buýt", "xuong xe buyt",
+        "xuống xe bus", "xuong xe bus",
+    ):
         def _do_alight():
             from app.routers.commute import alight_bus_trip
             conn = get_db_connection()

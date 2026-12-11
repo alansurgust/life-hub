@@ -959,9 +959,43 @@ async def webhook_health(request: Request):
     if not payload:
         raise HTTPException(status_code=400, detail="Empty health payload")
 
+    now_vn = datetime.datetime.now(VN_TZ)
+    today_vn = now_vn.date().isoformat()
+    yesterday_vn = (now_vn.date() - datetime.timedelta(days=1)).isoformat()
+    raw_date = str(payload.get("date") or payload.get("target_date") or "").strip()[:10]
+    has_sleep_in = (
+        _parse_int(payload.get("sleep_minutes")) > 0
+        or bool(str(payload.get("bed_time") or payload.get("sleep_start") or "").strip())
+        or bool(str(payload.get("wake_time") or payload.get("sleep_end") or "").strip())
+    )
+    sleep_date_explicit = str(payload.get("sleep_date") or "").strip()[:10]
+    should_split_sleep = (
+        has_sleep_in
+        and (
+            (sleep_date_explicit and sleep_date_explicit != raw_date)
+            or (not sleep_date_explicit and raw_date == yesterday_vn and now_vn.hour >= 5)
+        )
+    )
+
     conn = get_db_connection()
     try:
-        merged, ticked = upsert_health_metrics(conn, payload)
+        if should_split_sleep:
+            sleep_target = sleep_date_explicit or today_vn
+            day_payload = {
+                k: v
+                for k, v in payload.items()
+                if k not in ("sleep_minutes", "sleep_hours", "bed_time", "wake_time", "sleep_start", "sleep_end", "sleep_stages", "sleep_date")
+            }
+            sleep_payload: Dict[str, Any] = {"date": sleep_target}
+            for k in ("sleep_minutes", "sleep_hours", "bed_time", "wake_time", "sleep_start", "sleep_end", "sleep_stages", "source"):
+                if k in payload:
+                    sleep_payload[k] = payload[k]
+            merged, ticked_day = upsert_health_metrics(conn, day_payload)
+            merged_sleep, ticked_sleep = upsert_health_metrics(conn, sleep_payload)
+            ticked = list(dict.fromkeys(list(ticked_day or []) + list(ticked_sleep or [])))
+        else:
+            merged, ticked = upsert_health_metrics(conn, payload)
+            merged_sleep = None
         conn.commit()
     finally:
         conn.close()
@@ -973,6 +1007,9 @@ async def webhook_health(request: Request):
         conn_r = get_db_connection()
         try:
             conn_r.execute("UPDATE health_metrics SET ai_review = ? WHERE date = ?", (rev_json, merged["date"]))
+            if merged_sleep and merged_sleep.get("date") and merged_sleep["date"] != merged["date"]:
+                rev_s = await asyncio.to_thread(generate_doctor_health_review, merged_sleep, None)
+                conn_r.execute("UPDATE health_metrics SET ai_review = ? WHERE date = ?", (json.dumps(rev_s, ensure_ascii=False), merged_sleep["date"]))
             conn_r.commit()
         finally:
             conn_r.close()

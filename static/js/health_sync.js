@@ -958,10 +958,49 @@
     renderHrChart(target);
   }
 
+  function syncHealthDateDropdownUI(selEl) {
+    const lblEl = document.getElementById('healthDateDropdownLabel');
+    const menuEl = document.getElementById('healthDateDropdownMenu');
+    if (lblEl && selEl) {
+      const opt = selEl.options && selEl.selectedIndex >= 0 ? selEl.options[selEl.selectedIndex] : null;
+      lblEl.textContent = opt ? opt.textContent : (selEl.value || '--');
+    }
+    if (menuEl && selEl) {
+      menuEl.innerHTML = Array.from(selEl.options || []).map((o) => {
+        const active = o.value === selEl.value;
+        return `<button type="button" onclick="selectHealthDropdownDate('${o.value}')" class="w-full text-left px-2.5 py-1.5 rounded-xl font-bold transition cursor-pointer ${active ? 'bg-[#3E5247] text-[#FFF9F6]' : 'text-[#352116] hover:bg-[#F2E4DC]'}">${escapeHtmlStr(o.textContent)}</button>`;
+      }).join('');
+    }
+  }
+
+  window.toggleHealthDateDropdown = function (ev) {
+    if (ev && ev.stopPropagation) ev.stopPropagation();
+    const menuEl = document.getElementById('healthDateDropdownMenu');
+    if (!menuEl) return;
+    menuEl.classList.toggle('hidden');
+    if (!menuEl.classList.contains('hidden') && !window._healthDateOutsideBound) {
+      window._healthDateOutsideBound = true;
+      document.addEventListener('click', () => {
+        const m = document.getElementById('healthDateDropdownMenu');
+        if (m) m.classList.add('hidden');
+      });
+    }
+  };
+
+  window.selectHealthDropdownDate = function (dateIso) {
+    const sel = document.getElementById('dashHealthDateSelect');
+    const menuEl = document.getElementById('healthDateDropdownMenu');
+    if (menuEl) menuEl.classList.add('hidden');
+    if (!sel) return;
+    sel.value = dateIso;
+    window.renderSelectedHealthDay();
+  };
+
   window.renderSelectedHealthDay = function () {
     const sel = document.getElementById('dashHealthDateSelect');
     if (!sel || !_healthHistory.length) return;
     const chosen = _healthHistory.find((h) => h.date === sel.value) || _healthHistory[0];
+    syncHealthDateDropdownUI(sel);
     _offsets.steps = 0;
     _offsets.sleep = 0;
     _offsets.calories = 0;
@@ -981,6 +1020,7 @@
       : Math.max(0, curIdx - 1);
     if (nextIdx !== curIdx) {
       sel.selectedIndex = nextIdx;
+      sel.value = sel.options[nextIdx].value;
       window.renderSelectedHealthDay();
     }
   };
@@ -1006,9 +1046,7 @@
           selEl.innerHTML = _healthHistory
             .map((h) => `<option value="${h.date}">${h.date === _todayDate ? `${h.date} (Today)` : h.date}</option>`)
             .join('');
-          selEl.classList.remove('hidden');
-        } else {
-          selEl.classList.add('hidden');
+          syncHealthDateDropdownUI(selEl);
         }
       }
 
@@ -1213,7 +1251,7 @@
 
     let html = '';
     for (let i = 0; i < startOffset; i++) {
-      html += '<div class="h-12 rounded-xl bg-transparent"></div>';
+      html += '<div class="aspect-square w-full rounded-xl bg-transparent"></div>';
     }
 
     let activeDaysInMonth = 0;
@@ -1241,7 +1279,7 @@
 
       html += `
         <button type="button" onclick="selectWorkoutDate('${dateKey}')"
-          class="h-12 rounded-xl border ${cellClass} flex flex-col items-center justify-center p-1 transition cursor-pointer">
+          class="aspect-square w-full rounded-xl border ${cellClass} flex flex-col items-center justify-center p-1 transition cursor-pointer">
           <span class="text-[11px] leading-none tabular-nums">${d}</span>
         </button>
       `;

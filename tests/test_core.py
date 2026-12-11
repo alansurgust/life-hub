@@ -2193,6 +2193,83 @@ class TestLifeHubCore(unittest.TestCase):
         finally:
             conn.close()
 
+    def test_bus_directory_route_false_positive_and_freeform_boarding(self):
+        import sqlite3
+        from unittest.mock import patch
+        from app.ai.hanoi_bus_data import HANOI_BUS_DIRECTORY
+        from app.ai.route_planner import parse_route_query
+        from app.routers import commute
+
+        for line in ("31", "43", "54"):
+            self.assertIn(line, HANOI_BUS_DIRECTORY)
+
+        self.assertIsNone(parse_route_query("từ đầu tháng đến giờ tiêu hết bao nhiêu tiền"))
+        self.assertIsNone(parse_route_query("từ hôm qua đến nay chi tiêu hết bao nhiêu"))
+
+        conn = sqlite3.connect(":memory:")
+        conn.row_factory = sqlite3.Row
+        conn.executescript(
+            """
+            CREATE TABLE settings (key TEXT PRIMARY KEY, value TEXT);
+            CREATE TABLE saved_places (id INTEGER PRIMARY KEY AUTOINCREMENT, name TEXT UNIQUE, lat REAL, lon REAL, radius_m REAL DEFAULT 250);
+            CREATE TABLE location_points (
+                id INTEGER PRIMARY KEY AUTOINCREMENT, tst INTEGER NOT NULL, date TEXT NOT NULL, time TEXT NOT NULL,
+                lat REAL NOT NULL, lon REAL NOT NULL, acc INTEGER DEFAULT 0, vel INTEGER DEFAULT 0, batt INTEGER DEFAULT 100,
+                place_name TEXT DEFAULT '', raw_json TEXT DEFAULT '{}', created_at DATETIME DEFAULT CURRENT_TIMESTAMP
+            );
+            CREATE TABLE commute_sessions (
+                id INTEGER PRIMARY KEY AUTOINCREMENT, date TEXT NOT NULL, direction TEXT NOT NULL, status TEXT NOT NULL DEFAULT 'on_bus',
+                board_time TEXT NOT NULL, board_tst INTEGER NOT NULL, board_lat REAL DEFAULT 0, board_lon REAL DEFAULT 0, board_place TEXT DEFAULT '',
+                alight_time TEXT DEFAULT '', alight_tst INTEGER DEFAULT 0, alight_lat REAL DEFAULT 0, alight_lon REAL DEFAULT 0, alight_place TEXT DEFAULT '',
+                arrive_time TEXT DEFAULT '', arrive_tst INTEGER DEFAULT 0, arrive_lat REAL DEFAULT 0, arrive_lon REAL DEFAULT 0, arrive_place TEXT DEFAULT '',
+                bus_duration_min REAL DEFAULT 0, bus_distance_km REAL DEFAULT 0, bus_avg_speed_kmh REAL DEFAULT 0, jam_minutes REAL DEFAULT 0,
+                traffic_level TEXT DEFAULT 'clear', traffic_summary TEXT DEFAULT '', traffic_delay_min REAL DEFAULT 0,
+                walk_duration_min REAL DEFAULT 0, walk_distance_m REAL DEFAULT 0, walk_avg_speed_kmh REAL DEFAULT 0, total_duration_min REAL DEFAULT 0,
+                day_of_week INTEGER DEFAULT 0, hour_slot TEXT DEFAULT '', sample_count INTEGER DEFAULT 0, notes TEXT DEFAULT '',
+                created_at DATETIME DEFAULT CURRENT_TIMESTAMP, updated_at DATETIME DEFAULT CURRENT_TIMESTAMP
+            );
+            CREATE TABLE commute_samples (
+                id INTEGER PRIMARY KEY AUTOINCREMENT, session_id INTEGER NOT NULL, phase TEXT NOT NULL DEFAULT 'on_bus',
+                tst INTEGER NOT NULL, time TEXT DEFAULT '', lat REAL NOT NULL, lon REAL NOT NULL, vel_kmh REAL DEFAULT 0, acc INTEGER DEFAULT 0,
+                dist_to_dest_m REAL DEFAULT 0, traffic_level TEXT DEFAULT 'clear', traffic_delay_min REAL DEFAULT 0, map_eta_min REAL DEFAULT 0,
+                road_name TEXT DEFAULT '', created_at DATETIME DEFAULT CURRENT_TIMESTAMP
+            );
+            CREATE TABLE commute_stops (
+                id INTEGER PRIMARY KEY AUTOINCREMENT, direction TEXT NOT NULL, stop_type TEXT NOT NULL, name TEXT DEFAULT '',
+                lat REAL NOT NULL, lon REAL NOT NULL, sample_count INTEGER DEFAULT 1, avg_walk_m REAL DEFAULT 0, avg_walk_min REAL DEFAULT 0,
+                updated_at DATETIME DEFAULT CURRENT_TIMESTAMP, UNIQUE(direction, stop_type)
+            );
+            INSERT INTO saved_places (name, lat, lon, radius_m) VALUES ('Đại học Bách khoa Hà Nội (HUST)', 21.0045, 105.8431, 350);
+            INSERT INTO saved_places (name, lat, lon, radius_m) VALUES ('Home', 20.9951, 105.9453, 300);
+            """
+        )
+        try:
+            with (
+                patch.object(commute, "query_route_traffic", return_value={"distance_m": 2500.0, "duration_min": 12.0, "traffic_delay_min": 0.0, "traffic_level": "clear", "provider": "osrm"}),
+                patch("app.routers.location._resolve_stop_place_name", return_value="25 Lý Thường Kiệt"),
+            ):
+                conn.execute(
+                    "INSERT INTO location_points (date, tst, time, lat, lon, vel, acc, batt, place_name) "
+                    "VALUES ('2026-12-11', 1796950000, '07:10', 21.0045, 105.8431, 15, 10, 90, 'Đại học Bách khoa Hà Nội (HUST)')"
+                )
+                res_board = commute.start_bus_trip(conn, bus_line="31")
+                self.assertTrue(res_board["ok"])
+                self.assertIn("31", res_board["reply_text"])
+                self.assertIn("inline_keyboard", res_board["reply_markup"])
+
+                conn.execute(
+                    "INSERT INTO location_points (date, tst, time, lat, lon, vel, acc, batt, place_name) "
+                    "VALUES ('2026-12-11', 1796951200, '07:30', 21.0245, 105.8512, 2, 10, 88, '')"
+                )
+                res_alight = commute.alight_bus_trip(conn)
+                self.assertTrue(res_alight["ok"])
+                row = conn.execute("SELECT board_place, alight_place, notes FROM commute_sessions WHERE id = ?", (res_board["session_id"],)).fetchone()
+                self.assertEqual(row["board_place"], "Đại học Bách khoa Hà Nội (HUST)")
+                self.assertEqual(row["alight_place"], "25 Lý Thường Kiệt")
+                self.assertIn("bus_line:31", row["notes"])
+        finally:
+            conn.close()
+
 
 if __name__ == "__main__":
     unittest.main()

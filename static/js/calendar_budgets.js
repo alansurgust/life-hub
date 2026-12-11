@@ -224,7 +224,7 @@ function renderUnifiedCalendar() {
       const cells = [];
 
       for (let i = 0; i < startOffset; i++) {
-        cells.push('<div class="min-h-[92px] rounded-xl bg-[#FFF0E9]/30 border border-transparent"></div>');
+        cells.push('<div class="min-h-[68px] rounded-xl bg-[#FFF0E9]/30 border border-transparent"></div>');
       }
 
       for (let d = 1; d <= daysInMonth; d++) {
@@ -252,7 +252,7 @@ function renderUnifiedCalendar() {
         const more = dayEvents.length > 3 ? `<div class="text-[10px] font-bold text-[#6F7C6B] px-1">+${dayEvents.length - 3} more</div>` : '';
 
         cells.push(`
-          <div onclick="selectCalendarDay('${dateIso}')"${holidayTitle} class="min-h-[92px] rounded-xl border p-1.5 cursor-pointer transition flex flex-col gap-1 ${borderCls}">
+          <div onclick="selectCalendarDay('${dateIso}')"${holidayTitle} class="min-h-[68px] rounded-xl border p-1.5 cursor-pointer transition flex flex-col gap-1 ${borderCls}">
             <div class="flex items-center justify-between">
               <span class="text-xs font-extrabold ${isToday ? 'px-1.5 py-0.5 rounded-md bg-[#D05D0A] text-white' : (isHoliday ? 'text-[#203329]' : 'text-[#352116]')}">${d}</span>
             </div>

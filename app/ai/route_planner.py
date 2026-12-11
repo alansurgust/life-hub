@@ -286,9 +286,11 @@ def is_route_query(text: str) -> bool:
     if low in ("lên bus", "len bus", "xuống xe", "xuong xe", "hủy bus", "huy bus"):
         return False
     non_route_phrases = (
-        "đầu tháng", "đến giờ", "tới giờ", "hôm qua", "tuần trước", "tháng trước",
-        "bao nhiêu tiền", "bao tiền", "tiêu hết", "chi tiêu", "khoản nào", "tổng chi",
-        "giao dịch", "từ lúc", "từ sáng", "từ tối",
+        "đầu tháng", "cuối tháng", "đến giờ", "tới giờ", "đến nay", "tới nay",
+        "hôm qua", "hôm nay", "tuần này", "tháng này", "tuần trước", "tháng trước",
+        "bao nhiêu tiền", "bao tiền", "hết bao nhiêu", "tiêu hết", "chi tiêu",
+        "khoản nào", "tổng chi", "thu nhập", "số dư", "giao dịch",
+        "từ lúc", "từ sáng", "từ tối", "từ chiều", "từ trưa",
         "lưu lại", "ghi nhớ", "nhớ giúp", "note lại", "ghi chú",
     )
     if any(p in low for p in non_route_phrases):
@@ -352,6 +354,10 @@ def parse_route_query(text: str) -> Optional[Dict[str, str]]:
     origin_raw = _clean_place_phrase(m.group(1))
     dest_raw = _clean_place_phrase(m.group(2))
     if not origin_raw or not dest_raw:
+        return None
+    bad_frag = ("đầu tháng", "cuối tháng", "giờ", "tiêu", "chi", "tiền", "hôm nay", "hôm qua", "tháng", "tuần")
+    o_low, d_low = origin_raw.lower(), dest_raw.lower()
+    if any(b in o_low for b in bad_frag) and any(b in d_low for b in bad_frag):
         return None
     return {
         "origin_raw": origin_raw,

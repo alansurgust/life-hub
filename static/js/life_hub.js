@@ -492,17 +492,25 @@ function switchPlannerSubTab(sub) {
   const btnNewTodo = document.getElementById('headerBtnNewTodo');
   const btnClearTodos = document.getElementById('headerBtnClearTodos');
   const btnNewHabit = document.getElementById('headerBtnNewHabit');
+  const habitMonthCtrl = document.getElementById('headerHabitMonthControls');
 
   if (target === 'todos') {
     if (tView) tView.classList.remove('hidden');
     if (hView) hView.classList.add('hidden');
     if (tBtn) tBtn.className = 'flex items-center gap-1.5 px-4 py-1.5 rounded-xl text-xs font-bold transition cursor-pointer bg-[#FFF9F6] text-[#3E5247] shadow-2xs border border-[#BABDB2]/80';
     if (hBtn) hBtn.className = 'flex items-center gap-1.5 px-4 py-1.5 rounded-xl text-xs font-medium transition cursor-pointer text-[#6F7C6B] hover:text-[#352116]';
-    if (btnNewTodo) btnNewTodo.classList.remove('hidden');
+    if (btnNewTodo) {
+      btnNewTodo.classList.remove('hidden');
+      btnNewTodo.classList.add('md:inline-flex');
+    }
     if (btnClearTodos) btnClearTodos.classList.remove('hidden');
     if (btnNewHabit) {
       btnNewHabit.classList.remove('md:inline-flex');
       btnNewHabit.classList.add('hidden');
+    }
+    if (habitMonthCtrl) {
+      habitMonthCtrl.classList.remove('flex');
+      habitMonthCtrl.classList.add('hidden');
     }
     if (!lifeState.todos || lifeState.todos.length === 0) renderTodoSkeletons();
     loadTodos();
@@ -512,11 +520,18 @@ function switchPlannerSubTab(sub) {
     if (hView) hView.classList.remove('hidden');
     if (hBtn) hBtn.className = 'flex items-center gap-1.5 px-4 py-1.5 rounded-xl text-xs font-bold transition cursor-pointer bg-[#FFF9F6] text-[#3E5247] shadow-2xs border border-[#BABDB2]/80';
     if (tBtn) tBtn.className = 'flex items-center gap-1.5 px-4 py-1.5 rounded-xl text-xs font-medium transition cursor-pointer text-[#6F7C6B] hover:text-[#352116]';
-    if (btnNewTodo) btnNewTodo.classList.add('hidden');
+    if (btnNewTodo) {
+      btnNewTodo.classList.remove('md:inline-flex');
+      btnNewTodo.classList.add('hidden');
+    }
     if (btnClearTodos) btnClearTodos.classList.add('hidden');
     if (btnNewHabit) {
       btnNewHabit.classList.remove('hidden');
       btnNewHabit.classList.add('md:inline-flex');
+    }
+    if (habitMonthCtrl) {
+      habitMonthCtrl.classList.remove('hidden');
+      habitMonthCtrl.classList.add('flex');
     }
     if (!lifeState.habits || lifeState.habits.length === 0) renderHabitSkeletons();
     loadHabits();
@@ -659,9 +674,16 @@ function switchLifeTab(tabName) {
   const showNewSection = () => {
     if (currentTransitionId !== tabSwitchTransitionId) return;
 
-    // Reset scroll to top
+    // Reset scroll to top & lock outer scroll only on Calendar tab
     const sa = document.getElementById('mainScrollArea');
-    if (sa) sa.scrollTop = 0;
+    if (sa) {
+      sa.scrollTop = 0;
+      if (tabName === 'calendar') {
+        sa.classList.add('lg:overflow-y-hidden');
+      } else {
+        sa.classList.remove('lg:overflow-y-hidden');
+      }
+    }
     window.scrollTo(0, 0);
 
     // Instant tab switch (zero exit/enter lag)
@@ -861,7 +883,7 @@ function renderDashboard(data) {
   const overviewExpense = document.getElementById('dashOverviewExpense');
   if (pulseBalance && data.finance) {
     animateNumberValue(pulseBalance, data.finance.balance, 700, v => formatVND(v));
-    pulseBalance.className = `text-base sm:text-lg font-extrabold mt-2.5 truncate tabular-nums ${data.finance.balance >= 0 ? 'text-[#6F7C6B]' : 'text-[#D05D0A]'}`;
+    pulseBalance.className = `text-sm sm:text-base font-extrabold mt-2 whitespace-nowrap tabular-nums ${data.finance.balance >= 0 ? 'text-[#6F7C6B]' : 'text-[#D05D0A]'}`;
   }
   if (overviewIncome && data.finance) {
     overviewIncome.textContent = `+${formatVND(Math.abs(data.finance.total_income || 0))}`;

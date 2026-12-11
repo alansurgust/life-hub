@@ -505,10 +505,14 @@
       } else {
         histEl.innerHTML = items
           .map((it) => {
-            const dir = it.direction === 'home_to_hust' ? 'Home → HUST' : 'HUST → Home';
+            const fallbackDir = it.direction === 'home_to_hust' ? 'Home → HUST' : 'HUST → Home';
+            const bp = String(it.board_place || '').trim();
+            const ap = String(it.alight_place || it.arrive_place || '').trim();
+            const routeLbl = (bp && ap) ? `${bp} → ${ap}` : fallbackDir;
+            const lineBadge = it.bus_line ? ` <span class="px-1.5 py-0.5 rounded bg-[#EEF1ED] text-[#3E5247] text-[10px] font-bold">Bus ${escapeHtml(it.bus_line)}</span>` : '';
             const jamTxt = Number(it.jam_minutes || 0) > 0 ? ` • Tắc ${Math.round(it.jam_minutes)}p` : '';
             const walkTxt = Number(it.walk_distance_m || 0) > 0 ? ` • Đi bộ ${Math.round(it.walk_distance_m)}m (${Math.round(it.walk_duration_min || 0)}p)` : '';
-            return `<div class="flex items-center justify-between py-1.5 border-b border-[#BABDB2]/40 last:border-b-0"><div><span class="font-semibold text-[#352116]">${escapeHtml(it.date)} ${escapeHtml(it.board_time)}</span> · ${escapeHtml(dir)}</div><div class="text-[11px] text-[#6F7C6B]">Bus ${Math.round(it.bus_duration_min || 0)}p${escapeHtml(jamTxt)}${escapeHtml(walkTxt)} · <span class="font-bold text-[#352116]">${escapeHtml(it.status)}</span></div></div>`;
+            return `<div class="flex flex-wrap items-center justify-between gap-2 py-1.5 border-b border-[#BABDB2]/40 last:border-b-0"><div><span class="font-semibold text-[#352116]">${escapeHtml(it.date)} ${escapeHtml(it.board_time)}</span> · ${escapeHtml(routeLbl)}${lineBadge}</div><div class="text-[11px] text-[#6F7C6B]">Bus ${Math.round(it.bus_duration_min || 0)}p${escapeHtml(jamTxt)}${escapeHtml(walkTxt)} · <span class="font-bold text-[#352116]">${escapeHtml(it.status)}</span></div></div>`;
           })
           .join('');
       }

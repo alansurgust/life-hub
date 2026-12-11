@@ -434,6 +434,12 @@ def start_bus_trip(
     board_place = str(latest_pt["place_name"] or "") if latest_pt else ""
     if not board_place and (lat != 0.0 or lon != 0.0):
         board_place = _match_saved_place(lat, lon, places)
+    if not board_place and (lat != 0.0 or lon != 0.0):
+        try:
+            from app.routers.location import _resolve_stop_place_name
+            board_place = _resolve_stop_place_name(conn, lat, lon, [1])
+        except Exception:
+            pass
 
     direction = direction_override or _detect_direction(lat, lon, places, now)
     dest = _get_destination_place(places, direction)
@@ -454,14 +460,15 @@ def start_bus_trip(
     date_iso = now.date().isoformat()
     hour_slot = f"{now.hour:02d}:00"
     dow = now.weekday()
+    notes_val = f"bus_line:{bus_line_clean}" if bus_line_clean else ""
 
     cur = conn.cursor()
     cur.execute(
         """
         INSERT INTO commute_sessions (
             date, direction, status, board_time, board_tst, board_lat, board_lon, board_place,
-            traffic_level, traffic_delay_min, day_of_week, hour_slot, sample_count
-        ) VALUES (?, ?, 'on_bus', ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+            traffic_level, traffic_delay_min, day_of_week, hour_slot, sample_count, notes
+        ) VALUES (?, ?, 'on_bus', ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
         """,
         (
             date_iso,
@@ -476,6 +483,7 @@ def start_bus_trip(
             dow,
             hour_slot,
             1 if (lat != 0.0 or lon != 0.0) else 0,
+            notes_val,
         ),
     )
     session_id = int(cur.lastrowid)
@@ -507,32 +515,12 @@ def start_bus_trip(
 
     eta_info = compute_commute_eta(conn, target_direction=direction, now_vn=now)
     lbl = _direction_label(direction)
-    traffic_vi = {
-        "clear": "Thông thoáng",
-        "moderate": "Hơi đông",
-        "heavy": "Đông / chậm",
-        "jam": "Đang tắc đường",
-    }.get(str(init_traffic.get("traffic_level")), "Đang theo dõi qua GPS")
-
-    line_disp = f" ({bus_line_clean})" if bus_line_clean else ""
-    bus_info_block = ""
-    if bus_line_clean:
-        try:
-            from app.ai.hanoi_bus_data import format_bus_line_summary
-            bus_info_block = "\n" + format_bus_line_summary(bus_line_clean, compact=True)
-        except Exception:
-            bus_info_block = ""
-    reply = (
-        f"Đã ghi nhận lên xe buýt{line_disp} ({lbl}) lúc {board_time}.\n"
-        f"• Giao thông hiện tại: {traffic_vi}\n"
-        f"• Ước tính tổng thời gian còn lại: ~{eta_info['total_eta_min']} phút (dự kiến tới nơi {eta_info['eta_clock']})"
-        f"{bus_info_block}\n"
-        f"Bạn cứ chat bình thường, khi xuống trạm nhắn 'xuống xe' hoặc bấm nút bên dưới."
-    )
+    line_txt = f" tuyến {bus_line_clean}" if bus_line_clean else ""
+    place_txt = f" tại {board_place}" if board_place else ""
+    reply = f"🚌 Đã ghi nhận lên xe buýt{line_txt}{place_txt} lúc {board_time}."
     kb_bus = {
         "inline_keyboard": [[
-            {"text": "🚏 Đã xuống xe", "callback_data": f"commute_alight:{session_id}"},
-            {"text": "⏱️ Xem ETA", "callback_data": f"commute_eta:{session_id}"},
+            {"text": "✅ Đã xuống xe", "callback_data": f"commute_alight:{session_id}"},
         ]]
     }
     return {
@@ -574,6 +562,12 @@ def alight_bus_trip(conn, now_vn: Optional[datetime.datetime] = None) -> Dict[st
     alight_tst = int(now.timestamp())
     alight_time = now.strftime("%H:%M")
     alight_place = _match_saved_place(lat, lon, places) if (lat != 0.0 or lon != 0.0) else ""
+    if not alight_place and (lat != 0.0 or lon != 0.0):
+        try:
+            from app.routers.location import _resolve_stop_place_name
+            alight_place = _resolve_stop_place_name(conn, lat, lon, [1])
+        except Exception:
+            pass
 
     samples = [
         dict(r)
@@ -668,11 +662,24 @@ def alight_bus_trip(conn, now_vn: Optional[datetime.datetime] = None) -> Dict[st
     lbl = _direction_label(direction)
     dest_name = "HUST" if direction == "home_to_hust" else "nhà"
     if dist_to_dest > 2000.0:
+        conn.execute(
+            """
+            UPDATE commute_sessions
+            SET arrive_place = ?,
+                updated_at = CURRENT_TIMESTAMP
+            WHERE id = ?
+            """,
+            (alight_place, session_id),
+        )
+        conn.commit()
+        bp_txt = str(sess.get("board_place") or "Điểm A")
+        ap_txt = alight_place or "Điểm B"
         reply = (
-            f"Đã ghi nhận xuống chặng xe buýt ({lbl}) lúc {alight_time}.\n"
+            f"✅ Đã ghi nhận xuống xe lúc {alight_time} (điểm chuyển tuyến).\n"
+            f"• Lộ trình: {bp_txt} → {ap_txt}\n"
             f"• Chặng xe buýt: {bus_dur_min:.0f} phút ({bus_dist_km} km, TB {bus_avg_speed} km/h)\n"
             f"• Tình trạng đường: {t_summary}\n"
-            f"• Bạn còn cách {dest_name} ~{dist_to_dest / 1000.0:.1f} km (điểm chuyển tuyến) — khi lên tuyến buýt tiếp theo (vd: E01/E03/E10) hãy nhắn 'lên bus' hoặc 'lên e01' nhé."
+            f"• Bạn còn cách {dest_name} ~{dist_to_dest / 1000.0:.1f} km — khi lên tuyến tiếp theo (vd: 54/E01) hãy nhắn 'bus 54' hoặc 'lên e01' nhé."
         )
     else:
         reply = (
@@ -1087,7 +1094,13 @@ def get_commute_history(limit: int = Query(20, ge=1, le=100)):
             "SELECT * FROM commute_sessions WHERE status != 'cancelled' ORDER BY id DESC LIMIT ?",
             (limit,),
         ).fetchall()
-        return {"items": [dict(r) for r in rows]}
+        items = []
+        for r in rows:
+            d = dict(r)
+            m_line = re.search(r"bus_line:([A-Za-z0-9]+)", str(d.get("notes") or ""))
+            d["bus_line"] = m_line.group(1) if m_line else ""
+            items.append(d)
+        return {"items": items}
     finally:
         conn.close()
 

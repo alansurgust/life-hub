@@ -272,6 +272,23 @@ async def build_morning_briefing() -> str:
     return "\n".join(lines)
 
 
+def build_evening_mood_keyboard(date_iso: str) -> Dict[str, Any]:
+    d_str = (date_iso or "").strip()[:10] or datetime.datetime.now(VN_TZ).date().isoformat()
+    return {
+        "inline_keyboard": [
+            [
+                {"text": "😄 Great", "callback_data": f"journal_mood:{d_str}:great"},
+                {"text": "😊 Good", "callback_data": f"journal_mood:{d_str}:good"},
+                {"text": "😐 Okay", "callback_data": f"journal_mood:{d_str}:neutral"},
+            ],
+            [
+                {"text": "🥱 Tired", "callback_data": f"journal_mood:{d_str}:tired"},
+                {"text": "😰 Stressed", "callback_data": f"journal_mood:{d_str}:stressed"},
+            ],
+        ]
+    }
+
+
 def build_evening_summary() -> str:
     """Build 21:30 evening summary: today's spending, remaining habits, and speaking check."""
     today_vn = _get_vn_today()
@@ -467,9 +484,16 @@ async def check_and_send_daily_briefings() -> int:
                 logger.debug(f"[WeeklyBackup] Skipped or failed: {bk_err}")
     delivered = False
     ev_markup = build_habits_checkin_keyboard() if target_key == "tg_last_evening_brief" else None
+    mood_markup = build_evening_mood_keyboard(today_iso) if target_key == "tg_last_evening_brief" else None
     for cid in allowed:
         if await send_telegram_message(cid, text, reply_markup=ev_markup):
             delivered = True
+            if mood_markup:
+                await send_telegram_message(
+                    cid,
+                    "🌙 Hôm nay bạn cảm thấy thế nào? Chọn nhanh tâm trạng bên dưới để mình lưu vào Journal nhé:",
+                    reply_markup=mood_markup,
+                )
 
     if delivered:
         conn = get_db_connection()

@@ -40,6 +40,7 @@ def add_daily_activity_log(
 async def synthesize_and_save_daily_journal(
     date_iso: Optional[str] = None,
     skip_if_exists: bool = False,
+    override_mood: Optional[str] = None,
 ) -> Tuple[str, Dict[str, Any]]:
     """Aggregate all 7 daily data sources (Health, Routes, Planner, Calendar, Subscriptions, Finance, Telegram logs) into journal_entries."""
     today_vn = datetime.datetime.now(VN_TZ).date()
@@ -250,6 +251,9 @@ async def synthesize_and_save_daily_journal(
                 improvement = str(ai_res.get("improvement") or improvement).replace("**", "").strip()
         except Exception as e:
             logger.debug(f"[Journal Synthesis] AI fallback to deterministic: {e}")
+
+    if override_mood and str(override_mood).strip().lower() in ("great", "good", "neutral", "stressed", "tired"):
+        mood = str(override_mood).strip().lower()
 
     conn = get_db_connection()
     diary_ticked: List[str] = []
