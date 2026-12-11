@@ -772,6 +772,7 @@ async function loadDashboard() {
     const data = await res.json();
     lifeState.dashboardData = data;
     renderDashboard(data);
+    loadDashboardHealthOverview();
     if (typeof window.loadExamCountdown === 'function') window.loadExamCountdown();
 
     // Keep sidebar badges updated
@@ -786,6 +787,44 @@ async function loadDashboard() {
   } catch (err) {
     console.error('Error loading dashboard:', err);
     showToast('Failed to load overview data', 'error');
+  }
+}
+
+async function loadDashboardHealthOverview() {
+  const stepsEl = document.getElementById('ovHealthSteps');
+  if (!stepsEl) return;
+  try {
+    const res = await fetch('/api/health-metrics/summary?days=7');
+    if (!res.ok) return;
+    const data = await res.json();
+    const hist = Array.isArray(data.history) ? data.history : [];
+    const target = hist.find(h => (Number(h.steps || 0) > 0 || Number(h.sleep_minutes || 0) > 0 || Number(h.active_calories || 0) > 0)) || hist[0];
+    if (!target) return;
+
+    const dateEl = document.getElementById('ovHealthDateLabel');
+    const sleepEl = document.getElementById('ovHealthSleep');
+    const hrEl = document.getElementById('ovHealthHr');
+    const calEl = document.getElementById('ovHealthCal');
+    const scoreEl = document.getElementById('ovHealthScore');
+
+    if (dateEl && target.date) dateEl.textContent = `(${target.date})`;
+    const st = Number(target.steps || 0);
+    stepsEl.textContent = st > 0 ? st.toLocaleString('en-US') : '--';
+
+    const sm = Number(target.sleep_minutes || 0);
+    if (sleepEl) {
+      sleepEl.textContent = sm > 0 ? `${Math.floor(sm / 60)}h ${sm % 60}m` : '--';
+    }
+    const rhr = Number(target.resting_hr || target.avg_hr || 0);
+    if (hrEl) hrEl.textContent = rhr > 0 ? `${rhr} bpm` : '--';
+
+    const kcal = Math.round(Number(target.active_calories || 0));
+    if (calEl) calEl.textContent = kcal > 0 ? `${kcal} kcal` : '--';
+
+    const sc = target.daily_score && target.daily_score.total != null ? target.daily_score.total : null;
+    if (scoreEl) scoreEl.textContent = sc !== null ? `${sc}/100` : '--';
+  } catch (e) {
+    console.error('loadDashboardHealthOverview error:', e);
   }
 }
 
@@ -822,7 +861,7 @@ function renderDashboard(data) {
   const overviewExpense = document.getElementById('dashOverviewExpense');
   if (pulseBalance && data.finance) {
     animateNumberValue(pulseBalance, data.finance.balance, 700, v => formatVND(v));
-    pulseBalance.className = `text-sm font-extrabold mt-2 truncate ${data.finance.balance >= 0 ? 'text-[#6F7C6B]' : 'text-[#D05D0A]'}`;
+    pulseBalance.className = `text-base sm:text-lg font-extrabold mt-2.5 truncate tabular-nums ${data.finance.balance >= 0 ? 'text-[#6F7C6B]' : 'text-[#D05D0A]'}`;
   }
   if (overviewIncome && data.finance) {
     overviewIncome.textContent = `+${formatVND(Math.abs(data.finance.total_income || 0))}`;
@@ -1235,7 +1274,8 @@ function renderTodoCharts(stats) {
               barPercentage: 0.82,
               categoryPercentage: 0.64,
               maxBarThickness: 24,
-              stack: 'completed'
+              stack: 'completed',
+              pointStyle: 'circle'
             },
             {
               label: 'Carried over',
@@ -1254,7 +1294,8 @@ function renderTodoCharts(stats) {
               barPercentage: 0.82,
               categoryPercentage: 0.64,
               maxBarThickness: 24,
-              stack: 'workload'
+              stack: 'workload',
+              pointStyle: 'circle'
             },
             {
               label: 'New today',
@@ -1267,7 +1308,8 @@ function renderTodoCharts(stats) {
               barPercentage: 0.82,
               categoryPercentage: 0.64,
               maxBarThickness: 24,
-              stack: 'workload'
+              stack: 'workload',
+              pointStyle: 'circle'
             }
           ]
         },
@@ -1301,6 +1343,9 @@ function renderTodoCharts(stats) {
               padding: 10,
               cornerRadius: 12,
               boxPadding: 4,
+              usePointStyle: true,
+              boxWidth: 8,
+              boxHeight: 8,
               callbacks: {
                 label: function(context) {
                   const label = context.dataset.label || '';
@@ -1381,7 +1426,18 @@ function renderTodoCharts(stats) {
         plugins: {
           legend: {
             position: 'bottom',
-            labels: { font: { family: APP_FONT_FAMILY, size: 10, weight: '600' }, color: '#6F7C6B', boxWidth: 10 }
+            labels: {
+              font: { family: APP_FONT_FAMILY, size: 10, weight: '600' },
+              color: '#6F7C6B',
+              boxWidth: 10,
+              usePointStyle: true,
+              pointStyle: 'circle'
+            }
+          },
+          tooltip: {
+            usePointStyle: true,
+            boxWidth: 8,
+            boxHeight: 8
           }
         }
       }

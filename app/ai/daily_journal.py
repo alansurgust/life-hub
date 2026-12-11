@@ -37,13 +37,24 @@ def add_daily_activity_log(
         conn.close()
 
 
-async def synthesize_and_save_daily_journal(date_iso: Optional[str] = None) -> Tuple[str, Dict[str, Any]]:
-    """Aggregate today's activity logs, completed tasks, habits, route, English & spending into journal_entries."""
+async def synthesize_and_save_daily_journal(
+    date_iso: Optional[str] = None,
+    skip_if_exists: bool = False,
+) -> Tuple[str, Dict[str, Any]]:
+    """Aggregate all 7 daily data sources (Health, Routes, Planner, Calendar, Subscriptions, Finance, Telegram logs) into journal_entries."""
     today_vn = datetime.datetime.now(VN_TZ).date()
     target_date = (date_iso or "").strip()[:10] or today_vn.isoformat()
     conn = get_db_connection()
     try:
         c = conn.cursor()
+        existing_j = c.execute(
+            "SELECT * FROM journal_entries WHERE date = ?",
+            (target_date,),
+        ).fetchone()
+        if skip_if_exists and existing_j and str(existing_j["content"] or "").strip():
+            return "", dict(existing_j)
+
+        # 1. Telegram background activity logs
         logs = [
             dict(r)
             for r in c.execute(
@@ -51,6 +62,8 @@ async def synthesize_and_save_daily_journal(date_iso: Optional[str] = None) -> T
                 (target_date,),
             ).fetchall()
         ]
+
+        # 2. Planner (Todos + Habits)
         done_todos = [
             dict(r)
             for r in c.execute(
@@ -72,25 +85,110 @@ async def synthesize_and_save_daily_journal(date_iso: Optional[str] = None) -> T
                 (target_date,),
             ).fetchall()
         ]
+
+        # English speaking sessions
         eng_cnt = int(c.execute("SELECT COUNT(*) FROM english_sessions WHERE date = ?", (target_date,)).fetchone()[0] or 0)
+
+        # 3. Finance (Expense, Income, Top transactions)
         exp_raw = float(c.execute("SELECT COALESCE(SUM(amount), 0) FROM transactions WHERE date = ? AND type = 'expense'", (target_date,)).fetchone()[0] or 0)
         ref_amt = float(c.execute("SELECT COALESCE(SUM(amount), 0) FROM transactions WHERE date = ? AND type = 'income' AND category = 'Refund / Excluded'", (target_date,)).fetchone()[0] or 0)
         net_exp = max(0.0, exp_raw - ref_amt)
         inc_amt = float(c.execute("SELECT COALESCE(SUM(amount), 0) FROM transactions WHERE date = ? AND type = 'income' AND category != 'Refund / Excluded'", (target_date,)).fetchone()[0] or 0)
+        top_txs = [
+            dict(r)
+            for r in c.execute(
+                "SELECT description, category, amount FROM transactions WHERE date = ? AND type = 'expense' ORDER BY amount DESC LIMIT 5",
+                (target_date,),
+            ).fetchall()
+        ]
 
+        # 4. Health (Daily metrics + Workouts)
+        health_row = None
+        workouts_list: List[Dict[str, Any]] = []
+        try:
+            hr = c.execute(
+                "SELECT steps, sleep_minutes, bed_time, wake_time, resting_hr, avg_hr, active_calories, workout_minutes FROM health_metrics WHERE date = ?",
+                (target_date,),
+            ).fetchone()
+            if hr:
+                health_row = dict(hr)
+            workouts_list = [
+                dict(r)
+                for r in c.execute(
+                    "SELECT sport_type, name, duration_sec, distance_m, calories, avg_hr FROM health_workouts WHERE date = ? ORDER BY start_time ASC",
+                    (target_date,),
+                ).fetchall()
+            ]
+        except Exception:
+            pass
+
+        # 5. Routes & Commute
         try:
             from app.routers.location import compute_day_route_summary
             loc_sum = compute_day_route_summary(conn, target_date)
         except Exception:
             loc_sum = {"total_km": 0.0, "stops": []}
+        commute_rows: List[Dict[str, Any]] = []
+        try:
+            commute_rows = [
+                dict(r)
+                for r in c.execute(
+                    "SELECT direction, board_time, arrive_time, total_duration_min, traffic_summary FROM commute_sessions WHERE date = ? AND status = 'completed' ORDER BY id ASC",
+                    (target_date,),
+                ).fetchall()
+            ]
+        except Exception:
+            pass
 
-        existing_j = c.execute("SELECT title, content, mood, gratitude, improvement FROM journal_entries WHERE date = ?", (target_date,)).fetchone()
+        # 6. Calendar Events
+        cal_events: List[Dict[str, Any]] = []
+        try:
+            cal_events = [
+                dict(r)
+                for r in c.execute(
+                    "SELECT title, start_time, end_time, location FROM calendar_events WHERE substr(date, 1, 10) = ? ORDER BY start_time ASC LIMIT 12",
+                    (target_date,),
+                ).fetchall()
+            ]
+        except Exception:
+            pass
+
+        # 7. Subscriptions (renewals / due on target_date)
+        sub_events: List[Dict[str, Any]] = []
+        try:
+            sub_events = [
+                dict(r)
+                for r in c.execute(
+                    "SELECT name, amount FROM subscriptions WHERE next_billing_date = ? AND status = 'active'",
+                    (target_date,),
+                ).fetchall()
+            ]
+        except Exception:
+            pass
     finally:
         conn.close()
 
     timeline_lines = [f"• {lg['time']}: {lg['content']}" for lg in logs]
     done_lines = [f"• {t['title']}" for t in done_todos]
     stops_txt = ", ".join(f"{s['place_name']} ({s['start_time']}–{s['end_time']})" for s in (loc_sum.get("stops") or [])[:5])
+
+    health_summary = "Chưa đồng bộ"
+    if health_row:
+        sm = int(health_row.get("sleep_minutes") or 0)
+        sleep_s = f"{sm // 60}h{sm % 60:02d}m" if sm > 0 else "--"
+        health_summary = (
+            f"Steps {int(health_row.get('steps') or 0):,}, Ngủ {sleep_s} "
+            f"({health_row.get('bed_time') or '--'}→{health_row.get('wake_time') or '--'}), "
+            f"HR {int(health_row.get('resting_hr') or health_row.get('avg_hr') or 0)} bpm, "
+            f"Calo {int(round(float(health_row.get('active_calories') or 0)))} kcal"
+        )
+    if workouts_list:
+        w_txt = ", ".join(f"{w['name'] or w['sport_type']} ({int(round((w.get('duration_sec') or 0)/60))}p)" for w in workouts_list)
+        health_summary += f" | Tập luyện: {w_txt}"
+
+    cal_txt = ", ".join(f"{ev['title']} ({ev.get('start_time') or 'cả ngày'})" for ev in cal_events) if cal_events else "Không có"
+    sub_txt = ", ".join(f"{s['name']} ({int(s['amount'] or 0):,}đ)" for s in sub_events) if sub_events else "Không có"
+    tx_txt = ", ".join(f"{t['description'] or t['category']} ({int(t['amount'] or 0):,}đ)" for t in top_txs) if top_txs else "Không có"
 
     title = f"Nhật ký ngày {target_date[8:10]}/{target_date[5:7]}/{target_date[:4]}"
     mood = "good"
@@ -101,15 +199,18 @@ async def synthesize_and_save_daily_journal(date_iso: Optional[str] = None) -> T
         parts.append("Việc đã hoàn thành:\n" + "\n".join(done_lines))
     parts.append(
         "Tổng kết chỉ số:\n"
+        f"• Sức khỏe: {health_summary}\n"
         f"• Thói quen: {len(done_habits)}/{total_habits}" + (f" ({', '.join(done_habits)})" if done_habits else "") + "\n"
         f"• Di chuyển: {float(loc_sum.get('total_km') or 0):.2f} km" + (f" • Điểm dừng: {stops_txt}" if stops_txt else "") + "\n"
+        f"• Lịch trình: {cal_txt}\n"
+        f"• Gói đăng ký: {sub_txt}\n"
         f"• Luyện nói Tiếng Anh: {eng_cnt} buổi\n"
-        f"• Tài chính hôm nay: Chi {int(net_exp):,} VND | Thu {int(inc_amt):,} VND"
+        f"• Tài chính: Chi {int(net_exp):,} VND | Thu {int(inc_amt):,} VND"
     )
     content = "\n\n".join(parts)
     gratitude = f"Hoàn thành {len(done_todos)} việc và {len(done_habits)} thói quen trong ngày."
     improvement = (
-        f"Còn {len(pending_todos)} việc chưa xong để ưu tiên cho ngày mai."
+        f"Còn {len(pending_todos)} việc chưa xong để ưu tiên cho ngày tiếp theo."
         if pending_todos
         else "Giữ vững nhịp độ hiện tại."
     )
@@ -119,23 +220,25 @@ async def synthesize_and_save_daily_journal(date_iso: Optional[str] = None) -> T
         try:
             from app.ai.speaking_assessor import _call_openrouter_json
             sp = (
-                "Bạn là trợ lý tổng hợp nhật ký cuối ngày cho Life Hub OS. "
-                "Dựa trên dữ liệu thực tế trong ngày (dòng thời gian hoạt động, việc đã làm, thói quen, di chuyển, chi tiêu), "
+                "Bạn là trợ lý tổng hợp nhật ký cá nhân thông minh cho Life Hub OS. "
+                "Dựa trên 7 nguồn dữ liệu thực tế của ngày hôm đó (Sức khỏe & tập luyện, Di chuyển & điểm dừng, Planner tasks & habits, "
+                "Lịch Calendar, Gói đăng ký, Tài chính thu/chi, và Nhật ký nhắn qua Telegram), "
                 "hãy viết một trang nhật ký tiếng Việt ngắn gọn, tự nhiên, sâu sắc (KHÔNG dùng dấu ** hay *). "
-                "Trả về JSON: {\"title\": \"Tiêu đề ngắn gọn\", \"mood\": \"great|good|neutral|stressed|tired\", "
-                "\"content\": \"Đoạn tổng kết mạch lạc kèm các mốc giờ quan trọng\", "
-                "\"gratitude\": \"1 câu điều tích cực/biết ơn hôm nay\", "
-                "\"improvement\": \"1 câu điều cần cải thiện ngày mai\"}."
+                "Trả về JSON: {\"title\": \"Tiêu đề ngắn gọn phản ánh điểm nhấn trong ngày\", "
+                "\"mood\": \"great|good|neutral|stressed|tired\", "
+                "\"content\": \"Đoạn tổng kết mạch lạc theo dòng thời gian và các điểm nhấn sức khỏe, học tập, di chuyển, chi tiêu\", "
+                "\"gratitude\": \"1 câu điều tích cực/biết ơn\", "
+                "\"improvement\": \"1 câu bài học hoặc điều cần cải thiện\"}."
             )
             up = (
                 f"Ngày: {target_date}\n"
-                f"Nhật ký nhanh trong ngày: {logs}\n"
-                f"Việc đã xong: {done_todos}\n"
-                f"Việc còn tồn: {pending_todos}\n"
-                f"Thói quen: {len(done_habits)}/{total_habits} ({done_habits})\n"
-                f"Di chuyển: {loc_sum.get('total_km', 0)} km, Điểm dừng: {stops_txt}\n"
-                f"Tiếng Anh: {eng_cnt} buổi | Chi: {int(net_exp):,} VND, Thu: {int(inc_amt):,} VND\n"
-                f"Ghi chú cũ (nếu có): {dict(existing_j) if existing_j else 'None'}"
+                f"1. Sức khỏe: {health_summary}\n"
+                f"2. Di chuyển: {loc_sum.get('total_km', 0)} km | Điểm dừng: {stops_txt or 'Không rõ'} | Xe buýt: {commute_rows}\n"
+                f"3. Planner: Xong {len(done_todos)} việc ({[t['title'] for t in done_todos]}), Còn tồn {len(pending_todos)} việc | Habits {len(done_habits)}/{total_habits} ({done_habits})\n"
+                f"4. Calendar: {cal_txt}\n"
+                f"5. Subscriptions: {sub_txt}\n"
+                f"6. Tài chính: Chi {int(net_exp):,} VND ({tx_txt}), Thu {int(inc_amt):,} VND | Tiếng Anh: {eng_cnt} buổi\n"
+                f"7. Ghi nhận Telegram trong ngày: {logs}"
             )
             ai_res = await asyncio.to_thread(_call_openrouter_json, sp, up, openrouter_key)
             if isinstance(ai_res, dict) and str(ai_res.get("content") or "").strip():
@@ -229,3 +332,26 @@ def auto_tick_diary_habit(conn, target_date: str) -> List[str]:
             except Exception:
                 continue
     return ticked
+
+
+async def check_and_run_midday_journal() -> Optional[str]:
+    """Run automated previous-day journal synthesis around 12:00 VN time (accounts for 1-day Health sync delay)."""
+    now_vn = datetime.datetime.now(VN_TZ)
+    if now_vn.hour != 12:
+        return None
+    yesterday_iso = (now_vn.date() - datetime.timedelta(days=1)).isoformat()
+    last_done = (get_setting("last_auto_journal_date", "last_auto_journal_date") or "").strip()
+    if last_done == yesterday_iso:
+        return None
+
+    tg_msg, _ = await synthesize_and_save_daily_journal(yesterday_iso, skip_if_exists=True)
+    conn = get_db_connection()
+    try:
+        conn.execute(
+            "INSERT INTO settings (key, value) VALUES ('last_auto_journal_date', ?) ON CONFLICT(key) DO UPDATE SET value = excluded.value",
+            (yesterday_iso,),
+        )
+        conn.commit()
+    finally:
+        conn.close()
+    return yesterday_iso if tg_msg else None

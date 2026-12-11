@@ -3,9 +3,11 @@ import datetime
 import io
 import json
 import logging
+import xml.etree.ElementTree as ET
 import zipfile
 from typing import Any, Dict, List, Optional, Tuple, Union
 
+import httpx
 from app.database import get_db_connection
 
 logger = logging.getLogger("life_hub.mifitness")
@@ -71,6 +73,31 @@ def _safe_float(val: Any, default: float = 0.0) -> float:
         return default
 
 
+def _fetch_and_parse_gpx(url: str, max_points: int = 280) -> List[List[float]]:
+    if not url or not str(url).startswith("http"):
+        return []
+    try:
+        r = httpx.get(str(url).strip(), timeout=8.0, follow_redirects=True)
+        if r.status_code != 200 or not r.text:
+            return []
+        root = ET.fromstring(r.text)
+        pts: List[List[float]] = []
+        for el in root.iter():
+            if el.tag.endswith("trkpt"):
+                lat_s = el.attrib.get("lat")
+                lon_s = el.attrib.get("lon")
+                if lat_s is not None and lon_s is not None:
+                    pts.append([round(float(lat_s), 6), round(float(lon_s), 6)])
+        if len(pts) > max_points:
+            step = (len(pts) - 1) / float(max_points - 1)
+            sampled = [pts[int(round(i * step))] for i in range(max_points - 1)]
+            sampled.append(pts[-1])
+            return sampled
+        return pts
+    except Exception:
+        return []
+
+
 def import_mifitness_zip(
     zip_source: Union[str, bytes],
     password: str = "",
@@ -111,6 +138,7 @@ def import_mifitness_zip(
         fitness_member = _find_member(zf, "_hlth_center_fitness_data.csv")
         agg_member = _find_member(zf, "_hlth_center_aggregated_fitness_data.csv")
         sport_member = _find_member(zf, "_hlth_center_sport_record.csv")
+        track_member = _find_member(zf, "_hlth_center_sport_track_data.csv")
 
         if not (fitness_member or agg_member or sport_member):
             raise ValueError("No Mi Fitness CSV data files found in ZIP archive.")
@@ -363,6 +391,12 @@ def import_mifitness_zip(
                             "raw_json": json.dumps(obj, ensure_ascii=False),
                         }
                     )
+
+        track_rows: List[Dict[str, Any]] = []
+        if track_member:
+            with zf.open(track_member, pwd=pwd_bytes) as tf:
+                t_reader = csv.DictReader(io.TextIOWrapper(tf, encoding="utf-8-sig", errors="replace"))
+                track_rows = list(t_reader)
 
     for d_iso, w_mins in workout_mins_by_date.items():
         _ensure_day(d_iso)["workout_minutes"] = w_mins
@@ -662,6 +696,59 @@ def import_mifitness_zip(
                 db.commit()
                 pending_ops = 0
 
+        # 5. Match Mi Fitness GPX tracks from *_hlth_center_sport_track_data.csv onto health_workouts
+        tracks_attached = 0
+        if track_rows:
+            all_w_rows = [
+                dict(r)
+                for r in db.execute(
+                    "SELECT id, date, start_time, raw_json FROM health_workouts ORDER BY date DESC, id DESC"
+                ).fetchall()
+            ]
+            w_by_date: Dict[str, List[Dict[str, Any]]] = {}
+            for wr in all_w_rows:
+                w_by_date.setdefault(str(wr.get("date") or ""), []).append(wr)
+
+            for tr in track_rows:
+                ts = _safe_int(tr.get("Time"))
+                gpx_url = str(tr.get("GPX") or "").strip()
+                if ts <= 0 or not gpx_url:
+                    continue
+                dt_tr = datetime.datetime.fromtimestamp(ts, VN_TZ)
+                d_iso = dt_tr.strftime("%Y-%m-%d")
+                t_min = dt_tr.hour * 60 + dt_tr.minute
+                cands = w_by_date.get(d_iso, [])
+                best_w = None
+                best_diff = 999
+                for cw in cands:
+                    cm = _hhmm_to_minutes(cw.get("start_time") or "")
+                    if cm is not None:
+                        diff = abs(cm - t_min)
+                        if diff <= 12 and diff < best_diff:
+                            best_diff = diff
+                            best_w = cw
+                if not best_w:
+                    continue
+                try:
+                    raw_obj = json.loads(str(best_w.get("raw_json") or "{}"))
+                    if not isinstance(raw_obj, dict):
+                        raw_obj = {}
+                except Exception:
+                    raw_obj = {}
+                if isinstance(raw_obj.get("mi_fitness_track"), list) and len(raw_obj["mi_fitness_track"]) >= 2:
+                    continue
+                pts = _fetch_and_parse_gpx(gpx_url)
+                if len(pts) >= 2:
+                    raw_obj["mi_fitness_track"] = pts
+                    raw_obj["map_source"] = "mi_fitness"
+                    new_raw = json.dumps(raw_obj, ensure_ascii=False)
+                    db.execute(
+                        "UPDATE health_workouts SET raw_json = ?, updated_at = CURRENT_TIMESTAMP WHERE id = ?",
+                        (new_raw, best_w["id"]),
+                    )
+                    best_w["raw_json"] = new_raw
+                    tracks_attached += 1
+
         db.commit()
     finally:
         if owns_conn:
@@ -682,4 +769,5 @@ def import_mifitness_zip(
         "workouts_updated": workouts_updated,
         "workouts_enriched_strava": workouts_enriched_strava,
         "workouts_skipped_unchanged": workouts_skipped_unchanged,
+        "tracks_attached": tracks_attached,
     }

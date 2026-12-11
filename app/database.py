@@ -876,6 +876,15 @@ def init_db():
         )
         """, ()),
         ("CREATE INDEX IF NOT EXISTS idx_health_workouts_date ON health_workouts(date DESC, start_time DESC)", ()),
+        ("""
+        CREATE TABLE IF NOT EXISTS reverse_geocode_cache (
+            lat_key TEXT NOT NULL,
+            lon_key TEXT NOT NULL,
+            place_name TEXT NOT NULL,
+            updated_at DATETIME DEFAULT CURRENT_TIMESTAMP,
+            PRIMARY KEY (lat_key, lon_key)
+        )
+        """, ()),
     ]
 
     if hasattr(conn, "execute_batch"):

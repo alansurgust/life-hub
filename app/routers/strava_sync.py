@@ -341,9 +341,17 @@ def get_workouts_summary(conn, limit: int = 200, days: int = 365) -> Dict[str, A
         d["total_elevation_gain"] = round(float(raw_obj.get("total_elevation_gain") or 0.0), 1)
         d["elev_high"] = round(float(raw_obj.get("elev_high") or 0.0), 1) if raw_obj.get("elev_high") is not None else None
         d["elev_low"] = round(float(raw_obj.get("elev_low") or 0.0), 1) if raw_obj.get("elev_low") is not None else None
+        mf_track = raw_obj.get("mi_fitness_track") if isinstance(raw_obj.get("mi_fitness_track"), list) else []
+        if len(mf_track) >= 2:
+            if len(start_ll) < 2:
+                start_ll = mf_track[0]
+            if len(end_ll) < 2:
+                end_ll = mf_track[-1]
         d["start_latlng"] = start_ll[:2] if len(start_ll) >= 2 else []
         d["end_latlng"] = end_ll[:2] if len(end_ll) >= 2 else []
         d["summary_polyline"] = summary_poly
+        d["mi_fitness_track"] = mf_track
+        d["map_source"] = "mi_fitness" if len(mf_track) >= 2 else ("strava" if summary_poly else "")
         d["trainer"] = bool(raw_obj.get("trainer"))
         d["device_name"] = str(raw_obj.get("device_name") or "").strip()
         sid_str = str(d.get("strava_id") or "")

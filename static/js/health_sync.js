@@ -181,6 +181,57 @@
     return { labels, values, periodLabel, total, avg, hasHourly };
   }
 
+  const avgDashedLinePlugin = {
+    id: 'healthAvgDashedLine',
+    afterDatasetsDraw(chart, args, pluginOpts) {
+      const cfg = (chart.options && chart.options.plugins && chart.options.plugins.avgLine) || pluginOpts;
+      if (!cfg || !cfg.enabled || !(Number(cfg.value) > 0)) return;
+      const yScale = chart.scales && chart.scales.y;
+      const area = chart.chartArea;
+      if (!yScale || !area) return;
+      const yPx = yScale.getPixelForValue(Number(cfg.value));
+      if (!Number.isFinite(yPx) || yPx < area.top - 4 || yPx > area.bottom + 4) return;
+
+      const ctx = chart.ctx;
+      const color = cfg.color || '#3E5247';
+      const labelTxt = String(cfg.label || '');
+      ctx.save();
+      ctx.beginPath();
+      ctx.setLineDash([5, 4]);
+      ctx.lineWidth = 1.5;
+      ctx.strokeStyle = color;
+      ctx.moveTo(area.left, yPx);
+      ctx.lineTo(area.right, yPx);
+      ctx.stroke();
+      ctx.setLineDash([]);
+
+      if (labelTxt) {
+        ctx.font = 'bold 10px Inter, system-ui, sans-serif';
+        const tw = ctx.measureText(labelTxt).width;
+        const padX = 6;
+        const pillW = tw + padX * 2;
+        const pillH = 16;
+        const px = Math.max(area.left + 4, area.right - pillW - 4);
+        const py = Math.max(area.top + 2, yPx - pillH - 3);
+        ctx.fillStyle = '#FFF9F6';
+        ctx.strokeStyle = color;
+        ctx.lineWidth = 1;
+        ctx.beginPath();
+        if (typeof ctx.roundRect === 'function') {
+          ctx.roundRect(px, py, pillW, pillH, 6);
+        } else {
+          ctx.rect(px, py, pillW, pillH);
+        }
+        ctx.fill();
+        ctx.stroke();
+        ctx.fillStyle = color;
+        ctx.textBaseline = 'middle';
+        ctx.fillText(labelTxt, px + padX, py + pillH / 2);
+      }
+      ctx.restore();
+    },
+  };
+
   function renderPeriodBarChart(canvasId, existingInst, periodData, colorHex, unitLabel, isSleep) {
     const canvas = document.getElementById(canvasId);
     if (!canvas || typeof Chart === 'undefined' || !periodData) return existingInst;
@@ -191,8 +242,16 @@
       ? (periodData.values || []).map((v) => Math.round((Number(v || 0) / 60) * 100) / 100)
       : (periodData.values || []);
 
+    const avgValRaw = Number(periodData.avg || 0);
+    const showAvgLine = avgValRaw > 0 && !(isSleep && _periods.sleep === 'day');
+    const avgValPlot = isSleep ? Math.round((avgValRaw / 60) * 100) / 100 : avgValRaw;
+    const avgText = isSleep
+      ? `Avg ${formatSleepHoursShort(Math.round(avgValRaw))}`
+      : `Avg ${Math.round(avgValRaw).toLocaleString('en-US')}`;
+
     return new Chart(canvas.getContext('2d'), {
       type: 'bar',
+      plugins: [avgDashedLinePlugin],
       data: {
         labels,
         datasets: [
@@ -206,10 +265,17 @@
         ],
       },
       options: {
+        animation: false,
         responsive: true,
         maintainAspectRatio: false,
         plugins: {
           legend: { display: false },
+          avgLine: {
+            enabled: showAvgLine,
+            value: avgValPlot,
+            label: avgText,
+            color: colorHex,
+          },
           tooltip: {
             usePointStyle: true,
             boxWidth: 8,
@@ -296,6 +362,7 @@
         ],
       },
       options: {
+        animation: false,
         responsive: true,
         maintainAspectRatio: false,
         plugins: {
@@ -391,15 +458,17 @@
         if ((box.clientWidth || 0) >= 20) renderSleepHypnogram(box.dataset.currentDate || targetDateIso);
       });
     }
-    const vw = Math.max(300, w || 520);
-    const vh = Math.max(140, h);
+    const vw = Math.max(300, Math.round(w || 520));
+    const vh = Math.max(140, Math.round(h));
+    svg.setAttribute('width', String(vw));
+    svg.setAttribute('height', String(vh));
     svg.setAttribute('viewBox', `0 0 ${vw} ${vh}`);
-    svg.setAttribute('preserveAspectRatio', 'none');
+    svg.removeAttribute('preserveAspectRatio');
     _hypnoRenderedRects = [];
 
     if (!segs.length) {
       if (tooltip) tooltip.classList.add('hidden');
-      svg.innerHTML = `<text x="${vw / 2}" y="${vh / 2}" text-anchor="middle" fill="#9BA59D" font-size="11" font-weight="600">No sleep stage timeline for this day.</text>`;
+      svg.innerHTML = `<text x="${Math.round(vw / 2)}" y="${Math.round(vh / 2)}" text-anchor="middle" fill="#9BA59D" font-size="11" font-weight="600">No sleep stage timeline for this day.</text>`;
       return;
     }
 
@@ -437,8 +506,9 @@
         curMin += dur;
         x2 = padX + (curMin / totMin) * drawW;
       }
-      const rx1 = Math.round(x1 * 10) / 10;
-      const bw = Math.max(2, Math.round((x2 - x1) * 10) / 10);
+      const rx1 = Math.round(x1);
+      const rx2 = Math.max(rx1 + 2, Math.round(x2));
+      const bw = rx2 - rx1;
       const y1 = Math.round(vh * st.topPct);
       const y2 = Math.round(vh * st.botPct);
       const bh = Math.max(6, y2 - y1);
@@ -446,16 +516,16 @@
       if (prevRect) {
         const cyTop = Math.min(prevRect.y1, y1);
         const cyBot = Math.max(prevRect.y2, y2);
-        parts.push(`<line x1="${rx1}" y1="${cyTop}" x2="${rx1}" y2="${cyBot}" stroke="${st.color}" stroke-opacity="0.45" stroke-width="1.5" />`);
+        parts.push(`<line x1="${rx1}" y1="${cyTop}" x2="${rx1}" y2="${cyBot}" stroke="${st.color}" stroke-opacity="0.45" stroke-width="1" shape-rendering="crispEdges" />`);
       }
 
-      parts.push(`<rect x="${rx1}" y="${y1}" width="${bw}" height="${bh}" rx="3" ry="3" fill="${st.color}" />`);
+      parts.push(`<rect x="${rx1}" y="${y1}" width="${bw}" height="${bh}" rx="2" ry="2" fill="${st.color}" shape-rendering="crispEdges" />`);
       const rectInfo = { x1: rx1, x2: rx1 + bw, y1, y2, seg, style: st };
       _hypnoRenderedRects.push(rectInfo);
       prevRect = rectInfo;
     });
 
-    parts.push(`<line id="hypnoHoverLine" x1="0" y1="4" x2="0" y2="${vh - 4}" stroke="rgba(53,33,22,0.45)" stroke-width="1" style="display:none" />`);
+    parts.push(`<line id="hypnoHoverLine" x1="0" y1="4" x2="0" y2="${vh - 4}" stroke="rgba(53,33,22,0.45)" stroke-width="1" shape-rendering="crispEdges" style="display:none" />`);
     svg.innerHTML = parts.join('');
 
     if (!box.dataset.hypnoBound) {
@@ -472,7 +542,8 @@
         if (!_hypnoRenderedRects.length) return;
         const bRect = box.getBoundingClientRect();
         if (!bRect.width) return;
-        const relX = Math.max(0, Math.min(bRect.width, clientX - bRect.left));
+        const curVw = Number(svg.getAttribute('width')) || bRect.width;
+        const relX = Math.max(0, Math.min(curVw, ((clientX - bRect.left) / bRect.width) * curVw));
         const hit = _hypnoRenderedRects.find((r) => relX >= r.x1 && relX <= r.x2)
           || _hypnoRenderedRects.reduce((best, r) => (Math.abs((r.x1 + r.x2) / 2 - relX) < Math.abs((best.x1 + best.x2) / 2 - relX) ? r : best), _hypnoRenderedRects[0]);
         if (!hit) return;
@@ -709,6 +780,7 @@
         ],
       },
       options: {
+        animation: false,
         responsive: true,
         maintainAspectRatio: false,
         plugins: {
@@ -1266,6 +1338,7 @@
         }],
       },
       options: {
+        animation: false,
         responsive: true,
         maintainAspectRatio: false,
         plugins: {
@@ -1398,9 +1471,10 @@
     const hasElev = Number(w.total_elevation_gain || 0) > 0 || w.elev_high !== null || w.elev_low !== null;
     const hasHr = Number(w.avg_hr || 0) > 0 || Number(w.max_hr || 0) > 0;
     const poly = String(w.summary_polyline || '').trim();
+    const mfTrack = Array.isArray(w.mi_fitness_track) ? w.mi_fitness_track : [];
     const startLl = Array.isArray(w.start_latlng) && w.start_latlng.length >= 2 ? w.start_latlng : null;
     const endLl = Array.isArray(w.end_latlng) && w.end_latlng.length >= 2 ? w.end_latlng : null;
-    const hasMap = Boolean(poly || startLl);
+    const hasMap = Boolean(mfTrack.length >= 2 || poly || startLl);
 
     const metricCard = (lbl, val, sub) => `
       <div class="rounded-xl border border-[#BABDB2]/60 bg-[#FFF0E9]/35 p-3">
@@ -1529,7 +1603,10 @@
       html += `
         <div class="rounded-xl border border-[#BABDB2]/70 bg-[#FFF0E9]/20 p-3 space-y-2">
           <div class="flex items-center justify-between text-[11px]">
-            <span class="font-extrabold text-[#352116]">Route Map & Coordinates</span>
+            <div class="flex items-center gap-2">
+              <span class="font-extrabold text-[#352116]">Route Map & Coordinates</span>
+              ${w.map_source ? `<span class="px-2 py-0.5 rounded-full bg-[#EEF1ED] text-[#3E5247] text-[10px] font-bold">${w.map_source === 'mi_fitness' ? 'Mi Fitness' : 'Strava'}</span>` : ''}
+            </div>
             ${gmapsHref ? `<a href="${escapeHtmlStr(gmapsHref)}" target="_blank" rel="noopener" class="font-bold text-[#3E5247] hover:underline">Google Maps ↗</a>` : ''}
           </div>
           <div id="healthWorkoutRouteMap" class="w-full h-48 rounded-xl border border-[#BABDB2]/60 overflow-hidden bg-[#EEF1ED]"></div>
@@ -1569,7 +1646,7 @@
     }
 
     if (hasMap) {
-      const pts = poly ? decodeGooglePolyline(poly) : [];
+      const pts = mfTrack.length >= 2 ? mfTrack : (poly ? decodeGooglePolyline(poly) : []);
       ensureWorkoutLeaflet().then((L) => {
         const mapEl = document.getElementById('healthWorkoutRouteMap');
         if (!mapEl || !L) return;

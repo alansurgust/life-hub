@@ -1058,6 +1058,9 @@ async function renderCategoryPieChart() {
             borderWidth: 1,
             padding: 10,
             cornerRadius: 8,
+            usePointStyle: true,
+            boxWidth: 8,
+            boxHeight: 8,
             callbacks: {
               label: (ctx) => ` ${ctx.label}: ${formatCurrency(ctx.raw)}`
             }
@@ -1101,8 +1104,6 @@ async function renderWeeklyChart() {
     const expenses = weeks.map(w => w.expense);
     const incomes = weeks.map(w => w.income);
 
-    if (charts.weekly) charts.weekly.destroy();
-
     charts.weekly = new Chart(ctx, {
       type: 'bar',
       data: {
@@ -1115,7 +1116,8 @@ async function renderWeeklyChart() {
             borderRadius: 6,
             maxBarThickness: 32,
             barPercentage: 0.7,
-            categoryPercentage: 0.65
+            categoryPercentage: 0.65,
+            pointStyle: 'circle'
           },
           {
             label: 'Income',
@@ -1124,7 +1126,8 @@ async function renderWeeklyChart() {
             borderRadius: 6,
             maxBarThickness: 32,
             barPercentage: 0.7,
-            categoryPercentage: 0.65
+            categoryPercentage: 0.65,
+            pointStyle: 'circle'
           }
         ]
       },
@@ -1164,6 +1167,9 @@ async function renderWeeklyChart() {
             borderWidth: 1,
             padding: 10,
             cornerRadius: 8,
+            usePointStyle: true,
+            boxWidth: 8,
+            boxHeight: 8,
             callbacks: {
               title: (items) => {
                 const idx = items?.[0]?.dataIndex ?? 0;
@@ -1227,18 +1233,36 @@ async function renderMonthlyChart() {
     noDataEl.classList.add('hidden');
 
     const mNames = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec'];
-    const labels = months.map(m => {
-      const parts = m.month.split('-');
-      const mIdx = Math.max(0, (parseInt(parts[1], 10) || 1) - 1);
-      return `${mNames[mIdx]} '${parts[0].slice(2)}`;
+    const selectedYearMatch = String(state.selectedMonth || '').match(/^(\d{4})-/);
+    const latestMonthEntry = months[months.length - 1] || {};
+    const fallbackYearMatch = String(latestMonthEntry.month || '').match(/^(\d{4})-/);
+    const targetYear = selectedYearMatch ? selectedYearMatch[1] : (fallbackYearMatch ? fallbackYearMatch[1] : String(new Date().getFullYear()));
+
+    const monthMap = {};
+    months.forEach(m => {
+      if (m && m.month) monthMap[String(m.month)] = m;
     });
-    const expenses = months.map(m => m.expense);
-    const incomes = months.map(m => m.income);
+
+    const fullMonths = [];
+    for (let m = 1; m <= 12; m++) {
+      const key = `${targetYear}-${String(m).padStart(2, '0')}`;
+      const existing = monthMap[key];
+      fullMonths.push({
+        month: key,
+        label: `${mNames[m - 1]} '${targetYear.slice(2)}`,
+        expense: existing ? Number(existing.expense || 0) : 0,
+        income: existing ? Number(existing.income || 0) : 0
+      });
+    }
+
+    const labels = fullMonths.map(m => m.label);
+    const expenses = fullMonths.map(m => m.expense);
+    const incomes = fullMonths.map(m => m.income);
 
     let totalNet = 0;
-    months.forEach(m => totalNet += (m.income - m.expense));
+    fullMonths.forEach(m => totalNet += (m.income - m.expense));
     if (summaryEl) {
-      summaryEl.textContent = `Net balance: ${formatCurrency(totalNet)}`;
+      summaryEl.textContent = `Net balance (${targetYear}): ${formatCurrency(totalNet)}`;
     }
 
     if (charts.monthly) charts.monthly.destroy();
@@ -1253,18 +1277,20 @@ async function renderMonthlyChart() {
             data: expenses,
             backgroundColor: '#D05D0A',
             borderRadius: 6,
-            maxBarThickness: 32,
-            barPercentage: 0.7,
-            categoryPercentage: 0.65
+            maxBarThickness: 28,
+            barPercentage: 0.75,
+            categoryPercentage: 0.7,
+            pointStyle: 'circle'
           },
           {
             label: 'Income',
             data: incomes,
             backgroundColor: '#6F7C6B',
             borderRadius: 6,
-            maxBarThickness: 32,
-            barPercentage: 0.7,
-            categoryPercentage: 0.65
+            maxBarThickness: 28,
+            barPercentage: 0.75,
+            categoryPercentage: 0.7,
+            pointStyle: 'circle'
           }
         ]
       },
@@ -1304,12 +1330,11 @@ async function renderMonthlyChart() {
             borderWidth: 1,
             padding: 10,
             cornerRadius: 8,
+            usePointStyle: true,
+            boxWidth: 8,
+            boxHeight: 8,
             callbacks: {
-              title: (items) => {
-                const idx = items?.[0]?.dataIndex ?? 0;
-                const w = weeks[idx];
-                return w?.week_range ? `${w.week_label} (${w.week_range})` : (items?.[0]?.label || '');
-              },
+              title: (items) => items?.[0]?.label || '',
               label: (ctx) => ` ${ctx.dataset.label}: ${formatCurrency(ctx.raw)}`
             }
           }

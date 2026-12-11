@@ -785,6 +785,37 @@ def process_location_point_for_commute(
             "UPDATE commute_sessions SET sample_count = COALESCE(sample_count, 0) + 1, traffic_level = ?, updated_at = CURRENT_TIMESTAMP WHERE id = ?",
             (traffic_level, session_id),
         )
+        # Flexible arrival detection: if user enters destination geofence (>= 3 min after boarding)
+        # even without texting 'xuong xe' or regardless of which bus stop was used, auto-complete cleanly.
+        if dest and dist_dest <= dest_radius and (tst - int(sess.get("board_tst") or tst)) >= 180:
+            total_min = round(max(1.0, (tst - int(sess.get("board_tst") or tst)) / 60.0), 1)
+            dest_name = str(dest.get("name") or "")
+            conn.execute(
+                """
+                UPDATE commute_sessions
+                SET status = 'completed',
+                    arrive_time = ?,
+                    arrive_tst = ?,
+                    arrive_lat = ?,
+                    arrive_lon = ?,
+                    arrive_place = ?,
+                    bus_duration_min = COALESCE(bus_duration_min, ?),
+                    total_duration_min = ?,
+                    notes = CASE WHEN COALESCE(notes, '') = '' THEN 'auto_completed_geofence' ELSE notes || ',auto_completed_geofence' END,
+                    updated_at = CURRENT_TIMESTAMP
+                WHERE id = ?
+                """,
+                (time_str, tst, lat, lon, dest_name, total_min, total_min, session_id),
+            )
+            conn.commit()
+            lbl = _direction_label(direction)
+            return {
+                "active": False,
+                "auto_completed": True,
+                "session_id": session_id,
+                "summary_text": f"Đã tới {dest_name} lúc {time_str} ({lbl}). Tổng hành trình: {total_min:.0f} phút.",
+            }
+
         # Auto-detect forgot-to-text 'xuong xe': walking speed (2.5-7.0 km/h) >= 2 min near learned stop or destination
         suggest_alight = False
         if "alight_prompt_sent" not in str(sess.get("notes") or ""):

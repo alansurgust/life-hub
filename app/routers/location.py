@@ -284,6 +284,13 @@ def _compute_day_from_points(
         except Exception:
             pass
 
+    geo_budget = [5]
+    for s in merged:
+        if not s["is_named"]:
+            resolved = _resolve_stop_place_name(conn, float(s["lat"]), float(s["lon"]), geo_budget)
+            if resolved:
+                s["place_name"] = f"Overnight • {resolved}" if s.get("is_overnight") else resolved
+
     stops: List[Dict[str, Any]] = [
         {
             "place_name": s["place_name"],
@@ -601,36 +608,112 @@ def get_location_place_time(days: int = Query(7, ge=1, le=30)):
         conn.close()
 
 
+def _extract_nominatim_label(data: Dict[str, Any]) -> str:
+    addr = (data or {}).get("address") or {}
+    parts = [
+        addr.get("house_number") or "",
+        addr.get("road") or addr.get("neighbourhood") or addr.get("quarter") or addr.get("amenity") or "",
+        addr.get("suburb") or addr.get("city_district") or addr.get("town") or addr.get("city") or "",
+    ]
+    return ", ".join(p.strip() for p in parts if p and str(p).strip())
+
+
+def _resolve_stop_place_name(conn: Any, lat: float, lon: float, budget: List[int]) -> str:
+    key = (round(lat, 4), round(lon, 4))
+    if key in _REVERSE_GEO_CACHE:
+        cached_val = _REVERSE_GEO_CACHE[key]
+        if cached_val and not cached_val.startswith(f"{lat:.4f}"):
+            return cached_val
+
+    lat_k, lon_k = f"{key[0]:.4f}", f"{key[1]:.4f}"
+    try:
+        row = conn.execute(
+            "SELECT place_name FROM reverse_geocode_cache WHERE lat_key = ? AND lon_key = ?",
+            (lat_k, lon_k),
+        ).fetchone()
+        if row and row["place_name"]:
+            _REVERSE_GEO_CACHE[key] = str(row["place_name"])
+            return str(row["place_name"])
+    except Exception:
+        pass
+
+    if budget[0] <= 0:
+        return ""
+    budget[0] -= 1
+
+    try:
+        r = httpx.get(
+            "https://nominatim.openstreetmap.org/reverse",
+            params={"format": "json", "lat": lat, "lon": lon, "zoom": 17, "accept-language": "vi"},
+            headers={"User-Agent": "LifeHubOS/2.81 (personal route tracker)"},
+            timeout=2.5,
+        )
+        if r.status_code == 200:
+            clean = _extract_nominatim_label(r.json())
+            if clean:
+                _REVERSE_GEO_CACHE[key] = clean
+                try:
+                    conn.execute(
+                        "INSERT OR REPLACE INTO reverse_geocode_cache (lat_key, lon_key, place_name, updated_at) VALUES (?, ?, ?, CURRENT_TIMESTAMP)",
+                        (lat_k, lon_k, clean),
+                    )
+                    conn.commit()
+                except Exception:
+                    pass
+                return clean
+    except Exception:
+        pass
+    return ""
+
+
 @router.get("/api/location/reverse")
 async def reverse_geocode_stop(lat: float = Query(...), lon: float = Query(...)):
     key = (round(lat, 4), round(lon, 4))
     if key in _REVERSE_GEO_CACHE:
         return {"address": _REVERSE_GEO_CACHE[key], "cached": True}
 
-    addr_label = f"{lat:.4f}, {lon:.4f}"
+    lat_k, lon_k = f"{key[0]:.4f}", f"{key[1]:.4f}"
+    conn = get_db_connection()
     try:
-        async with httpx.AsyncClient(
-            timeout=8.0,
-            headers={"User-Agent": "LifeHubOS/2.51 (personal route tracker)"},
-        ) as client:
-            r = await client.get(
-                "https://nominatim.openstreetmap.org/reverse",
-                params={"format": "json", "lat": lat, "lon": lon, "zoom": 17, "accept-language": "vi"},
-            )
-            if r.status_code == 200:
-                addr = r.json().get("address") or {}
-                parts = [
-                    addr.get("house_number") or "",
-                    addr.get("road") or addr.get("neighbourhood") or addr.get("quarter") or "",
-                    addr.get("suburb") or addr.get("city_district") or addr.get("town") or "",
-                ]
-                clean = ", ".join(p.strip() for p in parts if p and str(p).strip())
-                if clean:
-                    addr_label = clean
-    except Exception:
-        pass
-    _REVERSE_GEO_CACHE[key] = addr_label
-    return {"address": addr_label, "cached": False}
+        try:
+            row = conn.execute(
+                "SELECT place_name FROM reverse_geocode_cache WHERE lat_key = ? AND lon_key = ?",
+                (lat_k, lon_k),
+            ).fetchone()
+            if row and row["place_name"]:
+                _REVERSE_GEO_CACHE[key] = str(row["place_name"])
+                return {"address": str(row["place_name"]), "cached": True}
+        except Exception:
+            pass
+
+        addr_label = f"{lat:.4f}, {lon:.4f}"
+        try:
+            async with httpx.AsyncClient(
+                timeout=8.0,
+                headers={"User-Agent": "LifeHubOS/2.81 (personal route tracker)"},
+            ) as client:
+                r = await client.get(
+                    "https://nominatim.openstreetmap.org/reverse",
+                    params={"format": "json", "lat": lat, "lon": lon, "zoom": 17, "accept-language": "vi"},
+                )
+                if r.status_code == 200:
+                    clean = _extract_nominatim_label(r.json())
+                    if clean:
+                        addr_label = clean
+                        try:
+                            conn.execute(
+                                "INSERT OR REPLACE INTO reverse_geocode_cache (lat_key, lon_key, place_name, updated_at) VALUES (?, ?, ?, CURRENT_TIMESTAMP)",
+                                (lat_k, lon_k, addr_label),
+                            )
+                            conn.commit()
+                        except Exception:
+                            pass
+        except Exception:
+            pass
+        _REVERSE_GEO_CACHE[key] = addr_label
+        return {"address": addr_label, "cached": False}
+    finally:
+        conn.close()
 
 
 @router.delete("/api/location/day")

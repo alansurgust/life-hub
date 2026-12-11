@@ -533,6 +533,12 @@ async def startup_cloud_listener():
                             except Exception as strava_err:
                                 logger.debug(f"[StravaSync] Loop error: {strava_err}")
 
+                        try:
+                            from app.ai.daily_journal import check_and_run_midday_journal
+                            await check_and_run_midday_journal()
+                        except Exception as j_err:
+                            logger.debug(f"[MiddayJournal] Loop error: {j_err}")
+
                         tick += 1
                         await asyncio.sleep(300)
 

@@ -237,7 +237,6 @@
           <!-- Breadcrumb / Section Title -->
           <div class="flex items-center gap-2 min-w-0 flex-1">
             <h1 id="pageTitle" class="font-extrabold text-lg sm:text-xl tracking-tight text-[#3E5247] truncate">Overview</h1>
-            <span id="pageSubtitle" class="text-xs text-[#6F7C6B] hidden md:inline">• All-in-one personal operating center</span>
           </div>
 
           <!-- Dynamic Controls based on active tab -->
@@ -252,30 +251,27 @@
             </div>
 
             <!-- 1. Finance Tab Controls -->
-            <div id="headerFinanceControls" class="hidden flex items-center gap-1.5 sm:gap-2">
-              <!-- Smart Segmented Month Navigation -->
-              <div class="flex items-center gap-0.5 sm:gap-1 bg-[#F2E4DC] p-1 rounded-2xl border border-[#BABDB2] shadow-2xs relative" id="monthNavContainer">
-                <button onclick="stepMonth(-1)" title="Previous month" class="p-1 sm:p-1.5 rounded-xl hover:bg-[#FFF9F6] text-[#6F7C6B] hover:text-[#352116] transition hover:shadow-xs cursor-pointer">
-                  <i data-lucide="chevron-left" class="w-3.5 h-3.5 sm:w-4 sm:h-4"></i>
-                </button>
-                
-                <!-- Custom Soft Month Dropdown -->
-                <div class="relative">
-                  <button onclick="toggleMonthDropdown(event)" id="monthDropdownBtn" class="flex items-center gap-1 sm:gap-1.5 px-2 sm:px-3 py-1 text-xs font-bold text-[#352116] hover:bg-[#FFF9F6] rounded-xl transition cursor-pointer shadow-2xs">
-                    <i data-lucide="calendar" class="w-3.5 h-3.5 text-[#6F7C6B] shrink-0"></i>
-                    <span id="monthDropdownLabel" class="truncate max-w-[140px] sm:max-w-none">Oct 2026</span>
-                    <i data-lucide="chevron-down" class="w-3 h-3 text-[#9BA59D] shrink-0"></i>
-                  </button>
+            <div id="headerFinanceControls" class="hidden flex items-center gap-1.5 relative">
+              <button onclick="stepMonth(-1)" title="Previous month" class="w-8 h-8 flex items-center justify-center rounded-xl bg-[#FFF9F6] hover:bg-[#F2E4DC] border border-[#BABDB2] text-[#352116] shadow-2xs transition cursor-pointer">
+                <i data-lucide="chevron-left" class="w-4 h-4"></i>
+              </button>
 
-                  <div id="monthDropdownMenu" class="hidden absolute left-1/2 -translate-x-1/2 mt-2 w-52 bg-[#FFF9F6] rounded-2xl shadow-xl border border-[#BABDB2] p-1.5 z-50 dropdown-enter text-xs max-h-64 overflow-y-auto">
-                    <!-- Populated dynamically -->
-                  </div>
+              <!-- Custom Soft Month Dropdown -->
+              <div class="relative">
+                <button onclick="toggleMonthDropdown(event)" id="monthDropdownBtn" class="h-8 flex items-center gap-1.5 px-3 text-xs font-bold text-[#352116] bg-[#FFF9F6] hover:bg-[#F2E4DC] border border-[#BABDB2] rounded-xl shadow-2xs transition cursor-pointer">
+                  <i data-lucide="calendar" class="w-3.5 h-3.5 text-[#6F7C6B] shrink-0"></i>
+                  <span id="monthDropdownLabel" class="truncate max-w-[140px] sm:max-w-none">Oct 2026</span>
+                  <i data-lucide="chevron-down" class="w-3 h-3 text-[#9BA59D] shrink-0"></i>
+                </button>
+
+                <div id="monthDropdownMenu" class="hidden absolute left-1/2 -translate-x-1/2 mt-2 w-52 bg-[#FFF9F6] rounded-2xl shadow-xl border border-[#BABDB2] p-1.5 z-50 dropdown-enter text-xs max-h-64 overflow-y-auto">
+                  <!-- Populated dynamically -->
                 </div>
-
-                <button onclick="stepMonth(1)" title="Next month" class="p-1 sm:p-1.5 rounded-xl hover:bg-[#FFF9F6] text-[#6F7C6B] hover:text-[#352116] transition hover:shadow-xs cursor-pointer">
-                  <i data-lucide="chevron-right" class="w-3.5 h-3.5 sm:w-4 sm:h-4"></i>
-                </button>
               </div>
+
+              <button onclick="stepMonth(1)" title="Next month" class="w-8 h-8 flex items-center justify-center rounded-xl bg-[#FFF9F6] hover:bg-[#F2E4DC] border border-[#BABDB2] text-[#352116] shadow-2xs transition cursor-pointer">
+                <i data-lucide="chevron-right" class="w-4 h-4"></i>
+              </button>
             </div>
 
             <!-- 2. Planner (Todos + Habits) Tab Controls (Desktop only) -->
@@ -386,53 +382,53 @@
               </div>
 
               <!-- 5 Quick Pulse Metric Pills (Interactive shortcuts) -->
-              <div class="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-5 gap-3">
+              <div class="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-5 gap-3 sm:gap-3.5 flex-1 lg:max-w-3xl">
                 <!-- Finance pulse -->
-                <div onclick="switchLifeTab('finance')" class="bg-[#FFF9F6]/90 hover:bg-white p-3 rounded-2xl border border-[#BABDB2] shadow-2xs hover:shadow-sm cursor-pointer transition flex flex-col justify-between">
-                  <div class="flex items-center justify-between text-[11px] font-bold text-[#6F7C6B]">
+                <div onclick="switchLifeTab('finance')" class="bg-[#FFF9F6]/95 hover:bg-white p-4 sm:p-4.5 min-h-[88px] rounded-2xl border border-[#BABDB2] shadow-2xs hover:shadow-sm cursor-pointer transition flex flex-col justify-between">
+                  <div class="flex items-center justify-between text-xs font-bold text-[#6F7C6B]">
                     <span>Finance</span>
-                    <i data-lucide="wallet" class="w-3.5 h-3.5 text-[#6F7C6B]"></i>
+                    <i data-lucide="wallet" class="w-4 h-4 text-[#6F7C6B]"></i>
                   </div>
-                  <div class="text-sm font-extrabold text-[#352116] mt-2 truncate" id="dashPulseBalance">0 ₫</div>
+                  <div class="text-base sm:text-lg font-extrabold text-[#352116] mt-2.5 truncate tabular-nums" id="dashPulseBalance">0 ₫</div>
                   <span id="dashPulseExpenseSub" class="hidden"></span>
                 </div>
 
                 <!-- Todos pulse -->
-                <div onclick="switchLifeTab('todos')" class="bg-[#FFF9F6]/90 hover:bg-white p-3 rounded-2xl border border-[#BABDB2] shadow-2xs hover:shadow-sm cursor-pointer transition flex flex-col justify-between">
-                  <div class="flex items-center justify-between text-[11px] font-bold text-[#6F7C6B]">
+                <div onclick="switchLifeTab('todos')" class="bg-[#FFF9F6]/95 hover:bg-white p-4 sm:p-4.5 min-h-[88px] rounded-2xl border border-[#BABDB2] shadow-2xs hover:shadow-sm cursor-pointer transition flex flex-col justify-between">
+                  <div class="flex items-center justify-between text-xs font-bold text-[#6F7C6B]">
                     <span>Tasks</span>
-                    <i data-lucide="check-square" class="w-3.5 h-3.5 text-[#3E5247]"></i>
+                    <i data-lucide="check-square" class="w-4 h-4 text-[#3E5247]"></i>
                   </div>
-                  <div class="text-sm font-extrabold text-[#352116] mt-2" id="dashPulseTodos">0 tasks</div>
+                  <div class="text-base sm:text-lg font-extrabold text-[#352116] mt-2.5 tabular-nums" id="dashPulseTodos">0 tasks</div>
                   <span class="hidden" id="dashPulseTodosSub">0% completed</span>
                 </div>
 
                 <!-- Habits pulse -->
-                <div onclick="switchLifeTab('habits')" class="bg-[#FFF9F6]/90 hover:bg-white p-3 rounded-2xl border border-[#BABDB2] shadow-2xs hover:shadow-sm cursor-pointer transition flex flex-col justify-between">
-                  <div class="flex items-center justify-between text-[11px] font-bold text-[#6F7C6B]">
+                <div onclick="switchLifeTab('habits')" class="bg-[#FFF9F6]/95 hover:bg-white p-4 sm:p-4.5 min-h-[88px] rounded-2xl border border-[#BABDB2] shadow-2xs hover:shadow-sm cursor-pointer transition flex flex-col justify-between">
+                  <div class="flex items-center justify-between text-xs font-bold text-[#6F7C6B]">
                     <span>Habits</span>
-                    <i data-lucide="flame" class="w-3.5 h-3.5 text-[#D05D0A]"></i>
+                    <i data-lucide="flame" class="w-4 h-4 text-[#D05D0A]"></i>
                   </div>
-                  <div class="text-sm font-extrabold text-[#352116] mt-2" id="dashPulseHabits">0/0 done</div>
+                  <div class="text-base sm:text-lg font-extrabold text-[#352116] mt-2.5 tabular-nums" id="dashPulseHabits">0/0 done</div>
                   <span class="hidden" id="dashPulseHabitsSub">Current streak</span>
                 </div>
 
                 <!-- Mood pulse -->
-                <div onclick="switchLifeTab('journal')" class="bg-[#FFF9F6]/90 hover:bg-white p-3 rounded-2xl border border-[#BABDB2] shadow-2xs hover:shadow-sm cursor-pointer transition flex flex-col justify-between">
-                  <div class="flex items-center justify-between text-[11px] font-bold text-[#6F7C6B]">
+                <div onclick="switchLifeTab('journal')" class="bg-[#FFF9F6]/95 hover:bg-white p-4 sm:p-4.5 min-h-[88px] rounded-2xl border border-[#BABDB2] shadow-2xs hover:shadow-sm cursor-pointer transition flex flex-col justify-between">
+                  <div class="flex items-center justify-between text-xs font-bold text-[#6F7C6B]">
                     <span>Mood</span>
-                    <i data-lucide="smile" class="w-3.5 h-3.5 text-[#E7A366]"></i>
+                    <i data-lucide="smile" class="w-4 h-4 text-[#E7A366]"></i>
                   </div>
-                  <div class="text-sm font-extrabold text-[#352116] mt-2 truncate" id="dashPulseMood">Great</div>
+                  <div class="text-base sm:text-lg font-extrabold text-[#352116] mt-2.5 truncate" id="dashPulseMood">Great</div>
                 </div>
 
                 <!-- Speaking pulse -->
-                <div onclick="switchLifeTab('english')" class="col-span-2 sm:col-span-1 bg-[#FFF9F6]/90 hover:bg-white p-3 rounded-2xl border border-[#BABDB2] shadow-2xs hover:shadow-sm cursor-pointer transition flex flex-col justify-between">
-                  <div class="flex items-center justify-between text-[11px] font-bold text-[#6F7C6B]">
+                <div onclick="switchLifeTab('english')" class="col-span-2 sm:col-span-1 bg-[#FFF9F6]/95 hover:bg-white p-4 sm:p-4.5 min-h-[88px] rounded-2xl border border-[#BABDB2] shadow-2xs hover:shadow-sm cursor-pointer transition flex flex-col justify-between">
+                  <div class="flex items-center justify-between text-xs font-bold text-[#6F7C6B]">
                     <span>Speaking</span>
-                    <i data-lucide="mic" class="w-3.5 h-3.5 text-[#3E5247]"></i>
+                    <i data-lucide="mic" class="w-4 h-4 text-[#3E5247]"></i>
                   </div>
-                  <div class="text-sm font-extrabold text-[#352116] mt-2 truncate" id="dashPulseSpeaking">0/1 today</div>
+                  <div class="text-base sm:text-lg font-extrabold text-[#352116] mt-2.5 truncate tabular-nums" id="dashPulseSpeaking">0/1 today</div>
                   <span class="hidden" id="dashPulseSpeakingSub">Tap to practice</span>
                 </div>
               </div>
@@ -512,6 +508,43 @@
                 <!-- Habits List -->
                 <div id="dashHabitsListContainer" class="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
                   <!-- Populated by JS -->
+                </div>
+              </div>
+
+              <!-- Card: Health Overview -->
+              <div id="dashHealthOverviewCard" onclick="switchLifeTab('health')" class="bg-[#FFF9F6] p-5 sm:p-6 rounded-2xl border border-[#BABDB2] shadow-2xs hover:shadow-sm transition cursor-pointer space-y-3">
+                <div class="flex items-center justify-between">
+                  <div class="flex items-center gap-2">
+                    <i data-lucide="heart-pulse" class="w-4 h-4 text-[#3E5247]"></i>
+                    <h3 class="font-bold text-[#352116] text-sm tracking-tight">Health Overview</h3>
+                    <span id="ovHealthDateLabel" class="text-[11px] font-semibold text-[#6F7C6B]"></span>
+                  </div>
+                  <span class="text-xs font-bold text-[#6F7C6B] hover:text-[#3E5247] flex items-center gap-1">
+                    <span>Details</span>
+                    <i data-lucide="arrow-right" class="w-3 h-3"></i>
+                  </span>
+                </div>
+                <div class="grid grid-cols-2 sm:grid-cols-5 gap-2.5">
+                  <div class="bg-[#FFF0E9] rounded-xl p-3 border border-[#BABDB2]/60">
+                    <div class="text-[11px] font-bold text-[#6F7C6B]">Steps</div>
+                    <div id="ovHealthSteps" class="text-sm font-extrabold text-[#352116] mt-1 tabular-nums">--</div>
+                  </div>
+                  <div class="bg-[#FFF0E9] rounded-xl p-3 border border-[#BABDB2]/60">
+                    <div class="text-[11px] font-bold text-[#6F7C6B]">Sleep</div>
+                    <div id="ovHealthSleep" class="text-sm font-extrabold text-[#352116] mt-1 tabular-nums">--</div>
+                  </div>
+                  <div class="bg-[#FFF0E9] rounded-xl p-3 border border-[#BABDB2]/60">
+                    <div class="text-[11px] font-bold text-[#6F7C6B]">Heart Rate</div>
+                    <div id="ovHealthHr" class="text-sm font-extrabold text-[#352116] mt-1 tabular-nums">--</div>
+                  </div>
+                  <div class="bg-[#FFF0E9] rounded-xl p-3 border border-[#BABDB2]/60">
+                    <div class="text-[11px] font-bold text-[#6F7C6B]">Calories</div>
+                    <div id="ovHealthCal" class="text-sm font-extrabold text-[#352116] mt-1 tabular-nums">--</div>
+                  </div>
+                  <div class="col-span-2 sm:col-span-1 bg-[#EEF1ED] rounded-xl p-3 border border-[#CFD5CE]">
+                    <div class="text-[11px] font-bold text-[#3E5247]">Score</div>
+                    <div id="ovHealthScore" class="text-sm font-extrabold text-[#3E5247] mt-1 tabular-nums">--</div>
+                  </div>
                 </div>
               </div>
 
@@ -930,7 +963,7 @@
           <div class="flex items-center justify-between mb-2 flex-wrap gap-2">
             <div class="flex items-center gap-2">
               <h3 class="font-extrabold text-base text-[#352116] tracking-tight">Daily Completion Progress</h3>
-              <span class="text-[10px] font-bold text-[#6F7C6B] bg-[#F2E4DC] px-2 py-0.5 rounded-lg border border-[#BABDB2]">Last 7 days • Grouped</span>
+              <span class="text-[10px] font-bold text-[#6F7C6B] bg-[#F2E4DC] px-2 py-0.5 rounded-lg border border-[#BABDB2]">Last 7 days</span>
             </div>
           </div>
           <div class="relative h-64 mt-2">
@@ -1356,7 +1389,6 @@
             <div class="flex justify-between text-[9px] font-medium text-[#9BA59D] tabular-nums">
               <span>21:00</span><span>09:00</span>
             </div>
-            <div id="healthSleepStagesBox" class="hidden text-[11px] text-[#6F7C6B]"></div>
           </div>
 
           <div class="flex items-center justify-between text-[11px] font-bold text-[#6F7C6B]">
@@ -1830,9 +1862,9 @@
 
     <!-- ================= SECTION 3C: UNIFIED LIFE CALENDAR ================= -->
     <section id="section-calendar" class="hidden space-y-5">
-      <div class="grid grid-cols-1 lg:grid-cols-12 gap-5 items-start">
+      <div class="grid grid-cols-1 lg:grid-cols-12 gap-5 items-stretch lg:h-[calc(100vh-8.5rem)]">
         <!-- Left 8 cols: Month Grid -->
-        <div class="lg:col-span-8 bg-[#FFF9F6] rounded-2xl border border-[#BABDB2] p-5 shadow-2xs space-y-4">
+        <div class="lg:col-span-8 bg-[#FFF9F6] rounded-2xl border border-[#BABDB2] p-4 sm:p-5 shadow-2xs flex flex-col gap-3 min-h-0 overflow-hidden">
           <div class="flex flex-wrap items-center justify-between gap-3 border-b border-[#BABDB2]/70 pb-3">
             <div class="flex items-center gap-2">
               <button type="button" onclick="changeCalendarMonth(-1)" class="p-1.5 rounded-xl bg-[#FFF0E9] hover:bg-[#F2E4DC] border border-[#BABDB2] text-[#352116] cursor-pointer" title="Previous month">
@@ -1868,26 +1900,21 @@
           <div id="calMonthHeaderRow" class="grid grid-cols-7 gap-1.5 text-center text-[11px] font-bold text-[#6F7C6B] uppercase tracking-wider pt-1">
             <div>Mon</div><div>Tue</div><div>Wed</div><div>Thu</div><div>Fri</div><div>Sat</div><div>Sun</div>
           </div>
-          <div id="unifiedCalendarGrid" class="grid grid-cols-7 gap-1.5"></div>
-          <div id="unifiedCalendarWeekGrid" class="hidden overflow-x-auto"></div>
+          <div id="unifiedCalendarGrid" class="grid grid-cols-7 gap-1.5 flex-1 min-h-0 overflow-y-auto"></div>
+          <div id="unifiedCalendarWeekGrid" class="hidden flex-1 min-h-0 overflow-auto"></div>
         </div>
 
-        <!-- Right 4 cols: Selected Day & Upcoming -->
-        <div class="lg:col-span-4 lg:sticky lg:top-[4.75rem] space-y-4">
-          <div class="bg-[#FFF9F6] rounded-2xl border border-[#BABDB2] p-5 shadow-2xs space-y-3">
-            <div class="flex items-center justify-between border-b border-[#BABDB2]/70 pb-2.5">
+        <!-- Right 4 cols: Selected Day -->
+        <div class="lg:col-span-4 flex flex-col min-h-0">
+          <div class="bg-[#FFF9F6] rounded-2xl border border-[#BABDB2] p-5 shadow-2xs flex flex-col gap-3 flex-1 min-h-0">
+            <div class="flex items-center justify-between border-b border-[#BABDB2]/70 pb-2.5 shrink-0">
               <div>
                 <div class="text-[11px] font-bold text-[#6F7C6B] uppercase tracking-wider">Selected Day</div>
                 <h4 id="calSelectedDateLabel" class="text-base font-extrabold text-[#352116]">Today</h4>
               </div>
               <button type="button" onclick="openCalendarEventModal(calState.selectedDate)" class="px-3 py-1.5 rounded-xl bg-[#3E5247] hover:bg-[#2F4037] text-[#FFF9F6] text-xs font-bold cursor-pointer">+ Add</button>
             </div>
-            <div id="calSelectedDayList" class="space-y-2 max-h-[340px] overflow-y-auto pr-1"></div>
-          </div>
-
-          <div class="bg-[#FFF9F6] rounded-2xl border border-[#BABDB2] p-5 shadow-2xs space-y-3">
-            <div class="text-[11px] font-bold text-[#6F7C6B] uppercase tracking-wider border-b border-[#BABDB2]/70 pb-2">Upcoming This Month</div>
-            <div id="calUpcomingList" class="space-y-2 max-h-[280px] overflow-y-auto pr-1"></div>
+            <div id="calSelectedDayList" class="space-y-2 flex-1 min-h-0 overflow-y-auto pr-1"></div>
           </div>
         </div>
       </div>
@@ -1898,57 +1925,64 @@
       <!-- KPI Cards -->
       <div id="hustKpiGrid" class="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-3"></div>
 
-      <!-- Upcoming Exams Card -->
-      <div class="bg-[#FFF9F6] border border-[#BABDB2] rounded-3xl p-5 space-y-3 shadow-xs">
-        <div class="flex flex-wrap items-center justify-between gap-2">
-          <h3 class="text-sm font-extrabold text-[#352116] flex items-center gap-2">🎓 Lịch thi sắp tới</h3>
-          <button type="button" onclick="toggleHustExamForm()" class="px-3 py-1 rounded-xl bg-[#352116] text-[#FFF9F6] text-xs font-bold hover:opacity-90 cursor-pointer">+ Thêm</button>
+      <!-- Top Row: Current Semester Schedule (2/3 Left) + Upcoming Exams (1/3 Right) -->
+      <div class="grid grid-cols-1 lg:grid-cols-12 gap-5 items-start">
+        <!-- Current Semester Schedule -->
+        <div class="lg:col-span-8 bg-[#FFF9F6] border border-[#BABDB2] rounded-3xl p-5 space-y-3 shadow-xs">
+          <h3 class="text-sm font-extrabold text-[#352116]">📅 Các môn đang học kỳ này (20261)</h3>
+          <div id="hustCurrentSchedule" class="grid grid-cols-1 md:grid-cols-2 gap-3"></div>
         </div>
 
-        <form id="hustExamForm" onsubmit="submitHustExamForm(event)" class="hidden bg-[#FFF0E9] border border-[#BABDB2] rounded-2xl p-3.5 space-y-2.5 text-xs">
-          <div class="grid grid-cols-1 sm:grid-cols-3 gap-2">
-            <div>
-              <label class="block font-bold text-[#6F7C6B] mb-1">Môn thi *</label>
-              <input id="hustExamCourse" type="text" required placeholder="VD: Giải tích 3" class="w-full rounded-xl px-2.5 py-1.5 border border-[#BABDB2] bg-[#FFF9F6] font-semibold">
-            </div>
-            <div>
-              <label class="block font-bold text-[#6F7C6B] mb-1">Mã HP (nếu có)</label>
-              <input id="hustExamCode" type="text" placeholder="VD: MI1131" class="w-full rounded-xl px-2.5 py-1.5 border border-[#BABDB2] bg-[#FFF9F6] font-semibold uppercase">
-            </div>
-            <div>
-              <label class="block font-bold text-[#6F7C6B] mb-1">Loại thi</label>
-              <select id="hustExamType" class="w-full rounded-xl px-2.5 py-1.5 border border-[#BABDB2] bg-[#FFF9F6] font-bold">
-                <option value="midterm">Giữa kì</option>
-                <option value="final">Cuối kì</option>
-                <option value="quiz">Kiểm tra</option>
-              </select>
-            </div>
+        <!-- Upcoming Exams Card -->
+        <div class="lg:col-span-4 bg-[#FFF9F6] border border-[#BABDB2] rounded-3xl p-5 space-y-3 shadow-xs">
+          <div class="flex flex-wrap items-center justify-between gap-2">
+            <h3 class="text-sm font-extrabold text-[#352116] flex items-center gap-2">🎓 Lịch thi sắp tới</h3>
+            <button type="button" onclick="toggleHustExamForm()" class="px-3 py-1 rounded-xl bg-[#352116] text-[#FFF9F6] text-xs font-bold hover:opacity-90 cursor-pointer">+ Thêm</button>
           </div>
-          <div class="grid grid-cols-1 sm:grid-cols-3 gap-2">
-            <div>
-              <label class="block font-bold text-[#6F7C6B] mb-1">Ngày thi</label>
-              <input id="hustExamDate" type="date" class="w-full rounded-xl px-2.5 py-1.5 border border-[#BABDB2] bg-[#FFF9F6] font-semibold">
-            </div>
-            <div>
-              <label class="block font-bold text-[#6F7C6B] mb-1">Giờ thi</label>
-              <input id="hustExamTime" type="time" class="w-full rounded-xl px-2.5 py-1.5 border border-[#BABDB2] bg-[#FFF9F6] font-semibold">
-            </div>
-            <div>
-              <label class="block font-bold text-[#6F7C6B] mb-1">Phòng / Địa điểm</label>
-              <input id="hustExamLocation" type="text" placeholder="VD: D9-301" class="w-full rounded-xl px-2.5 py-1.5 border border-[#BABDB2] bg-[#FFF9F6] font-semibold">
-            </div>
-          </div>
-          <div>
-            <label class="block font-bold text-[#6F7C6B] mb-1">Nội dung kiến thức cần ôn</label>
-            <textarea id="hustExamTopics" rows="2" placeholder="VD: Chương 1-3, chuỗi số, chuỗi lũy thừa, tích phân bội..." class="w-full rounded-xl px-2.5 py-1.5 border border-[#BABDB2] bg-[#FFF9F6] font-medium"></textarea>
-          </div>
-          <div class="flex justify-end gap-2">
-            <button type="button" onclick="toggleHustExamForm(false)" class="px-3 py-1.5 rounded-xl bg-[#F2E4DC] text-[#352116] font-bold cursor-pointer">Hủy</button>
-            <button type="submit" class="px-4 py-1.5 rounded-xl bg-[#3E5247] text-[#FFF9F6] font-bold cursor-pointer">Lưu lịch thi</button>
-          </div>
-        </form>
 
-        <div id="hustUpcomingExams" class="space-y-2.5"></div>
+          <form id="hustExamForm" onsubmit="submitHustExamForm(event)" class="hidden bg-[#FFF0E9] border border-[#BABDB2] rounded-2xl p-3.5 space-y-2.5 text-xs">
+            <div class="grid grid-cols-1 sm:grid-cols-2 gap-2">
+              <div>
+                <label class="block font-bold text-[#6F7C6B] mb-1">Môn thi *</label>
+                <input id="hustExamCourse" type="text" required placeholder="VD: Giải tích 3" class="w-full rounded-xl px-2.5 py-1.5 border border-[#BABDB2] bg-[#FFF9F6] font-semibold">
+              </div>
+              <div>
+                <label class="block font-bold text-[#6F7C6B] mb-1">Mã HP (nếu có)</label>
+                <input id="hustExamCode" type="text" placeholder="VD: MI1131" class="w-full rounded-xl px-2.5 py-1.5 border border-[#BABDB2] bg-[#FFF9F6] font-semibold uppercase">
+              </div>
+              <div>
+                <label class="block font-bold text-[#6F7C6B] mb-1">Loại thi</label>
+                <select id="hustExamType" class="w-full rounded-xl px-2.5 py-1.5 border border-[#BABDB2] bg-[#FFF9F6] font-bold">
+                  <option value="midterm">Giữa kì</option>
+                  <option value="final">Cuối kì</option>
+                  <option value="quiz">Kiểm tra</option>
+                </select>
+              </div>
+              <div>
+                <label class="block font-bold text-[#6F7C6B] mb-1">Phòng / Địa điểm</label>
+                <input id="hustExamLocation" type="text" placeholder="VD: D9-301" class="w-full rounded-xl px-2.5 py-1.5 border border-[#BABDB2] bg-[#FFF9F6] font-semibold">
+              </div>
+              <div>
+                <label class="block font-bold text-[#6F7C6B] mb-1">Ngày thi</label>
+                <input id="hustExamDate" type="date" class="w-full rounded-xl px-2.5 py-1.5 border border-[#BABDB2] bg-[#FFF9F6] font-semibold">
+              </div>
+              <div>
+                <label class="block font-bold text-[#6F7C6B] mb-1">Giờ thi</label>
+                <input id="hustExamTime" type="time" class="w-full rounded-xl px-2.5 py-1.5 border border-[#BABDB2] bg-[#FFF9F6] font-semibold">
+              </div>
+            </div>
+            <div>
+              <label class="block font-bold text-[#6F7C6B] mb-1">Nội dung kiến thức cần ôn</label>
+              <textarea id="hustExamTopics" rows="2" placeholder="VD: Chương 1-3, chuỗi số, chuỗi lũy thừa, tích phân bội..." class="w-full rounded-xl px-2.5 py-1.5 border border-[#BABDB2] bg-[#FFF9F6] font-medium"></textarea>
+            </div>
+            <div class="flex justify-end gap-2">
+              <button type="button" onclick="toggleHustExamForm(false)" class="px-3 py-1.5 rounded-xl bg-[#F2E4DC] text-[#352116] font-bold cursor-pointer">Hủy</button>
+              <button type="submit" class="px-4 py-1.5 rounded-xl bg-[#3E5247] text-[#FFF9F6] font-bold cursor-pointer">Lưu lịch thi</button>
+            </div>
+          </form>
+
+          <div id="hustUpcomingExams" class="space-y-2.5"></div>
+        </div>
       </div>
 
       <!-- Target CPA & Simulator -->
@@ -1987,12 +2021,6 @@
           </div>
           <div id="hustSimInputs" class="grid grid-cols-1 sm:grid-cols-2 gap-2"></div>
         </div>
-      </div>
-
-      <!-- Current Semester Schedule -->
-      <div class="bg-[#FFF9F6] border border-[#BABDB2] rounded-3xl p-5 space-y-3 shadow-xs">
-        <h3 class="text-sm font-extrabold text-[#352116]">📅 Các môn đang học kỳ này (20261)</h3>
-        <div id="hustCurrentSchedule" class="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-3"></div>
       </div>
 
       <!-- Curriculum Progress -->
@@ -2087,21 +2115,6 @@
     <section id="section-journal" class="space-y-6 hidden">
       <!-- VIEW: JOURNAL -->
       <div id="notebookJournalView" class="space-y-6">
-        <!-- Daily Activity Timeline + AI Synthesize Card -->
-        <div class="bg-[#FFF9F6] rounded-2xl border border-[#BABDB2] p-4 sm:p-5 shadow-xs space-y-3">
-          <div class="flex flex-wrap items-center justify-between gap-2">
-            <h3 class="text-sm font-extrabold text-[#352116] flex items-center gap-2">
-              <i data-lucide="clock" class="w-4 h-4 text-[#3E5247]"></i>
-              <span>Timeline hoạt động trong ngày</span>
-            </h3>
-            <button type="button" id="journalSynthesizeBtn" onclick="synthesizeJournalToday()" class="px-3.5 py-1.5 rounded-xl bg-[#3E5247] hover:bg-[#2F4037] text-[#FFF9F6] text-xs font-bold shadow-2xs transition cursor-pointer">
-              ✨ Tổng hợp AI vào Journal
-            </button>
-          </div>
-          <div id="journalTimelineList" class="max-h-44 overflow-y-auto pr-1">
-            <p class="text-xs text-[#9BA59D] py-2">Đang tải timeline...</p>
-          </div>
-        </div>
 
         <div class="grid grid-cols-1 lg:grid-cols-12 gap-6">
           <!-- Main Journal Card -->
