@@ -1,6 +1,8 @@
+from collections import OrderedDict
 import datetime
 import logging
 import os
+import re
 import sqlite3
 import time
 from typing import Any, Dict, List, Optional, Tuple
@@ -19,10 +21,18 @@ from app.routers.location import (
 logger = logging.getLogger("life_hub.commute")
 router = APIRouter()
 
-_TRAFFIC_THROTTLE_CACHE: Dict[int, float] = {}
-_ROAD_NAME_CACHE: Dict[Tuple[float, float], str] = {}
-_ROUTE_TRAFFIC_CACHE: Dict[Tuple[float, float, float, float, str, bool], Tuple[float, Dict[str, Any]]] = {}
+_MAX_CACHE_ENTRIES = 1000
+_TRAFFIC_THROTTLE_CACHE: OrderedDict = OrderedDict()
+_ROAD_NAME_CACHE: OrderedDict = OrderedDict()
+_ROUTE_TRAFFIC_CACHE: OrderedDict = OrderedDict()
 ROUTE_CACHE_TTL_SEC = 240.0
+
+
+def _cache_put(cache: OrderedDict, key: Any, val: Any, maxsize: int = _MAX_CACHE_ENTRIES) -> None:
+    cache[key] = val
+    cache.move_to_end(key)
+    while len(cache) > maxsize:
+        cache.popitem(last=False)
 
 DIRECTION_LABELS: Dict[str, str] = {
     "home_to_hust": "Home -> HUST",
@@ -203,14 +213,30 @@ def query_route_traffic(
             "provider": "haversine",
         }
 
-    _ROUTE_TRAFFIC_CACHE[cache_key] = (now_mono, dict(result))
+    _cache_put(_ROUTE_TRAFFIC_CACHE, cache_key, (now_mono, dict(result)))
     return result
 
 
-def _reverse_road_name(lat: float, lon: float) -> str:
+def _reverse_road_name(lat: float, lon: float, conn: Any = None) -> str:
     key = (round(lat, 4), round(lon, 4))
     if key in _ROAD_NAME_CACHE:
-        return _ROAD_NAME_CACHE[key]
+        _ROAD_NAME_CACHE.move_to_end(key)
+        return str(_ROAD_NAME_CACHE[key])
+
+    lat_k, lon_k = f"{key[0]:.4f}", f"{key[1]:.4f}"
+    if conn is not None:
+        try:
+            row = conn.execute(
+                "SELECT place_name FROM reverse_geocode_cache WHERE lat_key = ? AND lon_key = ?",
+                (lat_k, lon_k),
+            ).fetchone()
+            if row and row["place_name"]:
+                cached_label = str(row["place_name"])
+                _cache_put(_ROAD_NAME_CACHE, key, cached_label)
+                return cached_label
+        except Exception:
+            pass
+
     label = ""
     try:
         with httpx.Client(
@@ -226,9 +252,17 @@ def _reverse_road_name(lat: float, lon: float) -> str:
                 road = addr.get("road") or addr.get("neighbourhood") or addr.get("quarter") or ""
                 suburb = addr.get("suburb") or addr.get("city_district") or ""
                 label = ", ".join(p.strip() for p in (road, suburb) if p and str(p).strip())
+                if label and conn is not None:
+                    try:
+                        conn.execute(
+                            "INSERT OR REPLACE INTO reverse_geocode_cache (lat_key, lon_key, place_name, updated_at) VALUES (?, ?, ?, CURRENT_TIMESTAMP)",
+                            (lat_k, lon_k, label),
+                        )
+                    except Exception:
+                        pass
     except Exception:
         pass
-    _ROAD_NAME_CACHE[key] = label
+    _cache_put(_ROAD_NAME_CACHE, key, label)
     return label
 
 
@@ -772,14 +806,14 @@ def process_location_point_for_commute(
         map_eta = 0.0
         last_q = _TRAFFIC_THROTTLE_CACHE.get(session_id, 0.0)
         if dest and (tst - last_q) >= 180:
-            _TRAFFIC_THROTTLE_CACHE[session_id] = float(tst)
+            _cache_put(_TRAFFIC_THROTTLE_CACHE, session_id, float(tst))
             t_res = query_route_traffic(lat, lon, float(dest["lat"]), float(dest["lon"]), mode="bus", tomtom_key=_get_tomtom_api_key(conn))
             delay_min = float(t_res.get("traffic_delay_min") or 0.0)
             map_eta = float(t_res.get("duration_min") or 0.0)
             if t_res.get("provider") == "tomtom" and t_res.get("traffic_level") in ("jam", "heavy"):
                 traffic_level = str(t_res["traffic_level"])
 
-        road_name = _reverse_road_name(lat, lon) if traffic_level in ("jam", "heavy") else ""
+        road_name = _reverse_road_name(lat, lon, conn=conn) if traffic_level in ("jam", "heavy") else ""
         conn.execute(
             """
             INSERT INTO commute_samples (
@@ -806,7 +840,7 @@ def process_location_point_for_commute(
                     arrive_lat = ?,
                     arrive_lon = ?,
                     arrive_place = ?,
-                    bus_duration_min = COALESCE(bus_duration_min, ?),
+                    bus_duration_min = CASE WHEN COALESCE(bus_duration_min, 0) <= 0 THEN ? ELSE bus_duration_min END,
                     total_duration_min = ?,
                     notes = CASE WHEN COALESCE(notes, '') = '' THEN 'auto_completed_geofence' ELSE notes || ',auto_completed_geofence' END,
                     updated_at = CURRENT_TIMESTAMP
@@ -840,7 +874,7 @@ def process_location_point_for_commute(
                 if walk_pts and (tst - int(walk_pts[-1]["tst"])) >= 120:
                     suggest_alight = True
                     conn.execute(
-                        "UPDATE commute_sessions SET notes = 'alight_prompt_sent', updated_at = CURRENT_TIMESTAMP WHERE id = ?",
+                        "UPDATE commute_sessions SET notes = CASE WHEN COALESCE(notes, '') = '' THEN 'alight_prompt_sent' ELSE notes || ';alight_prompt_sent' END, updated_at = CURRENT_TIMESTAMP WHERE id = ?",
                         (session_id,),
                     )
         conn.commit()

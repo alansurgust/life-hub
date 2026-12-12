@@ -24,6 +24,8 @@ let state = {
   selectedFile: null,
   activeChartTab: 'weekly',
   financeChartsPending: false,
+  financeLoaded: false,
+  financeBootPromise: null,
   columnsData: {
     categorized: [],
     unclassified: [],
@@ -38,6 +40,95 @@ let charts = {
   weekly: null,
   monthly: null
 };
+
+// Shared Chart.js Theme Tokens for Light & Warm Dark Mode
+window.getChartThemeTokens = function () {
+  const isDark = document.documentElement.classList.contains('warm-dark');
+  if (isDark) {
+    return {
+      isDark: true,
+      text: '#F5EBE6',
+      muted: '#A8B5A4',
+      subtle: '#8A9686',
+      grid: 'rgba(245, 235, 230, 0.10)',
+      gridAlpha: 'rgba(245, 235, 230, 0.12)',
+      border: '#3E3631',
+      surface: '#241F1C',
+      tooltipBg: '#2E2723',
+      tooltipTitle: '#F5EBE6',
+      tooltipBody: '#E6DCD5',
+      tooltipBorder: '#4A403A',
+      doughnutBorder: '#241F1C',
+      avgPillBg: '#241F1C',
+      accentPrimary: '#9DC4AE',
+      accentWarm: '#F08A43',
+      emptyBar: 'rgba(168, 181, 164, 0.16)'
+    };
+  }
+  return {
+    isDark: false,
+    text: '#352116',
+    muted: '#6F7C6B',
+    subtle: '#9BA59D',
+    grid: '#F2E4DC',
+    gridAlpha: 'rgba(186, 189, 178, 0.35)',
+    border: '#BABDB2',
+    surface: '#FFF9F6',
+    tooltipBg: '#352116',
+    tooltipTitle: '#FFF9F6',
+    tooltipBody: '#FFF0E9',
+    tooltipBorder: '#BABDB2',
+    doughnutBorder: '#FFF9F6',
+    avgPillBg: '#FFF9F6',
+    accentPrimary: '#3E5247',
+    accentWarm: '#D05D0A',
+    emptyBar: 'rgba(186, 189, 178, 0.25)'
+  };
+};
+
+window.applyThemeToChart = function (chart, opts = {}) {
+  if (!chart || !chart.options) return;
+  const t = window.getChartThemeTokens();
+  const scales = chart.options.scales || {};
+  if (scales.x) {
+    if (scales.x.ticks) scales.x.ticks.color = t.muted;
+    if (scales.x.border && scales.x.border.color) scales.x.border.color = t.border;
+  }
+  if (scales.y) {
+    if (scales.y.ticks) scales.y.ticks.color = opts.subtleY ? t.subtle : t.muted;
+    if (scales.y.grid && scales.y.grid.color) {
+      scales.y.grid.color = opts.alphaGrid ? t.gridAlpha : t.grid;
+    }
+  }
+  const plugins = chart.options.plugins || {};
+  if (plugins.legend && plugins.legend.labels) {
+    plugins.legend.labels.color = opts.legendMuted ? t.muted : t.text;
+  }
+  if (plugins.tooltip) {
+    plugins.tooltip.backgroundColor = t.tooltipBg;
+    plugins.tooltip.titleColor = t.tooltipTitle;
+    plugins.tooltip.bodyColor = t.tooltipBody;
+    plugins.tooltip.borderColor = t.tooltipBorder;
+  }
+  if (chart.config && (chart.config.type === 'doughnut' || chart.config.type === 'pie')) {
+    (chart.data.datasets || []).forEach(ds => {
+      ds.borderColor = t.doughnutBorder;
+    });
+  }
+  if (opts.pointSurface && chart.data && Array.isArray(chart.data.datasets)) {
+    chart.data.datasets.forEach(ds => {
+      if (ds.pointBackgroundColor) ds.pointBackgroundColor = t.surface;
+      if (ds.pointHoverBorderColor) ds.pointHoverBorderColor = t.surface;
+    });
+  }
+  chart.update('none');
+};
+
+window.addEventListener('lh:themechange', () => {
+  if (charts.pie) window.applyThemeToChart(charts.pie);
+  if (charts.weekly) window.applyThemeToChart(charts.weekly);
+  if (charts.monthly) window.applyThemeToChart(charts.monthly);
+});
 
 // ----------------- UTILITY FUNCTIONS -----------------
 
@@ -173,13 +264,45 @@ document.addEventListener('DOMContentLoaded', async () => {
   if (unlocked) {
     window.__appPinUnlocked = true;
     window.dispatchEvent(new Event('app:unlocked'));
-    Promise.allSettled([
-      loadCategories(),
-      loadSettings(),
-      refreshDashboard()
-    ]);
+    if (_getInitialActiveTab() === 'finance') {
+      window.ensureFinanceLoaded();
+    }
   }
 });
+
+function _getInitialActiveTab() {
+  const urlParams = new URLSearchParams(window.location.search);
+  const fromUrl = urlParams.get('tab') || window.location.hash.replace('#', '');
+  if (fromUrl) return fromUrl;
+  if (typeof lifeState !== 'undefined' && lifeState.currentTab) return lifeState.currentTab;
+  return 'dashboard';
+}
+
+window.ensureFinanceLoaded = async function (force = false) {
+  if (!force && state.financeLoaded) return;
+  if (!force && state.financeBootPromise) return state.financeBootPromise;
+  state.financeBootPromise = (async () => {
+    try {
+      await Promise.allSettled([
+        loadCategories(),
+        loadSettings(),
+        refreshDashboard()
+      ]);
+      state.financeLoaded = true;
+      const finSec = document.getElementById('section-finance');
+      if (state.financeChartsPending && finSec && !finSec.classList.contains('hidden')) {
+        state.financeChartsPending = false;
+        requestAnimationFrame(() => {
+          if (typeof renderCategoryPieChart === 'function') renderCategoryPieChart();
+          if (typeof renderActiveTrendChart === 'function') renderActiveTrendChart();
+        });
+      }
+    } finally {
+      state.financeBootPromise = null;
+    }
+  })();
+  return state.financeBootPromise;
+};
 
 async function checkPinAuth() {
   try {
@@ -236,10 +359,10 @@ async function submitPinLogin(e) {
     if (overlay) overlay.classList.add('hidden');
     if (input) input.value = '';
 
-    await loadCategories();
-    await loadSettings();
-    await refreshDashboard();
     window.dispatchEvent(new Event('app:unlocked'));
+    if (_getInitialActiveTab() === 'finance') {
+      await window.ensureFinanceLoaded(true);
+    }
   } catch (err) {
     if (errEl) {
       errEl.textContent = err.message;
@@ -1019,6 +1142,7 @@ async function renderCategoryPieChart() {
     });
 
     if (charts.pie) charts.pie.destroy();
+    const theme = window.getChartThemeTokens();
 
     charts.pie = new Chart(ctx, {
       type: 'doughnut',
@@ -1028,7 +1152,7 @@ async function renderCategoryPieChart() {
           data: amounts,
           backgroundColor: colors,
           borderWidth: 2,
-          borderColor: '#FFF9F6',
+          borderColor: theme.doughnutBorder,
           hoverOffset: 6
         }]
       },
@@ -1051,10 +1175,10 @@ async function renderCategoryPieChart() {
         plugins: {
           legend: { display: false },
           tooltip: {
-            backgroundColor: '#352116',
-            titleColor: '#FFF9F6',
-            bodyColor: '#FFF0E9',
-            borderColor: '#BABDB2',
+            backgroundColor: theme.tooltipBg,
+            titleColor: theme.tooltipTitle,
+            bodyColor: theme.tooltipBody,
+            borderColor: theme.tooltipBorder,
             borderWidth: 1,
             padding: 10,
             cornerRadius: 8,
@@ -1103,6 +1227,12 @@ async function renderWeeklyChart() {
     const labels = weeks.map(w => w.week_label || w.label || w.week);
     const expenses = weeks.map(w => w.expense);
     const incomes = weeks.map(w => w.income);
+    const theme = window.getChartThemeTokens();
+
+    if (charts.weekly) {
+      charts.weekly.destroy();
+      charts.weekly = null;
+    }
 
     charts.weekly = new Chart(ctx, {
       type: 'bar',
@@ -1160,10 +1290,10 @@ async function renderWeeklyChart() {
         plugins: {
           legend: { display: false },
           tooltip: {
-            backgroundColor: '#352116',
-            titleColor: '#FFF9F6',
-            bodyColor: '#FFF0E9',
-            borderColor: '#BABDB2',
+            backgroundColor: theme.tooltipBg,
+            titleColor: theme.tooltipTitle,
+            bodyColor: theme.tooltipBody,
+            borderColor: theme.tooltipBorder,
             borderWidth: 1,
             padding: 10,
             cornerRadius: 8,
@@ -1183,12 +1313,12 @@ async function renderWeeklyChart() {
         scales: {
           x: {
             grid: { display: false },
-            ticks: { color: '#6F7C6B', font: { size: 11 } }
+            ticks: { color: theme.muted, font: { size: 11 } }
           },
           y: {
-            grid: { color: '#F2E4DC' },
+            grid: { color: theme.grid },
             ticks: {
-              color: '#6F7C6B',
+              color: theme.muted,
               font: { size: 11 },
               callback: (val) => {
                 if (val >= 1000000) return (val / 1000000).toFixed(1) + 'M';
@@ -1266,6 +1396,7 @@ async function renderMonthlyChart() {
     }
 
     if (charts.monthly) charts.monthly.destroy();
+    const theme = window.getChartThemeTokens();
 
     charts.monthly = new Chart(ctx, {
       type: 'bar',
@@ -1323,10 +1454,10 @@ async function renderMonthlyChart() {
         plugins: {
           legend: { display: false },
           tooltip: {
-            backgroundColor: '#352116',
-            titleColor: '#FFF9F6',
-            bodyColor: '#FFF0E9',
-            borderColor: '#BABDB2',
+            backgroundColor: theme.tooltipBg,
+            titleColor: theme.tooltipTitle,
+            bodyColor: theme.tooltipBody,
+            borderColor: theme.tooltipBorder,
             borderWidth: 1,
             padding: 10,
             cornerRadius: 8,
@@ -1342,12 +1473,12 @@ async function renderMonthlyChart() {
         scales: {
           x: {
             grid: { display: false },
-            ticks: { color: '#6F7C6B', font: { size: 11 } }
+            ticks: { color: theme.muted, font: { size: 11 } }
           },
           y: {
-            grid: { color: '#F2E4DC' },
+            grid: { color: theme.grid },
             ticks: {
-              color: '#6F7C6B',
+              color: theme.muted,
               font: { size: 11 },
               callback: (val) => {
                 if (val >= 1000000) return (val / 1000000).toFixed(1) + 'M';
@@ -1912,6 +2043,9 @@ function exportCSV() {
 // ----------------- MANUAL TRANSACTION MODAL -----------------
 
 function openAddTransactionModal() {
+  if (!state.categories || state.categories.length === 0) {
+    loadCategories();
+  }
   if (typeof openAnimatedModal === 'function') openAnimatedModal('addTransactionModal');
   else {
     const modal = document.getElementById('addTransactionModal');

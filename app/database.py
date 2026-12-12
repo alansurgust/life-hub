@@ -5,7 +5,7 @@ import time
 from typing import Any, Dict, List, Optional, Tuple
 
 
-CURRENT_SCHEMA_VERSION = "2026-12-10-v4"
+CURRENT_SCHEMA_VERSION = "2026-12-12-v5"
 
 _TTL_CACHE: Dict[str, Tuple[float, Any]] = {}
 _TTL_LOCK = threading.Lock()
@@ -368,6 +368,63 @@ def _migrate_transfer_type(conn):
         conn.commit()
     finally:
         cursor.execute("PRAGMA foreign_keys = ON")
+
+
+def _ensure_trans_ref_no_unique_index(conn):
+    """Create partial unique index on transactions(ref_no), safely deduplicating legacy conflicts first."""
+    cursor = conn.cursor()
+    idx_sql = (
+        "CREATE UNIQUE INDEX IF NOT EXISTS idx_trans_ref_no_unique "
+        "ON transactions(ref_no) WHERE ref_no IS NOT NULL AND ref_no != ''"
+    )
+    try:
+        cursor.execute(idx_sql)
+        return
+    except Exception:
+        pass
+
+    # Safely resolve any legacy duplicate ref_no rows without losing distinct transactions:
+    # 1. Remove exact duplicates (same ref_no, date, amount, type), keeping the lowest id
+    try:
+        cursor.execute("""
+            DELETE FROM transactions
+            WHERE ref_no IS NOT NULL AND ref_no != ''
+              AND id NOT IN (
+                  SELECT MIN(id) FROM transactions
+                  WHERE ref_no IS NOT NULL AND ref_no != ''
+                  GROUP BY ref_no, date, amount, type
+              )
+        """)
+    except Exception:
+        pass
+
+    # 2. If any non-identical rows still share a ref_no, suffix later rows so no financial row is lost
+    try:
+        cursor.execute("""
+            SELECT id, ref_no FROM transactions
+            WHERE ref_no IS NOT NULL AND ref_no != ''
+              AND ref_no IN (
+                  SELECT ref_no FROM transactions
+                  WHERE ref_no IS NOT NULL AND ref_no != ''
+                  GROUP BY ref_no HAVING COUNT(*) > 1
+              )
+            ORDER BY ref_no ASC, id ASC
+        """)
+        rows = cursor.fetchall()
+        seen_refs = set()
+        for r in rows:
+            rid = r[0]
+            rref = r[1]
+            if rref in seen_refs:
+                cursor.execute(
+                    "UPDATE transactions SET ref_no = ? WHERE id = ?",
+                    (f"{rref}_dup_{rid}", rid),
+                )
+            else:
+                seen_refs.add(rref)
+        cursor.execute(idx_sql)
+    except Exception:
+        pass
 
 
 def init_db():
@@ -895,6 +952,7 @@ def init_db():
 
     # Migrate existing tables to allow 'transfer' type BEFORE inserting default categories
     _migrate_transfer_type(conn)
+    _ensure_trans_ref_no_unique_index(conn)
 
     # Insert default settings if missing
     default_settings = {

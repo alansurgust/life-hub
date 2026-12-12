@@ -919,6 +919,38 @@ _SCHEDULE_INTENT_KWS: Tuple[str, ...] = (
 )
 
 
+_HEALTH_INTENT_KWS: Tuple[str, ...] = (
+    "sức khỏe", "suc khoe", "health", "ngủ", "ngu", "sleep", "bước", "buoc", "step",
+    "nhịp tim", "nhip tim", "hr", "calo", "tập", "tap", "chạy", "chay", "workout",
+    "strava", "gym", "mệt", "met", "năng lượng", "nang luong", "mi fitness", "đồng hồ",
+)
+
+_HUST_INTENT_KWS: Tuple[str, ...] = (
+    "hust", "bách khoa", "bach khoa", "cpa", "gpa", "tín chỉ", "tin chi",
+    "học lại", "hoc lai", "điểm", "diem", "môn", "mon", "học phần", "hoc phan",
+    "thi", "exam", "kỳ", "ky", "học kỳ", "cảnh báo", "canh bao", "sinh viên",
+)
+
+_COMMUTE_INTENT_KWS: Tuple[str, ...] = (
+    "bus", "buýt", "buyt", "xe", "eta", "kẹt", "ket", "tắc", "tac",
+    "vị trí", "vi tri", "ở đâu", "o dau", "tuyến", "tuyen", "đường", "duong",
+    "commute", "di chuyển", "di chuyen", "đi học", "về nhà", "ve nha", "km",
+)
+
+_TASKS_INTENT_KWS: Tuple[str, ...] = (
+    "việc", "viec", "task", "todo", "nhắc", "nhac", "deadline", "hạn", "han",
+    "thói quen", "thoi quen", "habit", "tick", "xong", "làm", "lam", "ưu tiên",
+    "uu tien", "kế hoạch", "ke hoach", "hôm nay", "hom nay", "nhật ký", "nhat ky",
+    "journal", "tiếng anh", "english", "speakup", "vocab", "sinh nhật", "birthday",
+)
+
+_BROAD_INTENT_KWS: Tuple[str, ...] = (
+    "tổng quan", "tong quan", "briefing", "hôm nay thế nào", "hom nay the nao",
+    "review", "tổng kết", "tong ket", "đánh giá", "danh gia", "báo cáo", "bao cao",
+    "tình hình", "tinh hinh", "sao rồi", "sao roi", "có gì", "co gi",
+)
+
+
 def _has_finance_intent(user_text: str) -> bool:
     low = (user_text or "").strip().lower()
     return any(k in low for k in _FINANCE_INTENT_KWS)
@@ -929,12 +961,48 @@ def _has_schedule_intent(user_text: str) -> bool:
     return any(k in low for k in _SCHEDULE_INTENT_KWS)
 
 
+def _has_health_intent(user_text: str) -> bool:
+    low = (user_text or "").strip().lower()
+    return any(k in low for k in _HEALTH_INTENT_KWS)
+
+
+def _has_hust_intent(user_text: str) -> bool:
+    low = (user_text or "").strip().lower()
+    return any(k in low for k in _HUST_INTENT_KWS)
+
+
+def _has_commute_intent(user_text: str) -> bool:
+    low = (user_text or "").strip().lower()
+    return any(k in low for k in _COMMUTE_INTENT_KWS)
+
+
+def _has_tasks_intent(user_text: str) -> bool:
+    low = (user_text or "").strip().lower()
+    return any(k in low for k in _TASKS_INTENT_KWS)
+
+
+def _is_broad_intent(user_text: str) -> bool:
+    low = (user_text or "").strip().lower()
+    return any(k in low for k in _BROAD_INTENT_KWS)
+
+
 def _load_ai_context(user_text: str = "") -> Dict[str, Any]:
     today = _get_vn_today()
     today_str = today.isoformat()
     month_str = today.strftime("%Y-%m")
     tomorrow_str = (today + datetime.timedelta(days=1)).isoformat()
+    next_3d_str = (today + datetime.timedelta(days=3)).isoformat()
     next_14d_str = (today + datetime.timedelta(days=14)).isoformat()
+
+    text_clean = (user_text or "").strip()
+    load_all = (not text_clean) or _is_broad_intent(text_clean)
+    load_finance = load_all or _has_finance_intent(text_clean)
+    load_schedule = load_all or _has_schedule_intent(text_clean)
+    load_health = load_all or _has_health_intent(text_clean)
+    load_hust = load_all or _has_hust_intent(text_clean)
+    load_commute = load_all or _has_commute_intent(text_clean)
+    load_tasks = load_all or _has_tasks_intent(text_clean)
+
     conn = get_db_connection()
     c = conn.cursor()
 
@@ -946,46 +1014,49 @@ def _load_ai_context(user_text: str = "") -> Dict[str, Any]:
         and not isinstance(getattr(conn, "_inner", None), sqlite3.Connection)
     )
 
-    c.execute(
-        "SELECT id, title, due_date, priority, category FROM todos WHERE status != 'completed' ORDER BY due_date ASC, id ASC LIMIT 15"
-    )
-    todos = [dict(r) for r in c.fetchall()]
-
-    try:
-        c.execute(
-            """
-            SELECT id, title, category
-            FROM todos
-            WHERE status = 'completed'
-              AND (substr(completed_at, 1, 10) = ? OR (completed_at IS NULL AND due_date = ?))
-            ORDER BY id DESC LIMIT 15
-            """,
-            (today_str, today_str),
-        )
-        completed_todos_today = [dict(r) for r in c.fetchall()]
-    except Exception:
-        completed_todos_today = []
-
-    c.execute(
-        """
-        SELECT h.id, h.name,
-               (SELECT COUNT(*) FROM habit_logs hl WHERE hl.habit_id = h.id AND hl.date = ? AND hl.status = 1) AS done_today
-        FROM habits h ORDER BY h.id ASC LIMIT 15
-        """,
-        (today_str,),
-    )
-    habits = []
+    todos: List[Dict[str, Any]] = []
+    completed_todos_today: List[Dict[str, Any]] = []
+    habits: List[Dict[str, Any]] = []
     habits_done_today: List[Dict[str, Any]] = []
     habits_pending_today: List[Dict[str, Any]] = []
-    for r in c.fetchall():
-        h_item = dict(r)
-        is_done = bool(h_item.get("done_today"))
-        h_item["done_today"] = is_done
-        habits.append(h_item)
-        if is_done:
-            habits_done_today.append({"id": h_item["id"], "name": h_item["name"]})
-        else:
-            habits_pending_today.append({"id": h_item["id"], "name": h_item["name"]})
+    if load_tasks:
+        c.execute(
+            "SELECT id, title, due_date, priority, category FROM todos WHERE status != 'completed' ORDER BY due_date ASC, id ASC LIMIT 15"
+        )
+        todos = [dict(r) for r in c.fetchall()]
+
+        try:
+            c.execute(
+                """
+                SELECT id, title, category
+                FROM todos
+                WHERE status = 'completed'
+                  AND (substr(completed_at, 1, 10) = ? OR (completed_at IS NULL AND due_date = ?))
+                ORDER BY id DESC LIMIT 15
+                """,
+                (today_str, today_str),
+            )
+            completed_todos_today = [dict(r) for r in c.fetchall()]
+        except Exception:
+            completed_todos_today = []
+
+        c.execute(
+            """
+            SELECT h.id, h.name,
+                   (SELECT COUNT(*) FROM habit_logs hl WHERE hl.habit_id = h.id AND hl.date = ? AND hl.status = 1) AS done_today
+            FROM habits h ORDER BY h.id ASC LIMIT 15
+            """,
+            (today_str,),
+        )
+        for r in c.fetchall():
+            h_item = dict(r)
+            is_done = bool(h_item.get("done_today"))
+            h_item["done_today"] = is_done
+            habits.append(h_item)
+            if is_done:
+                habits_done_today.append({"id": h_item["id"], "name": h_item["name"]})
+            else:
+                habits_pending_today.append({"id": h_item["id"], "name": h_item["name"]})
 
     cached_notes = cache_get("ai_ctx_notes") if use_turso_cache else None
     if isinstance(cached_notes, list):
@@ -996,103 +1067,118 @@ def _load_ai_context(user_text: str = "") -> Dict[str, Any]:
         if use_turso_cache:
             cache_set("ai_ctx_notes", notes, ttl_sec=20.0)
 
-    try:
-        from app.routers.location import compute_day_route_summary, compute_live_eta_to_places
-        loc_sum = compute_day_route_summary(conn, today_str)
-        today_location = {
-            "total_km": loc_sum.get("total_km", 0.0),
-            "point_count": loc_sum.get("point_count", 0),
-            "stops": [
-                {
-                    "place_name": s.get("place_name"),
-                    "start_time": s.get("start_time"),
-                    "end_time": s.get("end_time"),
-                    "duration_min": s.get("duration_min"),
-                }
-                for s in (loc_sum.get("stops") or [])[:10]
-            ],
-        }
-        live_eta = compute_live_eta_to_places(conn)
-    except Exception:
-        today_location = {"total_km": 0.0, "point_count": 0, "stops": []}
-        live_eta = {"now_time": datetime.datetime.now(VN_TZ).strftime("%H:%M"), "eta_to_places": []}
+    today_location: Dict[str, Any] = {"total_km": 0.0, "point_count": 0, "stops": []}
+    live_eta: Dict[str, Any] = {"now_time": datetime.datetime.now(VN_TZ).strftime("%H:%M"), "eta_to_places": []}
+    if load_commute:
+        try:
+            from app.routers.location import compute_day_route_summary, compute_live_eta_to_places
+            loc_sum = compute_day_route_summary(conn, today_str)
+            today_location = {
+                "total_km": loc_sum.get("total_km", 0.0),
+                "point_count": loc_sum.get("point_count", 0),
+                "stops": [
+                    {
+                        "place_name": s.get("place_name"),
+                        "start_time": s.get("start_time"),
+                        "end_time": s.get("end_time"),
+                        "duration_min": s.get("duration_min"),
+                    }
+                    for s in (loc_sum.get("stops") or [])[:10]
+                ],
+            }
+            live_eta = compute_live_eta_to_places(conn)
+        except Exception:
+            pass
 
-    try:
-        cached_hp = cache_get("ai_ctx_hust_profile") if use_turso_cache else None
-        if isinstance(cached_hp, dict):
-            hust_profile_ctx = dict(cached_hp)
-        else:
-            hp_row = c.execute(
-                "SELECT student_name, student_id, class_name, cohort, program_name, school_name, student_email, admission_year, high_school, hometown FROM hust_profile WHERE id = 1"
-            ).fetchone()
-            hust_profile_ctx = dict(hp_row) if hp_row else {}
-            if use_turso_cache:
-                cache_set("ai_ctx_hust_profile", hust_profile_ctx, ttl_sec=20.0)
-    except Exception:
-        hust_profile_ctx = {}
+    hust_profile_ctx: Dict[str, Any] = {}
+    if load_hust:
+        try:
+            cached_hp = cache_get("ai_ctx_hust_profile") if use_turso_cache else None
+            if isinstance(cached_hp, dict):
+                hust_profile_ctx = dict(cached_hp)
+            else:
+                hp_row = c.execute(
+                    "SELECT student_name, student_id, class_name, cohort, program_name, school_name, student_email, admission_year, high_school, hometown FROM hust_profile WHERE id = 1"
+                ).fetchone()
+                hust_profile_ctx = dict(hp_row) if hp_row else {}
+                if use_turso_cache:
+                    cache_set("ai_ctx_hust_profile", hust_profile_ctx, ttl_sec=20.0)
+        except Exception:
+            hust_profile_ctx = {}
 
-    try:
-        c.execute(
-            "SELECT time, content FROM daily_activity_logs WHERE date = ? ORDER BY time ASC, id ASC LIMIT 40",
-            (today_str,),
-        )
-        today_activity_logs = [dict(r) for r in c.fetchall()]
-    except Exception:
-        today_activity_logs = []
+    today_activity_logs: List[Dict[str, Any]] = []
+    if load_tasks:
+        try:
+            c.execute(
+                "SELECT time, content FROM daily_activity_logs WHERE date = ? ORDER BY time ASC, id ASC LIMIT 40",
+                (today_str,),
+            )
+            today_activity_logs = [dict(r) for r in c.fetchall()]
+        except Exception:
+            today_activity_logs = []
 
-    try:
+    health_today = None
+    if load_health:
+        try:
+            c.execute(
+                """
+                SELECT date, steps, sleep_minutes, bed_time, wake_time, resting_hr, active_calories, distance_km, workout_minutes, source
+                FROM health_metrics
+                WHERE date = ?
+                LIMIT 1
+                """,
+                (today_str,),
+            )
+            hrow = c.fetchone()
+            health_today = dict(hrow) if hrow else None
+        except Exception:
+            health_today = None
+
+    today_transactions: List[Dict[str, Any]] = []
+    today_expense = 0.0
+    today_income = 0.0
+    today_expense_by_category: List[Dict[str, Any]] = []
+    if load_finance:
         c.execute(
             """
-            SELECT date, steps, sleep_minutes, bed_time, wake_time, resting_hr, active_calories, distance_km, workout_minutes, source
-            FROM health_metrics
+            SELECT date, type, amount, category, description
+            FROM transactions
             WHERE date = ?
-            LIMIT 1
+            ORDER BY id DESC LIMIT 30
             """,
             (today_str,),
         )
-        hrow = c.fetchone()
-        health_today = dict(hrow) if hrow else None
-    except Exception:
-        health_today = None
+        today_transactions = [dict(r) for r in c.fetchall()]
+        today_raw_exp = sum(float(t["amount"] or 0) for t in today_transactions if t["type"] == "expense")
+        today_ref = sum(float(t["amount"] or 0) for t in today_transactions if t["type"] == "income" and t["category"] == "Refund / Excluded")
+        today_expense = max(0.0, today_raw_exp - today_ref)
+        today_income = sum(float(t["amount"] or 0) for t in today_transactions if t["type"] == "income" and t["category"] != "Refund / Excluded")
 
-    c.execute(
-        """
-        SELECT date, type, amount, category, description
-        FROM transactions
-        WHERE date = ?
-        ORDER BY id DESC LIMIT 30
-        """,
-        (today_str,),
-    )
-    today_transactions = [dict(r) for r in c.fetchall()]
-    today_raw_exp = sum(float(t["amount"] or 0) for t in today_transactions if t["type"] == "expense")
-    today_ref = sum(float(t["amount"] or 0) for t in today_transactions if t["type"] == "income" and t["category"] == "Refund / Excluded")
-    today_expense = max(0.0, today_raw_exp - today_ref)
-    today_income = sum(float(t["amount"] or 0) for t in today_transactions if t["type"] == "income" and t["category"] != "Refund / Excluded")
+        cat_totals: Dict[str, Dict[str, int]] = {}
+        for t in today_transactions:
+            if t.get("type") == "expense":
+                cat = str(t.get("category") or "Other")
+                entry = cat_totals.setdefault(cat, {"total": 0, "count": 0})
+                entry["total"] += int(round(float(t.get("amount") or 0)))
+                entry["count"] += 1
+        today_expense_by_category = [
+            {"category": cat, "total": info["total"], "count": info["count"]}
+            for cat, info in sorted(cat_totals.items(), key=lambda kv: kv[1]["total"], reverse=True)
+        ]
 
-    cat_totals: Dict[str, Dict[str, int]] = {}
-    for t in today_transactions:
-        if t.get("type") == "expense":
-            cat = str(t.get("category") or "Other")
-            entry = cat_totals.setdefault(cat, {"total": 0, "count": 0})
-            entry["total"] += int(round(float(t.get("amount") or 0)))
-            entry["count"] += 1
-    today_expense_by_category = [
-        {"category": cat, "total": info["total"], "count": info["count"]}
-        for cat, info in sorted(cat_totals.items(), key=lambda kv: kv[1]["total"], reverse=True)
-    ]
-
-    try:
-        c.execute(
-            "SELECT COUNT(*) AS sessions FROM english_sessions WHERE date = ?",
-            (today_str,),
-        )
-        erow = c.fetchone()
-        english_today = {
-            "sessions": int(erow["sessions"] or 0) if erow else 0,
-        }
-    except Exception:
-        english_today = {"sessions": 0}
+    english_today = {"sessions": 0}
+    if load_tasks:
+        try:
+            c.execute(
+                "SELECT COUNT(*) AS sessions FROM english_sessions WHERE date = ?",
+                (today_str,),
+            )
+            erow = c.fetchone()
+            english_today = {
+                "sessions": int(erow["sessions"] or 0) if erow else 0,
+            }
+        except Exception:
+            english_today = {"sessions": 0}
 
     try:
         c.execute(
@@ -1103,371 +1189,411 @@ def _load_ai_context(user_text: str = "") -> Dict[str, Any]:
     except Exception:
         today_calendar_events = []
 
+    cal_end_str = next_14d_str if load_schedule else next_3d_str
     try:
         c.execute(
             "SELECT date, start_time, end_time, title, location FROM calendar_events WHERE date >= ? AND date <= ? ORDER BY date ASC, start_time ASC LIMIT 100",
-            (tomorrow_str, next_14d_str),
+            (tomorrow_str, cal_end_str),
         )
         upcoming_calendar_14d = [dict(r) for r in c.fetchall()]
     except Exception:
         upcoming_calendar_14d = []
 
-    weekly_free_hours = _compute_weekly_free_hours(
-        upcoming_calendar_14d,
-        tomorrow_str,
-        days=7,
-        wake_hour=7,
-        sleep_hour=23,
+    weekly_free_hours = (
+        _compute_weekly_free_hours(
+            upcoming_calendar_14d,
+            tomorrow_str,
+            days=7,
+            wake_hour=7,
+            sleep_hour=23,
+        )
+        if load_schedule
+        else {"start_date": tomorrow_str, "days": 7, "wake_hour": 7, "sleep_hour": 23, "total_free_hours": 0.0, "daily": []}
     )
 
-    try:
-        c.execute(
-            """
-            SELECT date, start_time, end_time, title, location, description
-            FROM calendar_events
-            WHERE date >= ? AND (title LIKE '%Thi CK%' OR title LIKE '%Lịch thi%' OR title LIKE '%Exam%' OR description LIKE '%Lịch thi%')
-            ORDER BY date ASC, start_time ASC LIMIT 20
-            """,
-            (today_str,),
-        )
-        upcoming_exams = []
-        for r in c.fetchall():
-            ex = dict(r)
-            try:
-                ex_date = datetime.date.fromisoformat(str(ex.get("date") or "")[:10])
-                ex["days_until"] = (ex_date - today).days
-            except Exception:
-                pass
-            upcoming_exams.append(ex)
-    except Exception:
-        upcoming_exams = []
-
-    try:
-        c.execute(
-            """
-            SELECT id, course_code, course_name, exam_type, date, start_time, end_time, location, topics, notes
-            FROM hust_exams
-            WHERE date = '' OR date >= ?
-            ORDER BY CASE WHEN date = '' THEN 1 ELSE 0 END, date ASC, start_time ASC
-            """,
-            (today_str,),
-        )
-        hust_exams = []
-        for r in c.fetchall():
-            hx = dict(r)
-            d_val = str(hx.get("date") or "").strip()[:10]
-            if len(d_val) == 10:
-                try:
-                    hx["days_until"] = (datetime.date.fromisoformat(d_val) - today).days
-                except Exception:
-                    hx["days_until"] = None
-            else:
-                hx["days_until"] = None
-            hx["exam_type_label"] = {"midterm": "Giữa kì", "final": "Cuối kì", "quiz": "Kiểm tra"}.get(
-                str(hx.get("exam_type") or "midterm").lower(), "Giữa kì"
-            )
-            hust_exams.append(hx)
-    except Exception:
-        hust_exams = []
-
-    try:
-        c.execute(
-            "SELECT code, name, class_code, schedule_info, notes FROM hust_courses WHERE status = 'in_progress' ORDER BY code ASC"
-        )
-        hust_courses_in_progress = [dict(r) for r in c.fetchall()]
-    except Exception:
-        hust_courses_in_progress = []
-
-    try:
-        from app.routers.commute import compute_commute_eta
-        commute_live = compute_commute_eta(conn)
-    except Exception:
-        commute_live = {"active_status": "idle"}
-
-    try:
-        use_ha_cache = use_turso_cache
-        cached_ha = cache_get("hust_academic_ctx") if use_ha_cache else None
-        if isinstance(cached_ha, dict):
-            hust_academic = cached_ha
-        else:
-            from app.routers.hust_academic import compute_hust_summary
-            hust_sum = compute_hust_summary(conn)
-            hm = hust_sum.get("metrics") or {}
-            cpa_val = float(hm.get("cpa") or 0.0)
-            earned_cr = int(hm.get("earned_credits") or 0)
-            in_prog_cr = int(hm.get("in_progress_credits") or 0)
-            denom = earned_cr + in_prog_cr
-            max_cpa_term = round((cpa_val * earned_cr + 4.0 * in_prog_cr) / denom, 2) if denom > 0 else cpa_val
-            completed_courses = [
-                {
-                    "code": cr.get("code"),
-                    "name": cr.get("name"),
-                    "credits": cr.get("credits"),
-                    "letter_grade": cr.get("letter_grade"),
-                    "grade_point": cr.get("grade_point"),
-                    "semester": cr.get("semester"),
-                }
-                for cr in (hust_sum.get("courses") or [])
-                if cr.get("status") == "completed" and cr.get("grade_point") is not None
-            ]
-            hust_academic = {
-                "cpa": cpa_val,
-                "earned_credits": earned_cr,
-                "in_progress_credits": in_prog_cr,
-                "remaining_credits": int(hm.get("remaining_credits") or 0),
-                "total_required_credits": int(hm.get("total_required_credits") or 132),
-                "warning_level": hm.get("warning_level") or "Mức 0",
-                "max_possible_cpa_this_term": max_cpa_term,
-                "retake_suggestions": hust_sum.get("retake_suggestions") or [],
-                "completed_courses": completed_courses,
-            }
-            if use_ha_cache:
-                cache_set("hust_academic_ctx", hust_academic, ttl_sec=20.0)
-    except Exception:
-        hust_academic = {
-            "cpa": 0.0,
-            "earned_credits": 0,
-            "in_progress_credits": 0,
-            "remaining_credits": 0,
-            "total_required_credits": 132,
-            "warning_level": "Mức 0",
-            "max_possible_cpa_this_term": 0.0,
-            "retake_suggestions": [],
-            "completed_courses": [],
-        }
-
-    c.execute(
-        """
-        SELECT date, type, amount, category, description,
-               CASE WHEN category = 'Refund / Excluded' THEN 1 ELSE 0 END AS is_refund
-        FROM transactions
-        WHERE month = ?
-        ORDER BY date DESC, id DESC
-        """,
-        (month_str,),
-    )
-    month_transactions = [dict(r) for r in c.fetchall()]
-    recent_transactions = month_transactions[:15]
-
-    active_subscriptions: List[Dict[str, Any]] = []
-    active_subscriptions_monthly_total = 0
-    try:
-        sub_cache_key = f"ai_ctx_active_subs_{today_str}"
-        cached_subs = cache_get(sub_cache_key) if use_turso_cache else None
-        if isinstance(cached_subs, tuple) and len(cached_subs) == 2:
-            active_subscriptions, active_subscriptions_monthly_total = list(cached_subs[0]), int(cached_subs[1])
-        else:
+    upcoming_exams: List[Dict[str, Any]] = []
+    hust_exams: List[Dict[str, Any]] = []
+    if load_schedule or load_hust:
+        try:
             c.execute(
                 """
-                SELECT name, amount, billing_cycle, category, start_date, end_date, notes
-                FROM subscriptions
-                WHERE LOWER(status) = 'active'
-                ORDER BY amount DESC, id ASC
-                """
+                SELECT date, start_time, end_time, title, location, description
+                FROM calendar_events
+                WHERE date >= ? AND (title LIKE '%Thi CK%' OR title LIKE '%Lịch thi%' OR title LIKE '%Exam%' OR description LIKE '%Lịch thi%')
+                ORDER BY date ASC, start_time ASC LIMIT 20
+                """,
+                (today_str,),
             )
-            monthly_sub_sum = 0.0
             for r in c.fetchall():
-                sub_item = dict(r)
-                end_d_str = str(sub_item.get("end_date") or "").strip()[:10]
-                if len(end_d_str) == 10:
-                    try:
-                        sub_item["days_until_renewal"] = (datetime.date.fromisoformat(end_d_str) - today).days
-                    except Exception:
-                        sub_item["days_until_renewal"] = None
-                else:
-                    sub_item["days_until_renewal"] = None
-                active_subscriptions.append(sub_item)
-                amt = float(sub_item.get("amount") or 0)
-                cyc = str(sub_item.get("billing_cycle") or "monthly").strip().lower()
-                if cyc == "yearly":
-                    monthly_sub_sum += amt / 12.0
-                elif cyc == "quarterly":
-                    monthly_sub_sum += amt / 3.0
-                elif cyc == "weekly":
-                    monthly_sub_sum += amt * 4.33
-                else:
-                    monthly_sub_sum += amt
-            active_subscriptions_monthly_total = int(round(monthly_sub_sum))
-            if use_turso_cache:
-                cache_set(sub_cache_key, (active_subscriptions, active_subscriptions_monthly_total), ttl_sec=20.0)
-    except Exception:
-        active_subscriptions = []
-        active_subscriptions_monthly_total = 0
+                ex = dict(r)
+                try:
+                    ex_date = datetime.date.fromisoformat(str(ex.get("date") or "")[:10])
+                    ex["days_until"] = (ex_date - today).days
+                except Exception:
+                    pass
+                upcoming_exams.append(ex)
+        except Exception:
+            upcoming_exams = []
 
-    try:
+        try:
+            c.execute(
+                """
+                SELECT id, course_code, course_name, exam_type, date, start_time, end_time, location, topics, notes
+                FROM hust_exams
+                WHERE date = '' OR date >= ?
+                ORDER BY CASE WHEN date = '' THEN 1 ELSE 0 END, date ASC, start_time ASC
+                """,
+                (today_str,),
+            )
+            for r in c.fetchall():
+                hx = dict(r)
+                d_val = str(hx.get("date") or "").strip()[:10]
+                if len(d_val) == 10:
+                    try:
+                        hx["days_until"] = (datetime.date.fromisoformat(d_val) - today).days
+                    except Exception:
+                        hx["days_until"] = None
+                else:
+                    hx["days_until"] = None
+                hx["exam_type_label"] = {"midterm": "Giữa kì", "final": "Cuối kì", "quiz": "Kiểm tra"}.get(
+                    str(hx.get("exam_type") or "midterm").lower(), "Giữa kì"
+                )
+                hust_exams.append(hx)
+        except Exception:
+            hust_exams = []
+
+    hust_courses_in_progress: List[Dict[str, Any]] = []
+    if load_hust:
+        try:
+            c.execute(
+                "SELECT code, name, class_code, schedule_info, notes FROM hust_courses WHERE status = 'in_progress' ORDER BY code ASC"
+            )
+            hust_courses_in_progress = [dict(r) for r in c.fetchall()]
+        except Exception:
+            hust_courses_in_progress = []
+
+    commute_live: Dict[str, Any] = {"active_status": "idle"}
+    if load_commute:
+        try:
+            from app.routers.commute import compute_commute_eta
+            commute_live = compute_commute_eta(conn)
+        except Exception:
+            commute_live = {"active_status": "idle"}
+
+    hust_academic: Dict[str, Any] = {
+        "cpa": 0.0,
+        "earned_credits": 0,
+        "in_progress_credits": 0,
+        "remaining_credits": 0,
+        "total_required_credits": 132,
+        "warning_level": "Mức 0",
+        "max_possible_cpa_this_term": 0.0,
+        "retake_suggestions": [],
+        "completed_courses": [],
+    }
+    if load_hust:
+        try:
+            use_ha_cache = use_turso_cache
+            cached_ha = cache_get("hust_academic_ctx") if use_ha_cache else None
+            if isinstance(cached_ha, dict):
+                hust_academic = cached_ha
+            else:
+                from app.routers.hust_academic import compute_hust_summary
+                hust_sum = compute_hust_summary(conn)
+                hm = hust_sum.get("metrics") or {}
+                cpa_val = float(hm.get("cpa") or 0.0)
+                earned_cr = int(hm.get("earned_credits") or 0)
+                in_prog_cr = int(hm.get("in_progress_credits") or 0)
+                denom = earned_cr + in_prog_cr
+                max_cpa_term = round((cpa_val * earned_cr + 4.0 * in_prog_cr) / denom, 2) if denom > 0 else cpa_val
+                completed_courses = [
+                    {
+                        "code": cr.get("code"),
+                        "name": cr.get("name"),
+                        "credits": cr.get("credits"),
+                        "letter_grade": cr.get("letter_grade"),
+                        "grade_point": cr.get("grade_point"),
+                        "semester": cr.get("semester"),
+                    }
+                    for cr in (hust_sum.get("courses") or [])
+                    if cr.get("status") == "completed" and cr.get("grade_point") is not None
+                ]
+                hust_academic = {
+                    "cpa": cpa_val,
+                    "earned_credits": earned_cr,
+                    "in_progress_credits": in_prog_cr,
+                    "remaining_credits": int(hm.get("remaining_credits") or 0),
+                    "total_required_credits": int(hm.get("total_required_credits") or 132),
+                    "warning_level": hm.get("warning_level") or "Mức 0",
+                    "max_possible_cpa_this_term": max_cpa_term,
+                    "retake_suggestions": hust_sum.get("retake_suggestions") or [],
+                    "completed_courses": completed_courses,
+                }
+                if use_ha_cache:
+                    cache_set("hust_academic_ctx", hust_academic, ttl_sec=20.0)
+        except Exception:
+            pass
+
+    month_transactions: List[Dict[str, Any]] = []
+    recent_transactions: List[Dict[str, Any]] = []
+    active_subscriptions: List[Dict[str, Any]] = []
+    active_subscriptions_monthly_total = 0
+    category_budgets_status: List[Dict[str, Any]] = []
+    open_debts: List[Dict[str, Any]] = []
+    daily_expense_by_date: List[Dict[str, Any]] = []
+    finance_stats_precomputed: Dict[str, Any] = {
+        "net_balance": 0,
+        "month_expense": 0,
+        "active_days": 0,
+        "avg_daily_all": 0,
+        "top_2_spike_days": [],
+        "avg_daily_excluding_top2": 0,
+    }
+    finance_summary = ""
+    if load_finance:
         c.execute(
             """
-            SELECT date, steps, sleep_minutes, bed_time, wake_time, resting_hr, active_calories, distance_km
-            FROM health_metrics
-            ORDER BY date DESC LIMIT 7
-            """
-        )
-        h_rows = [dict(r) for r in c.fetchall()]
-        sleep_vals = [float(x["sleep_minutes"]) for x in h_rows if float(x.get("sleep_minutes") or 0) > 0]
-        step_vals = [int(x["steps"]) for x in h_rows if int(x.get("steps") or 0) > 0]
-        recent_health_7d: Dict[str, Any] = {
-            "days": h_rows,
-            "latest_health": h_rows[0] if h_rows else None,
-            "avg_sleep_hours_7d": round((sum(sleep_vals) / len(sleep_vals)) / 60.0, 2) if sleep_vals else 0.0,
-            "avg_steps_7d": int(round(sum(step_vals) / len(step_vals))) if step_vals else 0,
-        }
-    except Exception:
-        recent_health_7d = {"days": [], "latest_health": None, "avg_sleep_hours_7d": 0.0, "avg_steps_7d": 0}
-
-    recent_workouts: List[Dict[str, Any]] = []
-    try:
-        since_14d = (today - datetime.timedelta(days=13)).isoformat()
-        w_rows = c.execute(
-            """
-            SELECT date, start_time, sport_type, name, duration_sec, distance_m, calories, avg_hr, max_hr
-            FROM health_workouts
-            WHERE date >= ?
-            ORDER BY date DESC, start_time DESC
-            LIMIT 15
+            SELECT date, type, amount, category, description,
+                   CASE WHEN category = 'Refund / Excluded' THEN 1 ELSE 0 END AS is_refund
+            FROM transactions
+            WHERE month = ?
+            ORDER BY date DESC, id DESC
             """,
-            (since_14d,),
-        ).fetchall()
-        for wr in w_rows:
-            wd = dict(wr)
-            dur = int(wd.get("duration_sec") or 0)
-            dist_m = float(wd.get("distance_m") or 0.0)
-            recent_workouts.append({
-                "date": wd.get("date"),
-                "start_time": wd.get("start_time"),
-                "sport_type": wd.get("sport_type"),
-                "name": wd.get("name"),
-                "duration_min": int(round(dur / 60.0)) if dur > 0 else 0,
-                "distance_km": round(dist_m / 1000.0, 2) if dist_m > 0 else 0.0,
-                "calories": int(round(float(wd.get("calories") or 0))),
-                "avg_hr": int(round(float(wd.get("avg_hr") or 0))),
-                "max_hr": int(round(float(wd.get("max_hr") or 0))),
-            })
-    except Exception:
-        recent_workouts = []
+            (month_str,),
+        )
+        month_transactions = [dict(r) for r in c.fetchall()]
+        recent_transactions = month_transactions[:15]
 
-    try:
-        cached_budgets = cache_get("ai_ctx_category_budgets") if use_turso_cache else None
-        if isinstance(cached_budgets, list):
-            b_rows = list(cached_budgets)
-        else:
-            b_rows = [dict(r) for r in c.execute("SELECT category, monthly_limit FROM category_budgets").fetchall()]
-            if use_turso_cache:
-                cache_set("ai_ctx_category_budgets", b_rows, ttl_sec=20.0)
-        spent_by_cat: Dict[str, float] = {}
+        try:
+            sub_cache_key = f"ai_ctx_active_subs_{today_str}"
+            cached_subs = cache_get(sub_cache_key) if use_turso_cache else None
+            if isinstance(cached_subs, tuple) and len(cached_subs) == 2:
+                active_subscriptions, active_subscriptions_monthly_total = list(cached_subs[0]), int(cached_subs[1])
+            else:
+                c.execute(
+                    """
+                    SELECT name, amount, billing_cycle, category, start_date, end_date, notes
+                    FROM subscriptions
+                    WHERE LOWER(status) = 'active'
+                    ORDER BY amount DESC, id ASC
+                    """
+                )
+                monthly_sub_sum = 0.0
+                for r in c.fetchall():
+                    sub_item = dict(r)
+                    end_d_str = str(sub_item.get("end_date") or "").strip()[:10]
+                    if len(end_d_str) == 10:
+                        try:
+                            sub_item["days_until_renewal"] = (datetime.date.fromisoformat(end_d_str) - today).days
+                        except Exception:
+                            sub_item["days_until_renewal"] = None
+                    else:
+                        sub_item["days_until_renewal"] = None
+                    active_subscriptions.append(sub_item)
+                    amt = float(sub_item.get("amount") or 0)
+                    cyc = str(sub_item.get("billing_cycle") or "monthly").strip().lower()
+                    if cyc == "yearly":
+                        monthly_sub_sum += amt / 12.0
+                    elif cyc == "quarterly":
+                        monthly_sub_sum += amt / 3.0
+                    elif cyc == "weekly":
+                        monthly_sub_sum += amt * 4.33
+                    else:
+                        monthly_sub_sum += amt
+                active_subscriptions_monthly_total = int(round(monthly_sub_sum))
+                if use_turso_cache:
+                    cache_set(sub_cache_key, (active_subscriptions, active_subscriptions_monthly_total), ttl_sec=20.0)
+        except Exception:
+            active_subscriptions = []
+            active_subscriptions_monthly_total = 0
+
+        try:
+            cached_budgets = cache_get("ai_ctx_category_budgets") if use_turso_cache else None
+            if isinstance(cached_budgets, list):
+                b_rows = list(cached_budgets)
+            else:
+                b_rows = [dict(r) for r in c.execute("SELECT category, monthly_limit FROM category_budgets").fetchall()]
+                if use_turso_cache:
+                    cache_set("ai_ctx_category_budgets", b_rows, ttl_sec=20.0)
+            spent_by_cat: Dict[str, float] = {}
+            for tx in month_transactions:
+                if tx.get("type") == "expense":
+                    cat_k = str(tx.get("category") or "Other")
+                    spent_by_cat[cat_k] = spent_by_cat.get(cat_k, 0.0) + float(tx.get("amount") or 0)
+            for br in b_rows:
+                cat_name = str(br["category"])
+                lim = float(br["monthly_limit"] or 0)
+                sp = round(spent_by_cat.get(cat_name, 0.0))
+                pct = round((sp / lim) * 100.0, 1) if lim > 0 else 0.0
+                category_budgets_status.append({
+                    "category": cat_name,
+                    "spent": sp,
+                    "monthly_limit": int(round(lim)),
+                    "remaining": int(round(lim - sp)),
+                    "pct_used": pct,
+                })
+            category_budgets_status.sort(key=lambda x: x["pct_used"], reverse=True)
+        except Exception:
+            category_budgets_status = []
+
+        try:
+            open_debts = [
+                dict(r)
+                for r in c.execute(
+                    "SELECT id, person, amount, direction, note, due_date FROM debts WHERE status = 'open' ORDER BY id DESC LIMIT 20"
+                ).fetchall()
+            ]
+        except Exception:
+            open_debts = []
+
+        c.execute(
+            """
+            SELECT date,
+                   MAX(0, COALESCE(SUM(CASE WHEN type = 'expense' THEN amount ELSE 0 END), 0)
+                        - COALESCE(SUM(CASE WHEN type = 'income' AND category = 'Refund / Excluded' THEN amount ELSE 0 END), 0)) AS expense,
+                   COUNT(*) AS tx_count
+            FROM transactions
+            WHERE month = ?
+            GROUP BY date
+            ORDER BY date ASC
+            """,
+            (month_str,),
+        )
+        daily_expense_by_date = [
+            {"date": str(r["date"]), "expense": int(round(float(r["expense"] or 0))), "tx_count": int(r["tx_count"] or 0)}
+            for r in c.fetchall()
+        ]
+
+        m_inc = sum(float(t["amount"] or 0) for t in month_transactions if t.get("type") == "income" and not t.get("is_refund"))
+        m_ref = sum(float(t["amount"] or 0) for t in month_transactions if t.get("type") == "income" and t.get("is_refund"))
+        m_raw_exp = sum(float(t["amount"] or 0) for t in month_transactions if t.get("type") == "expense")
+        m_exp = max(0.0, m_raw_exp - m_ref)
+        m_net = m_inc + m_ref - m_raw_exp
+        active_days_list = [d for d in daily_expense_by_date if d["expense"] > 0]
+        active_days = len(active_days_list)
+        avg_daily_all = int(round(m_exp / active_days)) if active_days > 0 else 0
+        top_2_spike_days = sorted(active_days_list, key=lambda x: x["expense"], reverse=True)[:2]
+        top_2_dates = {d["date"] for d in top_2_spike_days}
+        remaining_days = [d for d in active_days_list if d["date"] not in top_2_dates]
+        avg_daily_excluding_top2 = (
+            int(round(sum(d["expense"] for d in remaining_days) / len(remaining_days)))
+            if remaining_days
+            else 0
+        )
+        finance_stats_precomputed = {
+            "net_balance": int(round(m_net)),
+            "month_expense": int(round(m_exp)),
+            "active_days": active_days,
+            "avg_daily_all": avg_daily_all,
+            "top_2_spike_days": top_2_spike_days,
+            "avg_daily_excluding_top2": avg_daily_excluding_top2,
+        }
+
+        # Reuse already-computed finance totals instead of calling _build_finance_summary() (saves 2 extra DB connections)
+        fin_lines = [
+            f"Finance ({month_str}):",
+            f"- Income: {int(m_inc):,} VND",
+            f"- Expense: {int(m_exp):,} VND",
+            f"- Net Balance: {int(m_net):,} VND",
+        ]
+        try:
+            from app.routers.budgets import compute_monthly_forecast
+            fc = compute_monthly_forecast(conn, month_str)
+            fin_lines.append(f"- Burn-rate: {fc['daily_burn_rate']:,} VND/ngày -> Dự báo tháng: {fc['projected_expense']:,} VND")
+            if fc.get("warning_categories"):
+                warns = ", ".join(f"{w['category']} ({w['pct']:.0f}%)" for w in fc["warning_categories"][:3])
+                fin_lines.append(f"- ⚠️ Sắp chạm/vượt ngân sách: {warns}")
+        except Exception:
+            pass
+        cat_exp_totals: Dict[str, float] = {}
         for tx in month_transactions:
             if tx.get("type") == "expense":
-                cat_k = str(tx.get("category") or "Other")
-                spent_by_cat[cat_k] = spent_by_cat.get(cat_k, 0.0) + float(tx.get("amount") or 0)
-        category_budgets_status = []
-        for br in b_rows:
-            cat_name = str(br["category"])
-            lim = float(br["monthly_limit"] or 0)
-            sp = round(spent_by_cat.get(cat_name, 0.0))
-            pct = round((sp / lim) * 100.0, 1) if lim > 0 else 0.0
-            category_budgets_status.append({
-                "category": cat_name,
-                "spent": sp,
-                "monthly_limit": int(round(lim)),
-                "remaining": int(round(lim - sp)),
-                "pct_used": pct,
-            })
-        category_budgets_status.sort(key=lambda x: x["pct_used"], reverse=True)
-    except Exception:
-        category_budgets_status = []
+                ck = str(tx.get("category") or "Other")
+                cat_exp_totals[ck] = cat_exp_totals.get(ck, 0.0) + float(tx.get("amount") or 0)
+        top_cats = sorted(cat_exp_totals.items(), key=lambda kv: kv[1], reverse=True)[:3]
+        if top_cats:
+            fin_lines.append("\nTop Expenses:")
+            for cname, ctot in top_cats:
+                fin_lines.append(f"- {cname}: {int(ctot):,} VND")
+        finance_summary = "\n".join(fin_lines)
 
-    try:
-        open_debts = [
-            dict(r)
-            for r in c.execute(
-                "SELECT id, person, amount, direction, note, due_date FROM debts WHERE status = 'open' ORDER BY id DESC LIMIT 20"
+    recent_health_7d: Dict[str, Any] = {"days": [], "latest_health": None, "avg_sleep_hours_7d": 0.0, "avg_steps_7d": 0}
+    recent_workouts: List[Dict[str, Any]] = []
+    if load_health:
+        try:
+            c.execute(
+                """
+                SELECT date, steps, sleep_minutes, bed_time, wake_time, resting_hr, active_calories, distance_km
+                FROM health_metrics
+                ORDER BY date DESC LIMIT 7
+                """
+            )
+            h_rows = [dict(r) for r in c.fetchall()]
+            sleep_vals = [float(x["sleep_minutes"]) for x in h_rows if float(x.get("sleep_minutes") or 0) > 0]
+            step_vals = [int(x["steps"]) for x in h_rows if int(x.get("steps") or 0) > 0]
+            recent_health_7d = {
+                "days": h_rows,
+                "latest_health": h_rows[0] if h_rows else None,
+                "avg_sleep_hours_7d": round((sum(sleep_vals) / len(sleep_vals)) / 60.0, 2) if sleep_vals else 0.0,
+                "avg_steps_7d": int(round(sum(step_vals) / len(step_vals))) if step_vals else 0,
+            }
+        except Exception:
+            recent_health_7d = {"days": [], "latest_health": None, "avg_sleep_hours_7d": 0.0, "avg_steps_7d": 0}
+
+        try:
+            since_14d = (today - datetime.timedelta(days=13)).isoformat()
+            w_rows = c.execute(
+                """
+                SELECT date, start_time, sport_type, name, duration_sec, distance_m, calories, avg_hr, max_hr
+                FROM health_workouts
+                WHERE date >= ?
+                ORDER BY date DESC, start_time DESC
+                LIMIT 15
+                """,
+                (since_14d,),
             ).fetchall()
-        ]
-    except Exception:
-        open_debts = []
+            for wr in w_rows:
+                wd = dict(wr)
+                dur = int(wd.get("duration_sec") or 0)
+                dist_m = float(wd.get("distance_m") or 0.0)
+                recent_workouts.append({
+                    "date": wd.get("date"),
+                    "start_time": wd.get("start_time"),
+                    "sport_type": wd.get("sport_type"),
+                    "name": wd.get("name"),
+                    "duration_min": int(round(dur / 60.0)) if dur > 0 else 0,
+                    "distance_km": round(dist_m / 1000.0, 2) if dist_m > 0 else 0.0,
+                    "calories": int(round(float(wd.get("calories") or 0))),
+                    "avg_hr": int(round(float(wd.get("avg_hr") or 0))),
+                    "max_hr": int(round(float(wd.get("max_hr") or 0))),
+                })
+        except Exception:
+            recent_workouts = []
 
-    try:
-        next_30d_str = (today + datetime.timedelta(days=30)).isoformat()
-        bday_rows = c.execute(
-            """
-            SELECT date, title
-            FROM calendar_events
-            WHERE date >= ? AND date <= ?
-              AND (title LIKE '%🎂%' OR LOWER(title) LIKE '%sinh nhật%' OR LOWER(title) LIKE '%birthday%')
-            ORDER BY date ASC LIMIT 15
-            """,
-            (today_str, next_30d_str),
-        ).fetchall()
-        upcoming_birthdays_30d = []
-        for r in bday_rows:
-            d_s = str(r["date"])[:10]
-            try:
-                d_u = (datetime.date.fromisoformat(d_s) - today).days
-            except Exception:
-                d_u = None
-            upcoming_birthdays_30d.append({"date": d_s, "title": r["title"], "days_until": d_u})
-    except Exception:
-        upcoming_birthdays_30d = []
+    upcoming_birthdays_30d: List[Dict[str, Any]] = []
+    if load_schedule or load_tasks:
+        try:
+            next_30d_str = (today + datetime.timedelta(days=30)).isoformat()
+            bday_rows = c.execute(
+                """
+                SELECT date, title
+                FROM calendar_events
+                WHERE date >= ? AND date <= ?
+                  AND (title LIKE '%🎂%' OR LOWER(title) LIKE '%sinh nhật%' OR LOWER(title) LIKE '%birthday%')
+                ORDER BY date ASC LIMIT 15
+                """,
+                (today_str, next_30d_str),
+            ).fetchall()
+            for r in bday_rows:
+                d_s = str(r["date"])[:10]
+                try:
+                    d_u = (datetime.date.fromisoformat(d_s) - today).days
+                except Exception:
+                    d_u = None
+                upcoming_birthdays_30d.append({"date": d_s, "title": r["title"], "days_until": d_u})
+        except Exception:
+            upcoming_birthdays_30d = []
 
-    c.execute(
-        """
-        SELECT date,
-               MAX(0, COALESCE(SUM(CASE WHEN type = 'expense' THEN amount ELSE 0 END), 0)
-                    - COALESCE(SUM(CASE WHEN type = 'income' AND category = 'Refund / Excluded' THEN amount ELSE 0 END), 0)) AS expense,
-               COUNT(*) AS tx_count
-        FROM transactions
-        WHERE month = ?
-        GROUP BY date
-        ORDER BY date ASC
-        """,
-        (month_str,),
-    )
-    daily_expense_by_date = [
-        {"date": str(r["date"]), "expense": int(round(float(r["expense"] or 0))), "tx_count": int(r["tx_count"] or 0)}
-        for r in c.fetchall()
-    ]
-
-    m_inc = float(
-        c.execute(
-            "SELECT COALESCE(SUM(amount), 0) FROM transactions WHERE month = ? AND type = 'income' AND category != 'Refund / Excluded'",
-            (month_str,),
-        ).fetchone()[0]
-        or 0
-    )
-    m_ref = float(
-        c.execute(
-            "SELECT COALESCE(SUM(amount), 0) FROM transactions WHERE month = ? AND type = 'income' AND category = 'Refund / Excluded'",
-            (month_str,),
-        ).fetchone()[0]
-        or 0
-    )
-    m_raw_exp = float(
-        c.execute(
-            "SELECT COALESCE(SUM(amount), 0) FROM transactions WHERE month = ? AND type = 'expense'",
-            (month_str,),
-        ).fetchone()[0]
-        or 0
-    )
-    m_exp = max(0.0, m_raw_exp - m_ref)
-    m_net = m_inc + m_ref - m_raw_exp
-    active_days_list = [d for d in daily_expense_by_date if d["expense"] > 0]
-    active_days = len(active_days_list)
-    avg_daily_all = int(round(m_exp / active_days)) if active_days > 0 else 0
-    top_2_spike_days = sorted(active_days_list, key=lambda x: x["expense"], reverse=True)[:2]
-    top_2_dates = {d["date"] for d in top_2_spike_days}
-    remaining_days = [d for d in active_days_list if d["date"] not in top_2_dates]
-    avg_daily_excluding_top2 = (
-        int(round(sum(d["expense"] for d in remaining_days) / len(remaining_days)))
-        if remaining_days
-        else 0
-    )
-    finance_stats_precomputed = {
-        "net_balance": int(round(m_net)),
-        "month_expense": int(round(m_exp)),
-        "active_days": active_days,
-        "avg_daily_all": avg_daily_all,
-        "top_2_spike_days": top_2_spike_days,
-        "avg_daily_excluding_top2": avg_daily_excluding_top2,
-    }
     now_vn_dt = datetime.datetime.now(VN_TZ)
     weekday_vn_map = ["Thứ Hai", "Thứ Ba", "Thứ Tư", "Thứ Năm", "Thứ Sáu", "Thứ Bảy", "Chủ Nhật"]
     weekday_vn = weekday_vn_map[today.weekday()]
@@ -1480,20 +1606,6 @@ def _load_ai_context(user_text: str = "") -> Dict[str, Any]:
     )
     weather_today = _fetch_hanoi_weather_cached()
     conn.close()
-
-    trimmed_month_tx = month_transactions
-    trimmed_recent_tx = recent_transactions
-    trimmed_upcoming_cal = upcoming_calendar_14d
-    if (user_text or "").strip():
-        if not _has_finance_intent(user_text):
-            trimmed_month_tx = []
-            trimmed_recent_tx = recent_transactions[:8]
-        if not _has_schedule_intent(user_text):
-            next_3d_str = (today + datetime.timedelta(days=3)).isoformat()
-            trimmed_upcoming_cal = [
-                ev for ev in upcoming_calendar_14d
-                if str(ev.get("date") or "")[:10] <= next_3d_str
-            ]
 
     return {
         "today": today_str,
@@ -1518,7 +1630,7 @@ def _load_ai_context(user_text: str = "") -> Dict[str, Any]:
         "recent_health_7d": recent_health_7d,
         "recent_workouts": recent_workouts,
         "today_calendar_events": today_calendar_events,
-        "upcoming_calendar_14d": trimmed_upcoming_cal,
+        "upcoming_calendar_14d": upcoming_calendar_14d,
         "weekly_free_hours": weekly_free_hours,
         "upcoming_exams": upcoming_exams,
         "upcoming_birthdays_30d": upcoming_birthdays_30d,
@@ -1529,15 +1641,15 @@ def _load_ai_context(user_text: str = "") -> Dict[str, Any]:
         "today_income": today_income,
         "today_expense_by_category": today_expense_by_category,
         "today_transactions": today_transactions,
-        "month_transactions": trimmed_month_tx,
-        "recent_transactions": trimmed_recent_tx,
+        "month_transactions": month_transactions,
+        "recent_transactions": recent_transactions,
         "active_subscriptions": active_subscriptions,
         "active_subscriptions_monthly_total": active_subscriptions_monthly_total,
         "category_budgets_status": category_budgets_status,
         "open_debts": open_debts,
         "daily_expense_by_date": daily_expense_by_date,
         "finance_stats_precomputed": finance_stats_precomputed,
-        "finance_summary": _build_finance_summary(),
+        "finance_summary": finance_summary,
     }
 
 
@@ -1975,8 +2087,9 @@ def _format_speaking_telegram_reply(
     flu = float(scores.get("fluency") or 0)
     vocab = float(scores.get("vocabulary") or 0)
     gram = float(scores.get("grammar") or 0)
-    wpm = int(res.get("wpm") or 0)
-    hes = int(res.get("hesitations") or 0)
+    metrics = res.get("metrics") or {}
+    wpm = int(metrics.get("wpm") or res.get("wpm") or 0)
+    hes = int(metrics.get("hesitations") or res.get("hesitations") or 0)
     transcript = str(res.get("transcript") or "").strip()
     feedback = str(res.get("feedback") or "").strip()
     highlights = str(res.get("highlights") or "").strip()
@@ -2118,19 +2231,6 @@ async def _assess_telegram_english_voice(
 
         audio_url = ""
         saved_drive = False
-        if keys["gdrive"]:
-            drive_res = await asyncio.to_thread(
-                upload_audio_to_gdrive,
-                audio_res.content,
-                f"telegram_voice{ext}",
-                mime,
-                keys["gdrive"],
-                topic,
-            )
-            if drive_res.get("saved"):
-                saved_drive = True
-                audio_url = str(drive_res.get("url") or "")
-
         dur_sec = int(voice_obj.get("duration") or 0)
         duration_str = f"{dur_sec // 60}m{dur_sec % 60:02d}s" if dur_sec > 0 else ""
 
@@ -2165,6 +2265,36 @@ async def _assess_telegram_english_voice(
         finally:
             conn.close()
 
+        if keys["gdrive"]:
+            async def _bg_upload_drive(
+                audio_bytes: bytes, fname: str, mime_t: str, gdrive_url: str, topic_name: str, sid: str
+            ) -> None:
+                try:
+                    drive_res = await asyncio.to_thread(
+                        upload_audio_to_gdrive,
+                        audio_bytes,
+                        fname,
+                        mime_t,
+                        gdrive_url,
+                        topic_name,
+                    )
+                    if drive_res.get("saved") and drive_res.get("url"):
+                        u_conn = get_db_connection()
+                        try:
+                            u_conn.execute(
+                                "UPDATE english_sessions SET audio_url = ?, updated_at = CURRENT_TIMESTAMP WHERE id = ?",
+                                (str(drive_res["url"]), sid),
+                            )
+                            u_conn.commit()
+                        finally:
+                            u_conn.close()
+                except Exception as bg_err:
+                    logger.debug(f"[Telegram SpeakUp] Background GDrive upload error: {bg_err}")
+
+            asyncio.create_task(
+                _bg_upload_drive(audio_res.content, f"telegram_voice{ext}", mime, keys["gdrive"], topic, session_id)
+            )
+
         unclear_items = []
         for uw in (res.get("unclear_words") or [])[:5]:
             if isinstance(uw, dict) and uw.get("word"):
@@ -2174,6 +2304,14 @@ async def _assess_telegram_english_voice(
                     "tip": str(uw.get("tip") or "").strip(),
                 })
         _LAST_SPEAK_WORDS[str(chat_id)] = unclear_items
+        if unclear_items:
+            _save_pending_action_db(
+                f"speak_words:{chat_id}",
+                "speak_words",
+                str(chat_id),
+                {"words": unclear_items},
+                ttl_sec=86400.0,
+            )
 
         state = _get_speak_mode(chat_id)
         if state.get("active"):
@@ -2293,6 +2431,7 @@ async def _extract_receipt_from_photo(file_id: str) -> Tuple[Optional[Dict[str, 
 
 _PENDING_OCR_TX: Dict[str, Dict[str, Any]] = {}
 _PENDING_SUB_RENEWALS: Dict[str, Dict[str, Any]] = {}
+_LAST_ROUTE_PROMPT_AT: Dict[str, float] = {}
 _PROCESSED_UPDATE_IDS: Dict[int, float] = {}
 _SEEN_UPDATE_IDS = _PROCESSED_UPDATE_IDS
 _MAX_PROCESSED_UPDATE_IDS = 300
@@ -2396,6 +2535,7 @@ async def notify_subscription_renewal_candidate(cand: Dict[str, Any]) -> None:
     import uuid
     token = uuid.uuid4().hex[:10]
     _PENDING_SUB_RENEWALS[token] = dict(cand)
+    _save_pending_action_db(token, "sub_renewal", "", dict(cand), ttl_sec=86400.0 * 7)
     if len(_PENDING_SUB_RENEWALS) > 50:
         oldest_key = next(iter(_PENDING_SUB_RENEWALS))
         _PENDING_SUB_RENEWALS.pop(oldest_key, None)
@@ -2488,6 +2628,10 @@ async def handle_telegram_update(update: Dict[str, Any]) -> bool:
             is_ok = cb_data.startswith("sub_ren_ok_")
             token = cb_data.split("_", 3)[3].strip() if cb_data.count("_") >= 3 else ""
             cand = _PENDING_SUB_RENEWALS.pop(token, None)
+            if cand is None:
+                cand = _pop_pending_action_db(token, "sub_renewal")
+            else:
+                _pop_pending_action_db(token, "sub_renewal")
             if not is_ok:
                 await answer_callback_query(cb_id, "Đã bỏ qua")
                 if cb_msg_id:
@@ -2679,6 +2823,10 @@ async def handle_telegram_update(update: Dict[str, Any]) -> bool:
         if cb_data == "speak:savevocab":
             words = _LAST_SPEAK_WORDS.get(str(cb_chat_id)) or []
             if not words:
+                db_sw = _pop_pending_action_db(f"speak_words:{cb_chat_id}", "speak_words")
+                if isinstance(db_sw, dict) and isinstance(db_sw.get("words"), list):
+                    words = db_sw["words"]
+            if not words:
                 await answer_callback_query(cb_id, "Không còn từ mới nào từ lượt nói gần nhất")
                 return False
             today_iso = _get_vn_today().isoformat()
@@ -2708,6 +2856,7 @@ async def handle_telegram_update(update: Dict[str, Any]) -> bool:
             finally:
                 conn.close()
             _LAST_SPEAK_WORDS.pop(str(cb_chat_id), None)
+            _pop_pending_action_db(f"speak_words:{cb_chat_id}", "speak_words")
             if added_words:
                 await answer_callback_query(cb_id, f"✓ Đã lưu {len(added_words)} từ vào Vocab!")
                 await send_telegram_message(cb_chat_id, f"📚 Đã thêm vào kho từ vựng (/vocab): {', '.join(added_words)}")
@@ -3366,13 +3515,23 @@ async def handle_telegram_update(update: Dict[str, Any]) -> bool:
 
     low_nl = (text or "").strip().lower()
     m_board_line = re.match(
-        r"^(?:tôi\s+|mình\s+)?(?:(?:mới\s+|vừa\s+)?lên\s+(?:xe\s+)?(?:buýt|buyt|bus|tuyến)?\s*(e\d{1,2}|\d{2,3}[a-z]?)?|(?:xe\s+)?(?:buýt|buyt|bus)\s+(e\d{1,2}|\d{2,3}[a-z]?))$",
+        r"^(?:tôi\s+|mình\s+)?(?:mới\s+|vừa\s+)?lên\s+(?:xe\s+)?(?:buýt|buyt|bus|tuyến)?\s*(e\d{1,2}|\d{2,3}[a-z]?)?$",
         low_nl,
     )
+    m_bus_lookup = re.match(
+        r"^(?:xe\s+)?(?:buýt|buyt|bus|tuyến)\s+(e\d{1,2}|\d{2,3}[a-z]?)$",
+        low_nl,
+    )
+    if m_bus_lookup:
+        lookup_line = m_bus_lookup.group(1).strip().upper()
+        from app.ai.hanoi_bus_data import format_bus_line_summary
+        bus_info = await asyncio.to_thread(format_bus_line_summary, lookup_line, False)
+        await send_telegram_message(chat_id, f"{voice_prefix}{bus_info}")
+        return False
     if low_nl in ("lên bus", "len bus", "lên xe bus", "len xe bus", "lên xe buýt", "len xe buyt", "lên xe", "len xe") or m_board_line:
         detected_line = ""
         if m_board_line:
-            detected_line = (m_board_line.group(1) or m_board_line.group(2) or "").strip().upper()
+            detected_line = (m_board_line.group(1) or "").strip().upper()
 
         def _do_board():
             from app.routers.commute import start_bus_trip
@@ -3441,12 +3600,23 @@ async def handle_telegram_update(update: Dict[str, Any]) -> bool:
     if low_nl in ("đúng rồi", "dung roi", "đúng", "dung", "ok", "xác nhận", "xac nhan", "chuẩn rồi", "chuan roi", "có", "co"):
         pend_route = get_pending_route_for_chat(str(chat_id))
         if pend_route:
-            tok, _ = pend_route
-            route_txt = await asyncio.to_thread(compute_confirmed_route, tok)
-            await send_telegram_message(chat_id, f"{voice_prefix}{route_txt}")
-            return False
+            tok, pend_meta = pend_route
+            last_rp = _LAST_ROUTE_PROMPT_AT.get(str(chat_id))
+            is_recent_route_prompt = False
+            if last_rp is not None:
+                is_recent_route_prompt = (last_rp > 0.0) and ((time.monotonic() - last_rp) <= 180.0)
+            else:
+                exp_ts = float((pend_meta or {}).get("expires_at") or 0.0)
+                is_recent_route_prompt = (exp_ts - time.time()) >= 420.0
+            if is_recent_route_prompt:
+                _LAST_ROUTE_PROMPT_AT.pop(str(chat_id), None)
+                route_txt = await asyncio.to_thread(compute_confirmed_route, tok)
+                await send_telegram_message(chat_id, f"{voice_prefix}{route_txt}")
+                return False
     if is_route_query(text):
         pend_res = await asyncio.to_thread(create_pending_route, str(chat_id), text)
+        if pend_res.get("ok"):
+            _LAST_ROUTE_PROMPT_AT[str(chat_id)] = time.monotonic()
         await send_telegram_message(
             chat_id,
             f"{voice_prefix}{pend_res['reply_text']}",
@@ -3460,6 +3630,7 @@ async def handle_telegram_update(update: Dict[str, Any]) -> bool:
         await send_telegram_message(chat_id, f"{voice_prefix}{place_reply}")
         return False
 
+    _LAST_ROUTE_PROMPT_AT[str(chat_id)] = 0.0
     await send_chat_action(chat_id, "typing")
     ai_input = f"{reply_ctx_prefix}{text}" if reply_ctx_prefix else text
     reply, mutated, created_expenses, created_todos = await _handle_ai_message(str(chat_id), ai_input)

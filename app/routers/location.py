@@ -1,5 +1,6 @@
 import asyncio
 import base64
+from collections import OrderedDict
 import datetime
 import hmac
 import logging
@@ -18,7 +19,15 @@ from app.database import cache_get, cache_invalidate, cache_set, get_db_connecti
 logger = logging.getLogger("life_hub.location")
 router = APIRouter()
 VN_TZ = datetime.timezone(datetime.timedelta(hours=7))
-_REVERSE_GEO_CACHE: Dict[Tuple[float, float], str] = {}
+_MAX_REVERSE_GEO_CACHE = 1000
+_REVERSE_GEO_CACHE: OrderedDict = OrderedDict()
+
+
+def _reverse_cache_put(key: Tuple[float, float], val: str) -> None:
+    _REVERSE_GEO_CACHE[key] = val
+    _REVERSE_GEO_CACHE.move_to_end(key)
+    while len(_REVERSE_GEO_CACHE) > _MAX_REVERSE_GEO_CACHE:
+        _REVERSE_GEO_CACHE.popitem(last=False)
 
 
 def _get_vn_today() -> datetime.date:
@@ -156,13 +165,16 @@ def _compute_day_from_points(
         if 0 <= batt <= 100:
             last_batt = batt
 
+        acc = int(pt.get("acc") or 0)
+        if acc > 100:
+            continue
+
         if prev_pt is not None:
             dist_m = _haversine_m(
                 float(prev_pt["lat"]), float(prev_pt["lon"]),
                 float(pt["lat"]), float(pt["lon"]),
             )
             dt = max(0, int(pt["tst"]) - int(prev_pt["tst"]))
-            acc = int(pt.get("acc") or 0)
             if dist_m < 15.0 and acc > 50:
                 continue
             if dt > 0 and (dist_m / dt) * 3.6 > 180.0:
@@ -359,7 +371,7 @@ def _run_commute_hook_sync(point_dict: Dict[str, Any], dt_vn: datetime.datetime)
 
 @router.post("/api/webhook/location")
 async def owntracks_webhook(request: Request):
-    if not _verify_owntracks_request(request):
+    if not await asyncio.to_thread(_verify_owntracks_request, request):
         raise HTTPException(status_code=401, detail="Invalid OwnTracks secret")
 
     try:
@@ -389,21 +401,24 @@ async def owntracks_webhook(request: Request):
     device = str(payload.get("device") or request.headers.get("X-Limit-D") or "")[:64]
     trigger = str(payload.get("t") or "")[:16]
 
-    conn = get_db_connection()
-    try:
-        places = _ensure_default_places(conn)
-        place_name = _match_saved_place(lat, lon, places)
-        conn.execute(
-            """
-            INSERT OR IGNORE INTO location_points (
-                tst, date, time, lat, lon, acc, alt, vel, batt, tid, device, trigger, place_name
-            ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
-            """,
-            (tst, date_iso, time_str, lat, lon, acc, alt, vel, batt, tid, device, trigger, place_name),
-        )
-        conn.commit()
-    finally:
-        conn.close()
+    def _persist_location_point() -> None:
+        conn = get_db_connection()
+        try:
+            places = _ensure_default_places(conn)
+            place_name = _match_saved_place(lat, lon, places)
+            conn.execute(
+                """
+                INSERT OR IGNORE INTO location_points (
+                    tst, date, time, lat, lon, acc, alt, vel, batt, tid, device, trigger, place_name
+                ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+                """,
+                (tst, date_iso, time_str, lat, lon, acc, alt, vel, batt, tid, device, trigger, place_name),
+            )
+            conn.commit()
+        finally:
+            conn.close()
+
+    await asyncio.to_thread(_persist_location_point)
 
     commute_res: Dict[str, Any] = {}
     try:
@@ -567,7 +582,11 @@ def create_saved_place(payload: SavedPlaceCreate):
 def delete_saved_place(place_id: int):
     conn = get_db_connection()
     try:
+        row = conn.execute("SELECT name FROM saved_places WHERE id = ?", (place_id,)).fetchone()
+        place_name = str(row["name"] or "").strip() if row else ""
         conn.execute("DELETE FROM saved_places WHERE id = ?", (place_id,))
+        if place_name:
+            conn.execute("UPDATE location_points SET place_name = '' WHERE place_name = ?", (place_name,))
         conn.commit()
         cache_invalidate("saved_places")
         return {"status": "success"}
@@ -621,6 +640,7 @@ def _extract_nominatim_label(data: Dict[str, Any]) -> str:
 def _resolve_stop_place_name(conn: Any, lat: float, lon: float, budget: List[int]) -> str:
     key = (round(lat, 4), round(lon, 4))
     if key in _REVERSE_GEO_CACHE:
+        _REVERSE_GEO_CACHE.move_to_end(key)
         cached_val = _REVERSE_GEO_CACHE[key]
         if cached_val and not cached_val.startswith(f"{lat:.4f}"):
             return cached_val
@@ -632,7 +652,7 @@ def _resolve_stop_place_name(conn: Any, lat: float, lon: float, budget: List[int
             (lat_k, lon_k),
         ).fetchone()
         if row and row["place_name"]:
-            _REVERSE_GEO_CACHE[key] = str(row["place_name"])
+            _reverse_cache_put(key, str(row["place_name"]))
             return str(row["place_name"])
     except Exception:
         pass
@@ -651,7 +671,7 @@ def _resolve_stop_place_name(conn: Any, lat: float, lon: float, budget: List[int
         if r.status_code == 200:
             clean = _extract_nominatim_label(r.json())
             if clean:
-                _REVERSE_GEO_CACHE[key] = clean
+                _reverse_cache_put(key, clean)
                 try:
                     conn.execute(
                         "INSERT OR REPLACE INTO reverse_geocode_cache (lat_key, lon_key, place_name, updated_at) VALUES (?, ?, ?, CURRENT_TIMESTAMP)",
@@ -670,6 +690,7 @@ def _resolve_stop_place_name(conn: Any, lat: float, lon: float, budget: List[int
 async def reverse_geocode_stop(lat: float = Query(...), lon: float = Query(...)):
     key = (round(lat, 4), round(lon, 4))
     if key in _REVERSE_GEO_CACHE:
+        _REVERSE_GEO_CACHE.move_to_end(key)
         return {"address": _REVERSE_GEO_CACHE[key], "cached": True}
 
     lat_k, lon_k = f"{key[0]:.4f}", f"{key[1]:.4f}"
@@ -681,7 +702,7 @@ async def reverse_geocode_stop(lat: float = Query(...), lon: float = Query(...))
                 (lat_k, lon_k),
             ).fetchone()
             if row and row["place_name"]:
-                _REVERSE_GEO_CACHE[key] = str(row["place_name"])
+                _reverse_cache_put(key, str(row["place_name"]))
                 return {"address": str(row["place_name"]), "cached": True}
         except Exception:
             pass
@@ -710,7 +731,7 @@ async def reverse_geocode_stop(lat: float = Query(...), lon: float = Query(...))
                             pass
         except Exception:
             pass
-        _REVERSE_GEO_CACHE[key] = addr_label
+        _reverse_cache_put(key, addr_label)
         return {"address": addr_label, "cached": False}
     finally:
         conn.close()

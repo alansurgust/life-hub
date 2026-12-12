@@ -668,14 +668,23 @@ async function deleteAiMemory(id) {
 }
 
 // ================= WARM DARK MODE =================
+function _syncThemeColorMeta(isDark) {
+  const meta = document.querySelector('meta[name="theme-color"]');
+  if (meta) meta.setAttribute('content', isDark ? '#1A1614' : '#FFF0E9');
+}
+
 function toggleWarmDarkMode() {
   const isDark = document.documentElement.classList.toggle('warm-dark');
   localStorage.setItem('lh_theme', isDark ? 'warm-dark' : 'light');
+  _syncThemeColorMeta(isDark);
   const btn = document.getElementById('themeToggleBtn');
   if (btn) btn.textContent = isDark ? '☀️' : '🌙';
+  window.dispatchEvent(new CustomEvent('lh:themechange', { detail: { isDark } }));
 }
 
 document.addEventListener('DOMContentLoaded', () => {
+  const isDark = document.documentElement.classList.contains('warm-dark');
+  _syncThemeColorMeta(isDark);
   const btn = document.getElementById('themeToggleBtn');
-  if (btn) btn.textContent = document.documentElement.classList.contains('warm-dark') ? '☀️' : '🌙';
+  if (btn) btn.textContent = isDark ? '☀️' : '🌙';
 });

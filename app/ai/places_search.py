@@ -41,6 +41,13 @@ def is_place_search_query(text: str) -> bool:
     low = (text or "").strip().lower()
     if not low:
         return False
+    # Negative guard: reject expense/finance sentences (e.g. "ăn cơm quán gần nhà hết 45k", "tìm giao dịch cafe gần đây")
+    if re.search(r"\b\d+(?:[.,]\d+)?\s*(?:k|nghìn|nghin|ngàn|ngan|đồng|dong|vnd|tr|triệu|trieu)\b", low):
+        return False
+    if any(k in low for k in ("giao dịch", "giao dich", "nghìn", "nghin", "đồng", "vnd", "chi tiêu", "chi tieu")):
+        return False
+    if re.search(r"\b(?:hết|het|chi)\b", low) and not re.search(r"\bchi nhánh\b", low):
+        return False
     place_nouns = (
         "quán ăn", "quán", "ăn gì", "đồ ăn", "nhà hàng", "cơm", "phở", "bún",
         "bánh mì", "lẩu", "nướng", "cafe", "cà phê", "trà sữa", "hiệu thuốc",

@@ -70,16 +70,21 @@
     html.warm-dark body { background-color: #1A1614 !important; color: #F5EBE6 !important; }
     html.warm-dark .bg-\[\#FFF0E9\],
     html.warm-dark .bg-\[\#FFF9F6\],
+    html.warm-dark .bg-\[\#FFF0E9\]\/20,
+    html.warm-dark .bg-\[\#FFF0E9\]\/25,
     html.warm-dark .bg-\[\#FFF0E9\]\/30,
     html.warm-dark .bg-\[\#FFF0E9\]\/40,
     html.warm-dark .bg-\[\#FFF0E9\]\/50,
     html.warm-dark .bg-\[\#FFF0E9\]\/60,
     html.warm-dark .bg-\[\#FFF0E9\]\/70,
+    html.warm-dark .bg-\[\#FFF0E9\]\/75,
     html.warm-dark .bg-\[\#FFF9F6\]\/80,
+    html.warm-dark .bg-\[\#FFF9F6\]\/85,
     html.warm-dark .bg-\[\#FFF9F6\]\/90,
     html.warm-dark .bg-\[\#FFF9F6\]\/95 { background-color: #241F1C !important; color: #F5EBE6 !important; }
     html.warm-dark .bg-\[\#F5E6DF\] { background-color: #201B18 !important; color: #F5EBE6 !important; }
     html.warm-dark .bg-\[\#F2E4DC\],
+    html.warm-dark .bg-\[\#F2E4DC\]\/40,
     html.warm-dark .bg-\[\#F2E4DC\]\/60,
     html.warm-dark .bg-\[\#F2E4DC\]\/70 { background-color: #2E2723 !important; color: #E6DCD5 !important; }
     html.warm-dark .bg-white { background-color: #2A2421 !important; color: #F5EBE6 !important; }
@@ -116,6 +121,8 @@
       var savedTheme = localStorage.getItem('lh_theme');
       if (savedTheme === 'warm-dark' || savedTheme === 'dark') {
         document.documentElement.classList.add('warm-dark');
+        var metaTheme = document.querySelector('meta[name="theme-color"]');
+        if (metaTheme) metaTheme.setAttribute('content', '#1A1614');
       }
     })();
   </script>

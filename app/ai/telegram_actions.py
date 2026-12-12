@@ -127,9 +127,17 @@ def _execute_bot_actions(
                         (f"%{str(act.get('title')).strip()}%",),
                     ).fetchone()
                 if not target_row:
+                    notes_out.append(f"⚠️ Không tìm thấy task để cập nhật ({act.get('title') or act.get('todo_id') or ''}).")
                     continue
 
                 tid = target_row["id"]
+                old_todo_snap = {
+                    "title": target_row["title"],
+                    "due_date": target_row["due_date"],
+                    "priority": target_row["priority"],
+                    "status": target_row["status"],
+                    "category": target_row["category"],
+                }
                 new_title = str(act.get("new_title") or act.get("title") or target_row["title"]).strip() or target_row["title"]
                 new_due = str(act.get("due_date") or target_row["due_date"]).strip() or target_row["due_date"]
                 new_prio = str(act.get("priority") or target_row["priority"]).strip().lower()
@@ -151,6 +159,7 @@ def _execute_bot_actions(
                 )
                 mutated = True
                 notes_out.append(f"✓ Đã cập nhật Task #{tid}: {new_title} • Phân loại: {cat_label}")
+                _push_undo({"op": "restore_todo", "id": int(tid), "old": old_todo_snap, "label": f"Task #{tid}"})
 
             elif atype == "complete_todo":
                 todo_id = act.get("todo_id")
@@ -162,6 +171,7 @@ def _execute_bot_actions(
                     if row_td:
                         todo_id = row_td["id"]
                 if todo_id is None:
+                    notes_out.append(f"⚠️ Không tìm thấy task để hoàn thành ({act.get('title') or act.get('todo_id') or ''}).")
                     continue
                 c.execute(
                     "UPDATE todos SET status = 'completed', completed_at = CURRENT_TIMESTAMP, updated_at = CURRENT_TIMESTAMP WHERE id = ?",
@@ -171,6 +181,8 @@ def _execute_bot_actions(
                     mutated = True
                     notes_out.append(f"Completed task #{todo_id}")
                     _push_undo({"op": "reopen_todo", "id": int(todo_id), "label": f"Task #{todo_id}"})
+                else:
+                    notes_out.append(f"⚠️ Không tìm thấy task #{todo_id} để hoàn thành.")
 
             elif atype == "delete_todo":
                 todo_id = act.get("todo_id")
@@ -182,15 +194,26 @@ def _execute_bot_actions(
                     if row_td:
                         todo_id = row_td["id"]
                 if todo_id is None:
+                    notes_out.append(f"⚠️ Không tìm thấy task để xóa ({act.get('title') or act.get('todo_id') or ''}).")
                     continue
                 c.execute("DELETE FROM todos WHERE id = ?", (int(todo_id),))
                 if c.rowcount > 0:
                     mutated = True
                     notes_out.append(f"Đã xóa task #{todo_id}")
+                else:
+                    notes_out.append(f"⚠️ Không tìm thấy task #{todo_id} để xóa.")
 
             elif atype == "checkin_habit":
                 habit_id = act.get("habit_id")
+                if habit_id is None and act.get("habit_name"):
+                    hrow = c.execute(
+                        "SELECT id FROM habits WHERE name LIKE ? ORDER BY id ASC LIMIT 1",
+                        (f"%{str(act.get('habit_name')).strip()}%",),
+                    ).fetchone()
+                    if hrow:
+                        habit_id = hrow["id"]
                 if habit_id is None:
+                    notes_out.append(f"⚠️ Không tìm thấy thói quen để tick ({act.get('habit_name') or act.get('habit_id') or ''}).")
                     continue
                 hid = int(habit_id)
                 c.execute("DELETE FROM deleted_records WHERE table_name = 'habit_logs' AND record_uid LIKE ?", (f"%||{today_str}",))
@@ -199,6 +222,7 @@ def _execute_bot_actions(
                     c.execute("UPDATE habits SET streak = streak + 1, best_streak = MAX(best_streak, streak + 1), updated_at = CURRENT_TIMESTAMP WHERE id = ?", (hid,))
                     mutated = True
                     notes_out.append(f"Checked in habit #{hid}")
+                    _push_undo({"op": "uncheck_habit", "id": hid, "date": today_str, "label": f"Thói quen #{hid}"})
 
             elif atype == "uncheck_habit":
                 hid = act.get("habit_id")
@@ -210,6 +234,7 @@ def _execute_bot_actions(
                     if hrow:
                         hid = hrow["id"]
                 if hid is None:
+                    notes_out.append(f"⚠️ Không tìm thấy thói quen để bỏ tick ({act.get('habit_name') or act.get('habit_id') or ''}).")
                     continue
                 c.execute("DELETE FROM habit_logs WHERE habit_id = ? AND date = ?", (int(hid), today_str))
                 if c.rowcount > 0:
@@ -243,6 +268,8 @@ def _execute_bot_actions(
                 tx_id = c.lastrowid
                 mutated = True
                 notes_out.append(f"+ {tx_type}: {int(amt):,} VND ({cat})")
+                if tx_id:
+                    _push_undo({"op": "delete_transaction", "id": int(tx_id), "label": f"{desc} ({int(amt):,}đ)"})
                 if tx_type in ("expense", "income") and created_expenses_out is not None and tx_id:
                     created_expenses_out.append({
                         "id": int(tx_id),
@@ -397,18 +424,39 @@ def _execute_bot_actions(
 
             elif atype == "update_transaction":
                 tx_id = act.get("tx_id")
+                match_desc = str(act.get("match_description") or "").strip()
                 target_tx = None
                 if tx_id is not None:
                     target_tx = c.execute("SELECT * FROM transactions WHERE id = ?", (int(tx_id),)).fetchone()
-                if not target_tx and act.get("match_description"):
+                if not target_tx and match_desc:
                     target_tx = c.execute(
                         "SELECT * FROM transactions WHERE description LIKE ? ORDER BY id DESC LIMIT 1",
-                        (f"%{str(act.get('match_description')).strip()}%",),
+                        (f"%{match_desc}%",),
                     ).fetchone()
+                # Safe fallback: only allow latest transaction if no tx_id/match_description was given AND it was created < 10 min ago
+                if not target_tx and tx_id is None and not match_desc:
+                    cand_tx = c.execute("SELECT * FROM transactions ORDER BY id DESC LIMIT 1").fetchone()
+                    if cand_tx:
+                        raw_ts = str(cand_tx["created_at"] or cand_tx["updated_at"] or "").strip()
+                        try:
+                            if raw_ts:
+                                dt_ts = datetime.datetime.fromisoformat(raw_ts.replace("Z", "+00:00"))
+                                now_vn = datetime.datetime.now(_tb.VN_TZ)
+                                dt_vn = dt_ts.astimezone(_tb.VN_TZ) if dt_ts.tzinfo else dt_ts.replace(tzinfo=_tb.VN_TZ)
+                                age_sec = abs((now_vn - dt_vn).total_seconds())
+                                if age_sec <= 600:
+                                    target_tx = cand_tx
+                        except Exception:
+                            pass
                 if not target_tx:
-                    target_tx = c.execute("SELECT * FROM transactions ORDER BY id DESC LIMIT 1").fetchone()
-                if not target_tx:
+                    notes_out.append(f"⚠️ Không tìm thấy giao dịch phù hợp để sửa ({match_desc or tx_id or 'gần nhất > 10 phút'}).")
                     continue
+                old_tx_snap = {
+                    "amount": float(target_tx["amount"] or 0),
+                    "category": str(target_tx["category"] or "Other"),
+                    "description": str(target_tx["description"] or ""),
+                    "type": str(target_tx["type"] or "expense"),
+                }
                 new_amt = float(act.get("amount") or target_tx["amount"] or 0)
                 new_cat = str(act.get("category") or target_tx["category"] or "Other").strip()
                 if new_cat not in _tb.VALID_FINANCE_CATEGORIES:
@@ -423,6 +471,7 @@ def _execute_bot_actions(
                 )
                 mutated = True
                 notes_out.append(f"✓ Đã sửa giao dịch #{target_tx['id']}: {int(new_amt):,} VND ({new_cat}) - {new_desc}")
+                _push_undo({"op": "restore_transaction", "id": int(target_tx["id"]), "old": old_tx_snap, "label": f"Giao dịch #{target_tx['id']}"})
 
             elif atype == "delete_transaction":
                 tx_id = act.get("tx_id")
@@ -435,6 +484,7 @@ def _execute_bot_actions(
                         (f"%{str(act.get('match_description')).strip()}%",),
                     ).fetchone()
                 if not target_tx:
+                    notes_out.append(f"⚠️ Không tìm thấy giao dịch để xóa ({act.get('match_description') or tx_id or ''}).")
                     continue
                 c.execute("DELETE FROM transactions WHERE id = ?", (target_tx["id"],))
                 if c.rowcount > 0:
@@ -518,11 +568,14 @@ def _execute_bot_actions(
                     if drow:
                         did = drow["id"]
                 if did is None:
+                    notes_out.append(f"⚠️ Không tìm thấy khoản nợ đang mở ({act.get('person') or act.get('debt_id') or ''}).")
                     continue
                 c.execute("UPDATE debts SET status = 'settled', settled_at = CURRENT_TIMESTAMP, updated_at = CURRENT_TIMESTAMP WHERE id = ?", (int(did),))
                 if c.rowcount > 0:
                     mutated = True
                     notes_out.append(f"✓ Đã tất toán khoản nợ #{int(did)}")
+                else:
+                    notes_out.append(f"⚠️ Không tìm thấy khoản nợ #{int(did)} để tất toán.")
 
         if mutated:
             conn.commit()
@@ -560,6 +613,26 @@ def execute_undo_ops(undo_ops: List[Dict[str, Any]]) -> str:
             elif op == "delete_reminder" and oid is not None:
                 conn.execute("DELETE FROM telegram_reminders WHERE id = ?", (int(oid),))
                 reverted.append(f"Đã hủy nhắc nhở: {lbl}")
+            elif op == "uncheck_habit" and oid is not None:
+                h_date = str(item.get("date") or _tb._get_vn_today().isoformat())
+                cur = conn.execute("DELETE FROM habit_logs WHERE habit_id = ? AND date = ?", (int(oid), h_date))
+                if cur.rowcount > 0:
+                    conn.execute("UPDATE habits SET streak = MAX(0, streak - 1), updated_at = CURRENT_TIMESTAMP WHERE id = ?", (int(oid),))
+                reverted.append(f"Đã bỏ tick: {lbl}")
+            elif op == "restore_todo" and oid is not None and isinstance(item.get("old"), dict):
+                old = item["old"]
+                conn.execute(
+                    "UPDATE todos SET title = ?, due_date = ?, priority = ?, status = ?, category = ?, updated_at = CURRENT_TIMESTAMP WHERE id = ?",
+                    (old.get("title"), old.get("due_date"), old.get("priority"), old.get("status"), old.get("category"), int(oid)),
+                )
+                reverted.append(f"Đã khôi phục: {lbl}")
+            elif op == "restore_transaction" and oid is not None and isinstance(item.get("old"), dict):
+                old = item["old"]
+                conn.execute(
+                    "UPDATE transactions SET amount = ?, category = ?, description = ?, type = ?, updated_at = CURRENT_TIMESTAMP WHERE id = ?",
+                    (old.get("amount"), old.get("category"), old.get("description"), old.get("type"), int(oid)),
+                )
+                reverted.append(f"Đã khôi phục: {lbl}")
         conn.commit()
     finally:
         conn.close()

@@ -193,7 +193,9 @@
       if (!Number.isFinite(yPx) || yPx < area.top - 4 || yPx > area.bottom + 4) return;
 
       const ctx = chart.ctx;
-      const color = cfg.color || '#3E5247';
+      const tokens = typeof window.getChartThemeTokens === 'function' ? window.getChartThemeTokens() : null;
+      let color = cfg.color || (tokens ? tokens.accentPrimary : '#3E5247');
+      if (tokens && tokens.isDark && color === '#3E5247') color = tokens.accentPrimary;
       const labelTxt = String(cfg.label || '');
       ctx.save();
       ctx.beginPath();
@@ -213,7 +215,7 @@
         const pillH = 16;
         const px = Math.max(area.left + 4, area.right - pillW - 4);
         const py = Math.max(area.top + 2, yPx - pillH - 3);
-        ctx.fillStyle = '#FFF9F6';
+        ctx.fillStyle = tokens ? tokens.avgPillBg : '#FFF9F6';
         ctx.strokeStyle = color;
         ctx.lineWidth = 1;
         ctx.beginPath();
@@ -248,6 +250,7 @@
     const avgText = isSleep
       ? `Avg ${formatSleepHoursShort(Math.round(avgValRaw))}`
       : `Avg ${Math.round(avgValRaw).toLocaleString('en-US')}`;
+    const tokens = typeof window.getChartThemeTokens === 'function' ? window.getChartThemeTokens() : null;
 
     return new Chart(canvas.getContext('2d'), {
       type: 'bar',
@@ -257,7 +260,7 @@
         datasets: [
           {
             data: values,
-            backgroundColor: values.map((v) => (v > 0 ? colorHex : 'rgba(186, 189, 178, 0.25)')),
+            backgroundColor: values.map((v) => (v > 0 ? colorHex : (tokens ? tokens.emptyBar : 'rgba(186, 189, 178, 0.25)'))),
             borderRadius: { topLeft: 6, topRight: 6, bottomLeft: 0, bottomRight: 0 },
             borderSkipped: false,
             maxBarThickness: labels.length > 15 ? 12 : 24,
@@ -277,6 +280,11 @@
             color: colorHex,
           },
           tooltip: {
+            backgroundColor: tokens ? tokens.tooltipBg : '#352116',
+            titleColor: tokens ? tokens.tooltipTitle : '#FFF9F6',
+            bodyColor: tokens ? tokens.tooltipBody : '#FFF0E9',
+            borderColor: tokens ? tokens.tooltipBorder : '#BABDB2',
+            borderWidth: 1,
             usePointStyle: true,
             boxWidth: 8,
             boxHeight: 8,
@@ -294,15 +302,15 @@
         scales: {
           x: {
             grid: { display: false },
-            ticks: { maxTicksLimit: 12, font: { size: 10 }, color: '#6F7C6B' },
+            ticks: { maxTicksLimit: 12, font: { size: 10 }, color: tokens ? tokens.muted : '#6F7C6B' },
           },
           y: {
             beginAtZero: true,
-            grid: { color: 'rgba(186, 189, 178, 0.35)' },
+            grid: { color: tokens ? tokens.gridAlpha : 'rgba(186, 189, 178, 0.35)' },
             border: { dash: [3, 3] },
             ticks: {
               font: { size: 10 },
-              color: '#6F7C6B',
+              color: tokens ? tokens.muted : '#6F7C6B',
               callback: (v) => (isSleep ? `${v}h` : v >= 1000 ? `${(v / 1000).toFixed(1)}k` : v),
             },
           },
@@ -336,6 +344,10 @@
       return `${String(hh).padStart(2, '0')}:${String(mm).padStart(2, '0')}`;
     };
 
+    const tokens = typeof window.getChartThemeTokens === 'function' ? window.getChartThemeTokens() : null;
+    const bedColor = tokens ? tokens.accentPrimary : '#3E5247';
+    const wakeColor = tokens ? tokens.accentWarm : '#D05D0A';
+
     _sleepChartInstance = new Chart(canvas.getContext('2d'), {
       type: 'line',
       data: {
@@ -344,8 +356,8 @@
           {
             label: 'Bedtime',
             data: sched.map((s) => s.bed_rel),
-            borderColor: '#3E5247',
-            backgroundColor: '#3E5247',
+            borderColor: bedColor,
+            backgroundColor: bedColor,
             tension: 0.28,
             pointRadius: 4,
             spanGaps: true,
@@ -353,8 +365,8 @@
           {
             label: 'Wake Time',
             data: sched.map((s) => s.wake_hour),
-            borderColor: '#D05D0A',
-            backgroundColor: '#D05D0A',
+            borderColor: wakeColor,
+            backgroundColor: wakeColor,
             tension: 0.28,
             pointRadius: 4,
             spanGaps: true,
@@ -368,9 +380,14 @@
         plugins: {
           legend: {
             display: true,
-            labels: { boxWidth: 10, font: { size: 10 }, color: '#352116' },
+            labels: { boxWidth: 10, font: { size: 10 }, color: tokens ? tokens.text : '#352116' },
           },
           tooltip: {
+            backgroundColor: tokens ? tokens.tooltipBg : '#352116',
+            titleColor: tokens ? tokens.tooltipTitle : '#FFF9F6',
+            bodyColor: tokens ? tokens.tooltipBody : '#FFF0E9',
+            borderColor: tokens ? tokens.tooltipBorder : '#BABDB2',
+            borderWidth: 1,
             usePointStyle: true,
             boxWidth: 8,
             boxHeight: 8,
@@ -384,13 +401,13 @@
         scales: {
           x: {
             grid: { display: false },
-            ticks: { font: { size: 10 }, color: '#6F7C6B' },
+            ticks: { font: { size: 10 }, color: tokens ? tokens.muted : '#6F7C6B' },
           },
           y: {
-            grid: { color: 'rgba(186, 189, 178, 0.35)' },
+            grid: { color: tokens ? tokens.gridAlpha : 'rgba(186, 189, 178, 0.35)' },
             ticks: {
               font: { size: 10 },
-              color: '#6F7C6B',
+              color: tokens ? tokens.muted : '#6F7C6B',
               callback: (v) => fmtRelHour(v),
             },
           },
@@ -761,6 +778,7 @@
     const rangeData = pts.map((p) => [p.min != null ? p.min : p.bpm, p.max != null ? p.max : p.bpm]);
 
     if (_hrChartInstance) _hrChartInstance.destroy();
+    const tokens = typeof window.getChartThemeTokens === 'function' ? window.getChartThemeTokens() : null;
 
     _hrChartInstance = new Chart(canvas.getContext('2d'), {
       type: 'bar',
@@ -786,6 +804,11 @@
         plugins: {
           legend: { display: false },
           tooltip: {
+            backgroundColor: tokens ? tokens.tooltipBg : '#352116',
+            titleColor: tokens ? tokens.tooltipTitle : '#FFF9F6',
+            bodyColor: tokens ? tokens.tooltipBody : '#FFF0E9',
+            borderColor: tokens ? tokens.tooltipBorder : '#BABDB2',
+            borderWidth: 1,
             usePointStyle: true,
             boxWidth: 8,
             boxHeight: 8,
@@ -805,13 +828,13 @@
         scales: {
           x: {
             grid: { display: false },
-            ticks: { maxTicksLimit: 12, font: { size: 10 }, color: '#6F7C6B' },
+            ticks: { maxTicksLimit: 12, font: { size: 10 }, color: tokens ? tokens.muted : '#6F7C6B' },
           },
           y: {
             beginAtZero: false,
             suggestedMin: 45,
-            grid: { color: 'rgba(186, 189, 178, 0.35)' },
-            ticks: { font: { size: 10 }, color: '#6F7C6B' },
+            grid: { color: tokens ? tokens.gridAlpha : 'rgba(186, 189, 178, 0.35)' },
+            ticks: { font: { size: 10 }, color: tokens ? tokens.muted : '#6F7C6B' },
           },
         },
       },
@@ -1817,6 +1840,28 @@
       }
     }
   };
+
+  window.addEventListener('lh:themechange', () => {
+    const tokens = typeof window.getChartThemeTokens === 'function' ? window.getChartThemeTokens() : null;
+    const apply = (inst) => {
+      if (!inst || typeof window.applyThemeToChart !== 'function') return;
+      if (inst === _sleepChartInstance && inst.config && inst.config.type === 'line' && tokens && inst.data && inst.data.datasets) {
+        if (inst.data.datasets[0]) {
+          inst.data.datasets[0].borderColor = tokens.accentPrimary;
+          inst.data.datasets[0].backgroundColor = tokens.accentPrimary;
+        }
+        if (inst.data.datasets[1]) {
+          inst.data.datasets[1].borderColor = tokens.accentWarm;
+          inst.data.datasets[1].backgroundColor = tokens.accentWarm;
+        }
+      }
+      window.applyThemeToChart(inst, { alphaGrid: true });
+    };
+    apply(_stepsChartInstance);
+    apply(_sleepChartInstance);
+    apply(_calChartInstance);
+    apply(_hrChartInstance);
+  });
 
   document.addEventListener('DOMContentLoaded', () => {
     window.loadHealthSummary();

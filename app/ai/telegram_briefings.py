@@ -21,27 +21,108 @@ from app.ai.telegram_bot import (
 logger = logging.getLogger("life_hub.telegram_briefings")
 
 
+def _parse_event_start_dt(start_str: str) -> Optional[datetime.datetime]:
+    s = (start_str or "").strip()
+    if not s:
+        return None
+    try:
+        if "T" in s:
+            dt = datetime.datetime.fromisoformat(s.replace("Z", "+00:00"))
+            return dt.astimezone(VN_TZ) if dt.tzinfo else dt.replace(tzinfo=VN_TZ)
+        return datetime.datetime.strptime(s[:16], "%Y-%m-%d %H:%M").replace(tzinfo=VN_TZ)
+    except Exception:
+        return None
+
+
 async def check_and_send_calendar_reminders() -> int:
-    """Check Google Calendar events starting within 1-35 mins and send 1-time Telegram reminders."""
+    """Check Google Calendar, local calendar_events, and hust_exams starting within 1-35 mins and send 1-time Telegram reminders."""
     token = _get_bot_token()
     allowed = _get_allowed_chat_ids()
-    gw_url, _ = _get_gworkspace_config()
-    if not token or not allowed or not gw_url:
+    if not token or not allowed:
         return 0
 
     now_vn = datetime.datetime.now(VN_TZ)
-    start_iso = now_vn.isoformat()
-    end_iso = (now_vn + datetime.timedelta(minutes=40)).isoformat()
-    res = await _call_gworkspace({"action": "calendar_list", "start": start_iso, "end": end_iso})
-    if not res.get("ok"):
-        return 0
+    today_iso = now_vn.date().isoformat()
+    tomorrow_iso = (now_vn.date() + datetime.timedelta(days=1)).isoformat()
 
-    events = res.get("events") or []
-    if not events:
-        return 0
+    events: List[Dict[str, Any]] = []
+    gw_url, _ = _get_gworkspace_config()
+    if gw_url:
+        try:
+            start_iso = now_vn.isoformat()
+            end_iso = (now_vn + datetime.timedelta(minutes=40)).isoformat()
+            res = await _call_gworkspace({"action": "calendar_list", "start": start_iso, "end": end_iso})
+            if res.get("ok") and isinstance(res.get("events"), list):
+                events.extend(res.get("events") or [])
+        except Exception as e:
+            logger.debug(f"[CalendarReminder] GWorkspace fetch error: {e}")
 
     conn = get_db_connection()
     c = conn.cursor()
+
+    # Include local calendar_events from Turso/SQLite
+    try:
+        cal_rows = c.execute(
+            """
+            SELECT id, date, start_time, end_time, title, location, is_all_day
+            FROM calendar_events
+            WHERE date IN (?, ?)
+            """,
+            (today_iso, tomorrow_iso),
+        ).fetchall()
+        for r in cal_rows:
+            if int(r["is_all_day"] or 0):
+                continue
+            st = str(r["start_time"] or "").strip()
+            if not st or len(st) < 4:
+                continue
+            d_str = str(r["date"] or "").strip()[:10]
+            et = str(r["end_time"] or "").strip()
+            events.append({
+                "id": f"cal:{r['id']}",
+                "title": str(r["title"] or "Sự kiện").strip(),
+                "start": f"{d_str} {st[:5]}" if "T" not in st else st,
+                "end": f"{d_str} {et[:5]}" if et and "T" not in et else et,
+                "location": str(r["location"] or "").strip(),
+                "all_day": False,
+            })
+    except Exception:
+        pass
+
+    # Include hust_exams from Turso/SQLite
+    try:
+        exam_rows = c.execute(
+            """
+            SELECT id, course_code, course_name, exam_type, date, start_time, end_time, location
+            FROM hust_exams
+            WHERE date IN (?, ?)
+            """,
+            (today_iso, tomorrow_iso),
+        ).fetchall()
+        type_map = {"midterm": "Giữa kì", "final": "Cuối kì", "quiz": "Kiểm tra"}
+        for r in exam_rows:
+            st = str(r["start_time"] or "").strip()
+            if not st or len(st) < 4:
+                continue
+            d_str = str(r["date"] or "").strip()[:10]
+            et = str(r["end_time"] or "").strip()
+            t_lbl = type_map.get(str(r["exam_type"] or "midterm").lower(), "Giữa kì")
+            code_sfx = f" ({r['course_code']})" if str(r["course_code"] or "").strip() else ""
+            events.append({
+                "id": f"exam:{r['id']}",
+                "title": f"Thi {t_lbl}: {r['course_name']}{code_sfx}",
+                "start": f"{d_str} {st[:5]}" if "T" not in st else st,
+                "end": f"{d_str} {et[:5]}" if et and "T" not in et else et,
+                "location": str(r["location"] or "").strip(),
+                "all_day": False,
+            })
+    except Exception:
+        pass
+
+    if not events:
+        conn.close()
+        return 0
+
     c.execute("SELECT value FROM settings WHERE key = 'tg_notified_cal_events'")
     row = c.fetchone()
     try:
@@ -51,32 +132,38 @@ async def check_and_send_calendar_reminders() -> int:
     notified_set = set(notified_list)
 
     sent_count = 0
+    seen_title_time = set()
     for ev in events:
         if not isinstance(ev, dict) or ev.get("all_day"):
             continue
         start_str = str(ev.get("start") or "").strip()
         if not start_str:
             continue
-        try:
-            start_dt = datetime.datetime.strptime(start_str, "%Y-%m-%d %H:%M").replace(tzinfo=VN_TZ)
-        except Exception:
+        start_dt = _parse_event_start_dt(start_str)
+        if start_dt is None:
             continue
 
         mins_left = round((start_dt - now_vn).total_seconds() / 60.0)
         if not (1 <= mins_left <= 35):
             continue
 
-        ev_key = f"{ev.get('id') or ev.get('title')}||{start_str}"
-        if ev_key in notified_set:
+        norm_start = start_dt.strftime("%Y-%m-%d %H:%M")
+        title = str(ev.get("title") or "Sự kiện").strip()
+        dedup_key = (title.lower(), norm_start)
+        if dedup_key in seen_title_time:
+            continue
+        seen_title_time.add(dedup_key)
+
+        ev_key = f"{ev.get('id') or title}||{norm_start}"
+        if ev_key in notified_set or f"{title.lower()}||{norm_start}" in notified_set:
             continue
 
-        title = str(ev.get("title") or "Sự kiện").strip()
         end_str = str(ev.get("end") or "").strip()
         loc = str(ev.get("location") or "").strip()
         lines = [
             f"⏰ Nhắc lịch sau {mins_left} phút nữa:",
             f"• {title}",
-            f"• Thời gian: {start_str}" + (f" -> {end_str}" if end_str else ""),
+            f"• Thời gian: {norm_start}" + (f" -> {end_str}" if end_str else ""),
         ]
         if loc:
             lines.append(f"• Địa điểm: {loc}")
@@ -88,6 +175,7 @@ async def check_and_send_calendar_reminders() -> int:
                 delivered = True
         if delivered:
             notified_set.add(ev_key)
+            notified_set.add(f"{title.lower()}||{norm_start}")
             notified_list.append(ev_key)
             sent_count += 1
 
@@ -520,11 +608,16 @@ def _extract_birthdays_from_notes() -> List[Dict[str, Any]]:
     results: List[Dict[str, Any]] = []
     seen = set()
     date_re = re.compile(r"\b(\d{1,2})/(\d{1,2})(?:/(\d{4}))?\b")
+    bday_kws = ("sinh nhật", "sinh nhat", "birthday", "gia đình", "gia dinh", "🎂", "sn ")
     for row in rows:
+        title_low = str(row["title"] or "").lower()
+        note_is_bday = any(k in title_low for k in bday_kws)
         content = str(row["content"] or "")
         for raw_line in content.splitlines():
             line = raw_line.strip().lstrip("-•*").strip()
             if not line:
+                continue
+            if not note_is_bday and not any(k in line.lower() for k in bday_kws):
                 continue
             m = date_re.search(line)
             if not m:

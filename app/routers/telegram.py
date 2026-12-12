@@ -10,6 +10,10 @@ router = APIRouter()
 @router.post("/api/webhook/telegram")
 async def telegram_webhook(request: Request) -> Dict[str, Any]:
     secret = os.environ.get("TELEGRAM_WEBHOOK_SECRET", "").strip()
+    if not secret:
+        from app.main import is_cloud_instance
+        if is_cloud_instance():
+            raise HTTPException(status_code=503, detail="Telegram webhook secret is not configured")
     if secret:
         provided = (request.headers.get("X-Telegram-Bot-Api-Secret-Token") or "").strip()
         if not provided or not hmac.compare_digest(provided, secret):

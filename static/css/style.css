@@ -152,6 +152,11 @@
   animation: vintageShimmer 1.8s infinite;
 }
 
+html.warm-dark .skeleton {
+  background: linear-gradient(90deg, #2A2421 25%, #352D29 50%, #2A2421 75%);
+  background-size: 200% 100%;
+}
+
 /* Dopamine Check Bounce & Tactile Interactions */
 @keyframes checkBounce {
   0% { transform: scale(1); }
@@ -257,7 +262,7 @@ html, body {
   overscroll-behavior: none;
 }
 
-@media (display-mode: standalone) and (min-width: 769px) {
+@media (display-mode: standalone) and (min-width: 768px) {
   .app-top-header {
     padding-top: max(calc(env(safe-area-inset-top, 0px) + 12px), 40px) !important;
   }
@@ -266,7 +271,7 @@ html, body {
   }
 }
 
-@media (max-width: 768px) {
+@media (max-width: 767px) {
   .app-top-header {
     /* Guaranteed generous clearance under iPhone status bar, clock, notch & Dynamic Island */
     padding-top: max(env(safe-area-inset-top, 0px), 44px) !important;
@@ -279,8 +284,7 @@ html, body {
   .app-top-header #headerNotesControls,
   .app-top-header #mobilePomoHeaderBtn,
   .app-top-header #liveSyncStatus,
-  .app-top-header #reloadBtn,
-  .app-top-header #headerFinanceControls > :not(#monthNavContainer) {
+  .app-top-header #reloadBtn {
     display: none !important;
   }
 }
@@ -950,4 +954,55 @@ select {
     opacity: 1;
     transform: scale(1) translateY(0);
   }
+}
+
+/* Warm Dark Mode: Custom Dropdowns & Leaflet Map */
+html.warm-dark .custom-dropdown-trigger {
+  background: #241F1C;
+  border-color: #4A403A;
+  color: #F5EBE6;
+  box-shadow: 0 1px 2px rgba(0, 0, 0, 0.25);
+}
+
+html.warm-dark .custom-dropdown-trigger:hover {
+  border-color: #7D8C79;
+  background: #2E2723;
+}
+
+html.warm-dark .custom-dropdown-trigger:focus,
+html.warm-dark .custom-dropdown-trigger.active {
+  border-color: #9DC4AE;
+  box-shadow: 0 0 0 2px rgba(157, 196, 174, 0.22);
+}
+
+html.warm-dark .custom-dropdown-menu {
+  background: #241F1C;
+  border-color: #4A403A;
+  box-shadow: 0 16px 36px -4px rgba(0, 0, 0, 0.55), 0 8px 16px -2px rgba(0, 0, 0, 0.35);
+}
+
+html.warm-dark .custom-dropdown-menu::-webkit-scrollbar-thumb {
+  background: #4A403A;
+}
+
+html.warm-dark .custom-dropdown-item {
+  color: #F5EBE6;
+}
+
+html.warm-dark .custom-dropdown-item:hover {
+  background: #352D29;
+  color: #FFF9F6;
+}
+
+html.warm-dark .custom-dropdown-item.selected {
+  background: rgba(157, 196, 174, 0.18);
+  color: #9DC4AE;
+}
+
+html.warm-dark .leaflet-container {
+  background: #1A1614;
+}
+
+html.warm-dark .leaflet-tile-pane {
+  filter: invert(100%) hue-rotate(180deg) brightness(92%) contrast(88%) sepia(14%);
 }

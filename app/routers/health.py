@@ -11,7 +11,7 @@ import secrets
 import zipfile
 from typing import Any, Dict, List, Optional, Tuple
 
-from fastapi import APIRouter, File, Form, HTTPException, Query, Request, UploadFile
+from fastapi import APIRouter, BackgroundTasks, File, Form, HTTPException, Query, Request, UploadFile
 from pydantic import BaseModel
 
 from app.database import get_db_connection
@@ -758,16 +758,40 @@ def _auto_tick_health_habits(conn, date_iso: str, merged_row: Dict[str, Any]) ->
                 ).fetchone()
                 if not existing_log:
                     conn.execute(
-                        "DELETE FROM deleted_records WHERE table_name = 'habit_logs' AND record_uid LIKE ?",
-                        (f"%||{target_date}",),
+                        "DELETE FROM deleted_records WHERE table_name = 'habit_logs' AND record_uid = ?",
+                        (f"{h_name}||{target_date}",),
                     )
                     conn.execute(
                         "INSERT OR IGNORE INTO habit_logs (habit_id, date, status) VALUES (?, ?, 1)",
                         (h_id, target_date),
                     )
-                    conn.execute(
-                        "UPDATE habits SET streak = streak + 1, best_streak = MAX(best_streak, streak + 1), updated_at = CURRENT_TIMESTAMP WHERE id = ?",
+                    log_rows = conn.execute(
+                        "SELECT DISTINCT date FROM habit_logs WHERE habit_id = ? AND COALESCE(status, 1) = 1 ORDER BY date ASC",
                         (h_id,),
+                    ).fetchall()
+                    parsed_dates: List[datetime.date] = []
+                    for lr in log_rows:
+                        try:
+                            parsed_dates.append(datetime.date.fromisoformat(str(lr["date"])[:10]))
+                        except Exception:
+                            continue
+                    cur_streak = 0
+                    max_run = 0
+                    run = 0
+                    prev_d: Optional[datetime.date] = None
+                    for d_item in parsed_dates:
+                        if prev_d is not None and (d_item - prev_d).days == 1:
+                            run += 1
+                        else:
+                            run = 1
+                        if run > max_run:
+                            max_run = run
+                        prev_d = d_item
+                    if parsed_dates:
+                        cur_streak = run
+                    conn.execute(
+                        "UPDATE habits SET streak = ?, best_streak = MAX(COALESCE(best_streak, 0), ?), updated_at = CURRENT_TIMESTAMP WHERE id = ?",
+                        (cur_streak, max_run, h_id),
                     )
                     ticked.append(h_name)
             except Exception:
@@ -937,9 +961,32 @@ def upsert_health_metrics(conn, payload: Dict[str, Any]) -> Tuple[Dict[str, Any]
     return merged, ticked
 
 
+def _generate_and_save_doctor_reviews(
+    primary_row: Dict[str, Any],
+    secondary_row: Optional[Dict[str, Any]] = None,
+) -> None:
+    try:
+        rev = generate_doctor_health_review(primary_row, None)
+        rev_json = json.dumps(rev, ensure_ascii=False)
+        rev_s_json: Optional[str] = None
+        if secondary_row and secondary_row.get("date") and secondary_row["date"] != primary_row.get("date"):
+            rev_s = generate_doctor_health_review(secondary_row, None)
+            rev_s_json = json.dumps(rev_s, ensure_ascii=False)
+        conn_r = get_db_connection()
+        try:
+            conn_r.execute("UPDATE health_metrics SET ai_review = ? WHERE date = ?", (rev_json, primary_row["date"]))
+            if rev_s_json and secondary_row:
+                conn_r.execute("UPDATE health_metrics SET ai_review = ? WHERE date = ?", (rev_s_json, secondary_row["date"]))
+            conn_r.commit()
+        finally:
+            conn_r.close()
+    except Exception as ex:
+        logger.debug(f"[Health Webhook] Background doctor review skipped: {ex}")
+
+
 @router.post("/api/webhook/health")
-async def webhook_health(request: Request):
-    if not _verify_health_request(request):
+async def webhook_health(request: Request, background_tasks: BackgroundTasks):
+    if not await asyncio.to_thread(_verify_health_request, request):
         raise HTTPException(status_code=401, detail="Invalid health webhook secret")
 
     payload: Dict[str, Any] = {}
@@ -964,7 +1011,7 @@ async def webhook_health(request: Request):
     yesterday_vn = (now_vn.date() - datetime.timedelta(days=1)).isoformat()
     raw_date = str(payload.get("date") or payload.get("target_date") or "").strip()[:10]
     has_sleep_in = (
-        _parse_int(payload.get("sleep_minutes")) > 0
+        (_parse_int(payload.get("sleep_minutes")) or 0) > 0
         or bool(str(payload.get("bed_time") or payload.get("sleep_start") or "").strip())
         or bool(str(payload.get("wake_time") or payload.get("sleep_end") or "").strip())
     )
@@ -977,45 +1024,39 @@ async def webhook_health(request: Request):
         )
     )
 
-    conn = get_db_connection()
-    try:
-        if should_split_sleep:
-            sleep_target = sleep_date_explicit or today_vn
-            day_payload = {
-                k: v
-                for k, v in payload.items()
-                if k not in ("sleep_minutes", "sleep_hours", "bed_time", "wake_time", "sleep_start", "sleep_end", "sleep_stages", "sleep_date")
-            }
-            sleep_payload: Dict[str, Any] = {"date": sleep_target}
-            for k in ("sleep_minutes", "sleep_hours", "bed_time", "wake_time", "sleep_start", "sleep_end", "sleep_stages", "source"):
-                if k in payload:
-                    sleep_payload[k] = payload[k]
-            merged, ticked_day = upsert_health_metrics(conn, day_payload)
-            merged_sleep, ticked_sleep = upsert_health_metrics(conn, sleep_payload)
-            ticked = list(dict.fromkeys(list(ticked_day or []) + list(ticked_sleep or [])))
-        else:
-            merged, ticked = upsert_health_metrics(conn, payload)
-            merged_sleep = None
-        conn.commit()
-    finally:
-        conn.close()
-
-    # Auto-generate & persist daily doctor review when health metrics arrive
-    try:
-        rev = await asyncio.to_thread(generate_doctor_health_review, merged, None)
-        rev_json = json.dumps(rev, ensure_ascii=False)
-        conn_r = get_db_connection()
+    def _persist_health_payload() -> Tuple[Dict[str, Any], Optional[Dict[str, Any]], List[str]]:
+        conn = get_db_connection()
         try:
-            conn_r.execute("UPDATE health_metrics SET ai_review = ? WHERE date = ?", (rev_json, merged["date"]))
-            if merged_sleep and merged_sleep.get("date") and merged_sleep["date"] != merged["date"]:
-                rev_s = await asyncio.to_thread(generate_doctor_health_review, merged_sleep, None)
-                conn_r.execute("UPDATE health_metrics SET ai_review = ? WHERE date = ?", (json.dumps(rev_s, ensure_ascii=False), merged_sleep["date"]))
-            conn_r.commit()
+            if should_split_sleep:
+                sleep_target = sleep_date_explicit or today_vn
+                day_payload = {
+                    k: v
+                    for k, v in payload.items()
+                    if k not in ("sleep_minutes", "sleep_hours", "bed_time", "wake_time", "sleep_start", "sleep_end", "sleep_stages", "sleep_date")
+                }
+                sleep_payload: Dict[str, Any] = {"date": sleep_target}
+                for k in ("sleep_minutes", "sleep_hours", "bed_time", "wake_time", "sleep_start", "sleep_end", "sleep_stages", "source"):
+                    if k in payload:
+                        sleep_payload[k] = payload[k]
+                m_day, ticked_day = upsert_health_metrics(conn, day_payload)
+                m_sleep, ticked_sleep = upsert_health_metrics(conn, sleep_payload)
+                all_ticked = list(dict.fromkeys(list(ticked_day or []) + list(ticked_sleep or [])))
+            else:
+                m_day, all_ticked = upsert_health_metrics(conn, payload)
+                m_sleep = None
+            conn.commit()
+            return m_day, m_sleep, all_ticked
         finally:
-            conn_r.close()
-        merged["ai_review_obj"] = rev
-    except Exception as ex:
-        logger.debug(f"[Health Webhook] Doctor review skipped: {ex}")
+            conn.close()
+
+    merged, merged_sleep, ticked = await asyncio.to_thread(_persist_health_payload)
+
+    # Generate & persist daily doctor review asynchronously so webhook returns immediately
+    background_tasks.add_task(
+        _generate_and_save_doctor_reviews,
+        dict(merged),
+        dict(merged_sleep) if merged_sleep else None,
+    )
 
     if ticked:
         try:

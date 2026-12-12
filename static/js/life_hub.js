@@ -709,6 +709,11 @@ function switchLifeTab(tabName) {
       }
     } else if (tabName === 'finance') {
       if (typeof state !== 'undefined') {
+        if (!state.financeLoaded && typeof window.ensureFinanceLoaded === 'function') {
+          window.ensureFinanceLoaded();
+          if (window.lucide) lucide.createIcons({ root: newSec || document });
+          return;
+        }
         if (!state.selectedMonth && state.availableMonths && state.availableMonths.length > 0) {
           state.selectedMonth = state.availableMonths[0];
           if (typeof updateMonthDropdownUI === 'function') updateMonthDropdownUI();
@@ -753,7 +758,8 @@ async function reloadActiveTabData(silent = false) {
   }
 
   if (lifeState.currentTab === 'dashboard') {
-    loadDashboard();
+    if (typeof window.invalidateBootstrapCache === 'function') window.invalidateBootstrapCache();
+    loadDashboard(true);
   } else if (lifeState.currentTab === 'finance') {
     if (typeof reloadAllData === 'function') reloadAllData(silent);
   } else if (lifeState.currentTab === 'todos') {
@@ -787,15 +793,161 @@ function formatVND(amount) {
   return Math.round(amount).toLocaleString('vi-VN') + ' ₫';
 }
 
-async function loadDashboard() {
+function _renderBootstrapExamCountdown(exams, todayIso) {
+  const badgeEl = document.getElementById('dashExamNextBadge');
+  const listEl = document.getElementById('dashExamCountdownList');
+  if (!listEl || !Array.isArray(exams)) return false;
+
+  const todayDate = todayIso ? new Date(`${todayIso}T00:00:00`) : new Date();
+  todayDate.setHours(0, 0, 0, 0);
+  const enriched = exams
+    .filter((ex) => ex && ex.date)
+    .map((ex) => {
+      const d = new Date(`${ex.date}T00:00:00`);
+      const diff = Number.isFinite(d.getTime()) ? Math.round((d - todayDate) / 86400000) : null;
+      return {
+        ...ex,
+        title: ex.title || ex.course_name || ex.course_code || 'Exam',
+        start_time: ex.start_time || ex.time || '',
+        end_time: ex.end_time || '',
+        location: ex.location || ex.room || '',
+        days_until: diff,
+      };
+    })
+    .filter((ex) => ex.days_until === null || ex.days_until >= 0);
+
+  const next = enriched[0] || null;
+  if (badgeEl) {
+    if (next && next.days_until !== null && next.days_until !== undefined) {
+      badgeEl.textContent = `Còn ${next.days_until} ngày tới môn đầu`;
+    } else {
+      badgeEl.textContent = 'Không có lịch thi sắp tới';
+    }
+  }
+  if (!enriched.length) {
+    listEl.innerHTML = '<div class="text-xs text-[#9BA59D] py-2">Chưa có lịch thi nào được đồng bộ.</div>';
+    return true;
+  }
+  listEl.innerHTML = enriched.slice(0, 5).map((ex) => {
+    const dParts = String(ex.date || '').split('-');
+    const dShort = dParts.length === 3 ? `${dParts[2]}/${dParts[1]}` : ex.date;
+    const loc = ex.location ? ` • ${escapeHtml(ex.location)}` : '';
+    const timeStr = ex.start_time ? ` (${escapeHtml(ex.start_time)}${ex.end_time ? `–${escapeHtml(ex.end_time)}` : ''})` : '';
+    const daysTxt = ex.days_until === 0 ? 'Hôm nay' : `Còn ${ex.days_until} ngày`;
+    return `
+      <div class="w-full flex items-center justify-between gap-2 p-2.5 rounded-xl bg-[#F2E4DC]/40 border border-[#BABDB2]/60 text-xs">
+        <div class="flex-1 min-w-0">
+          <div class="font-bold text-[#352116] leading-snug break-words">${escapeHtml(String(ex.title).replace('📝 Thi CK: ', ''))}</div>
+          <div class="text-[11px] text-[#6F7C6B] leading-snug break-words">${escapeHtml(dShort)}${timeStr}${loc}</div>
+        </div>
+        <span class="px-2 py-0.5 rounded-full bg-[#EEF1ED] text-[#3E5247] font-bold text-[11px] shrink-0 whitespace-nowrap">${daysTxt}</span>
+      </div>
+    `;
+  }).join('');
+  return true;
+}
+
+function _renderBootstrapHealthToday(healthToday) {
+  if (!healthToday) return false;
+  const st = Number(healthToday.steps || 0);
+  const sm = Number(healthToday.sleep_minutes || 0);
+  const kcal = Math.round(Number(healthToday.active_calories || 0));
+  if (!(st > 0 || sm > 0 || kcal > 0)) return false;
+
+  const stepsEl = document.getElementById('ovHealthSteps');
+  if (!stepsEl) return false;
+  const dateEl = document.getElementById('ovHealthDateLabel');
+  const sleepEl = document.getElementById('ovHealthSleep');
+  const hrEl = document.getElementById('ovHealthHr');
+  const calEl = document.getElementById('ovHealthCal');
+
+  if (dateEl && healthToday.date) dateEl.textContent = `(${healthToday.date})`;
+  stepsEl.textContent = st > 0 ? st.toLocaleString('en-US') : '--';
+  if (sleepEl) sleepEl.textContent = sm > 0 ? `${Math.floor(sm / 60)}h ${sm % 60}m` : '--';
+  const rhr = Number(healthToday.resting_hr || healthToday.avg_hr || 0);
+  if (hrEl) hrEl.textContent = rhr > 0 ? `${rhr} bpm` : '--';
+  if (calEl) calEl.textContent = kcal > 0 ? `${kcal} kcal` : '--';
+  return true;
+}
+
+function _applyBootstrapToOverview(boot) {
+  if (!boot) return { healthHydrated: false, examsHydrated: false };
+  const todayIso = boot.today || getLocalTodayIso();
+  const allTodos = Array.isArray(boot.todos) ? boot.todos : [];
+  const pendingTodos = allTodos.filter((t) => t.status !== 'completed');
+  const completedCount = allTodos.length - pendingTodos.length;
+  const rolloverCount = pendingTodos.filter((t) => t.due_date && t.due_date < todayIso).length;
+  const todoRate = allTodos.length > 0 ? Math.round((completedCount / allTodos.length) * 100) : 0;
+
+  const allHabits = Array.isArray(boot.habits) ? boot.habits : [];
+  const habitsDone = allHabits.filter((h) => h.completed_today === true || h.completed_today === 1).length;
+  const habitRate = allHabits.length > 0 ? Math.round((habitsDone / allHabits.length) * 100) : 0;
+
+  const fin = boot.finance_summary || boot.finance_month_summary || {};
+  const monthStr = fin.month || todayIso.slice(0, 7);
+
+  renderDashboard({
+    today_str: todayIso,
+    today_formatted: todayIso,
+    greeting: typeof getClientGreeting === 'function' ? getClientGreeting() : 'Welcome back',
+    finance: {
+      month_label: monthStr,
+      total_income: Number(fin.total_income || 0),
+      total_expense: Number(fin.total_expense || 0),
+      balance: Number(fin.net_balance || 0),
+      recent_transactions: lifeState.dashboardData?.finance?.recent_transactions || []
+    },
+    todos: {
+      total: allTodos.length,
+      pending_count: pendingTodos.length,
+      completed_count: completedCount,
+      rollover_count: rolloverCount,
+      rate: todoRate,
+      top_todos: pendingTodos
+    },
+    habits: {
+      total: allHabits.length,
+      completed_today: habitsDone,
+      rate: habitRate,
+      items: allHabits.map((h) => ({
+        ...h,
+        completed_today: (h.completed_today === true || h.completed_today === 1) ? 1 : 0,
+        streak: h.streak || 0
+      }))
+    }
+  });
+
+  const sideTodo = document.getElementById('sidebarTodosBadge');
+  if (sideTodo) sideTodo.textContent = pendingTodos.length;
+  const sideHabit = document.getElementById('sidebarHabitsBadge');
+  if (sideHabit) sideHabit.textContent = `${habitsDone}/${allHabits.length}`;
+
+  const healthHydrated = _renderBootstrapHealthToday(boot.health_today);
+  const examsHydrated = Array.isArray(boot.hust_exams) ? _renderBootstrapExamCountdown(boot.hust_exams, todayIso) : false;
+  return { healthHydrated, examsHydrated };
+}
+
+async function loadDashboard(forceRefresh = false) {
+  let bootFlags = { healthHydrated: false, examsHydrated: false };
   try {
+    if (typeof window.fetchBootstrapData === 'function') {
+      const boot = await window.fetchBootstrapData(forceRefresh);
+      if (boot) {
+        bootFlags = _applyBootstrapToOverview(boot);
+      }
+    }
+
     const res = await fetch('/api/dashboard');
     if (!res.ok) throw new Error('Failed to load Dashboard data');
     const data = await res.json();
     lifeState.dashboardData = data;
     renderDashboard(data);
-    loadDashboardHealthOverview();
-    if (typeof window.loadExamCountdown === 'function') window.loadExamCountdown();
+    if (!bootFlags.healthHydrated) {
+      loadDashboardHealthOverview();
+    }
+    if (!bootFlags.examsHydrated && typeof window.loadExamCountdown === 'function') {
+      window.loadExamCountdown();
+    }
 
     // Keep sidebar badges updated
     const sideTodo = document.getElementById('sidebarTodosBadge');
@@ -1280,6 +1432,7 @@ function renderTodoCharts(stats) {
       todoCharts.velocity.data.datasets[2].stack = 'workload';
       todoCharts.velocity.update('none');
     } else {
+      const theme = typeof window.getChartThemeTokens === 'function' ? window.getChartThemeTokens() : null;
       todoCharts.velocity = new Chart(ctxVel.getContext('2d'), {
         type: 'bar',
         data: {
@@ -1350,7 +1503,7 @@ function renderTodoCharts(stats) {
               position: 'top',
               labels: {
                 font: { family: APP_FONT_FAMILY, size: 11, weight: '700' },
-                color: '#352116',
+                color: theme ? theme.text : '#352116',
                 boxWidth: 10,
                 boxHeight: 10,
                 usePointStyle: true,
@@ -1359,7 +1512,11 @@ function renderTodoCharts(stats) {
               }
             },
             tooltip: {
-              backgroundColor: '#3E5247',
+              backgroundColor: theme ? theme.tooltipBg : '#3E5247',
+              titleColor: theme ? theme.tooltipTitle : '#FFF9F6',
+              bodyColor: theme ? theme.tooltipBody : '#FFF0E9',
+              borderColor: theme ? theme.tooltipBorder : '#BABDB2',
+              borderWidth: 1,
               titleFont: { family: APP_FONT_FAMILY, size: 12, weight: 'bold' },
               bodyFont: { family: APP_FONT_FAMILY, size: 11 },
               padding: 10,
@@ -1391,16 +1548,16 @@ function renderTodoCharts(stats) {
             x: {
               stacked: true,
               grid: { display: false },
-              border: { color: '#BABDB2', width: 1 },
-              ticks: { font: { family: APP_FONT_FAMILY, size: 11, weight: '600' }, color: '#6F7C6B', padding: 6 }
+              border: { color: theme ? theme.border : '#BABDB2', width: 1 },
+              ticks: { font: { family: APP_FONT_FAMILY, size: 11, weight: '600' }, color: theme ? theme.muted : '#6F7C6B', padding: 6 }
             },
             y: {
               stacked: true,
               beginAtZero: true,
               grace: '10%',
               border: { display: false },
-              grid: { color: 'rgba(186, 189, 178, 0.35)', drawTicks: false },
-              ticks: { stepSize: 1, precision: 0, font: { family: APP_FONT_FAMILY, size: 10, weight: '600' }, color: '#9BA59D', padding: 8 }
+              grid: { color: theme ? theme.gridAlpha : 'rgba(186, 189, 178, 0.35)', drawTicks: false },
+              ticks: { stepSize: 1, precision: 0, font: { family: APP_FONT_FAMILY, size: 10, weight: '600' }, color: theme ? theme.subtle : '#9BA59D', padding: 8 }
             }
           }
         }
@@ -1422,6 +1579,7 @@ function renderTodoCharts(stats) {
       todoCharts.category.data.datasets[0].backgroundColor = catColors;
       todoCharts.category.update('none');
     } else {
+      const catTheme = typeof window.getChartThemeTokens === 'function' ? window.getChartThemeTokens() : null;
       todoCharts.category = new Chart(ctxCat.getContext('2d'), {
       type: 'doughnut',
       data: {
@@ -1430,7 +1588,7 @@ function renderTodoCharts(stats) {
           data: stats.categories.map(c => c.count),
           backgroundColor: catColors,
           borderWidth: 2,
-          borderColor: '#FFF9F6'
+          borderColor: catTheme ? catTheme.doughnutBorder : '#FFF9F6'
         }]
       },
       options: {
@@ -1450,13 +1608,18 @@ function renderTodoCharts(stats) {
             position: 'bottom',
             labels: {
               font: { family: APP_FONT_FAMILY, size: 10, weight: '600' },
-              color: '#6F7C6B',
+              color: catTheme ? catTheme.muted : '#6F7C6B',
               boxWidth: 10,
               usePointStyle: true,
               pointStyle: 'circle'
             }
           },
           tooltip: {
+            backgroundColor: catTheme ? catTheme.tooltipBg : '#352116',
+            titleColor: catTheme ? catTheme.tooltipTitle : '#FFF9F6',
+            bodyColor: catTheme ? catTheme.tooltipBody : '#FFF0E9',
+            borderColor: catTheme ? catTheme.tooltipBorder : '#BABDB2',
+            borderWidth: 1,
             usePointStyle: true,
             boxWidth: 8,
             boxHeight: 8
@@ -2261,6 +2424,7 @@ function renderHabitAreaChart(chartData) {
   gradient.addColorStop(0.65, 'rgba(111, 124, 107, 0.12)');
   gradient.addColorStop(1, 'rgba(111, 124, 107, 0.01)');  // Bottom: transparent
 
+  const habitTheme = typeof window.getChartThemeTokens === 'function' ? window.getChartThemeTokens() : null;
   habitCharts.area = new Chart(ctx, {
     type: 'line',
     data: {
@@ -2274,13 +2438,13 @@ function renderHabitAreaChart(chartData) {
           borderColor: '#6F7C6B',
           borderWidth: 2.5,
           tension: 0.35,
-          pointBackgroundColor: '#FFF9F6',
+          pointBackgroundColor: habitTheme ? habitTheme.surface : '#FFF9F6',
           pointBorderColor: '#6F7C6B',
           pointBorderWidth: 2,
           pointRadius: 3,
           pointHoverRadius: 5.5,
           pointHoverBackgroundColor: '#6F7C6B',
-          pointHoverBorderColor: '#FFF9F6',
+          pointHoverBorderColor: habitTheme ? habitTheme.surface : '#FFF9F6',
           pointHoverBorderWidth: 2
         }
       ]
@@ -2298,7 +2462,11 @@ function renderHabitAreaChart(chartData) {
           display: false
         },
         tooltip: {
-          backgroundColor: '#3E5247',
+          backgroundColor: habitTheme ? habitTheme.tooltipBg : '#3E5247',
+          titleColor: habitTheme ? habitTheme.tooltipTitle : '#FFF9F6',
+          bodyColor: habitTheme ? habitTheme.tooltipBody : '#FFF0E9',
+          borderColor: habitTheme ? habitTheme.tooltipBorder : '#BABDB2',
+          borderWidth: 1,
           titleFont: { family: APP_FONT_FAMILY, size: 12, weight: 'bold' },
           bodyFont: { family: APP_FONT_FAMILY, size: 12 },
           padding: 10,
@@ -2323,7 +2491,7 @@ function renderHabitAreaChart(chartData) {
           },
           ticks: {
             font: { family: APP_FONT_FAMILY, size: 10, weight: '600' },
-            color: '#6F7C6B',
+            color: habitTheme ? habitTheme.muted : '#6F7C6B',
             maxRotation: 0,
             autoSkip: true,
             maxTicksLimit: 15
@@ -2333,14 +2501,14 @@ function renderHabitAreaChart(chartData) {
           min: 0,
           max: Math.max(total, ...completed) + 1,
           grid: {
-            color: 'rgba(186, 189, 178, 0.35)',
+            color: habitTheme ? habitTheme.gridAlpha : 'rgba(186, 189, 178, 0.35)',
             borderDash: [3, 3]
           },
           ticks: {
             stepSize: 1,
             precision: 0,
             font: { family: APP_FONT_FAMILY, size: 10 },
-            color: '#6F7C6B'
+            color: habitTheme ? habitTheme.muted : '#6F7C6B'
           }
         }
       }
@@ -3410,16 +3578,21 @@ function _bootLifeHubProtected() {
     initRealtimeSync();
   }, 200);
 
-  // Load initial Dashboard data
+  // Load initial Dashboard data (uses /api/bootstrap first; Planner/Habits lazy-load on tab switch)
   loadDashboard();
   loadSyncStatus();
-
-  // Preload badges & count
-  setTimeout(() => {
-    loadTodoStats();
-    loadHabits();
-  }, 300);
 }
+
+window.addEventListener('lh:themechange', () => {
+  if (typeof window.applyThemeToChart !== 'function') return;
+  if (typeof todoCharts !== 'undefined') {
+    if (todoCharts.velocity) window.applyThemeToChart(todoCharts.velocity, { alphaGrid: true, subtleY: true });
+    if (todoCharts.category) window.applyThemeToChart(todoCharts.category, { legendMuted: true });
+  }
+  if (typeof habitCharts !== 'undefined' && habitCharts.area) {
+    window.applyThemeToChart(habitCharts.area, { alphaGrid: true, pointSurface: true });
+  }
+});
 
 document.addEventListener('DOMContentLoaded', () => {
   initRippleEffects();

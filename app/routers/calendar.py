@@ -1,7 +1,9 @@
 import asyncio
 import calendar
+from collections import OrderedDict
 import datetime
 import logging
+import time
 import uuid
 from typing import Any, Dict, List, Optional
 
@@ -13,6 +15,27 @@ from app.database import get_db_connection
 logger = logging.getLogger("life_hub.calendar")
 router = APIRouter()
 VN_TZ = datetime.timezone(datetime.timedelta(hours=7))
+_SYNCED_MONTHS_CACHE: OrderedDict = OrderedDict()
+_MONTH_SYNC_TTL_SEC = 900.0
+_MAX_SYNCED_MONTHS_CACHE = 128
+
+
+def _is_month_recently_synced(month_iso: str) -> bool:
+    ts = _SYNCED_MONTHS_CACHE.get(month_iso)
+    if ts is None:
+        return False
+    if (time.monotonic() - ts) < _MONTH_SYNC_TTL_SEC:
+        _SYNCED_MONTHS_CACHE.move_to_end(month_iso)
+        return True
+    _SYNCED_MONTHS_CACHE.pop(month_iso, None)
+    return False
+
+
+def _mark_month_synced(month_iso: str) -> None:
+    _SYNCED_MONTHS_CACHE[month_iso] = time.monotonic()
+    _SYNCED_MONTHS_CACHE.move_to_end(month_iso)
+    while len(_SYNCED_MONTHS_CACHE) > _MAX_SYNCED_MONTHS_CACHE:
+        _SYNCED_MONTHS_CACHE.popitem(last=False)
 
 
 def _get_vn_now() -> datetime.datetime:
@@ -222,6 +245,7 @@ async def sync_google_calendar_to_turso(months: Optional[List[str]] = None) -> D
             continue
 
         remote_ids = set()
+        remote_gids = set()
         batch_stmts = []
         for ev in remote_events:
             gid = str(ev.get("id") or "").strip()
@@ -234,6 +258,7 @@ async def sync_google_calendar_to_turso(months: Optional[List[str]] = None) -> D
             if row_id in remote_ids:
                 continue
             remote_ids.add(row_id)
+            remote_gids.add(gid)
             all_day = 1 if ev.get("all_day") else 0
             st_time = "00:00" if all_day else st[11:16]
             en_time = "23:59" if all_day else en[11:16]
@@ -281,12 +306,11 @@ async def sync_google_calendar_to_turso(months: Optional[List[str]] = None) -> D
                         batch_stmts.append(("DELETE FROM calendar_events WHERE id = ?", (r["id"],)))
 
             local_dups = conn.execute(
-                "SELECT id, google_event_id, date, start_time FROM calendar_events WHERE date LIKE ? AND id NOT LIKE 'gcal:%' AND google_event_id != ''",
+                "SELECT id, google_event_id FROM calendar_events WHERE date LIKE ? AND id NOT LIKE 'gcal:%' AND google_event_id != ''",
                 (f"{m_iso}-%",),
             ).fetchall()
             for r in local_dups:
-                cand_id = f"gcal:{r['google_event_id']}||{r['date']} {r['start_time']}"
-                if cand_id in remote_ids:
+                if str(r["google_event_id"] or "").strip() in remote_gids:
                     batch_stmts.append(("DELETE FROM calendar_events WHERE id = ?", (r["id"],)))
 
             if batch_stmts:
@@ -299,6 +323,9 @@ async def sync_google_calendar_to_turso(months: Optional[List[str]] = None) -> D
                     conn.commit()
         finally:
             conn.close()
+
+        if month_ok:
+            _mark_month_synced(m_iso)
 
     now_str = _get_vn_now().strftime("%H:%M %d/%m/%Y")
     conn = get_db_connection()
@@ -441,8 +468,8 @@ async def get_calendar_month(month: Optional[str] = Query(None)):
 
     last_sync, month_synced_cnt = await asyncio.to_thread(_read_month_meta)
 
-    # If Google Calendar is connected and this month has never been synced yet, pull it once
-    if google_connected and (not last_sync or month_synced_cnt == 0):
+    # If Google Calendar is connected and this month has not been synced recently, pull it once
+    if google_connected and not _is_month_recently_synced(month_iso) and (not last_sync or month_synced_cnt == 0):
         sync_res = await sync_google_calendar_to_turso([month_iso])
         if sync_res.get("last_sync"):
             last_sync = sync_res["last_sync"]
@@ -670,19 +697,28 @@ async def update_calendar_event(event_id: str, payload: CalendarEventCreate):
     if gid is None:
         raise HTTPException(status_code=404, detail="Calendar event not found")
 
+    google_synced = False
     if gid:
         from app.ai.telegram_bot import _call_gworkspace, _get_gworkspace_config
         gw_url, _ = _get_gworkspace_config()
         if gw_url:
-            await _call_gworkspace({
-                "action": "calendar_update",
-                "event_id": gid,
-                "title": title,
-                "start": f"{date_str}T{st}:00+07:00",
-                "end": f"{date_str}T{en}:00+07:00",
-                "location": loc,
-                "description": desc,
-            })
+            try:
+                res = await _call_gworkspace({
+                    "action": "calendar_update",
+                    "event_id": gid,
+                    "title": title,
+                    "start": f"{date_str}T{st}:00+07:00",
+                    "end": f"{date_str}T{en}:00+07:00",
+                    "location": loc,
+                    "description": desc,
+                })
+                if isinstance(res, dict) and res.get("ok"):
+                    google_synced = True
+                else:
+                    err_msg = res.get("error") if isinstance(res, dict) else str(res)
+                    logger.warning(f"[Calendar] Google Calendar update failed for {event_id} (gid={gid}): {err_msg}")
+            except Exception as exc:
+                logger.warning(f"[Calendar] Google Calendar update exception for {event_id} (gid={gid}): {exc}")
 
     from app.main import sync_manager
     sync_manager.broadcast({
@@ -691,7 +727,7 @@ async def update_calendar_event(event_id: str, payload: CalendarEventCreate):
         "action": "update",
         "timestamp": datetime.datetime.now().isoformat(),
     })
-    return {"status": "success", "id": event_id}
+    return {"status": "success", "id": event_id, "synced_to_google": google_synced}
 
 
 @router.delete("/api/calendar/events/{event_id:path}")
@@ -708,11 +744,20 @@ async def delete_calendar_event(event_id: str):
             conn.close()
 
     gid = await asyncio.to_thread(_delete_local)
+    google_deleted = False
     if gid:
         from app.ai.telegram_bot import _call_gworkspace, _get_gworkspace_config
         gw_url, _ = _get_gworkspace_config()
         if gw_url:
-            await _call_gworkspace({"action": "calendar_delete", "event_id": gid})
+            try:
+                res = await _call_gworkspace({"action": "calendar_delete", "event_id": gid})
+                if isinstance(res, dict) and res.get("ok"):
+                    google_deleted = True
+                else:
+                    err_msg = res.get("error") if isinstance(res, dict) else str(res)
+                    logger.warning(f"[Calendar] Google Calendar delete failed for {event_id} (gid={gid}): {err_msg}")
+            except Exception as exc:
+                logger.warning(f"[Calendar] Google Calendar delete exception for {event_id} (gid={gid}): {exc}")
 
     from app.main import sync_manager
     sync_manager.broadcast({
@@ -721,4 +766,4 @@ async def delete_calendar_event(event_id: str):
         "action": "delete",
         "timestamp": datetime.datetime.now().isoformat(),
     })
-    return {"status": "success"}
+    return {"status": "success", "google_deleted": google_deleted}

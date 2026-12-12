@@ -348,7 +348,38 @@ async def check_and_run_midday_journal() -> Optional[str]:
     if last_done == yesterday_iso:
         return None
 
-    tg_msg, _ = await synthesize_and_save_daily_journal(yesterday_iso, skip_if_exists=True)
+    skip_existing = True
+    preserved_mood: Optional[str] = None
+    conn_chk = get_db_connection()
+    try:
+        ex_j = conn_chk.execute(
+            "SELECT content, mood FROM journal_entries WHERE date = ?",
+            (yesterday_iso,),
+        ).fetchone()
+        if ex_j:
+            ex_content = str(ex_j["content"] or "").lower()
+            lacks_health = (
+                "chưa đồng bộ" in ex_content
+                or not any(k in ex_content for k in ("steps", "bước", "ngủ", "sleep"))
+            )
+            if lacks_health:
+                h_row = conn_chk.execute(
+                    "SELECT steps, sleep_minutes FROM health_metrics WHERE date = ?",
+                    (yesterday_iso,),
+                ).fetchone()
+                if h_row and (int(h_row["steps"] or 0) > 0 or int(h_row["sleep_minutes"] or 0) > 0):
+                    skip_existing = False
+                    preserved_mood = str(ex_j["mood"] or "").strip() or None
+    except Exception:
+        pass
+    finally:
+        conn_chk.close()
+
+    tg_msg, _ = await synthesize_and_save_daily_journal(
+        yesterday_iso,
+        skip_if_exists=skip_existing,
+        override_mood=preserved_mood,
+    )
     conn = get_db_connection()
     try:
         conn.execute(

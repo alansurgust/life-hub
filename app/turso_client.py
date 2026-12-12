@@ -1,5 +1,6 @@
 import base64
 import sqlite3
+import time
 from typing import Any, Iterable, List, Optional, Sequence, Tuple
 import httpx
 
@@ -56,7 +57,20 @@ def _is_noop_pragma(sql: str) -> bool:
     s = sql.strip().upper()
     if not s.startswith("PRAGMA"):
         return False
-    return any(k in s for k in ("JOURNAL_MODE", "BUSY_TIMEOUT", "FOREIGN_KEYS"))
+    return any(k in s for k in ("JOURNAL_MODE", "BUSY_TIMEOUT"))
+
+
+def _is_safe_retry_pipeline(requests_list: List[dict]) -> bool:
+    """Return True if all execute statements in the pipeline are read-only/idempotent."""
+    if not requests_list:
+        return False
+    for req in requests_list:
+        if req.get("type") != "execute":
+            continue
+        sql = ((req.get("stmt") or {}).get("sql") or "").lstrip().upper()
+        if not (sql.startswith("SELECT") or sql.startswith("PRAGMA") or sql.startswith("EXPLAIN")):
+            return False
+    return True
 
 
 def _raise_for_turso_error(err_obj: dict) -> None:
@@ -183,13 +197,30 @@ class TursoConnection:
         }
         self.row_factory = None
 
-    def _send_pipeline(self, requests_list: List[dict]) -> List[dict]:
+    def _send_pipeline(self, requests_list: List[dict], allow_retry: Optional[bool] = None) -> List[dict]:
         payload = {"requests": list(requests_list) + [{"type": "close"}]}
-        resp = _SHARED_HTTP_CLIENT.post(self._pipeline_url, headers=self._headers, json=payload)
-        if resp.status_code >= 400:
-            raise sqlite3.OperationalError(f"Turso HTTP {resp.status_code}: {resp.text[:300]}")
-        data = resp.json()
-        return data.get("results") or []
+        can_retry = _is_safe_retry_pipeline(requests_list) if allow_retry is None else bool(allow_retry)
+        max_retries = 2 if can_retry else 0
+        last_exc: Optional[Exception] = None
+        for attempt in range(max_retries + 1):
+            try:
+                resp = _SHARED_HTTP_CLIENT.post(self._pipeline_url, headers=self._headers, json=payload)
+            except (httpx.TimeoutException, httpx.ConnectError) as exc:
+                last_exc = exc
+                if attempt < max_retries:
+                    time.sleep(0.2 * (2 ** attempt))
+                    continue
+                raise
+            if resp.status_code in (502, 503, 504) and attempt < max_retries:
+                time.sleep(0.2 * (2 ** attempt))
+                continue
+            if resp.status_code >= 400:
+                raise sqlite3.OperationalError(f"Turso HTTP {resp.status_code}: {resp.text[:300]}")
+            data = resp.json()
+            return data.get("results") or []
+        if last_exc is not None:
+            raise last_exc
+        return []
 
     def cursor(self) -> TursoCursor:
         return TursoCursor(self)
@@ -199,7 +230,11 @@ class TursoConnection:
         c.execute(sql, params)
         return c
 
-    def execute_batch(self, statements: Sequence[Tuple[str, Iterable[Any]]]) -> List[dict]:
+    def execute_batch(
+        self,
+        statements: Sequence[Tuple[str, Iterable[Any]]],
+        atomic: bool = False,
+    ) -> List[dict]:
         reqs = []
         for sql, params in statements:
             if _is_noop_pragma(sql):
@@ -213,6 +248,20 @@ class TursoConnection:
             })
         if not reqs:
             return []
+        if atomic:
+            pipeline_reqs = (
+                [{"type": "execute", "stmt": {"sql": "BEGIN"}}]
+                + reqs
+                + [{"type": "execute", "stmt": {"sql": "COMMIT"}}]
+            )
+            results = self._send_pipeline(pipeline_reqs, allow_retry=False)
+            for item in results:
+                if item.get("type") == "error":
+                    _raise_for_turso_error(item.get("error", {}))
+            # Strip BEGIN (first) and COMMIT (last, before close) wrappers so callers get per-statement results
+            if len(results) >= len(reqs) + 2:
+                return results[1:1 + len(reqs)]
+            return results
         results = self._send_pipeline(reqs)
         for item in results:
             if item.get("type") == "error":

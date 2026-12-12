@@ -4,7 +4,16 @@ __pycache__
 *.pyd
 .git
 .gitignore
-*.db.bak*
+.git_mirror/
+.env
+.env*
+*.db
+*.db-wal
+*.db-shm
+*.bak
+*.bak*
+versions/
+update/
 app_debug.log
 desktop_crash.txt
 *.bat

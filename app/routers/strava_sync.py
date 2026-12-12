@@ -1,6 +1,7 @@
 import datetime
 import json
 import logging
+import threading
 import time
 from typing import Any, Dict, List, Optional, Tuple
 
@@ -12,7 +13,8 @@ from app.database import get_db_connection
 logger = logging.getLogger("life_hub.strava")
 VN_TZ = datetime.timezone(datetime.timedelta(hours=7))
 
-_TOKEN_CACHE: Dict[str, Any] = {"access_token": "", "expires_at": 0}
+_TOKEN_CACHE: Dict[str, Any] = {"access_token": "", "expires_at": 0, "refreshed_at": 0}
+_TOKEN_LOCK = threading.Lock()
 
 
 def _get_strava_credentials() -> Tuple[str, str, str]:
@@ -58,70 +60,77 @@ def get_strava_access_token(force_refresh: bool = False) -> Tuple[str, Optional[
     if not force_refresh and _TOKEN_CACHE.get("access_token") and int(_TOKEN_CACHE.get("expires_at") or 0) > (now + 120):
         return str(_TOKEN_CACHE["access_token"]), None
 
-    if not force_refresh:
-        conn = get_db_connection()
+    with _TOKEN_LOCK:
+        now = int(time.time())
+        if _TOKEN_CACHE.get("access_token") and int(_TOKEN_CACHE.get("expires_at") or 0) > (now + 120):
+            if not force_refresh or (now - int(_TOKEN_CACHE.get("refreshed_at") or 0)) < 15:
+                return str(_TOKEN_CACHE["access_token"]), None
+
+        if not force_refresh:
+            conn = get_db_connection()
+            try:
+                rows = conn.execute(
+                    "SELECT key, value FROM settings WHERE key IN ('strava_access_token', 'strava_token_expires_at')"
+                ).fetchall()
+                kv = {str(r["key"]): str(r["value"] or "") for r in rows}
+                db_tok = kv.get("strava_access_token", "").strip()
+                db_exp = int(float(kv.get("strava_token_expires_at") or 0))
+                if db_tok and db_exp > (now + 120):
+                    _TOKEN_CACHE["access_token"] = db_tok
+                    _TOKEN_CACHE["expires_at"] = db_exp
+                    return db_tok, None
+            except Exception:
+                pass
+            finally:
+                conn.close()
+
+        client_id, client_secret, refresh_token = _get_strava_credentials()
+        if not (client_id and client_secret and refresh_token):
+            return "", "Strava API credentials are not configured."
+
         try:
-            rows = conn.execute(
-                "SELECT key, value FROM settings WHERE key IN ('strava_access_token', 'strava_token_expires_at')"
-            ).fetchall()
-            kv = {str(r["key"]): str(r["value"] or "") for r in rows}
-            db_tok = kv.get("strava_access_token", "").strip()
-            db_exp = int(float(kv.get("strava_token_expires_at") or 0))
-            if db_tok and db_exp > (now + 120):
-                _TOKEN_CACHE["access_token"] = db_tok
-                _TOKEN_CACHE["expires_at"] = db_exp
-                return db_tok, None
-        except Exception:
-            pass
-        finally:
-            conn.close()
-
-    client_id, client_secret, refresh_token = _get_strava_credentials()
-    if not (client_id and client_secret and refresh_token):
-        return "", "Strava API credentials are not configured."
-
-    try:
-        with httpx.Client(timeout=15.0) as client:
-            resp = client.post(
-                "https://www.strava.com/oauth/token",
-                data={
-                    "client_id": client_id,
-                    "client_secret": client_secret,
-                    "grant_type": "refresh_token",
-                    "refresh_token": refresh_token,
-                },
-            )
-        if resp.status_code != 200:
-            return "", f"Strava token refresh failed ({resp.status_code}): {resp.text[:200]}"
-        payload = resp.json()
-        access_tok = str(payload.get("access_token") or "").strip()
-        new_refresh = str(payload.get("refresh_token") or refresh_token).strip()
-        expires_at = int(payload.get("expires_at") or (now + 18000))
-        if not access_tok:
-            return "", "Strava token response missing access_token."
-
-        _TOKEN_CACHE["access_token"] = access_tok
-        _TOKEN_CACHE["expires_at"] = expires_at
-
-        conn = get_db_connection()
-        try:
-            for k, v in (
-                ("strava_access_token", access_tok),
-                ("strava_token_expires_at", str(expires_at)),
-                ("strava_refresh_token", new_refresh),
-            ):
-                conn.execute(
-                    "INSERT INTO settings (key, value) VALUES (?, ?) ON CONFLICT(key) DO UPDATE SET value = excluded.value",
-                    (k, v),
+            with httpx.Client(timeout=15.0) as client:
+                resp = client.post(
+                    "https://www.strava.com/oauth/token",
+                    data={
+                        "client_id": client_id,
+                        "client_secret": client_secret,
+                        "grant_type": "refresh_token",
+                        "refresh_token": refresh_token,
+                    },
                 )
-            conn.commit()
-            invalidate_setting_cache()
-        finally:
-            conn.close()
-        return access_tok, None
-    except Exception as exc:
-        logger.warning(f"[Strava] Token refresh error: {exc}")
-        return "", f"Strava token refresh error: {exc}"
+            if resp.status_code != 200:
+                return "", f"Strava token refresh failed ({resp.status_code}): {resp.text[:200]}"
+            payload = resp.json()
+            access_tok = str(payload.get("access_token") or "").strip()
+            new_refresh = str(payload.get("refresh_token") or refresh_token).strip()
+            expires_at = int(payload.get("expires_at") or (now + 18000))
+            if not access_tok:
+                return "", "Strava token response missing access_token."
+
+            _TOKEN_CACHE["access_token"] = access_tok
+            _TOKEN_CACHE["expires_at"] = expires_at
+            _TOKEN_CACHE["refreshed_at"] = now
+
+            conn = get_db_connection()
+            try:
+                for k, v in (
+                    ("strava_access_token", access_tok),
+                    ("strava_token_expires_at", str(expires_at)),
+                    ("strava_refresh_token", new_refresh),
+                ):
+                    conn.execute(
+                        "INSERT INTO settings (key, value) VALUES (?, ?) ON CONFLICT(key) DO UPDATE SET value = excluded.value",
+                        (k, v),
+                    )
+                conn.commit()
+                invalidate_setting_cache()
+            finally:
+                conn.close()
+            return access_tok, None
+        except Exception as exc:
+            logger.warning(f"[Strava] Token refresh error: {exc}")
+            return "", f"Strava token refresh error: {exc}"
 
 
 def _parse_strava_local_datetime(start_date_local: str) -> Tuple[str, str]:
@@ -139,6 +148,8 @@ def sync_strava_workouts(
     per_page: int = 30,
     enrich_details: bool = True,
     max_detail_calls: int = 10,
+    after: Optional[int] = None,
+    max_pages: int = 5,
 ) -> Dict[str, Any]:
     if not is_strava_configured():
         return {"status": "skipped", "reason": "not_configured", "synced": 0, "inserted": 0, "updated": 0}
@@ -147,33 +158,45 @@ def sync_strava_workouts(
     if err or not token:
         return {"status": "error", "error": err or "Missing token", "synced": 0, "inserted": 0, "updated": 0}
 
+    page_size = max(1, min(100, int(per_page)))
+    total_pages = max(1, int(max_pages))
     activities: List[Dict[str, Any]] = []
     with httpx.Client(timeout=20.0) as client:
-        resp = client.get(
-            "https://www.strava.com/api/v3/athlete/activities",
-            params={"per_page": max(1, min(100, int(per_page))), "page": 1},
-            headers={"Authorization": f"Bearer {token}"},
-        )
-        if resp.status_code == 401:
-            token, err = get_strava_access_token(force_refresh=True)
-            if err or not token:
-                return {"status": "error", "error": err or "Unauthorized", "synced": 0, "inserted": 0, "updated": 0}
+        for page in range(1, total_pages + 1):
+            req_params: Dict[str, Any] = {"per_page": page_size, "page": page}
+            if after is not None and int(after) > 0:
+                req_params["after"] = int(after)
             resp = client.get(
                 "https://www.strava.com/api/v3/athlete/activities",
-                params={"per_page": max(1, min(100, int(per_page))), "page": 1},
+                params=req_params,
                 headers={"Authorization": f"Bearer {token}"},
             )
-        if resp.status_code != 200:
-            return {
-                "status": "error",
-                "error": f"Strava activities API failed ({resp.status_code}): {resp.text[:200]}",
-                "synced": 0,
-                "inserted": 0,
-                "updated": 0,
-            }
-        data = resp.json()
-        if isinstance(data, list):
-            activities = [a for a in data if isinstance(a, dict)]
+            if resp.status_code == 401:
+                token, err = get_strava_access_token(force_refresh=True)
+                if err or not token:
+                    return {"status": "error", "error": err or "Unauthorized", "synced": 0, "inserted": 0, "updated": 0}
+                resp = client.get(
+                    "https://www.strava.com/api/v3/athlete/activities",
+                    params=req_params,
+                    headers={"Authorization": f"Bearer {token}"},
+                )
+            if resp.status_code != 200:
+                if page == 1:
+                    return {
+                        "status": "error",
+                        "error": f"Strava activities API failed ({resp.status_code}): {resp.text[:200]}",
+                        "synced": 0,
+                        "inserted": 0,
+                        "updated": 0,
+                    }
+                break
+            data = resp.json()
+            if not isinstance(data, list) or not data:
+                break
+            page_items = [a for a in data if isinstance(a, dict)]
+            activities.extend(page_items)
+            if len(data) < page_size:
+                break
 
         inserted = 0
         updated = 0
@@ -492,6 +515,7 @@ def get_or_fetch_workout_streams(strava_id: str) -> Dict[str, Any]:
         return {"available": False, "time_labels": [], "speed_kmh": [], "altitude": [], "heartrate": [], "cadence": [], "splits_km": []}
 
     raw_streams: Dict[str, Any] = {}
+    should_persist = False
     try:
         with httpx.Client(timeout=15.0) as client:
             resp = client.get(
@@ -511,6 +535,11 @@ def get_or_fetch_workout_streams(strava_id: str) -> Dict[str, Any]:
                 parsed = resp.json()
                 if isinstance(parsed, dict):
                     raw_streams = parsed
+                    should_persist = True
+            elif resp.status_code == 404:
+                should_persist = True
+            else:
+                logger.warning(f"[Strava] Transient streams fetch error ({resp.status_code}) for {sid}; skipping cache write")
     except Exception as exc:
         logger.debug(f"[Strava] Streams fetch skipped for {sid}: {exc}")
 
@@ -557,16 +586,17 @@ def get_or_fetch_workout_streams(strava_id: str) -> Dict[str, Any]:
             "splits_km": splits_km,
         }
 
-    conn2 = get_db_connection()
-    try:
-        conn2.execute(
-            "UPDATE health_workouts SET streams_json = ? WHERE strava_id = ?",
-            (json.dumps(out, ensure_ascii=False), sid),
-        )
-        conn2.commit()
-    except Exception:
-        pass
-    finally:
-        conn2.close()
+    if should_persist:
+        conn2 = get_db_connection()
+        try:
+            conn2.execute(
+                "UPDATE health_workouts SET streams_json = ? WHERE strava_id = ?",
+                (json.dumps(out, ensure_ascii=False), sid),
+            )
+            conn2.commit()
+        except Exception:
+            pass
+        finally:
+            conn2.close()
 
     return out
