@@ -47,81 +47,83 @@ window.getChartThemeTokens = function () {
   if (isDark) {
     return {
       isDark: true,
-      text: '#F4F4F5',
-      muted: '#A1A1AA',
-      subtle: '#71717A',
-      grid: 'rgba(255, 255, 255, 0.08)',
-      gridAlpha: 'rgba(255, 255, 255, 0.08)',
-      border: 'rgba(255, 255, 255, 0.14)',
-      surface: '#1D1D22',
-      tooltipBg: '#27272A',
-      tooltipTitle: '#F4F4F5',
-      tooltipBody: '#E4E4E7',
-      tooltipBorder: 'rgba(255, 255, 255, 0.12)',
-      doughnutBorder: '#1D1D22',
-      avgPillBg: '#242428',
-      accentPrimary: '#F4F4F5',
-      accentSecondary: '#A1A1AA',
+      text: '#F8FAFC',
+      muted: '#94A3B8',
+      subtle: '#64748B',
+      grid: 'rgba(248, 250, 252, 0.08)',
+      gridAlpha: 'rgba(248, 250, 252, 0.08)',
+      border: 'rgba(248, 250, 252, 0.14)',
+      surface: '#182030',
+      tooltipBg: '#212B3D',
+      tooltipTitle: '#F8FAFC',
+      tooltipBody: '#E2E8F0',
+      tooltipBorder: 'rgba(248, 250, 252, 0.12)',
+      doughnutBorder: '#182030',
+      avgPillBg: '#212B3D',
+      accentPrimary: '#E2E8F0',
+      accentSecondary: '#94A3B8',
+      accentCobalt: '#3B82F6',
       accentWarm: '#F87171',
-      accentMuted: '#71717A',
-      emptyBar: 'rgba(255, 255, 255, 0.08)'
+      accentMuted: '#64748B',
+      emptyBar: 'rgba(248, 250, 252, 0.08)'
     };
   }
   return {
     isDark: false,
-    text: '#18181B',
-    muted: '#71717A',
-    subtle: '#A1A1AA',
-    grid: 'rgba(24, 24, 27, 0.06)',
-    gridAlpha: 'rgba(24, 24, 27, 0.06)',
-    border: 'rgba(24, 24, 27, 0.12)',
+    text: '#0F172A',
+    muted: '#64748B',
+    subtle: '#94A3B8',
+    grid: 'rgba(15, 23, 42, 0.06)',
+    gridAlpha: 'rgba(15, 23, 42, 0.06)',
+    border: 'rgba(15, 23, 42, 0.12)',
     surface: '#FFFFFF',
-    tooltipBg: '#18181B',
+    tooltipBg: '#0F172A',
     tooltipTitle: '#FFFFFF',
-    tooltipBody: '#E4E4E7',
-    tooltipBorder: 'rgba(255, 255, 255, 0.1)',
+    tooltipBody: '#E2E8F0',
+    tooltipBorder: 'rgba(248, 250, 252, 0.1)',
     doughnutBorder: '#FFFFFF',
     avgPillBg: '#FFFFFF',
-    accentPrimary: '#18181B',
-    accentSecondary: '#52525B',
-    accentWarm: '#71717A',
-    accentMuted: '#A1A1AA',
-    emptyBar: 'rgba(24, 24, 27, 0.08)'
+    accentPrimary: '#0F172A',
+    accentSecondary: '#475569',
+    accentCobalt: '#2563EB',
+    accentWarm: '#64748B',
+    accentMuted: '#94A3B8',
+    emptyBar: 'rgba(15, 23, 42, 0.08)'
   };
 };
 
-// Studio Neutral Classic (Option 1) Monochrome/Slate Category Color Mapping
+// Option 2 Porcelain & Cool Slate + Cobalt Category Color Mapping
 window.getCategorySoftColor = function (categoryName, idx = 0) {
   const isDark = document.documentElement.classList.contains('warm-dark');
-  const lightSteps = ['#18181B', '#3F3F46', '#64748B', '#52525B', '#71717A', '#94A3B8', '#A1A1AA', '#27272A', '#CBD5E1'];
-  const darkSteps  = ['#F4F4F5', '#D4D4D8', '#94A3B8', '#A1A1AA', '#71717A', '#64748B', '#52525B', '#E4E4E7', '#3F3F46'];
+  const lightSteps = ['#0F172A', '#2563EB', '#334155', '#64748B', '#475569', '#94A3B8', '#CBD5E1', '#1E293B', '#3B82F6'];
+  const darkSteps  = ['#F8FAFC', '#60A5FA', '#CBD5E1', '#94A3B8', '#64748B', '#475569', '#334155', '#E2E8F0', '#3B82F6'];
   const mapLight = {
-    'Food': '#18181B',
-    'Health': '#3F3F46',
+    'Food': '#0F172A',
+    'Health': '#3B82F6',
     'Bills & Utilities': '#64748B',
-    'Shopping': '#27272A',
-    'Beverage': '#52525B',
-    'Transport': '#71717A',
-    'Invest & Savings': '#475569',
+    'Shopping': '#1E293B',
+    'Beverage': '#475569',
+    'Transport': '#334155',
+    'Invest & Savings': '#2563EB',
     'Entertainment': '#94A3B8',
-    'Robotics': '#A1A1AA',
-    'Salary & Income': '#18181B',
-    'Other': '#71717A',
-    'Refund / Excluded': '#A1A1AA'
+    'Robotics': '#CBD5E1',
+    'Salary & Income': '#0F172A',
+    'Other': '#64748B',
+    'Refund / Excluded': '#94A3B8'
   };
   const mapDark = {
-    'Food': '#F4F4F5',
-    'Health': '#D4D4D8',
+    'Food': '#F8FAFC',
+    'Health': '#60A5FA',
     'Bills & Utilities': '#94A3B8',
-    'Shopping': '#E4E4E7',
-    'Beverage': '#A1A1AA',
-    'Transport': '#71717A',
-    'Invest & Savings': '#CBD5E1',
-    'Entertainment': '#64748B',
-    'Robotics': '#52525B',
-    'Salary & Income': '#F4F4F5',
-    'Other': '#A1A1AA',
-    'Refund / Excluded': '#71717A'
+    'Shopping': '#E2E8F0',
+    'Beverage': '#CBD5E1',
+    'Transport': '#64748B',
+    'Invest & Savings': '#3B82F6',
+    'Entertainment': '#475569',
+    'Robotics': '#334155',
+    'Salary & Income': '#F8FAFC',
+    'Other': '#94A3B8',
+    'Refund / Excluded': '#64748B'
   };
   const map = isDark ? mapDark : mapLight;
   if (categoryName && map[categoryName]) return map[categoryName];
@@ -1476,8 +1478,8 @@ async function renderCategoryPieChart() {
     const labels = breakdown.map(b => displayCategoryName(b.category));
     const amounts = breakdown.map(b => b.amount);
     const monoPalette = theme.isDark
-      ? ['#F4F4F5', '#D4D4D8', '#A1A1AA', '#71717A', '#64748B', '#52525B', '#475569', '#3F3F46', '#94A3B8']
-      : ['#18181B', '#3F3F46', '#64748B', '#52525B', '#71717A', '#94A3B8', '#A1A1AA', '#CBD5E1', '#27272A'];
+      ? ['#F8FAFC', '#60A5FA', '#CBD5E1', '#94A3B8', '#64748B', '#475569', '#334155', '#E2E8F0', '#3B82F6']
+      : ['#0F172A', '#2563EB', '#334155', '#64748B', '#475569', '#94A3B8', '#CBD5E1', '#1E293B', '#3B82F6'];
     const colors = breakdown.map((b, i) => monoPalette[i % monoPalette.length]);
 
     // Populate Legend List
@@ -1604,7 +1606,7 @@ async function renderWeeklyChart() {
           {
             label: 'Expense',
             data: expenses,
-            backgroundColor: theme.isDark ? '#71717A' : '#A1A1AA',
+            backgroundColor: theme.isDark ? '#475569' : '#94A3B8',
             borderRadius: 6,
             maxBarThickness: 32,
             barPercentage: 0.7,
@@ -1768,7 +1770,7 @@ async function renderMonthlyChart() {
           {
             label: 'Expense',
             data: expenses,
-            backgroundColor: theme.isDark ? '#71717A' : '#A1A1AA',
+            backgroundColor: theme.isDark ? '#475569' : '#94A3B8',
             borderRadius: 6,
             maxBarThickness: 28,
             barPercentage: 0.75,

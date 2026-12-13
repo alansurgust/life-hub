@@ -130,20 +130,20 @@ FINANCE_CATEGORY_VN_TO_EN = {
 }
 
 DEFAULT_CATEGORIES = [
-    # Expense categories (9) — Studio Neutral Classic monochrome/slate scale
-    {"name": "Entertainment", "type": "expense", "color": "#71717A", "icon": "film"},
-    {"name": "Shopping", "type": "expense", "color": "#27272A", "icon": "shopping-bag"},
-    {"name": "Food", "type": "expense", "color": "#18181B", "icon": "utensils"},
-    {"name": "Beverage", "type": "expense", "color": "#52525B", "icon": "coffee"},
-    {"name": "Transport", "type": "expense", "color": "#64748B", "icon": "car"},
-    {"name": "Invest & Savings", "type": "expense", "color": "#3F3F46", "icon": "trending-up"},
+    # Expense categories (9) — Option 2 Porcelain & Cool Slate + Cobalt accent
+    {"name": "Entertainment", "type": "expense", "color": "#64748B", "icon": "film"},
+    {"name": "Shopping", "type": "expense", "color": "#1E293B", "icon": "shopping-bag"},
+    {"name": "Food", "type": "expense", "color": "#0F172A", "icon": "utensils"},
+    {"name": "Beverage", "type": "expense", "color": "#475569", "icon": "coffee"},
+    {"name": "Transport", "type": "expense", "color": "#334155", "icon": "car"},
+    {"name": "Invest & Savings", "type": "expense", "color": "#2563EB", "icon": "trending-up"},
     {"name": "Bills & Utilities", "type": "expense", "color": "#94A3B8", "icon": "zap"},
-    {"name": "Health", "type": "expense", "color": "#475569", "icon": "heart-pulse"},
-    {"name": "Robotics", "type": "expense", "color": "#A1A1AA", "icon": "cpu"},
+    {"name": "Health", "type": "expense", "color": "#3B82F6", "icon": "heart-pulse"},
+    {"name": "Robotics", "type": "expense", "color": "#CBD5E1", "icon": "cpu"},
     # Income categories (3)
-    {"name": "Salary & Income", "type": "income", "color": "#18181B", "icon": "wallet"},
-    {"name": "Other", "type": "income", "color": "#71717A", "icon": "circle-ellipsis"},
-    {"name": "Refund / Excluded", "type": "income", "color": "#A1A1AA", "icon": "rotate-ccw"},
+    {"name": "Salary & Income", "type": "income", "color": "#0F172A", "icon": "wallet"},
+    {"name": "Other", "type": "income", "color": "#64748B", "icon": "circle-ellipsis"},
+    {"name": "Refund / Excluded", "type": "income", "color": "#94A3B8", "icon": "rotate-ccw"},
 ]
 
 

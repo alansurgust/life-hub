@@ -38,9 +38,9 @@ const engState = {
 };
 
 const ENG_SERIES_META = [
-  { key: 'average', label: 'Average', color: '#18181B' },
-  { key: 'pronunciation', label: 'Pronunciation', color: '#DC2626' },
-  { key: 'vocabulary', label: 'Vocabulary', color: '#52525B' },
+  { key: 'average', label: 'Average', color: '#0F172A' },
+  { key: 'pronunciation', label: 'Pronunciation', color: '#2563EB' },
+  { key: 'vocabulary', label: 'Vocabulary', color: '#475569' },
   { key: 'grammar', label: 'Grammar', color: '#D97706' },
   { key: 'fluency', label: 'Fluency', color: '#059669' },
 ];

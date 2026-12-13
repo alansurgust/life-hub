@@ -1,33 +1,35 @@
 /* ==========================================================================
-   SOFT UI STUDIO DESIGN SYSTEM (Classic Monochrome + Fluid Motion)
+   SOFT UI STUDIO DESIGN SYSTEM (Option 2: Porcelain & Cool Slate + Cobalt CTA)
    Preserves 100% layout/grid/card sizing while upgrading visual polish & motion
    ========================================================================== */
 
 :root {
-  /* Option 1: Studio Neutral Classic (Light Mode) */
-  --soft-bg: #E6E9E6;                  /* Outer Studio Canvas */
-  --soft-panel-bg: #F4F5F4;            /* Unified Right Main Rounded Panel */
-  --soft-sidebar: #E1E4E1;             /* Recessed Left Rail */
+  /* Option 2: Porcelain & Cool Slate (Light Mode) */
+  --soft-bg: #E7ECF1;                  /* Outer Porcelain Canvas */
+  --soft-panel-bg: #F4F7FA;            /* Unified Right Main Rounded Panel */
+  --soft-sidebar: #E2E7ED;             /* Recessed Cool Slate Rail */
   --soft-surface: #FFFFFF;             /* Pure Elevated Card & Dock Capsule */
-  --soft-surface-muted: #F0F2F0;       /* Soft Inset Tile / Nested Panel */
-  --soft-surface-subtle: #E9ECE9;      /* Secondary Pill / Hover Tint */
+  --soft-surface-muted: #EDF1F5;       /* Soft Inset Tile / Nested Panel */
+  --soft-surface-subtle: #E4EAF1;      /* Secondary Pill / Hover Tint */
 
   /* Soft Hairline Borders & Top Specular Edge */
-  --soft-border: rgba(24, 24, 27, 0.08);
-  --soft-border-strong: rgba(24, 24, 27, 0.16);
-  --soft-border-focus: #18181B;
-  --soft-inner-highlight: rgba(255, 255, 255, 0.94);
+  --soft-border: rgba(15, 23, 42, 0.08);
+  --soft-border-strong: rgba(15, 23, 42, 0.16);
+  --soft-border-focus: #2563EB;
+  --soft-inner-highlight: rgba(255, 255, 255, 0.96);
 
-  /* Typography Inks (Monochrome Studio) */
-  --soft-text: #18181B;                /* Zinc-900 Crisp Primary Ink */
-  --soft-text-muted: #71717A;          /* Zinc-500 Secondary Ink */
-  --soft-text-subtle: #A1A1AA;         /* Zinc-400 Subtle Caption */
-  --soft-neutral-strong: #27272A;      /* Neutral Dark Accent for Icons/Streaks */
+  /* Typography Inks (Cool Slate) */
+  --soft-text: #0F172A;                /* Slate-900 Crisp Primary Ink */
+  --soft-text-muted: #64748B;          /* Slate-500 Secondary Ink */
+  --soft-text-subtle: #94A3B8;         /* Slate-400 Subtle Caption */
+  --soft-neutral-strong: #1E293B;      /* Slate-800 Neutral Dark Accent */
 
-  /* Primary Charcoal Accent & Restrained Semantic Accents */
-  --soft-accent: #18181B;
-  --soft-accent-hover: #27272A;
+  /* Slate Accent & Refined Cobalt Primary CTA */
+  --soft-accent: #0F172A;
+  --soft-accent-hover: #1E293B;
   --soft-accent-text: #FFFFFF;
+  --soft-cta: #2563EB;
+  --soft-cta-hover: #1D4ED8;
 
   --soft-positive: #059669;
   --soft-positive-bg: #ECFDF5;
@@ -37,10 +39,10 @@
   --soft-warn-bg: #FFFBEB;
 
   /* Soft Diffused Multi-Layer Elevation */
-  --soft-shadow-xs: 0 1px 2px rgba(0, 0, 0, 0.03);
-  --soft-shadow-sm: 0 1px 3px rgba(0, 0, 0, 0.045), 0 4px 12px rgba(0, 0, 0, 0.025);
-  --soft-shadow-md: 0 8px 24px rgba(0, 0, 0, 0.06), 0 2px 6px rgba(0, 0, 0, 0.03);
-  --soft-shadow-lg: 0 20px 44px -8px rgba(0, 0, 0, 0.11), 0 6px 16px -2px rgba(0, 0, 0, 0.045);
+  --soft-shadow-xs: 0 1px 2px rgba(15, 23, 42, 0.035);
+  --soft-shadow-sm: 0 1px 3px rgba(15, 23, 42, 0.045), 0 4px 12px rgba(15, 23, 42, 0.03);
+  --soft-shadow-md: 0 8px 24px rgba(15, 23, 42, 0.065), 0 2px 6px rgba(15, 23, 42, 0.03);
+  --soft-shadow-lg: 0 20px 44px -8px rgba(15, 23, 42, 0.11), 0 6px 16px -2px rgba(15, 23, 42, 0.045);
 
   /* Legacy alias variables for backward compatibility */
   --vintage-bg: var(--soft-bg);
@@ -62,27 +64,29 @@
 }
 
 html.warm-dark {
-  /* Option 1: Studio Neutral Classic (Dark Mode — clearer 3-layer separation) */
-  --soft-bg: #09090B;
-  --soft-panel-bg: #141417;
-  --soft-sidebar: #141417;
-  --soft-surface: #1D1D22;
-  --soft-surface-muted: #26262C;
-  --soft-surface-subtle: #2F2F37;
+  /* Option 2: Porcelain & Cool Slate (Dark Mode — Midnight Slate 3-Layer Depth) */
+  --soft-bg: #080C14;
+  --soft-panel-bg: #101622;
+  --soft-sidebar: #101622;
+  --soft-surface: #182030;
+  --soft-surface-muted: #212B3D;
+  --soft-surface-subtle: #2A364B;
 
-  --soft-border: rgba(255, 255, 255, 0.09);
-  --soft-border-strong: rgba(255, 255, 255, 0.18);
-  --soft-border-focus: #E4E4E7;
-  --soft-inner-highlight: rgba(255, 255, 255, 0.065);
+  --soft-border: rgba(248, 250, 252, 0.09);
+  --soft-border-strong: rgba(248, 250, 252, 0.18);
+  --soft-border-focus: #3B82F6;
+  --soft-inner-highlight: rgba(248, 250, 252, 0.065);
 
-  --soft-text: #F4F4F5;
-  --soft-text-muted: #A1A1AA;
-  --soft-text-subtle: #71717A;
-  --soft-neutral-strong: #E4E4E7;
+  --soft-text: #F8FAFC;
+  --soft-text-muted: #94A3B8;
+  --soft-text-subtle: #64748B;
+  --soft-neutral-strong: #E2E8F0;
 
-  --soft-accent: #27272A;
-  --soft-accent-hover: #3F3F46;
-  --soft-accent-text: #F4F4F5;
+  --soft-accent: #212B3D;
+  --soft-accent-hover: #2A364B;
+  --soft-accent-text: #F8FAFC;
+  --soft-cta: #3B82F6;
+  --soft-cta-hover: #2563EB;
 
   --soft-positive: #34D399;
   --soft-positive-bg: rgba(16, 185, 129, 0.14);
@@ -205,13 +209,24 @@ html.warm-dark .bg-\[\#5A7264\] {
 
 /* Muted Accent & Semantic Pills */
 .bg-\[\#6F7C6B\] {
-  background-color: #27272A !important;
+  background-color: #1E293B !important;
   color: #FFFFFF !important;
 }
 
 html.warm-dark .bg-\[\#6F7C6B\] {
-  background-color: #3F3F46 !important;
-  color: #F4F4F5 !important;
+  background-color: #334155 !important;
+  color: #F8FAFC !important;
+}
+
+/* Cobalt CTA Button Class (Option 2 Porcelain & Cool Slate) */
+.soft-cta-btn {
+  background-color: var(--soft-cta) !important;
+  color: #FFFFFF !important;
+  border-color: transparent !important;
+}
+
+.soft-cta-btn:hover {
+  background-color: var(--soft-cta-hover) !important;
 }
 
 .bg-\[\#D05D0A\],
@@ -231,7 +246,7 @@ html.warm-dark .bg-\[\#B34E06\] {
 }
 
 .bg-\[\#E7A366\] {
-  background-color: #71717A !important;
+  background-color: #64748B !important;
 }
 
 .bg-\[\#BABDB2\],
@@ -367,8 +382,8 @@ input:not([type="checkbox"]):not([type="radio"]):focus,
 select:focus,
 textarea:focus {
   background-color: var(--soft-surface) !important;
-  border-color: var(--soft-border-strong) !important;
-  box-shadow: 0 0 0 3px rgba(24, 24, 27, 0.07) !important;
+  border-color: var(--soft-cta) !important;
+  box-shadow: 0 0 0 3px rgba(37, 99, 235, 0.14) !important;
 }
 
 html.warm-dark input:not([type="checkbox"]):not([type="radio"]).bg-transparent,
@@ -381,7 +396,7 @@ select.bg-transparent {
 input:not([type="checkbox"]):not([type="radio"]):focus,
 html.warm-dark select:focus,
 html.warm-dark textarea:focus {
-  box-shadow: 0 0 0 3px rgba(255, 255, 255, 0.08) !important;
+  box-shadow: 0 0 0 3px rgba(59, 130, 246, 0.18) !important;
 }
 
 /* Soft UI Card Elevation with Top Specular Edge */
@@ -854,9 +869,9 @@ html, body {
 }
 
 html.warm-dark .sidebar-dock-btn {
-  background: #242428;
-  border-color: rgba(255, 255, 255, 0.08);
-  box-shadow: 0 2px 6px rgba(0, 0, 0, 0.35), inset 0 1px 0 rgba(255, 255, 255, 0.06);
+  background: #212B3D;
+  border-color: rgba(248, 250, 252, 0.09);
+  box-shadow: 0 2px 6px rgba(0, 0, 0, 0.35), inset 0 1px 0 rgba(248, 250, 252, 0.06);
 }
 
 .sidebar-dock-btn.sidebar-tab-idle:hover {
@@ -867,18 +882,18 @@ html.warm-dark .sidebar-dock-btn {
 
 .sidebar-dock-btn.sidebar-tab-active {
   transform: translate3d(27px, 0, 0) scale(1.06);
-  color: var(--soft-text) !important;
+  color: var(--soft-cta) !important;
   background: var(--soft-surface);
-  border-color: var(--soft-border-strong);
-  box-shadow: 0 5px 14px rgba(0, 0, 0, 0.10), 0 1px 3px rgba(0, 0, 0, 0.06), inset 0 1px 0 var(--soft-inner-highlight);
+  border-color: rgba(37, 99, 235, 0.24);
+  box-shadow: 0 6px 16px rgba(15, 23, 42, 0.10), 0 1px 3px rgba(37, 99, 235, 0.12), inset 0 1px 0 var(--soft-inner-highlight);
   z-index: 20;
 }
 
 html.warm-dark .sidebar-dock-btn.sidebar-tab-active {
-  background: #2C2C31;
-  color: #F4F4F5 !important;
-  border-color: rgba(255, 255, 255, 0.16);
-  box-shadow: 0 6px 16px rgba(0, 0, 0, 0.5), inset 0 1px 0 rgba(255, 255, 255, 0.1);
+  background: #2A364B;
+  color: #60A5FA !important;
+  border-color: rgba(96, 165, 250, 0.32);
+  box-shadow: 0 6px 16px rgba(0, 0, 0, 0.5), inset 0 1px 0 rgba(248, 250, 252, 0.1);
 }
 
 @media (display-mode: standalone) and (min-width: 768px) {
@@ -915,7 +930,7 @@ html.warm-dark .sidebar-dock-btn.sidebar-tab-active {
 .ripple-wave {
   position: absolute;
   border-radius: 50%;
-  background: radial-gradient(circle, rgba(24, 24, 27, 0.16) 0%, rgba(24, 24, 27, 0) 70%);
+  background: radial-gradient(circle, rgba(37, 99, 235, 0.18) 0%, rgba(37, 99, 235, 0) 70%);
   transform: scale(0);
   pointer-events: none;
   animation: rippleSpread 0.5s cubic-bezier(0.22, 1, 0.36, 1) forwards;
@@ -1187,12 +1202,12 @@ html.warm-dark .custom-dropdown-trigger.active {
 }
 
 html.warm-dark .custom-dropdown-menu {
-  background: rgba(28, 28, 31, 0.96);
+  background: rgba(24, 32, 48, 0.96);
 }
 
 /* Studio Dark Leaflet Map */
 html.warm-dark .leaflet-container {
-  background: #111113;
+  background: #0F172A;
 }
 
 html.warm-dark .leaflet-tile-pane {

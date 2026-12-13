@@ -253,7 +253,7 @@ function triggerDopamineCheck(element, x, y) {
     y = rect.top + rect.height / 2;
   }
 
-  const colors = ['#18181B', '#52525B', '#A1A1AA', '#059669', '#27272A', '#71717A'];
+  const colors = ['#0F172A', '#2563EB', '#475569', '#059669', '#334155', '#64748B'];
   for (let i = 0; i < 6; i++) {
     const angle = (i / 6) * 2 * Math.PI + (Math.random() * 0.4 - 0.2);
     const dist = 24 + Math.random() * 18;
@@ -356,12 +356,12 @@ function displayTodoCategory(name) {
 }
 
 const VINTAGE_CATEGORY_PALETTE = {
-  'Công việc': { color: '#18181B', bg: '#F4F4F5', border: '#E4E4E7', chartColor: '#18181B', dot: 'bg-[#18181B]' },
-  'Học tập': { color: '#3F3F46', bg: '#F4F4F5', border: '#E4E4E7', chartColor: '#52525B', dot: 'bg-[#52525B]' },
+  'Công việc': { color: '#0F172A', bg: '#EDF1F5', border: '#CBD5E1', chartColor: '#0F172A', dot: 'bg-[#0F172A]' },
+  'Học tập': { color: '#1D4ED8', bg: '#EFF6FF', border: '#BFDBFE', chartColor: '#2563EB', dot: 'bg-[#2563EB]' },
   'Sức khỏe': { color: '#059669', bg: '#ECFDF5', border: '#A7F3D0', chartColor: '#10B981', dot: 'bg-[#10B981]' },
-  'Cá nhân': { color: '#52525B', bg: '#F4F4F5', border: '#D4D4D8', chartColor: '#71717A', dot: 'bg-[#71717A]' },
+  'Cá nhân': { color: '#334155', bg: '#EDF1F5', border: '#CBD5E1', chartColor: '#475569', dot: 'bg-[#475569]' },
   'Tài chính': { color: '#D97706', bg: '#FFFBEB', border: '#FDE68A', chartColor: '#F59E0B', dot: 'bg-[#F59E0B]' },
-  'Khác': { color: '#71717A', bg: '#F7F7F5', border: '#E4E4E7', chartColor: '#A1A1AA', dot: 'bg-[#A1A1AA]' }
+  'Khác': { color: '#64748B', bg: '#F4F7FA', border: '#E2E8F0', chartColor: '#94A3B8', dot: 'bg-[#94A3B8]' }
 };
 
 function getCategoryBadgeHtml(catName) {

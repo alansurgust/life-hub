@@ -13,7 +13,7 @@
   <meta name="apple-mobile-web-app-title" content="Life Hub">
   <link rel="apple-touch-icon" href="/static/Finance_500k.png?v=3">
   <link rel="manifest" href="/static/manifest.json">
-  <meta name="theme-color" content="#E6E9E6">
+  <meta name="theme-color" content="#E7ECF1">
 
   <!-- Local Offline Vendor Assets (Instant Startup, Zero CDN Blocking) -->
   <script src="/static/vendor/tailwind.min.js"></script>
@@ -24,28 +24,28 @@
         extend: {
           colors: {
             vintage: {
-              bg: '#F3F3F1',
+              bg: '#F4F7FA',
               surface: '#FFFFFF',
-              muted: '#F7F7F5',
-              subtle: '#EFEFED',
-              border: 'rgba(24,24,27,0.085)',
-              'border-strong': 'rgba(24,24,27,0.16)',
-              text: '#18181B',
-              'text-muted': '#71717A',
-              'text-subtle': '#A1A1AA',
-              sage: '#52525B',
-              'sage-light': '#F4F4F5',
-              gold: '#71717A',
+              muted: '#EDF1F5',
+              subtle: '#E4EAF1',
+              border: 'rgba(15,23,42,0.08)',
+              'border-strong': 'rgba(15,23,42,0.16)',
+              text: '#0F172A',
+              'text-muted': '#64748B',
+              'text-subtle': '#94A3B8',
+              sage: '#475569',
+              'sage-light': '#EDF1F5',
+              gold: '#64748B',
               'gold-light': '#FFFBEB',
               terracotta: '#DC2626',
               'terracotta-light': '#FEF2F2',
-              olive: '#18181B',
+              olive: '#0F172A',
               rust: '#DC2626',
-              sienna: '#71717A',
+              sienna: '#64748B',
               brick: '#B91C1C',
-              espresso: '#18181B',
-              forest: '#18181B',
-              'forest-hover': '#27272A'
+              espresso: '#0F172A',
+              forest: '#0F172A',
+              'forest-hover': '#1E293B'
             }
           },
           fontFamily: {
@@ -64,12 +64,12 @@
     }
   </script>
   <script src="/static/vendor/lucide.min.js"></script>
-  <link rel="stylesheet" href="/static/css/style.css?v=2.85.7">
+  <link rel="stylesheet" href="/static/css/style.css?v=2.86.0">
   <style>
-    /* Option 1 Studio Dark Mode base transitions (detailed tokens in style.css) */
-    html.warm-dark body { background-color: #09090B !important; color: #F4F4F5 !important; }
+    /* Option 2 Porcelain & Cool Slate Dark Mode base (detailed tokens in style.css) */
+    html.warm-dark body { background-color: #080C14 !important; color: #F8FAFC !important; }
     html.warm-dark input, html.warm-dark select, html.warm-dark textarea {
-      background-color: #26262C !important; color: #F4F4F5 !important; border-color: rgba(255,255,255,0.10) !important;
+      background-color: #212B3D !important; color: #F8FAFC !important; border-color: rgba(248,250,252,0.10) !important;
     }
   </style>
   <script>
@@ -78,7 +78,7 @@
       if (savedTheme === 'warm-dark' || savedTheme === 'dark') {
         document.documentElement.classList.add('warm-dark');
         var metaTheme = document.querySelector('meta[name="theme-color"]');
-        if (metaTheme) metaTheme.setAttribute('content', '#09090B');
+        if (metaTheme) metaTheme.setAttribute('content', '#080C14');
       }
     })();
   </script>
@@ -214,7 +214,7 @@
 
             <!-- 2. Planner (Todos + Habits) Tab Controls (Desktop/iPad) -->
             <div id="headerTodosControls" class="hidden flex items-center gap-2">
-              <button onclick="openTodoModal()" id="headerBtnNewTodo" class="animate-shine hidden md:inline-flex items-center gap-1.5 text-xs font-bold px-3 py-1.5 sm:px-3.5 sm:py-2 rounded-xl bg-[#3E5247] text-[#FFF9F6] hover:bg-[#2F4037] shadow-sm transition cursor-pointer tap-spring">
+              <button onclick="openTodoModal()" id="headerBtnNewTodo" class="soft-cta-btn animate-shine hidden md:inline-flex items-center gap-1.5 text-xs font-bold px-3 py-1.5 sm:px-3.5 sm:py-2 rounded-xl bg-[#3E5247] text-[#FFF9F6] hover:bg-[#2F4037] shadow-sm transition cursor-pointer tap-spring">
                 <i data-lucide="plus" class="w-4 h-4"></i>
                 <span class="hidden sm:inline">New Task</span>
               </button>
@@ -234,7 +234,7 @@
                   <i data-lucide="chevron-right" class="w-4 h-4"></i>
                 </button>
               </div>
-              <button onclick="quickAddHabit()" id="headerBtnNewHabit" class="animate-shine hidden items-center gap-1.5 text-xs font-bold px-3 py-1.5 sm:px-3.5 sm:py-2 rounded-xl bg-[#3E5247] text-[#FFF9F6] hover:bg-[#2F4037] shadow-sm transition cursor-pointer tap-spring">
+              <button onclick="quickAddHabit()" id="headerBtnNewHabit" class="soft-cta-btn animate-shine hidden items-center gap-1.5 text-xs font-bold px-3 py-1.5 sm:px-3.5 sm:py-2 rounded-xl bg-[#3E5247] text-[#FFF9F6] hover:bg-[#2F4037] shadow-sm transition cursor-pointer tap-spring">
                 <i data-lucide="plus" class="w-4 h-4"></i>
                 <span class="hidden sm:inline">New Habit</span>
               </button>
@@ -246,7 +246,7 @@
                 <i data-lucide="book-plus" class="w-3.5 h-3.5 text-[#3E5247]"></i>
                 <span>+ Add Word</span>
               </button>
-              <button onclick="openEnglishSessionModal()" class="inline-flex items-center gap-1.5 text-xs font-bold px-3 py-1.5 sm:px-3.5 sm:py-2 rounded-xl bg-[#3E5247] text-[#FFF9F6] hover:bg-[#2F4037] shadow-sm transition cursor-pointer tap-spring">
+              <button onclick="openEnglishSessionModal()" class="soft-cta-btn inline-flex items-center gap-1.5 text-xs font-bold px-3 py-1.5 sm:px-3.5 sm:py-2 rounded-xl bg-[#3E5247] text-[#FFF9F6] hover:bg-[#2F4037] shadow-sm transition cursor-pointer tap-spring">
                 <i data-lucide="mic" class="w-4 h-4"></i>
                 <span>+ Log Session</span>
               </button>
@@ -258,7 +258,7 @@
                 <i data-lucide="refresh-cw" class="w-3.5 h-3.5 text-[#6F7C6B]"></i>
                 <span>Sync Google</span>
               </button>
-              <button onclick="openCalendarEventModal()" class="inline-flex items-center gap-1.5 text-xs font-bold px-3.5 py-2 rounded-xl bg-[#3E5247] text-[#FFF9F6] hover:bg-[#2F4037] shadow-sm transition cursor-pointer tap-spring">
+              <button onclick="openCalendarEventModal()" class="soft-cta-btn inline-flex items-center gap-1.5 text-xs font-bold px-3.5 py-2 rounded-xl bg-[#3E5247] text-[#FFF9F6] hover:bg-[#2F4037] shadow-sm transition cursor-pointer tap-spring">
                 <i data-lucide="plus" class="w-4 h-4"></i>
                 <span>Add Event</span>
               </button>
@@ -778,7 +778,7 @@
               </button>
 
               <!-- Add manual transaction -->
-              <button onclick="openAddTransactionModal()" class="inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-bold rounded-xl bg-[#3E5247] text-[#FFF9F6] hover:bg-[#2F4037] transition shadow-2xs cursor-pointer">
+              <button onclick="openAddTransactionModal()" class="soft-cta-btn inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-bold rounded-xl bg-[#3E5247] text-[#FFF9F6] hover:bg-[#2F4037] transition shadow-2xs cursor-pointer">
                 <i data-lucide="plus" class="w-3.5 h-3.5"></i>
                 <span>Add Tx</span>
               </button>
@@ -1768,7 +1768,7 @@
           <button type="button" id="subFilter_expiring" onclick="setSubFilter('expiring')" class="px-3 py-1.5 rounded-xl text-xs font-semibold bg-[#FFF9F6] text-[#6F7C6B] border border-[#BABDB2] cursor-pointer">Expiring Soon</button>
           <button type="button" id="subFilter_paused" onclick="setSubFilter('paused')" class="px-3 py-1.5 rounded-xl text-xs font-semibold bg-[#FFF9F6] text-[#6F7C6B] border border-[#BABDB2] cursor-pointer">Paused</button>
         </div>
-        <button type="button" onclick="openSubscriptionModal()" class="px-4 py-2 rounded-xl bg-[#3E5247] hover:bg-[#2F4037] text-[#FFF9F6] text-xs font-bold shadow-2xs cursor-pointer">+ Add Subscription</button>
+        <button type="button" onclick="openSubscriptionModal()" class="soft-cta-btn px-4 py-2 rounded-xl bg-[#3E5247] hover:bg-[#2F4037] text-[#FFF9F6] text-xs font-bold shadow-2xs cursor-pointer">+ Add Subscription</button>
       </div>
 
       <div id="subscriptionsGrid" class="grid grid-cols-1 md:grid-cols-2 gap-4"></div>
@@ -2089,7 +2089,7 @@
 
             <!-- Save Button -->
             <div class="flex items-center justify-end pt-1 border-t border-[#BABDB2]/50">
-              <button onclick="saveCurrentJournal()" class="inline-flex items-center gap-2 px-5 py-2 rounded-xl bg-[#3E5247] text-[#FFF9F6] hover:bg-[#2F4037] text-xs font-bold shadow-sm transition cursor-pointer">
+              <button onclick="saveCurrentJournal()" class="soft-cta-btn inline-flex items-center gap-2 px-5 py-2 rounded-xl bg-[#3E5247] text-[#FFF9F6] hover:bg-[#2F4037] text-xs font-bold shadow-sm transition cursor-pointer">
                 <i data-lucide="save" class="w-3.5 h-3.5"></i>
                 <span>Save Journal</span>
               </button>
@@ -2847,16 +2847,16 @@
   <div id="toastContainer" class="fixed top-4 right-4 z-50 flex flex-col gap-2 pointer-events-none max-w-sm"></div>
 
   <!-- Application Logic -->
-  <script src="/static/js/app.js?v=3.9.2"></script>
-  <script src="/static/js/life_hub.js?v=3.10.7"></script>
+  <script src="/static/js/app.js?v=3.9.3"></script>
+  <script src="/static/js/life_hub.js?v=3.10.8"></script>
   <script src="/static/js/realtime_sync.js?v=1.0.0"></script>
-  <script src="/static/js/calendar_budgets.js?v=3.8.3"></script>
+  <script src="/static/js/calendar_budgets.js?v=3.8.4"></script>
   <script src="/static/js/hust_academic.js?v=3.9.2"></script>
-  <script src="/static/js/location_tracker.js?v=1.0.3"></script>
+  <script src="/static/js/location_tracker.js?v=1.0.4"></script>
   <script src="/static/js/journal_timeline.js?v=1.0.0"></script>
   <script src="/static/js/exam_countdown.js?v=1.0.0"></script>
-  <script src="/static/js/health_sync.js?v=2.5.2"></script>
-  <script src="/static/js/english_tracker.js?v=3.6.1"></script>
+  <script src="/static/js/health_sync.js?v=2.5.3"></script>
+  <script src="/static/js/english_tracker.js?v=3.6.2"></script>
   <script src="/static/js/system_health.js"></script>
   <script src="/static/js/overview_bootstrap.js"></script>
   <script>

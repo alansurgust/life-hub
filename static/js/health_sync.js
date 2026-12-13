@@ -459,8 +459,8 @@
 
     const tokH = typeof window.getChartThemeTokens === 'function' ? window.getChartThemeTokens() : null;
     const stColors = (tokH && tokH.isDark)
-      ? { deep: '#E4E4E7', light: '#A1A1AA', rem: '#52525B', awake: '#F87171' }
-      : { deep: '#18181B', light: '#52525B', rem: '#A1A1AA', awake: '#DC2626' };
+      ? { deep: '#F8FAFC', light: '#94A3B8', rem: '#475569', awake: '#F87171' }
+      : { deep: '#0F172A', light: '#475569', rem: '#94A3B8', awake: '#DC2626' };
 
     if (legendEl) {
       legendEl.innerHTML = `
@@ -622,8 +622,8 @@
     const p = _periods[metric] || 'week';
     const off = _offsets[metric] || 0;
     const tokens = typeof window.getChartThemeTokens === 'function' ? window.getChartThemeTokens() : null;
-    const primaryBarCol = tokens ? tokens.accentPrimary : '#18181B';
-    const secondaryBarCol = tokens ? tokens.accentSecondary : '#52525B';
+    const primaryBarCol = tokens ? tokens.accentPrimary : '#0F172A';
+    const secondaryBarCol = tokens ? tokens.accentSecondary : '#475569';
 
     if (metric === 'steps') {
       const pd = buildCalendarPeriodData('steps', p, off);
@@ -1567,7 +1567,7 @@
 
     container.innerHTML = cHtml;
     const wt = typeof window.getChartThemeTokens === 'function' ? window.getChartThemeTokens() : null;
-    if (spd.length) renderWorkoutAreaChart('workoutChartSpeed', labels, spd, wt ? wt.accentPrimary : '#18181B', wt && wt.isDark ? 'rgba(244,244,245,0.14)' : 'rgba(24,24,27,0.10)', 'km/h');
+    if (spd.length) renderWorkoutAreaChart('workoutChartSpeed', labels, spd, wt ? (wt.accentCobalt || wt.accentPrimary) : '#2563EB', wt && wt.isDark ? 'rgba(59,130,246,0.16)' : 'rgba(37,99,235,0.10)', 'km/h');
     if (alt.length) renderWorkoutAreaChart('workoutChartElev', labels, alt, wt ? wt.accentSecondary : '#52525B', wt && wt.isDark ? 'rgba(161,161,170,0.14)' : 'rgba(82,82,91,0.10)', 'm');
     if (hr.length) renderWorkoutAreaChart('workoutChartHr', labels, hr, wt ? wt.accentWarm : '#DC2626', wt && wt.isDark ? 'rgba(248,113,113,0.16)' : 'rgba(220,38,38,0.12)', 'bpm');
   }
@@ -1775,12 +1775,12 @@
         _workoutLeafletMap = map;
         L.tileLayer('https://{s}.tile.openstreetmap.org/{z}/{x}/{y}.png', { maxZoom: 19 }).addTo(map);
         if (pts.length > 1) {
-          const line = L.polyline(pts, { color: '#18181B', weight: 4, opacity: 0.9 }).addTo(map);
+          const line = L.polyline(pts, { color: '#2563EB', weight: 4, opacity: 0.9 }).addTo(map);
           L.circleMarker(pts[0], { radius: 5, color: '#059669', fillColor: '#059669', fillOpacity: 1 }).addTo(map);
           L.circleMarker(pts[pts.length - 1], { radius: 5, color: '#DC2626', fillColor: '#DC2626', fillOpacity: 1 }).addTo(map);
           map.fitBounds(line.getBounds(), { padding: [18, 18] });
         } else if (startLl) {
-          L.circleMarker([Number(startLl[0]), Number(startLl[1])], { radius: 6, color: '#18181B', fillColor: '#18181B', fillOpacity: 1 }).addTo(map);
+          L.circleMarker([Number(startLl[0]), Number(startLl[1])], { radius: 6, color: '#2563EB', fillColor: '#2563EB', fillOpacity: 1 }).addTo(map);
         }
         setTimeout(() => { try { map.invalidateSize(); } catch (_) {} }, 120);
       }).catch((err) => {
