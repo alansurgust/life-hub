@@ -41,48 +41,52 @@ let charts = {
   monthly: null
 };
 
-// Shared Chart.js Theme Tokens for Light & Warm Dark Mode
+// Shared Chart.js Theme Tokens for Soft UI Light & Studio Dark Mode
 window.getChartThemeTokens = function () {
   const isDark = document.documentElement.classList.contains('warm-dark');
   if (isDark) {
     return {
       isDark: true,
-      text: '#F5EBE6',
-      muted: '#A8B5A4',
-      subtle: '#8A9686',
-      grid: 'rgba(245, 235, 230, 0.10)',
-      gridAlpha: 'rgba(245, 235, 230, 0.12)',
-      border: '#3E3631',
-      surface: '#241F1C',
-      tooltipBg: '#2E2723',
-      tooltipTitle: '#F5EBE6',
-      tooltipBody: '#E6DCD5',
-      tooltipBorder: '#4A403A',
-      doughnutBorder: '#241F1C',
-      avgPillBg: '#241F1C',
-      accentPrimary: '#9DC4AE',
-      accentWarm: '#F08A43',
-      emptyBar: 'rgba(168, 181, 164, 0.16)'
+      text: '#F4F4F5',
+      muted: '#A1A1AA',
+      subtle: '#71717A',
+      grid: 'rgba(255, 255, 255, 0.08)',
+      gridAlpha: 'rgba(255, 255, 255, 0.08)',
+      border: 'rgba(255, 255, 255, 0.14)',
+      surface: '#1C1C1F',
+      tooltipBg: '#27272A',
+      tooltipTitle: '#F4F4F5',
+      tooltipBody: '#E4E4E7',
+      tooltipBorder: 'rgba(255, 255, 255, 0.12)',
+      doughnutBorder: '#1C1C1F',
+      avgPillBg: '#242428',
+      accentPrimary: '#E4E4E7',
+      accentSecondary: '#A1A1AA',
+      accentWarm: '#F87171',
+      accentMuted: '#71717A',
+      emptyBar: 'rgba(255, 255, 255, 0.08)'
     };
   }
   return {
     isDark: false,
-    text: '#352116',
-    muted: '#6F7C6B',
-    subtle: '#9BA59D',
-    grid: '#F2E4DC',
-    gridAlpha: 'rgba(186, 189, 178, 0.35)',
-    border: '#BABDB2',
-    surface: '#FFF9F6',
-    tooltipBg: '#352116',
-    tooltipTitle: '#FFF9F6',
-    tooltipBody: '#FFF0E9',
-    tooltipBorder: '#BABDB2',
-    doughnutBorder: '#FFF9F6',
-    avgPillBg: '#FFF9F6',
-    accentPrimary: '#3E5247',
-    accentWarm: '#D05D0A',
-    emptyBar: 'rgba(186, 189, 178, 0.25)'
+    text: '#18181B',
+    muted: '#71717A',
+    subtle: '#A1A1AA',
+    grid: 'rgba(24, 24, 27, 0.06)',
+    gridAlpha: 'rgba(24, 24, 27, 0.06)',
+    border: 'rgba(24, 24, 27, 0.12)',
+    surface: '#FFFFFF',
+    tooltipBg: '#18181B',
+    tooltipTitle: '#FFFFFF',
+    tooltipBody: '#E4E4E7',
+    tooltipBorder: 'rgba(255, 255, 255, 0.1)',
+    doughnutBorder: '#FFFFFF',
+    avgPillBg: '#FFFFFF',
+    accentPrimary: '#18181B',
+    accentSecondary: '#52525B',
+    accentWarm: '#DC2626',
+    accentMuted: '#A1A1AA',
+    emptyBar: 'rgba(24, 24, 27, 0.08)'
   };
 };
 
@@ -314,10 +318,13 @@ document.addEventListener('DOMContentLoaded', async () => {
       overlay.id = 'lhDynamicDialogOverlay';
       overlay.setAttribute('role', 'dialog');
       overlay.setAttribute('aria-modal', 'true');
-      overlay.className = 'fixed inset-0 z-[100] flex items-end sm:items-center justify-center bg-[#352116]/50 backdrop-blur-xs p-0 sm:p-4';
+      overlay.className = 'fixed inset-0 z-[100] flex items-end sm:items-center justify-center bg-black/45 backdrop-blur-xs p-0 sm:p-4 modal-overlay-animate';
+
+      const underlying = Array.from(document.querySelectorAll('.modal-overlay-animate.modal-visible'));
+      underlying.forEach((m) => m.classList.add('modal-backdrop-dimmed'));
 
       const card = document.createElement('div');
-      card.className = 'w-full sm:max-w-sm bg-[#FFF9F6] border border-[#BABDB2] rounded-t-3xl sm:rounded-2xl p-5 sm:p-6 shadow-2xl space-y-4 modal-dialog-content';
+      card.className = 'w-full sm:max-w-sm bg-[#FFF9F6] border border-[#BABDB2] rounded-t-3xl sm:rounded-2xl p-5 sm:p-6 shadow-2xl space-y-4 modal-dialog-content modal-content-animate';
 
       const h3 = document.createElement('h3');
       h3.className = 'text-base font-extrabold text-[#352116]';
@@ -349,9 +356,12 @@ document.addEventListener('DOMContentLoaded', async () => {
       card.appendChild(actions);
       overlay.appendChild(card);
       document.body.appendChild(overlay);
+      requestAnimationFrame(() => overlay.classList.add('modal-visible'));
 
       const finish = (val) => {
-        overlay.remove();
+        underlying.forEach((m) => m.classList.remove('modal-backdrop-dimmed'));
+        overlay.classList.remove('modal-visible');
+        setTimeout(() => overlay.remove(), 180);
         if (prevFocus && typeof prevFocus.focus === 'function' && document.contains(prevFocus)) {
           try { prevFocus.focus(); } catch (_) {}
         }
@@ -382,10 +392,13 @@ document.addEventListener('DOMContentLoaded', async () => {
       overlay.id = 'lhDynamicDialogOverlay';
       overlay.setAttribute('role', 'dialog');
       overlay.setAttribute('aria-modal', 'true');
-      overlay.className = 'fixed inset-0 z-[100] flex items-end sm:items-center justify-center bg-[#352116]/50 backdrop-blur-xs p-0 sm:p-4';
+      overlay.className = 'fixed inset-0 z-[100] flex items-end sm:items-center justify-center bg-black/45 backdrop-blur-xs p-0 sm:p-4 modal-overlay-animate';
+
+      const underlying = Array.from(document.querySelectorAll('.modal-overlay-animate.modal-visible'));
+      underlying.forEach((m) => m.classList.add('modal-backdrop-dimmed'));
 
       const card = document.createElement('div');
-      card.className = 'w-full sm:max-w-md bg-[#FFF9F6] border border-[#BABDB2] rounded-t-3xl sm:rounded-2xl p-5 sm:p-6 shadow-2xl space-y-4 modal-dialog-content';
+      card.className = 'w-full sm:max-w-md bg-[#FFF9F6] border border-[#BABDB2] rounded-t-3xl sm:rounded-2xl p-5 sm:p-6 shadow-2xl space-y-4 modal-dialog-content modal-content-animate';
 
       const header = document.createElement('div');
       const h3 = document.createElement('h3');
@@ -459,9 +472,12 @@ document.addEventListener('DOMContentLoaded', async () => {
       card.appendChild(form);
       overlay.appendChild(card);
       document.body.appendChild(overlay);
+      requestAnimationFrame(() => overlay.classList.add('modal-visible'));
 
       const finish = (val) => {
-        overlay.remove();
+        underlying.forEach((m) => m.classList.remove('modal-backdrop-dimmed'));
+        overlay.classList.remove('modal-visible');
+        setTimeout(() => overlay.remove(), 180);
         if (prevFocus && typeof prevFocus.focus === 'function' && document.contains(prevFocus)) {
           try { prevFocus.focus(); } catch (_) {}
         }
@@ -637,8 +653,24 @@ async function submitPinLogin(e) {
     window.__appPinLocked = false;
     window.__appPinUnlocked = true;
     const overlay = document.getElementById('pinLockOverlay');
-    if (overlay) overlay.classList.add('hidden');
+    if (overlay) {
+      const reduced = typeof window.matchMedia === 'function' && window.matchMedia('(prefers-reduced-motion: reduce)').matches;
+      if (!reduced) {
+        overlay.classList.add('pin-unlock-morph');
+        setTimeout(() => {
+          overlay.classList.add('hidden');
+          overlay.classList.remove('pin-unlock-morph');
+        }, 420);
+      } else {
+        overlay.classList.add('hidden');
+      }
+    }
     if (input) input.value = '';
+
+    const activeSec = document.getElementById(`section-${_getInitialActiveTab()}`);
+    if (activeSec && typeof window.triggerSectionStagger === 'function') {
+      setTimeout(() => window.triggerSectionStagger(activeSec), 60);
+    }
 
     window.dispatchEvent(new Event('app:unlocked'));
     if (_getInitialActiveTab() === 'finance') {
@@ -1401,7 +1433,7 @@ async function renderCategoryPieChart() {
 
     const labels = breakdown.map(b => displayCategoryName(b.category));
     const amounts = breakdown.map(b => b.amount);
-    const fallbackPalette = ['#3E5247', '#D05D0A', '#E7A366', '#6F7C6B', '#9BA59D', '#BABDB2', '#B34E06', '#526658', '#C98349'];
+    const fallbackPalette = ['#18181B', '#52525B', '#71717A', '#A1A1AA', '#059669', '#D97706', '#2563EB', '#E11D48', '#D4D4D8'];
     const colors = breakdown.map((b, i) => b.color || fallbackPalette[i % fallbackPalette.length]);
 
     // Populate Legend List
@@ -1530,7 +1562,7 @@ async function renderWeeklyChart() {
           {
             label: 'Expense',
             data: expenses,
-            backgroundColor: '#D05D0A',
+            backgroundColor: theme.isDark ? 'rgba(248, 113, 113, 0.85)' : 'rgba(220, 38, 38, 0.82)',
             borderRadius: 6,
             maxBarThickness: 32,
             barPercentage: 0.7,
@@ -1540,7 +1572,7 @@ async function renderWeeklyChart() {
           {
             label: 'Income',
             data: incomes,
-            backgroundColor: '#6F7C6B',
+            backgroundColor: theme.accentPrimary,
             borderRadius: 6,
             maxBarThickness: 32,
             barPercentage: 0.7,
@@ -1694,7 +1726,7 @@ async function renderMonthlyChart() {
           {
             label: 'Expense',
             data: expenses,
-            backgroundColor: '#D05D0A',
+            backgroundColor: theme.isDark ? 'rgba(248, 113, 113, 0.85)' : 'rgba(220, 38, 38, 0.82)',
             borderRadius: 6,
             maxBarThickness: 28,
             barPercentage: 0.75,
@@ -1704,7 +1736,7 @@ async function renderMonthlyChart() {
           {
             label: 'Income',
             data: incomes,
-            backgroundColor: '#6F7C6B',
+            backgroundColor: theme.accentPrimary,
             borderRadius: 6,
             maxBarThickness: 28,
             barPercentage: 0.75,
@@ -1857,10 +1889,19 @@ function renderFinanceCalendar(monthStr) {
 
     if (dayExp > 0) {
       const ratio = Math.min(1, Math.max(0, dayExp / HEATMAP_MAX_EXPENSE));
-      const r = Math.round(255 + (62 - 255) * ratio);
-      const g = Math.round(255 + (82 - 255) * ratio);
-      const b = Math.round(255 + (71 - 255) * ratio);
-      isDark = ratio >= 0.52;
+      const darkTheme = document.documentElement.classList.contains('warm-dark');
+      let r, g, b;
+      if (darkTheme) {
+        r = Math.round(36 + (228 - 36) * ratio);
+        g = Math.round(36 + (228 - 36) * ratio);
+        b = Math.round(40 + (231 - 40) * ratio);
+        isDark = ratio < 0.55;
+      } else {
+        r = Math.round(255 + (24 - 255) * ratio);
+        g = Math.round(255 + (24 - 255) * ratio);
+        b = Math.round(255 + (27 - 255) * ratio);
+        isDark = ratio >= 0.52;
+      }
       inlineStyle = `style="background-color: rgb(${r}, ${g}, ${b});"`;
       cellClass = isDark
         ? 'border-[#3E5247] text-[#FFF9F6] hover:opacity-95'

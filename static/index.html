@@ -13,7 +13,7 @@
   <meta name="apple-mobile-web-app-title" content="Life Hub">
   <link rel="apple-touch-icon" href="/static/Finance_500k.png?v=3">
   <link rel="manifest" href="/static/manifest.json">
-  <meta name="theme-color" content="#FFF0E9">
+  <meta name="theme-color" content="#F3F3F1">
 
   <!-- Local Offline Vendor Assets (Instant Startup, Zero CDN Blocking) -->
   <script src="/static/vendor/tailwind.min.js"></script>
@@ -24,33 +24,33 @@
         extend: {
           colors: {
             vintage: {
-              bg: '#FFF0E9',
-              surface: '#FFF9F6',
-              muted: '#F2E4DC',
-              subtle: '#F7EAE3',
-              border: '#BABDB2',
-              'border-strong': '#9BA59D',
-              text: '#352116',
-              'text-muted': '#6F7C6B',
-              'text-subtle': '#9BA59D',
-              sage: '#6F7C6B',
-              'sage-light': '#EEF1ED',
-              gold: '#E7A366',
-              'gold-light': '#FCF0E3',
-              terracotta: '#D05D0A',
-              'terracotta-light': '#FCEEED',
-              olive: '#3E5247',
-              rust: '#D05D0A',
-              sienna: '#D05D0A',
-              brick: '#B34E06',
-              espresso: '#3E5247',
-              forest: '#3E5247',
-              'forest-hover': '#2F4037'
+              bg: '#F3F3F1',
+              surface: '#FFFFFF',
+              muted: '#F7F7F5',
+              subtle: '#EFEFED',
+              border: 'rgba(24,24,27,0.085)',
+              'border-strong': 'rgba(24,24,27,0.16)',
+              text: '#18181B',
+              'text-muted': '#71717A',
+              'text-subtle': '#A1A1AA',
+              sage: '#52525B',
+              'sage-light': '#F4F4F5',
+              gold: '#71717A',
+              'gold-light': '#FFFBEB',
+              terracotta: '#DC2626',
+              'terracotta-light': '#FEF2F2',
+              olive: '#18181B',
+              rust: '#DC2626',
+              sienna: '#71717A',
+              brick: '#B91C1C',
+              espresso: '#18181B',
+              forest: '#18181B',
+              'forest-hover': '#27272A'
             }
           },
           fontFamily: {
-            sans: ['-apple-system', 'BlinkMacSystemFont', '"Segoe UI"', 'Roboto', '"Helvetica Neue"', 'Arial', 'sans-serif'],
-            serif: ['Newsreader', 'Georgia', 'Cambria', 'serif']
+            sans: ['"Plus Jakarta Sans"', '-apple-system', 'BlinkMacSystemFont', '"Segoe UI"', 'Roboto', '"Helvetica Neue"', 'Arial', 'sans-serif'],
+            serif: ['"Plus Jakarta Sans"', 'Georgia', 'Cambria', 'serif']
           }
         }
       }
@@ -64,57 +64,13 @@
     }
   </script>
   <script src="/static/vendor/lucide.min.js"></script>
-  <link rel="stylesheet" href="/static/css/style.css?v=2.84.0">
+  <link rel="stylesheet" href="/static/css/style.css?v=2.85.0">
   <style>
-    /* Warm Dark Mode overrides */
-    html.warm-dark body { background-color: #1A1614 !important; color: #F5EBE6 !important; }
-    html.warm-dark .bg-\[\#FFF0E9\],
-    html.warm-dark .bg-\[\#FFF9F6\],
-    html.warm-dark .bg-\[\#FFF0E9\]\/20,
-    html.warm-dark .bg-\[\#FFF0E9\]\/25,
-    html.warm-dark .bg-\[\#FFF0E9\]\/30,
-    html.warm-dark .bg-\[\#FFF0E9\]\/40,
-    html.warm-dark .bg-\[\#FFF0E9\]\/50,
-    html.warm-dark .bg-\[\#FFF0E9\]\/60,
-    html.warm-dark .bg-\[\#FFF0E9\]\/70,
-    html.warm-dark .bg-\[\#FFF0E9\]\/75,
-    html.warm-dark .bg-\[\#FFF9F6\]\/80,
-    html.warm-dark .bg-\[\#FFF9F6\]\/85,
-    html.warm-dark .bg-\[\#FFF9F6\]\/90,
-    html.warm-dark .bg-\[\#FFF9F6\]\/95 { background-color: #241F1C !important; color: #F5EBE6 !important; }
-    html.warm-dark .bg-\[\#F5E6DF\] { background-color: #201B18 !important; color: #F5EBE6 !important; }
-    html.warm-dark .bg-\[\#F2E4DC\],
-    html.warm-dark .bg-\[\#F2E4DC\]\/40,
-    html.warm-dark .bg-\[\#F2E4DC\]\/60,
-    html.warm-dark .bg-\[\#F2E4DC\]\/70 { background-color: #2E2723 !important; color: #E6DCD5 !important; }
-    html.warm-dark .bg-white { background-color: #2A2421 !important; color: #F5EBE6 !important; }
-    html.warm-dark .bg-\[\#EEF1ED\],
-    html.warm-dark .bg-\[\#E2E5DE\],
-    html.warm-dark .bg-\[\#E2E8E0\] { background-color: #25302A !important; color: #D6E5DC !important; }
-    html.warm-dark .bg-\[\#FCF0E3\],
-    html.warm-dark .bg-\[\#FCF0E3\]\/40 { background-color: #36261C !important; color: #F5DEC9 !important; }
-    html.warm-dark .bg-\[\#FCEEED\] { background-color: #382320 !important; color: #F5D5D0 !important; }
-    html.warm-dark .text-\[\#352116\] { color: #F5EBE6 !important; }
-    html.warm-dark .text-\[\#6F7C6B\] { color: #A8B5A4 !important; }
-    html.warm-dark .text-\[\#3E5247\] { color: #9DC4AE !important; }
-    html.warm-dark .text-\[\#D05D0A\],
-    html.warm-dark .text-\[\#B34E06\] { color: #F08A43 !important; }
-    html.warm-dark .text-\[\#8A5A44\] { color: #D4A383 !important; }
-    html.warm-dark .border-\[\#BABDB2\],
-    html.warm-dark .border-\[\#BABDB2\]\/40,
-    html.warm-dark .border-\[\#BABDB2\]\/60,
-    html.warm-dark .border-\[\#BABDB2\]\/70,
-    html.warm-dark .border-\[\#BABDB2\]\/80 { border-color: #3E3631 !important; }
-    html.warm-dark .border-\[\#CFD5CE\] { border-color: #34423A !important; }
+    /* Studio Dark Mode base transitions (detailed tokens in style.css) */
+    html.warm-dark body { background-color: #111113 !important; color: #F4F4F5 !important; }
     html.warm-dark input, html.warm-dark select, html.warm-dark textarea {
-      background-color: #1F1A17 !important; color: #F5EBE6 !important; border-color: #4A403A !important;
+      background-color: #242428 !important; color: #F4F4F5 !important; border-color: rgba(255,255,255,0.10) !important;
     }
-    html.warm-dark .hover\:bg-\[\#F2E4DC\]:hover,
-    html.warm-dark .hover\:bg-\[\#F2E4DC\]\/30:hover,
-    html.warm-dark .hover\:bg-\[\#F2E4DC\]\/60:hover,
-    html.warm-dark .hover\:bg-\[\#F2E4DC\]\/70:hover,
-    html.warm-dark .hover\:bg-white:hover,
-    html.warm-dark .hover\:bg-\[\#FFF9F6\]:hover { background-color: #352D29 !important; }
   </style>
   <script>
     (function () {
@@ -122,7 +78,7 @@
       if (savedTheme === 'warm-dark' || savedTheme === 'dark') {
         document.documentElement.classList.add('warm-dark');
         var metaTheme = document.querySelector('meta[name="theme-color"]');
-        if (metaTheme) metaTheme.setAttribute('content', '#1A1614');
+        if (metaTheme) metaTheme.setAttribute('content', '#111113');
       }
     })();
   </script>
@@ -139,36 +95,36 @@
         <!-- Navigation Links (5 Unified Tabs: Overview, Finance, Planner, English, Journal) -->
         <nav class="p-3 space-y-1 text-sm font-semibold relative select-none">
           <div id="sidebarNavPill" class="sidebar-nav-pill opacity-0"></div>
-          <button onclick="switchLifeTab('dashboard')" id="navTabDashboard" class="relative z-10 w-full flex items-center justify-between px-3.5 py-2.5 rounded-xl transition cursor-pointer text-[#FFF9F6] bg-transparent tap-spring">
+          <button onclick="switchLifeTab('dashboard')" id="navTabDashboard" class="relative z-10 w-full flex items-center justify-between px-3.5 py-2.5 rounded-xl transition cursor-pointer bg-transparent tap-spring sidebar-tab-active">
             <div class="flex items-center gap-3">
               <i data-lucide="layout-dashboard" class="w-4 h-4"></i>
               <span>Overview</span>
             </div>
-            <span class="text-[10px] px-2 py-0.5 rounded-full font-bold bg-white/20" id="sidebarDashBadge">Live</span>
+            <span class="text-[10px] px-2 py-0.5 rounded-full font-bold bg-[#F2E4DC] text-[#352116]" id="sidebarDashBadge">Live</span>
           </button>
 
-          <button onclick="switchLifeTab('finance')" id="navTabFinance" class="relative z-10 w-full flex items-center justify-between px-3.5 py-2.5 rounded-xl transition cursor-pointer text-[#6F7C6B] hover:text-[#352116] hover:bg-[#E2E5DE] tap-spring">
+          <button onclick="switchLifeTab('finance')" id="navTabFinance" class="relative z-10 w-full flex items-center justify-between px-3.5 py-2.5 rounded-xl transition cursor-pointer bg-transparent tap-spring sidebar-tab-idle">
             <div class="flex items-center gap-3">
               <i data-lucide="wallet" class="w-4 h-4"></i>
               <span>Finance</span>
             </div>
           </button>
 
-          <button onclick="switchLifeTab('subscriptions')" id="navTabSubscriptions" class="relative z-10 w-full flex items-center justify-between px-3.5 py-2.5 rounded-xl transition cursor-pointer text-[#6F7C6B] hover:text-[#352116] hover:bg-[#E2E5DE] tap-spring">
+          <button onclick="switchLifeTab('subscriptions')" id="navTabSubscriptions" class="relative z-10 w-full flex items-center justify-between px-3.5 py-2.5 rounded-xl transition cursor-pointer bg-transparent tap-spring sidebar-tab-idle">
             <div class="flex items-center gap-3">
               <i data-lucide="repeat" class="w-4 h-4"></i>
               <span>Subscriptions</span>
             </div>
           </button>
 
-          <button onclick="switchLifeTab('calendar')" id="navTabCalendar" class="relative z-10 w-full flex items-center justify-between px-3.5 py-2.5 rounded-xl transition cursor-pointer text-[#6F7C6B] hover:text-[#352116] hover:bg-[#E2E5DE] tap-spring">
+          <button onclick="switchLifeTab('calendar')" id="navTabCalendar" class="relative z-10 w-full flex items-center justify-between px-3.5 py-2.5 rounded-xl transition cursor-pointer bg-transparent tap-spring sidebar-tab-idle">
             <div class="flex items-center gap-3">
               <i data-lucide="calendar-days" class="w-4 h-4"></i>
               <span>Calendar</span>
             </div>
           </button>
 
-          <button onclick="switchLifeTab('todos')" id="navTabTodos" class="relative z-10 w-full flex items-center justify-between px-3.5 py-2.5 rounded-xl transition cursor-pointer text-[#6F7C6B] hover:text-[#352116] hover:bg-[#E2E5DE] tap-spring">
+          <button onclick="switchLifeTab('todos')" id="navTabTodos" class="relative z-10 w-full flex items-center justify-between px-3.5 py-2.5 rounded-xl transition cursor-pointer bg-transparent tap-spring sidebar-tab-idle">
             <div class="flex items-center gap-3">
               <i data-lucide="check-square" class="w-4 h-4"></i>
               <span>Planner</span>
@@ -176,35 +132,35 @@
             <span class="text-[10px] px-2 py-0.5 rounded-full font-bold bg-[#BABDB2] text-[#352116]" id="sidebarTodosBadge">0</span>
           </button>
 
-          <button onclick="switchLifeTab('routes')" id="navTabRoutes" class="relative z-10 w-full flex items-center justify-between px-3.5 py-2.5 rounded-xl transition cursor-pointer text-[#6F7C6B] hover:text-[#352116] hover:bg-[#E2E5DE] tap-spring">
+          <button onclick="switchLifeTab('routes')" id="navTabRoutes" class="relative z-10 w-full flex items-center justify-between px-3.5 py-2.5 rounded-xl transition cursor-pointer bg-transparent tap-spring sidebar-tab-idle">
             <div class="flex items-center gap-3">
               <i data-lucide="map-pin" class="w-4 h-4"></i>
               <span>Routes</span>
             </div>
           </button>
 
-          <button onclick="switchLifeTab('health')" id="navTabHealth" class="relative z-10 w-full flex items-center justify-between px-3.5 py-2.5 rounded-xl transition cursor-pointer text-[#6F7C6B] hover:text-[#352116] hover:bg-[#E2E5DE] tap-spring">
+          <button onclick="switchLifeTab('health')" id="navTabHealth" class="relative z-10 w-full flex items-center justify-between px-3.5 py-2.5 rounded-xl transition cursor-pointer bg-transparent tap-spring sidebar-tab-idle">
             <div class="flex items-center gap-3">
               <i data-lucide="heart-pulse" class="w-4 h-4"></i>
               <span>Health</span>
             </div>
           </button>
 
-          <button onclick="switchLifeTab('study')" id="navTabStudy" class="relative z-10 w-full flex items-center justify-between px-3.5 py-2.5 rounded-xl transition cursor-pointer text-[#6F7C6B] hover:text-[#352116] hover:bg-[#E2E5DE] tap-spring">
+          <button onclick="switchLifeTab('study')" id="navTabStudy" class="relative z-10 w-full flex items-center justify-between px-3.5 py-2.5 rounded-xl transition cursor-pointer bg-transparent tap-spring sidebar-tab-idle">
             <div class="flex items-center gap-3">
               <i data-lucide="graduation-cap" class="w-4 h-4"></i>
               <span>HUST</span>
             </div>
           </button>
 
-          <button onclick="switchLifeTab('english')" id="navTabEnglish" class="relative z-10 w-full flex items-center justify-between px-3.5 py-2.5 rounded-xl transition cursor-pointer text-[#6F7C6B] hover:text-[#352116] hover:bg-[#E2E5DE] tap-spring">
+          <button onclick="switchLifeTab('english')" id="navTabEnglish" class="relative z-10 w-full flex items-center justify-between px-3.5 py-2.5 rounded-xl transition cursor-pointer bg-transparent tap-spring sidebar-tab-idle">
             <div class="flex items-center gap-3">
               <i data-lucide="mic" class="w-4 h-4"></i>
               <span>English</span>
             </div>
           </button>
 
-          <button onclick="switchLifeTab('journal')" id="navTabJournal" class="relative z-10 w-full flex items-center justify-between px-3.5 py-2.5 rounded-xl transition cursor-pointer text-[#6F7C6B] hover:text-[#352116] hover:bg-[#E2E5DE] tap-spring">
+          <button onclick="switchLifeTab('journal')" id="navTabJournal" class="relative z-10 w-full flex items-center justify-between px-3.5 py-2.5 rounded-xl transition cursor-pointer bg-transparent tap-spring sidebar-tab-idle">
             <div class="flex items-center gap-3">
               <i data-lucide="book-open" class="w-4 h-4"></i>
               <span>Journal</span>
@@ -376,8 +332,8 @@
 
 
 
-            <!-- Warm Dark Mode Toggle -->
-            <button id="themeToggleBtn" onclick="toggleWarmDarkMode()" title="Toggle Warm Dark Mode" class="w-9 h-9 rounded-xl bg-[#FFF9F6] hover:bg-[#F2E4DC] border border-[#BABDB2] flex items-center justify-center text-sm transition cursor-pointer shadow-2xs">
+            <!-- Studio Dark Mode Toggle -->
+            <button id="themeToggleBtn" onclick="toggleWarmDarkMode(event)" title="Toggle Dark Mode" class="w-9 h-9 rounded-xl bg-[#FFF9F6] hover:bg-[#F2E4DC] border border-[#BABDB2] flex items-center justify-center text-sm transition cursor-pointer shadow-2xs tap-spring">
               🌙
             </button>
 
@@ -2771,22 +2727,22 @@
     </div>
   </nav>
 
-  <!-- ================= PIN LOCK OVERLAY ================= -->
+  <!-- ================= PIN LOCK OVERLAY (Soft UI Sign In Card) ================= -->
   <div id="pinLockOverlay" class="hidden fixed inset-0 z-[999] bg-[#FFF0E9] flex items-center justify-center p-4 overflow-y-auto select-none">
-    <div class="w-full max-w-xs bg-[#FFF9F6] border border-[#BABDB2] rounded-3xl p-6 shadow-xl text-center space-y-5 my-auto">
-      <div class="w-12 h-12 rounded-2xl bg-[#EEF1ED] border border-[#CFD5CE] text-[#3E5247] flex items-center justify-center mx-auto">
-        <i data-lucide="lock" class="w-6 h-6"></i>
+    <div class="w-full max-w-xs bg-[#FFF9F6] border border-[#BABDB2] rounded-3xl p-6 sm:p-7 shadow-2xl text-center space-y-5 my-auto" style="box-shadow: var(--soft-shadow-lg), inset 0 1px 0 var(--soft-inner-highlight);">
+      <div class="w-11 h-11 rounded-2xl bg-[#F2E4DC] border border-[#BABDB2] text-[#352116] flex items-center justify-center mx-auto">
+        <i data-lucide="lock" class="w-5 h-5"></i>
       </div>
       <div>
-        <h2 class="text-lg font-extrabold text-[#352116] tracking-tight">Life Hub OS</h2>
-        <p class="text-xs text-[#6F7C6B] mt-1">Enter your PIN to unlock Life Hub OS</p>
+        <h2 class="text-lg font-extrabold text-[#352116] tracking-tight">Sign in</h2>
+        <p class="text-xs text-[#6F7C6B] mt-1">Enter your PIN to access Life Hub OS</p>
       </div>
 
       <form onsubmit="submitPinLogin(event)" class="space-y-4">
-        <input type="password" inputmode="numeric" id="pinLoginInput" autocomplete="current-password" placeholder="Enter PIN..." class="w-full text-center tracking-[0.35em] text-lg font-extrabold bg-[#FFF0E9] border border-[#BABDB2] rounded-2xl px-4 py-3 text-[#352116] outline-none focus:bg-[#FFF9F6] focus:border-[#3E5247] transition">
+        <input type="password" inputmode="numeric" id="pinLoginInput" autocomplete="current-password" placeholder="••••" class="w-full text-center tracking-[0.4em] text-lg font-extrabold bg-[#FFF0E9] border border-[#BABDB2] rounded-xl px-4 py-3 text-[#352116] outline-none transition">
         <p id="pinLoginError" class="hidden text-xs font-bold text-[#D05D0A]"></p>
-        <button type="submit" id="pinLoginSubmitBtn" class="w-full py-3 rounded-2xl bg-[#3E5247] text-[#FFF9F6] hover:bg-[#2F4037] font-bold text-sm shadow-sm transition cursor-pointer">
-          Unlock
+        <button type="submit" id="pinLoginSubmitBtn" class="w-full py-2.5 rounded-xl bg-[#2563EB] hover:bg-[#1D4ED8] text-white font-bold text-sm shadow-sm transition cursor-pointer tap-spring" style="background-color: #2563EB !important; color: #FFFFFF !important;">
+          Sign in
         </button>
       </form>
       <p class="text-[10px] text-[#6F7C6B]">Remembered for 30 days on this device</p>
@@ -2915,16 +2871,16 @@
   <div id="toastContainer" class="fixed top-4 right-4 z-50 flex flex-col gap-2 pointer-events-none max-w-sm"></div>
 
   <!-- Application Logic -->
-  <script src="/static/js/app.js?v=3.9.0"></script>
-  <script src="/static/js/life_hub.js?v=3.10.0"></script>
+  <script src="/static/js/app.js?v=3.9.1"></script>
+  <script src="/static/js/life_hub.js?v=3.10.1"></script>
   <script src="/static/js/realtime_sync.js?v=1.0.0"></script>
-  <script src="/static/js/calendar_budgets.js?v=3.8.0"></script>
+  <script src="/static/js/calendar_budgets.js?v=3.8.1"></script>
   <script src="/static/js/hust_academic.js?v=3.9.2"></script>
-  <script src="/static/js/location_tracker.js?v=1.0.2"></script>
+  <script src="/static/js/location_tracker.js?v=1.0.3"></script>
   <script src="/static/js/journal_timeline.js?v=1.0.0"></script>
   <script src="/static/js/exam_countdown.js?v=1.0.0"></script>
-  <script src="/static/js/health_sync.js?v=2.5.0"></script>
-  <script src="/static/js/english_tracker.js?v=3.6.0"></script>
+  <script src="/static/js/health_sync.js?v=2.5.1"></script>
+  <script src="/static/js/english_tracker.js?v=3.6.1"></script>
   <script src="/static/js/system_health.js"></script>
   <script src="/static/js/overview_bootstrap.js"></script>
   <script>

@@ -457,12 +457,17 @@
     if (bedEl) bedEl.textContent = (rec && rec.bed_time) ? `${rec.bed_time} Fell asleep` : (segs[0] ? `${segs[0].start} Fell asleep` : '--');
     if (wakeEl) wakeEl.textContent = (rec && rec.wake_time) ? `${rec.wake_time} Woke up` : (segs.length ? `${segs[segs.length - 1].end} Woke up` : '--');
 
+    const tokH = typeof window.getChartThemeTokens === 'function' ? window.getChartThemeTokens() : null;
+    const stColors = (tokH && tokH.isDark)
+      ? { deep: '#E4E4E7', light: '#A1A1AA', rem: '#52525B', awake: '#F87171' }
+      : { deep: '#18181B', light: '#52525B', rem: '#A1A1AA', awake: '#DC2626' };
+
     if (legendEl) {
       legendEl.innerHTML = `
-        <span class="inline-flex items-center gap-1.5"><span class="w-2.5 h-2.5 rounded-full bg-[#2A3B31]"></span>Deep ${deepM > 0 ? deepM + 'm' : ''}</span>
-        <span class="inline-flex items-center gap-1.5"><span class="w-2.5 h-2.5 rounded-full bg-[#567061]"></span>Light ${lightM > 0 ? lightM + 'm' : ''}</span>
-        <span class="inline-flex items-center gap-1.5"><span class="w-2.5 h-2.5 rounded-full bg-[#8FA899]"></span>REM ${remM > 0 ? remM + 'm' : ''}</span>
-        ${awakeM > 0 ? `<span class="inline-flex items-center gap-1.5"><span class="w-2.5 h-2.5 rounded-full bg-[#D05D0A]"></span>Awake ${awakeM}m</span>` : ''}
+        <span class="inline-flex items-center gap-1.5"><span class="w-2.5 h-2.5 rounded-full" style="background:${stColors.deep}"></span>Deep ${deepM > 0 ? deepM + 'm' : ''}</span>
+        <span class="inline-flex items-center gap-1.5"><span class="w-2.5 h-2.5 rounded-full" style="background:${stColors.light}"></span>Light ${lightM > 0 ? lightM + 'm' : ''}</span>
+        <span class="inline-flex items-center gap-1.5"><span class="w-2.5 h-2.5 rounded-full" style="background:${stColors.rem}"></span>REM ${remM > 0 ? remM + 'm' : ''}</span>
+        ${awakeM > 0 ? `<span class="inline-flex items-center gap-1.5"><span class="w-2.5 h-2.5 rounded-full" style="background:${stColors.awake}"></span>Awake ${awakeM}m</span>` : ''}
       `;
     }
 
@@ -485,15 +490,15 @@
 
     if (!segs.length) {
       if (tooltip) tooltip.classList.add('hidden');
-      svg.innerHTML = `<text x="${Math.round(vw / 2)}" y="${Math.round(vh / 2)}" text-anchor="middle" fill="#9BA59D" font-size="11" font-weight="600">No sleep stage timeline for this day.</text>`;
+      svg.innerHTML = `<text x="${Math.round(vw / 2)}" y="${Math.round(vh / 2)}" text-anchor="middle" fill="#A1A1AA" font-size="11" font-weight="600">No sleep stage timeline for this day.</text>`;
       return;
     }
 
     const STAGE_STYLE = {
-      awake: { label: 'Awake', color: '#D05D0A', topPct: 0.08, botPct: 0.24 },
-      rem:   { label: 'REM',   color: '#8FA899', topPct: 0.22, botPct: 0.44 },
-      light: { label: 'Light', color: '#567061', topPct: 0.46, botPct: 0.72 },
-      deep:  { label: 'Deep',  color: '#2A3B31', topPct: 0.74, botPct: 0.94 },
+      awake: { label: 'Awake', color: stColors.awake, topPct: 0.08, botPct: 0.24 },
+      rem:   { label: 'REM',   color: stColors.rem,   topPct: 0.22, botPct: 0.44 },
+      light: { label: 'Light', color: stColors.light, topPct: 0.46, botPct: 0.72 },
+      deep:  { label: 'Deep',  color: stColors.deep,  topPct: 0.74, botPct: 0.94 },
     };
 
     const padX = 8;
@@ -616,10 +621,13 @@
   function renderPeriodChart(metric) {
     const p = _periods[metric] || 'week';
     const off = _offsets[metric] || 0;
+    const tokens = typeof window.getChartThemeTokens === 'function' ? window.getChartThemeTokens() : null;
+    const primaryBarCol = tokens ? tokens.accentPrimary : '#18181B';
+    const warmBarCol = tokens ? tokens.accentWarm : '#DC2626';
 
     if (metric === 'steps') {
       const pd = buildCalendarPeriodData('steps', p, off);
-      _stepsChartInstance = renderPeriodBarChart('healthStepsChart', _stepsChartInstance, pd, '#3E5247', 'steps', false);
+      _stepsChartInstance = renderPeriodBarChart('healthStepsChart', _stepsChartInstance, pd, primaryBarCol, 'steps', false);
       const lbl = document.getElementById('healthStepsPeriodLabel');
       const tot = document.getElementById('healthStepsSummaryTotal');
       const avg = document.getElementById('healthStepsSummaryAvg');
@@ -648,7 +656,7 @@
           renderSleepScheduleChart();
         } else {
           const pd = buildCalendarPeriodData('sleep', p, off);
-          _sleepChartInstance = renderPeriodBarChart('healthSleepChart', _sleepChartInstance, pd, '#3E5247', 'hours', true);
+          _sleepChartInstance = renderPeriodBarChart('healthSleepChart', _sleepChartInstance, pd, primaryBarCol, 'hours', true);
           const lbl = document.getElementById('healthSleepPeriodLabel');
           const tot = document.getElementById('healthSleepSummaryTotal');
           const avg = document.getElementById('healthSleepSummaryAvg');
@@ -661,7 +669,7 @@
       }
     } else if (metric === 'calories') {
       const pd = buildCalendarPeriodData('calories', p, off);
-      _calChartInstance = renderPeriodBarChart('healthCaloriesChart', _calChartInstance, pd, '#D05D0A', 'kcal', false);
+      _calChartInstance = renderPeriodBarChart('healthCaloriesChart', _calChartInstance, pd, warmBarCol, 'kcal', false);
       const lbl = document.getElementById('healthCaloriesPeriodLabel');
       const tot = document.getElementById('healthCaloriesSummaryTotal');
       const avg = document.getElementById('healthCaloriesSummaryAvg');
@@ -804,7 +812,7 @@
           {
             label: 'Heart Rate Range (bpm)',
             data: rangeData,
-            backgroundColor: '#D05D0A',
+            backgroundColor: tokens ? tokens.accentWarm : '#DC2626',
             borderRadius: 6,
             borderSkipped: false,
             minBarLength: 5,
@@ -1426,6 +1434,7 @@
   function renderWorkoutAreaChart(canvasId, labels, data, colorHex, fillRgba, unit) {
     const canvas = document.getElementById(canvasId);
     if (!canvas || !window.Chart) return;
+    const tokens = typeof window.getChartThemeTokens === 'function' ? window.getChartThemeTokens() : null;
     const ch = new window.Chart(canvas.getContext('2d'), {
       type: 'line',
       data: {
@@ -1449,6 +1458,11 @@
         plugins: {
           legend: { display: false },
           tooltip: {
+            backgroundColor: tokens ? tokens.tooltipBg : '#18181B',
+            titleColor: tokens ? tokens.tooltipTitle : '#FFFFFF',
+            bodyColor: tokens ? tokens.tooltipBody : '#E4E4E7',
+            borderColor: tokens ? tokens.tooltipBorder : 'rgba(255,255,255,0.1)',
+            borderWidth: 1,
             usePointStyle: true,
             boxWidth: 8,
             boxHeight: 8,
@@ -1461,12 +1475,12 @@
         },
         scales: {
           x: {
-            ticks: { maxTicksLimit: 6, color: '#6F7C6B', font: { size: 10 } },
+            ticks: { maxTicksLimit: 6, color: tokens ? tokens.muted : '#71717A', font: { size: 10 } },
             grid: { display: false },
           },
           y: {
-            ticks: { maxTicksLimit: 4, color: '#6F7C6B', font: { size: 10 } },
-            grid: { color: 'rgba(186,189,178,0.28)' },
+            ticks: { maxTicksLimit: 4, color: tokens ? tokens.muted : '#71717A', font: { size: 10 } },
+            grid: { color: tokens ? tokens.gridAlpha : 'rgba(24,24,27,0.06)' },
           },
         },
       },
@@ -1552,9 +1566,10 @@
     }
 
     container.innerHTML = cHtml;
-    if (spd.length) renderWorkoutAreaChart('workoutChartSpeed', labels, spd, '#D05D0A', 'rgba(208,93,10,0.16)', 'km/h');
-    if (alt.length) renderWorkoutAreaChart('workoutChartElev', labels, alt, '#3E5247', 'rgba(62,82,71,0.16)', 'm');
-    if (hr.length) renderWorkoutAreaChart('workoutChartHr', labels, hr, '#C0392B', 'rgba(192,57,43,0.16)', 'bpm');
+    const wt = typeof window.getChartThemeTokens === 'function' ? window.getChartThemeTokens() : null;
+    if (spd.length) renderWorkoutAreaChart('workoutChartSpeed', labels, spd, wt ? wt.accentPrimary : '#18181B', wt && wt.isDark ? 'rgba(244,244,245,0.14)' : 'rgba(24,24,27,0.10)', 'km/h');
+    if (alt.length) renderWorkoutAreaChart('workoutChartElev', labels, alt, wt ? wt.accentSecondary : '#52525B', wt && wt.isDark ? 'rgba(161,161,170,0.14)' : 'rgba(82,82,91,0.10)', 'm');
+    if (hr.length) renderWorkoutAreaChart('workoutChartHr', labels, hr, wt ? wt.accentWarm : '#DC2626', wt && wt.isDark ? 'rgba(248,113,113,0.16)' : 'rgba(220,38,38,0.12)', 'bpm');
   }
 
   function renderWorkoutDetail(w) {
@@ -1760,12 +1775,12 @@
         _workoutLeafletMap = map;
         L.tileLayer('https://{s}.tile.openstreetmap.org/{z}/{x}/{y}.png', { maxZoom: 19 }).addTo(map);
         if (pts.length > 1) {
-          const line = L.polyline(pts, { color: '#D05D0A', weight: 4, opacity: 0.9 }).addTo(map);
-          L.circleMarker(pts[0], { radius: 5, color: '#3E5247', fillColor: '#3E5247', fillOpacity: 1 }).addTo(map);
-          L.circleMarker(pts[pts.length - 1], { radius: 5, color: '#D05D0A', fillColor: '#D05D0A', fillOpacity: 1 }).addTo(map);
+          const line = L.polyline(pts, { color: '#18181B', weight: 4, opacity: 0.9 }).addTo(map);
+          L.circleMarker(pts[0], { radius: 5, color: '#059669', fillColor: '#059669', fillOpacity: 1 }).addTo(map);
+          L.circleMarker(pts[pts.length - 1], { radius: 5, color: '#DC2626', fillColor: '#DC2626', fillOpacity: 1 }).addTo(map);
           map.fitBounds(line.getBounds(), { padding: [18, 18] });
         } else if (startLl) {
-          L.circleMarker([Number(startLl[0]), Number(startLl[1])], { radius: 6, color: '#D05D0A', fillColor: '#D05D0A', fillOpacity: 1 }).addTo(map);
+          L.circleMarker([Number(startLl[0]), Number(startLl[1])], { radius: 6, color: '#18181B', fillColor: '#18181B', fillOpacity: 1 }).addTo(map);
         }
         setTimeout(() => { try { map.invalidateSize(); } catch (_) {} }, 120);
       }).catch((err) => {
@@ -1886,25 +1901,11 @@
   };
 
   window.addEventListener('lh:themechange', () => {
-    const tokens = typeof window.getChartThemeTokens === 'function' ? window.getChartThemeTokens() : null;
-    const apply = (inst) => {
-      if (!inst || typeof window.applyThemeToChart !== 'function') return;
-      if (inst === _sleepChartInstance && inst.config && inst.config.type === 'line' && tokens && inst.data && inst.data.datasets) {
-        if (inst.data.datasets[0]) {
-          inst.data.datasets[0].borderColor = tokens.accentPrimary;
-          inst.data.datasets[0].backgroundColor = tokens.accentPrimary;
-        }
-        if (inst.data.datasets[1]) {
-          inst.data.datasets[1].borderColor = tokens.accentWarm;
-          inst.data.datasets[1].backgroundColor = tokens.accentWarm;
-        }
-      }
-      window.applyThemeToChart(inst, { alphaGrid: true });
-    };
-    apply(_stepsChartInstance);
-    apply(_sleepChartInstance);
-    apply(_calChartInstance);
-    apply(_hrChartInstance);
+    renderPeriodChart('steps');
+    renderPeriodChart('sleep');
+    renderPeriodChart('calories');
+    const chosen = _healthHistory.find((h) => h.date === _selectedDate) || _healthHistory[0];
+    if (chosen) renderHrChart(chosen);
   });
 
   document.addEventListener('DOMContentLoaded', () => {

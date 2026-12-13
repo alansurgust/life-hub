@@ -731,19 +731,44 @@ async function deleteAiMemory(id) {
   await loadAiMemories();
 }
 
-// ================= WARM DARK MODE =================
+// ================= STUDIO DARK MODE WITH RADIAL REVEAL =================
 function _syncThemeColorMeta(isDark) {
   const meta = document.querySelector('meta[name="theme-color"]');
-  if (meta) meta.setAttribute('content', isDark ? '#1A1614' : '#FFF0E9');
+  if (meta) meta.setAttribute('content', isDark ? '#111113' : '#F3F3F1');
 }
 
-function toggleWarmDarkMode() {
+function _applyThemeToggleDom() {
   const isDark = document.documentElement.classList.toggle('warm-dark');
   localStorage.setItem('lh_theme', isDark ? 'warm-dark' : 'light');
   _syncThemeColorMeta(isDark);
   const btn = document.getElementById('themeToggleBtn');
   if (btn) btn.textContent = isDark ? '☀️' : '🌙';
   window.dispatchEvent(new CustomEvent('lh:themechange', { detail: { isDark } }));
+}
+
+function toggleWarmDarkMode(ev) {
+  let x = window.innerWidth - 36;
+  let y = 28;
+  const btn = document.getElementById('themeToggleBtn');
+  if (ev && typeof ev.clientX === 'number' && ev.clientX > 0) {
+    x = ev.clientX;
+    y = ev.clientY;
+  } else if (btn) {
+    const r = btn.getBoundingClientRect();
+    if (r.width > 0) {
+      x = r.left + r.width / 2;
+      y = r.top + r.height / 2;
+    }
+  }
+  document.documentElement.style.setProperty('--theme-wave-x', `${Math.round(x)}px`);
+  document.documentElement.style.setProperty('--theme-wave-y', `${Math.round(y)}px`);
+
+  const reduced = typeof window.matchMedia === 'function' && window.matchMedia('(prefers-reduced-motion: reduce)').matches;
+  if (!reduced && typeof document.startViewTransition === 'function') {
+    document.startViewTransition(() => _applyThemeToggleDom());
+  } else {
+    _applyThemeToggleDom();
+  }
 }
 
 document.addEventListener('DOMContentLoaded', () => {

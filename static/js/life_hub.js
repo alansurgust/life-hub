@@ -94,7 +94,7 @@ function triggerDopamineCheck(element, x, y) {
     y = rect.top + rect.height / 2;
   }
 
-  const colors = ['#6F7C6B', '#E7A366', '#D05D0A', '#3E5247', '#D05D0A', '#3E5247'];
+  const colors = ['#18181B', '#52525B', '#A1A1AA', '#059669', '#27272A', '#71717A'];
   for (let i = 0; i < 6; i++) {
     const angle = (i / 6) * 2 * Math.PI + (Math.random() * 0.4 - 0.2);
     const dist = 24 + Math.random() * 18;
@@ -197,12 +197,12 @@ function displayTodoCategory(name) {
 }
 
 const VINTAGE_CATEGORY_PALETTE = {
-  'Công việc': { color: '#3E5247', bg: '#EEF1ED', border: '#BABDB2', chartColor: '#3E5247', dot: 'bg-[#3E5247]' },
-  'Học tập': { color: '#9E4405', bg: '#FCF0E3', border: '#E7A366', chartColor: '#E7A366', dot: 'bg-[#E7A366]' },
-  'Sức khỏe': { color: '#3E5247', bg: '#EEF1ED', border: '#9BA59D', chartColor: '#6F7C6B', dot: 'bg-[#6F7C6B]' },
-  'Cá nhân': { color: '#D05D0A', bg: '#FCEEED', border: '#F7D9C4', chartColor: '#D05D0A', dot: 'bg-[#D05D0A]' },
-  'Tài chính': { color: '#B34E06', bg: '#FCEEED', border: '#F7D9C4', chartColor: '#B34E06', dot: 'bg-[#D05D0A]' },
-  'Khác': { color: '#6F7C6B', bg: '#F2E4DC', border: '#BABDB2', chartColor: '#9BA59D', dot: 'bg-[#9BA59D]' }
+  'Công việc': { color: '#18181B', bg: '#F4F4F5', border: '#E4E4E7', chartColor: '#18181B', dot: 'bg-[#18181B]' },
+  'Học tập': { color: '#3F3F46', bg: '#F4F4F5', border: '#E4E4E7', chartColor: '#52525B', dot: 'bg-[#52525B]' },
+  'Sức khỏe': { color: '#059669', bg: '#ECFDF5', border: '#A7F3D0', chartColor: '#10B981', dot: 'bg-[#10B981]' },
+  'Cá nhân': { color: '#52525B', bg: '#F4F4F5', border: '#D4D4D8', chartColor: '#71717A', dot: 'bg-[#71717A]' },
+  'Tài chính': { color: '#D97706', bg: '#FFFBEB', border: '#FDE68A', chartColor: '#F59E0B', dot: 'bg-[#F59E0B]' },
+  'Khác': { color: '#71717A', bg: '#F7F7F5', border: '#E4E4E7', chartColor: '#A1A1AA', dot: 'bg-[#A1A1AA]' }
 };
 
 function getCategoryBadgeHtml(catName) {
@@ -581,23 +581,23 @@ function switchLifeTab(tabName) {
   // Immediately spring slide navigation indicator pill on both desktop & mobile
   updateSlidingPills(tabName);
 
-  // Update sidebar active classes immediately
+  // Update sidebar active classes immediately (Soft UI elevated pill pairs with dark ink in Light, light ink in Dark)
   tabs.forEach(t => {
     const btn = document.getElementById(`navTab${t.charAt(0).toUpperCase() + t.slice(1)}`);
     if (btn) {
       if (t === tabName) {
-        btn.className = 'relative z-10 w-full flex items-center justify-between px-3.5 py-2.5 rounded-xl transition cursor-pointer text-[#FFF9F6] bg-transparent tap-spring';
+        btn.className = 'relative z-10 w-full flex items-center justify-between px-3.5 py-2.5 rounded-xl transition cursor-pointer bg-transparent tap-spring sidebar-tab-active';
       } else {
-        btn.className = 'relative z-10 w-full flex items-center justify-between px-3.5 py-2.5 rounded-xl transition cursor-pointer text-[#6F7C6B] hover:text-[#352116] hover:bg-[#E2E5DE]/40 bg-transparent tap-spring';
+        btn.className = 'relative z-10 w-full flex items-center justify-between px-3.5 py-2.5 rounded-xl transition cursor-pointer bg-transparent tap-spring sidebar-tab-idle';
       }
     }
   });
 
-  // Update sidebar badge styling to match active/inactive pill background
+  // Update sidebar badge styling cleanly
   const dashBadge = document.getElementById('sidebarDashBadge');
-  if (dashBadge) dashBadge.className = tabName === 'dashboard' ? 'text-[10px] px-2 py-0.5 rounded-full font-bold bg-white/20 text-[#FFF9F6]' : 'text-[10px] px-2 py-0.5 rounded-full font-bold bg-[#BABDB2] text-[#352116]';
+  if (dashBadge) dashBadge.className = 'text-[10px] px-2 py-0.5 rounded-full font-bold bg-[#F2E4DC] text-[#352116]';
   const todosBadge = document.getElementById('sidebarTodosBadge');
-  if (todosBadge) todosBadge.className = tabName === 'todos' ? 'text-[10px] px-2 py-0.5 rounded-full font-bold bg-white/20 text-[#FFF9F6]' : 'text-[10px] px-2 py-0.5 rounded-full font-bold bg-[#BABDB2] text-[#352116]';
+  if (todosBadge) todosBadge.className = 'text-[10px] px-2 py-0.5 rounded-full font-bold bg-[#F2E4DC] text-[#352116]';
 
   // Update mobile bottom navigation bar active button state and center active tab in view
   tabs.forEach(t => {
@@ -675,6 +675,40 @@ function switchLifeTab(tabName) {
 
   const oldBoxes = getBoxChildren(oldSec);
 
+  const triggerSectionStagger = (sec) => {
+    if (!sec) return;
+    if (typeof window.matchMedia === 'function' && window.matchMedia('(prefers-reduced-motion: reduce)').matches) return;
+    const targets = [];
+    Array.from(sec.children).forEach((el) => {
+      if (el.nodeType !== 1 || el.classList.contains('hidden')) return;
+      if (el.classList.contains('grid') && el.children.length > 0 && el.children.length <= 6) {
+        Array.from(el.children).forEach((child) => {
+          if (child.nodeType === 1 && !child.classList.contains('hidden')) targets.push(child);
+        });
+      } else if (el.id === 'notebookJournalView' || el.id === 'plannerTodosView' || el.id === 'plannerHabitsView') {
+        Array.from(el.children).forEach((child) => {
+          if (child.nodeType === 1 && !child.classList.contains('hidden')) targets.push(child);
+        });
+      } else {
+        targets.push(el);
+      }
+    });
+    targets.forEach((card, idx) => {
+      card.classList.remove('soft-card-enter');
+      void card.offsetWidth;
+      card.style.animationDelay = `${Math.min(idx, 8) * 28}ms`;
+      card.classList.add('soft-card-enter');
+      const cleanup = () => {
+        card.classList.remove('soft-card-enter');
+        card.style.animationDelay = '';
+        card.removeEventListener('animationend', cleanup);
+      };
+      card.addEventListener('animationend', cleanup);
+      setTimeout(cleanup, 500 + Math.min(idx, 8) * 28);
+    });
+  };
+  window.triggerSectionStagger = triggerSectionStagger;
+
   const showNewSection = () => {
     if (currentTransitionId !== tabSwitchTransitionId) return;
 
@@ -690,12 +724,13 @@ function switchLifeTab(tabName) {
     }
     window.scrollTo(0, 0);
 
-    // Instant tab switch (zero exit/enter lag)
+    // Switch active tab and play staggered Soft UI card entrance
     tabs.forEach(t => {
       const s = document.getElementById(`section-${t}`);
       if (s) {
         if (t === tabName) {
           s.classList.remove('hidden');
+          triggerSectionStagger(s);
         } else {
           s.classList.add('hidden');
         }
@@ -1445,8 +1480,8 @@ function renderTodoCharts(stats) {
             {
               label: 'Completed',
               data: completedData,
-              backgroundColor: '#6F7C6B',
-              hoverBackgroundColor: '#6F7C6B',
+              backgroundColor: theme ? theme.accentPrimary : '#18181B',
+              hoverBackgroundColor: theme ? theme.accentPrimary : '#27272A',
               borderRadius: { topLeft: 6, topRight: 6, bottomLeft: 0, bottomRight: 0 },
               borderSkipped: 'bottom',
               borderWidth: 0,
@@ -1459,8 +1494,8 @@ function renderTodoCharts(stats) {
             {
               label: 'Carried over',
               data: backlogData,
-              backgroundColor: '#D05D0A',
-              hoverBackgroundColor: '#B34E06',
+              backgroundColor: '#71717A',
+              hoverBackgroundColor: '#52525B',
               borderRadius: function(ctx) {
                 const idx = ctx.dataIndex;
                 const topVal = (ctx.chart.data.datasets[2]?.data?.[idx]) || 0;
@@ -1479,8 +1514,8 @@ function renderTodoCharts(stats) {
             {
               label: 'New today',
               data: newData,
-              backgroundColor: '#E7A366',
-              hoverBackgroundColor: '#D05D0A',
+              backgroundColor: '#D4D4D8',
+              hoverBackgroundColor: '#A1A1AA',
               borderRadius: { topLeft: 6, topRight: 6, bottomLeft: 0, bottomRight: 0 },
               borderSkipped: 'bottom',
               borderWidth: 0,
@@ -2433,14 +2468,20 @@ function renderHabitAreaChart(chartData) {
     habitCharts.area = null;
   }
 
+  const habitTheme = typeof window.getChartThemeTokens === 'function' ? window.getChartThemeTokens() : null;
   const ctx = canvas.getContext('2d');
   const gradHeight = canvas.clientHeight || 180;
   const gradient = ctx.createLinearGradient(0, 0, 0, gradHeight);
-  gradient.addColorStop(0, 'rgba(111, 124, 107, 0.42)'); // Top: soft vintage sage
-  gradient.addColorStop(0.65, 'rgba(111, 124, 107, 0.12)');
-  gradient.addColorStop(1, 'rgba(111, 124, 107, 0.01)');  // Bottom: transparent
-
-  const habitTheme = typeof window.getChartThemeTokens === 'function' ? window.getChartThemeTokens() : null;
+  if (habitTheme && habitTheme.isDark) {
+    gradient.addColorStop(0, 'rgba(244, 244, 245, 0.24)');
+    gradient.addColorStop(0.65, 'rgba(244, 244, 245, 0.06)');
+    gradient.addColorStop(1, 'rgba(244, 244, 245, 0.0)');
+  } else {
+    gradient.addColorStop(0, 'rgba(24, 24, 27, 0.16)');
+    gradient.addColorStop(0.65, 'rgba(24, 24, 27, 0.04)');
+    gradient.addColorStop(1, 'rgba(24, 24, 27, 0.0)');
+  }
+  const lineCol = habitTheme ? habitTheme.accentPrimary : '#18181B';
   habitCharts.area = new Chart(ctx, {
     type: 'line',
     data: {
@@ -2451,16 +2492,16 @@ function renderHabitAreaChart(chartData) {
           data: completed,
           fill: true,
           backgroundColor: gradient,
-          borderColor: '#6F7C6B',
-          borderWidth: 2.5,
+          borderColor: lineCol,
+          borderWidth: 2,
           tension: 0.35,
-          pointBackgroundColor: habitTheme ? habitTheme.surface : '#FFF9F6',
-          pointBorderColor: '#6F7C6B',
+          pointBackgroundColor: habitTheme ? habitTheme.surface : '#FFFFFF',
+          pointBorderColor: lineCol,
           pointBorderWidth: 2,
           pointRadius: 3,
           pointHoverRadius: 5.5,
-          pointHoverBackgroundColor: '#6F7C6B',
-          pointHoverBorderColor: habitTheme ? habitTheme.surface : '#FFF9F6',
+          pointHoverBackgroundColor: lineCol,
+          pointHoverBorderColor: habitTheme ? habitTheme.surface : '#FFFFFF',
           pointHoverBorderWidth: 2
         }
       ]

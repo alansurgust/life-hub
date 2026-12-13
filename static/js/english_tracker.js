@@ -38,11 +38,11 @@ const engState = {
 };
 
 const ENG_SERIES_META = [
-  { key: 'average', label: 'Average', color: '#3E5247' },
-  { key: 'pronunciation', label: 'Pronunciation', color: '#D05D0A' },
-  { key: 'vocabulary', label: 'Vocabulary', color: '#6F7C6B' },
-  { key: 'grammar', label: 'Grammar', color: '#C98349' },
-  { key: 'fluency', label: 'Fluency', color: '#8A5A44' },
+  { key: 'average', label: 'Average', color: '#18181B' },
+  { key: 'pronunciation', label: 'Pronunciation', color: '#DC2626' },
+  { key: 'vocabulary', label: 'Vocabulary', color: '#52525B' },
+  { key: 'grammar', label: 'Grammar', color: '#D97706' },
+  { key: 'fluency', label: 'Fluency', color: '#059669' },
 ];
 
 function _engEsc(str) {
@@ -275,6 +275,13 @@ function renderEnglishTrendChart(ordered = _engSortedSessions()) {
     }));
 
   if (engState.trendChart) engState.trendChart.destroy();
+  const engTheme = typeof window.getChartThemeTokens === 'function' ? window.getChartThemeTokens() : null;
+  datasets.forEach(ds => {
+    if (ds.label === 'Average' && engTheme) {
+      ds.borderColor = engTheme.accentPrimary;
+      ds.backgroundColor = engTheme.accentPrimary;
+    }
+  });
   engState.trendChart = new Chart(canvas.getContext('2d'), {
     type: 'line',
     data: { labels, datasets },
@@ -285,27 +292,39 @@ function renderEnglishTrendChart(ordered = _engSortedSessions()) {
       plugins: {
         legend: { display: false },
         tooltip: {
-          backgroundColor: '#352116',
-          titleColor: '#FFF9F6',
-          bodyColor: '#FFF0E9',
-          borderColor: '#BABDB2',
+          backgroundColor: engTheme ? engTheme.tooltipBg : '#18181B',
+          titleColor: engTheme ? engTheme.tooltipTitle : '#FFFFFF',
+          bodyColor: engTheme ? engTheme.tooltipBody : '#E4E4E7',
+          borderColor: engTheme ? engTheme.tooltipBorder : 'rgba(255,255,255,0.1)',
           borderWidth: 1,
           padding: 10,
           cornerRadius: 8,
         },
       },
       scales: {
-        x: { grid: { display: false }, ticks: { color: '#6F7C6B', font: { size: 11 } } },
+        x: { grid: { display: false }, ticks: { color: engTheme ? engTheme.muted : '#71717A', font: { size: 11 } } },
         y: {
           min: 0,
           max: 10,
-          ticks: { stepSize: 2, color: '#6F7C6B', font: { size: 11 } },
-          grid: { color: '#F2E4DC' },
+          ticks: { stepSize: 2, color: engTheme ? engTheme.muted : '#71717A', font: { size: 11 } },
+          grid: { color: engTheme ? engTheme.grid : 'rgba(24,24,27,0.06)' },
         },
       },
     },
   });
 }
+
+window.addEventListener('lh:themechange', () => {
+  if (engState.trendChart && typeof window.applyThemeToChart === 'function') {
+    const t = window.getChartThemeTokens();
+    const avgDs = (engState.trendChart.data.datasets || []).find(d => d.label === 'Average');
+    if (avgDs) {
+      avgDs.borderColor = t.accentPrimary;
+      avgDs.backgroundColor = t.accentPrimary;
+    }
+    window.applyThemeToChart(engState.trendChart);
+  }
+});
 
 function renderEnglishSkillBars(ordered = _engSortedSessions()) {
   const wrap = document.getElementById('engSkillBars');
@@ -317,10 +336,10 @@ function renderEnglishSkillBars(ordered = _engSortedSessions()) {
 
   const latest = ordered[ordered.length - 1];
   const skills = [
-    { key: 'pronunciation', label: 'Pronunciation', color: '#D05D0A' },
-    { key: 'vocabulary', label: 'Vocabulary', color: '#6F7C6B' },
-    { key: 'grammar', label: 'Grammar', color: '#C98349' },
-    { key: 'fluency', label: 'Fluency', color: '#3E5247' },
+    { key: 'pronunciation', label: 'Pronunciation', color: '#DC2626' },
+    { key: 'vocabulary', label: 'Vocabulary', color: '#52525B' },
+    { key: 'grammar', label: 'Grammar', color: '#D97706' },
+    { key: 'fluency', label: 'Fluency', color: '#059669' },
   ];
 
   wrap.innerHTML = skills.map(sk => {

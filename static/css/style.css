@@ -1,72 +1,380 @@
 /* ==========================================================================
-   THE VINTAGE PALETTE DESIGN SYSTEM
-   Inspired by: alexpate/awesome-design-systems
-   Palette: Timeless Editorial Vintage (8 Core Swatches + Warm Paper Canvas)
+   SOFT UI STUDIO DESIGN SYSTEM (Classic Monochrome + Fluid Motion)
+   Preserves 100% layout/grid/card sizing while upgrading visual polish & motion
    ========================================================================== */
 
 :root {
-  /* Vintage Canvas & Surfaces */
-  --vintage-bg: #FFF0E9;              /* Warm Parchment / Retro Paper Canvas */
-  --vintage-surface: #FFF9F6;         /* Pure Warm Ivory Card Surface */
-  --vintage-surface-muted: #F2E4DC;   /* Subtle Secondary Paper Surface */
-  --vintage-surface-subtle: #F7EAE3;  /* Inset / Table Header Tone */
+  /* Soft UI Light Mode Tokens */
+  --soft-bg: #F3F3F1;                  /* Neutral Studio Canvas */
+  --soft-sidebar: #EAEAE8;             /* Recessed Left Rail */
+  --soft-surface: #FFFFFF;             /* Pure Elevated Soft Card */
+  --soft-surface-muted: #F7F7F5;       /* Soft Inset Tile / Nested Panel */
+  --soft-surface-subtle: #EFEFED;      /* Secondary Pill / Hover Tint */
 
-  /* Vintage Borders */
-  --vintage-border: #BABDB2;          /* Soft Tactile Paper Border */
-  --vintage-border-strong: #9BA59D;   /* Pronounced Vintage Outline */
-  --vintage-border-focus: #D05D0A;    /* Terracotta Focus Outline */
+  /* Soft Hairline Borders & Top Specular Edge */
+  --soft-border: rgba(24, 24, 27, 0.085);
+  --soft-border-strong: rgba(24, 24, 27, 0.16);
+  --soft-border-focus: #18181B;
+  --soft-inner-highlight: rgba(255, 255, 255, 0.92);
 
-  /* Vintage Typography Inks */
-  --vintage-text: #352116;            /* Deep Warm Espresso Ink (Primary) */
-  --vintage-text-muted: #6F7C6B;      /* Warm Sepia (Secondary / Caption) */
-  --vintage-text-subtle: #9BA59D;     /* Faded Vintage Ink */
+  /* Typography Inks (Classic Monochrome) */
+  --soft-text: #18181B;                /* Zinc-900 Crisp Primary Ink */
+  --soft-text-muted: #71717A;          /* Zinc-500 Secondary Ink */
+  --soft-text-subtle: #A1A1AA;         /* Zinc-400 Subtle Caption */
 
-  /* 8 Authentic Vintage Palette Swatches */
-  --vintage-swatch-1-sage: #6F7C6B;   /* Swatch 1: Sage Slate Green */
-  --vintage-swatch-2-gold: #E7A366;   /* Swatch 2: Vintage Mustard Gold */
-  --vintage-swatch-3-terracotta: #D05D0A; /* Swatch 3: Terracotta Red */
-  --vintage-swatch-4-olive: #3E5247;  /* Swatch 4: Heritage Olive Moss */
-  --vintage-swatch-5-rust: #D05D0A;   /* Swatch 5: Warm Amber Rust */
-  --vintage-swatch-6-sienna: #D05D0A; /* Swatch 6: Tobacco / Warm Sienna */
-  --vintage-swatch-7-brick: #B34E06;  /* Swatch 7: Vintage Brick Crimson */
-  --vintage-swatch-8-espresso: #3E5247; /* Swatch 8: Deep Mahogany */
+  /* Primary Charcoal Accent & Muted Semantic Accents */
+  --soft-accent: #18181B;
+  --soft-accent-hover: #27272A;
+  --soft-accent-text: #FFFFFF;
 
-  /* Deep Forest Accent (for primary buttons & logo) */
-  --vintage-forest: #3E5247;
-  --vintage-forest-hover: #2F4037;
+  --soft-positive: #059669;
+  --soft-positive-bg: #ECFDF5;
+  --soft-negative: #DC2626;
+  --soft-negative-bg: #FEF2F2;
+  --soft-warn: #D97706;
+  --soft-warn-bg: #FFFBEB;
 
-  /* Vintage Paper Elevation / Shadows */
-  --vintage-shadow-xs: 0 1px 2px rgba(62, 82, 71, 0.04);
-  --vintage-shadow-sm: 0 2px 6px rgba(62, 82, 71, 0.05), 0 1px 2px rgba(62, 82, 71, 0.03);
-  --vintage-shadow-md: 0 6px 18px rgba(62, 82, 71, 0.06), 0 2px 6px rgba(62, 82, 71, 0.04);
-  --vintage-shadow-lg: 0 14px 32px rgba(62, 82, 71, 0.09), 0 4px 10px rgba(62, 82, 71, 0.05);
+  /* Soft Diffused Multi-Layer Elevation */
+  --soft-shadow-xs: 0 1px 2px rgba(0, 0, 0, 0.03);
+  --soft-shadow-sm: 0 1px 3px rgba(0, 0, 0, 0.045), 0 4px 12px rgba(0, 0, 0, 0.025);
+  --soft-shadow-md: 0 8px 24px rgba(0, 0, 0, 0.06), 0 2px 6px rgba(0, 0, 0, 0.03);
+  --soft-shadow-lg: 0 20px 44px -8px rgba(0, 0, 0, 0.11), 0 6px 16px -2px rgba(0, 0, 0, 0.045);
+
+  /* Legacy alias variables for backward compatibility */
+  --vintage-bg: var(--soft-bg);
+  --vintage-surface: var(--soft-surface);
+  --vintage-surface-muted: var(--soft-surface-muted);
+  --vintage-surface-subtle: var(--soft-surface-subtle);
+  --vintage-border: var(--soft-border);
+  --vintage-border-strong: var(--soft-border-strong);
+  --vintage-border-focus: var(--soft-border-focus);
+  --vintage-text: var(--soft-text);
+  --vintage-text-muted: var(--soft-text-muted);
+  --vintage-text-subtle: var(--soft-text-subtle);
+  --vintage-forest: var(--soft-accent);
+  --vintage-forest-hover: var(--soft-accent-hover);
+
+  /* Radial View Transition Origin */
+  --theme-wave-x: 92vw;
+  --theme-wave-y: 28px;
+}
+
+html.warm-dark {
+  /* Studio Matte Dark Mode Tokens */
+  --soft-bg: #111113;
+  --soft-sidebar: #161618;
+  --soft-surface: #1C1C1F;
+  --soft-surface-muted: #242428;
+  --soft-surface-subtle: #2C2C31;
+
+  --soft-border: rgba(255, 255, 255, 0.085);
+  --soft-border-strong: rgba(255, 255, 255, 0.16);
+  --soft-border-focus: #E4E4E7;
+  --soft-inner-highlight: rgba(255, 255, 255, 0.055);
+
+  --soft-text: #F4F4F5;
+  --soft-text-muted: #A1A1AA;
+  --soft-text-subtle: #71717A;
+
+  --soft-accent: #27272A;
+  --soft-accent-hover: #3F3F46;
+  --soft-accent-text: #F4F4F5;
+
+  --soft-positive: #34D399;
+  --soft-positive-bg: rgba(16, 185, 129, 0.14);
+  --soft-negative: #F87171;
+  --soft-negative-bg: rgba(239, 68, 68, 0.14);
+  --soft-warn: #FBBF24;
+  --soft-warn-bg: rgba(245, 158, 11, 0.14);
+
+  --soft-shadow-xs: 0 1px 2px rgba(0, 0, 0, 0.3);
+  --soft-shadow-sm: 0 2px 6px rgba(0, 0, 0, 0.35), 0 1px 2px rgba(0, 0, 0, 0.25);
+  --soft-shadow-md: 0 8px 24px rgba(0, 0, 0, 0.48), 0 2px 6px rgba(0, 0, 0, 0.3);
+  --soft-shadow-lg: 0 22px 48px rgba(0, 0, 0, 0.68);
 }
 
 @layer base {
   body {
-    font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, "Helvetica Neue", sans-serif;
-    background-color: var(--vintage-bg);
-    color: var(--vintage-text);
+    font-family: 'Plus Jakarta Sans', -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, "Helvetica Neue", sans-serif;
+    background-color: var(--soft-bg);
+    color: var(--soft-text);
     -webkit-font-smoothing: antialiased;
     -moz-osx-font-smoothing: grayscale;
   }
 }
 
-/* Typography - Clean Vietnamese-compatible Font Family */
-.font-serif-vintage {
-  font-family: 'Newsreader', 'Georgia', 'Cambria', serif;
-  letter-spacing: -0.015em;
+/* ==========================================================================
+   SEMANTIC CLASS REMAPPING (Zero Layout Change -> Pure Soft UI Restyling)
+   ========================================================================== */
+
+body,
+.bg-\[\#FFF0E9\] {
+  background-color: var(--soft-bg) !important;
+  color: var(--soft-text);
 }
 
-/* Tabular figures for financial numbers */
+.bg-\[\#F5E6DF\] {
+  background-color: var(--soft-sidebar) !important;
+  color: var(--soft-text);
+}
+
+.bg-\[\#FFF9F6\],
+.bg-white {
+  background-color: var(--soft-surface) !important;
+  color: var(--soft-text);
+}
+
+/* Soft nested surfaces & opacity shades */
+.bg-\[\#FFF0E9\]\/20,
+.bg-\[\#FFF0E9\]\/25,
+.bg-\[\#FFF0E9\]\/30,
+.bg-\[\#FFF0E9\]\/40,
+.bg-\[\#FFF0E9\]\/50,
+.bg-\[\#FFF0E9\]\/60,
+.bg-\[\#FFF0E9\]\/70,
+.bg-\[\#FFF0E9\]\/75 {
+  background-color: var(--soft-surface-muted) !important;
+}
+
+.bg-\[\#FFF9F6\]\/80,
+.bg-\[\#FFF9F6\]\/85,
+.bg-\[\#FFF9F6\]\/90,
+.bg-\[\#FFF9F6\]\/95 {
+  background-color: rgba(255, 255, 255, 0.88) !important;
+}
+
+html.warm-dark .bg-\[\#FFF9F6\]\/80,
+html.warm-dark .bg-\[\#FFF9F6\]\/85,
+html.warm-dark .bg-\[\#FFF9F6\]\/90,
+html.warm-dark .bg-\[\#FFF9F6\]\/95 {
+  background-color: rgba(28, 28, 31, 0.88) !important;
+}
+
+.bg-\[\#F2E4DC\],
+.bg-\[\#F2E4DC\]\/40,
+.bg-\[\#F2E4DC\]\/60,
+.bg-\[\#F2E4DC\]\/70,
+.bg-\[\#F7EAE3\] {
+  background-color: var(--soft-surface-muted) !important;
+  color: var(--soft-text);
+}
+
+.bg-\[\#EEF1ED\],
+.bg-\[\#E2E5DE\],
+.bg-\[\#E2E8E0\] {
+  background-color: var(--soft-surface-subtle) !important;
+  color: var(--soft-text);
+}
+
+.bg-\[\#FCF0E3\],
+.bg-\[\#FCF0E3\]\/40 {
+  background-color: var(--soft-warn-bg) !important;
+  color: var(--soft-warn) !important;
+}
+
+.bg-\[\#FCEEED\] {
+  background-color: var(--soft-negative-bg) !important;
+  color: var(--soft-negative) !important;
+}
+
+/* Primary Buttons & Dark Solid Pills */
+.bg-\[\#3E5247\],
+.bg-\[\#352116\],
+.bg-\[\#2F4037\],
+.bg-\[\#5A7264\] {
+  background-color: var(--soft-accent) !important;
+  color: var(--soft-accent-text) !important;
+}
+
+html.warm-dark .bg-\[\#3E5247\],
+html.warm-dark .bg-\[\#352116\],
+html.warm-dark .bg-\[\#2F4037\],
+html.warm-dark .bg-\[\#5A7264\] {
+  border-color: var(--soft-border-strong) !important;
+}
+
+.hover\:bg-\[\#2F4037\]:hover,
+.hover\:bg-\[\#352116\]:hover,
+.hover\:bg-\[\#3E5247\]:hover {
+  background-color: var(--soft-accent-hover) !important;
+}
+
+/* Muted Accent & Semantic Pills */
+.bg-\[\#6F7C6B\] {
+  background-color: #27272A !important;
+  color: #FFFFFF !important;
+}
+
+html.warm-dark .bg-\[\#6F7C6B\] {
+  background-color: #3F3F46 !important;
+  color: #F4F4F5 !important;
+}
+
+.bg-\[\#D05D0A\],
+.bg-\[\#B34E06\] {
+  background-color: #DC2626 !important;
+  color: #FFFFFF !important;
+}
+
+html.warm-dark .bg-\[\#D05D0A\],
+html.warm-dark .bg-\[\#B34E06\] {
+  background-color: #B91C1C !important;
+  color: #FFFFFF !important;
+}
+
+.hover\:bg-\[\#B34E06\]:hover {
+  background-color: #B91C1C !important;
+}
+
+.bg-\[\#E7A366\] {
+  background-color: #71717A !important;
+}
+
+.bg-\[\#BABDB2\],
+.bg-\[\#BABDB2\]\/30,
+.bg-\[\#BABDB2\]\/60 {
+  background-color: var(--soft-surface-subtle) !important;
+}
+
+/* Text Ink Remapping */
+.text-\[\#352116\],
+.text-\[\#3E5247\],
+.text-\[\#111111\] {
+  color: var(--soft-text) !important;
+}
+
+.text-\[\#6F7C6B\],
+.text-\[\#8A5A44\] {
+  color: var(--soft-text-muted) !important;
+}
+
+.text-\[\#9BA59D\] {
+  color: var(--soft-text-subtle) !important;
+}
+
+.text-\[\#D05D0A\],
+.text-\[\#B34E06\],
+.text-\[\#9E4405\] {
+  color: var(--soft-negative) !important;
+}
+
+.text-\[\#FFF9F6\],
+.text-\[\#FFF0E9\] {
+  color: var(--soft-accent-text) !important;
+}
+
+.text-\[\#E7A366\] {
+  color: var(--soft-text-muted) !important;
+}
+
+/* Preserve white text inside dark/colored buttons & badges */
+.bg-\[\#3E5247\] .text-\[\#FFF9F6\],
+.bg-\[\#352116\] .text-\[\#FFF9F6\],
+.bg-\[\#D05D0A\] .text-\[\#FFF9F6\],
+button.bg-\[\#3E5247\],
+button.bg-\[\#352116\] {
+  color: var(--soft-accent-text) !important;
+}
+
+/* Override Dashboard Hero Gradient to clean Soft UI card */
+.from-\[\#FFF9F6\].via-\[\#FFF0E9\].to-\[\#F2E4DC\] {
+  background-image: none !important;
+  background-color: var(--soft-surface) !important;
+}
+
+/* Hairline Borders */
+.border-\[\#BABDB2\],
+.border-\[\#BABDB2\]\/40,
+.border-\[\#BABDB2\]\/50,
+.border-\[\#BABDB2\]\/60,
+.border-\[\#BABDB2\]\/70,
+.border-\[\#BABDB2\]\/80,
+.border-\[\#CFD5CE\],
+.border-\[\#E2E8E0\] {
+  border-color: var(--soft-border) !important;
+}
+
+.border-\[\#3E5247\] {
+  border-color: var(--soft-border-strong) !important;
+}
+
+.hover\:border-\[\#3E5247\]:hover,
+.hover\:border-\[\#BABDB2\]:hover {
+  border-color: var(--soft-border-strong) !important;
+}
+
+.hover\:bg-\[\#F2E4DC\]:hover,
+.hover\:bg-\[\#F2E4DC\]\/30:hover,
+.hover\:bg-\[\#F2E4DC\]\/60:hover,
+.hover\:bg-\[\#F2E4DC\]\/70:hover,
+.hover\:bg-\[\#E2E5DE\]:hover,
+.hover\:bg-\[\#E2E5DE\]\/40:hover,
+.hover\:bg-\[\#E7D6CC\]:hover,
+.hover\:bg-\[\#FFF0E9\]:hover,
+.hover\:bg-\[\#FFF0E9\]\/60:hover,
+.hover\:bg-\[\#FFF0E9\]\/70:hover,
+.hover\:bg-white:hover,
+.hover\:bg-\[\#FFF9F6\]:hover {
+  background-color: var(--soft-surface-subtle) !important;
+}
+
+.hover\:text-\[\#352116\]:hover,
+.hover\:text-\[\#3E5247\]:hover {
+  color: var(--soft-text) !important;
+}
+
+.ring-\[\#D05D0A\] {
+  --tw-ring-color: var(--soft-text) !important;
+}
+
+/* Form Inputs & Soft Focus Rings */
+input:not([type="checkbox"]):not([type="radio"]),
+select,
+textarea {
+  background-color: var(--soft-surface-muted);
+  color: var(--soft-text);
+  border-color: var(--soft-border);
+  transition: border-color 0.18s ease, box-shadow 0.18s ease, background-color 0.18s ease;
+}
+
+input:not([type="checkbox"]):not([type="radio"]):focus,
+select:focus,
+textarea:focus {
+  background-color: var(--soft-surface) !important;
+  border-color: var(--soft-border-strong) !important;
+  box-shadow: 0 0 0 3px rgba(24, 24, 27, 0.07) !important;
+}
+
+html.warm-dark input:not([type="checkbox"]):not([type="radio"]):focus,
+html.warm-dark select:focus,
+html.warm-dark textarea:focus {
+  box-shadow: 0 0 0 3px rgba(255, 255, 255, 0.08) !important;
+}
+
+/* Soft UI Card Elevation with Top Specular Edge */
+.rounded-2xl.bg-\[\#FFF9F6\],
+.rounded-3xl.bg-\[\#FFF9F6\],
+.rounded-2xl.bg-white,
+.rounded-3xl.bg-white,
+.from-\[\#FFF9F6\].rounded-3xl,
+.card-vintage {
+  box-shadow: inset 0 1px 0 var(--soft-inner-highlight), var(--soft-shadow-sm) !important;
+}
+
+/* Typography Utilities */
+.font-serif-vintage {
+  font-family: 'Plus Jakarta Sans', 'Inter', -apple-system, BlinkMacSystemFont, sans-serif;
+  letter-spacing: -0.02em;
+}
+
 .tabular-nums {
   font-variant-numeric: tabular-nums;
 }
 
-/* Custom Vintage Scrollbar */
+/* Subtle Clean Scrollbar */
 ::-webkit-scrollbar {
-  width: 7px;
-  height: 7px;
+  width: 6px;
+  height: 6px;
 }
 
 ::-webkit-scrollbar-track {
@@ -74,12 +382,30 @@
 }
 
 ::-webkit-scrollbar-thumb {
-  background: #BABDB2;
+  background: rgba(113, 113, 122, 0.28);
   border-radius: 9999px;
-  border: 1px solid #F2E4DC;
 }
 
-/* Subtle animation for today's active check ring */
+::-webkit-scrollbar-thumb:hover {
+  background: rgba(113, 113, 122, 0.46);
+}
+
+/* Keep table rows & interactive cards feeling tactile */
+table tbody tr {
+  transition: background-color 0.14s ease;
+}
+
+.card-hover {
+  transition: transform 0.22s cubic-bezier(0.22, 1, 0.36, 1), box-shadow 0.22s ease, border-color 0.22s ease;
+}
+
+.card-hover:hover {
+  transform: translateY(-2px);
+  box-shadow: inset 0 1px 0 var(--soft-inner-highlight), var(--soft-shadow-md) !important;
+  border-color: var(--soft-border-strong) !important;
+}
+
+/* Subtle ring pulse */
 @keyframes pulseSubtle {
   0%, 100% { transform: scale(1); }
   50% { transform: scale(1.06); }
@@ -89,25 +415,89 @@
   animation: pulseSubtle 2.8s infinite ease-in-out;
 }
 
-::-webkit-scrollbar-thumb:hover {
-  background: #9BA59D;
+/* ==========================================================================
+   SOFT UI MOTION SYSTEM (Reference Video Transitions & Micro-interactions)
+   ========================================================================== */
+
+/* 1. Radial View Transition Wave (Light <-> Dark & PIN Unlock) */
+::view-transition-old(root),
+::view-transition-new(root) {
+  animation: none;
+  mix-blend-mode: normal;
 }
 
-/* Vintage Paper Card Hover Animation */
-.card-hover {
-  transition: all 0.22s cubic-bezier(0.16, 1, 0.3, 1);
+::view-transition-old(root) {
+  z-index: 1;
 }
 
-.card-hover:hover {
-  transform: translateY(-2px);
-  box-shadow: var(--vintage-shadow-md);
-  border-color: var(--vintage-border-strong);
+::view-transition-new(root) {
+  z-index: 999;
+  animation: softRadialReveal 0.48s cubic-bezier(0.22, 1, 0.36, 1) both;
 }
 
-/* Toast Slide In */
+@keyframes softRadialReveal {
+  from {
+    clip-path: circle(0px at var(--theme-wave-x, 92vw) var(--theme-wave-y, 28px));
+  }
+  to {
+    clip-path: circle(150vmax at var(--theme-wave-x, 92vw) var(--theme-wave-y, 28px));
+  }
+}
+
+@keyframes pinOverlayMorphOut {
+  0% {
+    opacity: 1;
+    clip-path: circle(150vmax at 50% 50%);
+    transform: scale(1);
+  }
+  100% {
+    opacity: 0;
+    clip-path: circle(0px at 50% 48%);
+    transform: scale(1.02);
+  }
+}
+
+.pin-unlock-morph {
+  animation: pinOverlayMorphOut 0.42s cubic-bezier(0.22, 1, 0.36, 1) forwards;
+  pointer-events: none;
+}
+
+/* 2. Staggered Card Entrance on Tab Switch */
+@keyframes softCardEnter {
+  0% {
+    opacity: 0;
+    transform: translateY(11px) scale(0.992);
+  }
+  100% {
+    opacity: 1;
+    transform: translateY(0) scale(1);
+  }
+}
+
+.soft-card-enter {
+  animation: softCardEnter 0.3s cubic-bezier(0.22, 1, 0.36, 1) both;
+  will-change: transform, opacity;
+}
+
+/* Legacy tab classes kept for backward compatibility */
+.tab-box-exit {
+  animation: tabBoxFadeOutUp 0.16s cubic-bezier(0.4, 0, 0.2, 1) both;
+  pointer-events: none;
+}
+
+.tab-box-enter {
+  animation: softCardEnter 0.28s cubic-bezier(0.22, 1, 0.36, 1) both;
+}
+
+@keyframes tabBoxFadeOutUp {
+  0% { opacity: 1; transform: translateY(0); }
+  100% { opacity: 0; transform: translateY(-10px); }
+}
+
+/* 3. Toast Slide In */
 @keyframes slideIn {
   from {
-    transform: translateY(-12px) scale(0.96);
+    transform: translateY(-10px) scale(0.96);
     opacity: 0;
   }
   to {
@@ -117,14 +507,14 @@
 }
 
 .toast-enter {
-  animation: slideIn 0.25s cubic-bezier(0.16, 1, 0.3, 1) forwards;
+  animation: slideIn 0.26s cubic-bezier(0.22, 1, 0.36, 1) forwards;
 }
 
-/* Dropdown menu animation */
+/* 4. Frosted Dropdown Animation */
 @keyframes dropDown {
   from {
     opacity: 0;
-    transform: translateY(6px) scale(0.97);
+    transform: translateY(-4px) scale(0.97);
   }
   to {
     opacity: 1;
@@ -133,47 +523,38 @@
 }
 
 .dropdown-enter {
-  animation: dropDown 0.16s cubic-bezier(0.16, 1, 0.3, 1) forwards;
+  animation: dropDown 0.18s cubic-bezier(0.22, 1, 0.36, 1) forwards;
+  backdrop-filter: blur(12px);
+  -webkit-backdrop-filter: blur(12px);
 }
 
-/* Vintage Skeleton loading */
+/* 5. Neutral Soft Skeleton Shimmer */
 @keyframes vintageShimmer {
-  0% {
-    background-position: -200% 0;
-  }
-  100% {
-    background-position: 200% 0;
-  }
+  0% { background-position: -200% 0; }
+  100% { background-position: 200% 0; }
 }
 
 .skeleton {
-  background: linear-gradient(90deg, #F7EAE3 25%, #F2E4DC 50%, #F7EAE3 75%);
+  background: linear-gradient(90deg, #EFEFED 25%, #E6E6E3 50%, #EFEFED 75%);
   background-size: 200% 100%;
-  animation: vintageShimmer 1.8s infinite;
+  animation: vintageShimmer 1.6s infinite;
 }
 
 html.warm-dark .skeleton {
-  background: linear-gradient(90deg, #2A2421 25%, #352D29 50%, #2A2421 75%);
+  background: linear-gradient(90deg, #242428 25%, #2E2E34 50%, #242428 75%);
   background-size: 200% 100%;
 }
 
-/* Dopamine Check Bounce & Tactile Interactions */
+/* 6. Checkmark Bounce & Tactile Feedback */
 @keyframes checkBounce {
   0% { transform: scale(1); }
-  35% { transform: scale(1.32) rotate(-6deg); }
-  70% { transform: scale(0.92) rotate(3deg); }
+  35% { transform: scale(1.26) rotate(-5deg); }
+  70% { transform: scale(0.94) rotate(2deg); }
   100% { transform: scale(1) rotate(0deg); }
 }
 
 .animate-check-bounce {
-  animation: checkBounce 0.38s cubic-bezier(0.175, 0.885, 0.32, 1.275) forwards;
-}
-
-/* Enhanced Soft Elevation & Contrast for Ivory/White Cards */
-.bg-\[\#FFF9F6\],
-.bg-white,
-.card-vintage {
-  box-shadow: 0 1px 3px rgba(62, 82, 71, 0.05), 0 5px 16px rgba(62, 82, 71, 0.045);
+  animation: checkBounce 0.36s cubic-bezier(0.175, 0.885, 0.32, 1.275) forwards;
 }
 
 /* Swipe Actions on Mobile */
@@ -184,43 +565,14 @@ html.warm-dark .skeleton {
 }
 
 .swipe-item-content {
-  transition: transform 0.22s cubic-bezier(0.16, 1, 0.3, 1);
+  transition: transform 0.22s cubic-bezier(0.22, 1, 0.36, 1);
   will-change: transform;
 }
 
-/* Tab Switching Transitions: Smooth Staggered Fade Up & Out / Float Up & In */
-@keyframes tabBoxFadeOutUp {
-  0% {
-    opacity: 1;
-    transform: translateY(0);
-  }
-  100% {
-    opacity: 0;
-    transform: translateY(-20px);
-  }
-}
+/* ==========================================================================
+   MOBILE VIEWPORT STABILIZATION & SAFE AREA (iPhone / iPad PWA)
+   ========================================================================== */
 
-@keyframes tabBoxFadeInUp {
-  0% {
-    opacity: 0;
-    transform: translateY(24px);
-  }
-  100% {
-    opacity: 1;
-    transform: translateY(0);
-  }
-}
-
-.tab-box-exit {
-  animation: tabBoxFadeOutUp 0.2s cubic-bezier(0.4, 0, 0.2, 1) both;
-  pointer-events: none;
-}
-
-.tab-box-enter {
-  animation: tabBoxFadeInUp 0.32s cubic-bezier(0.16, 1, 0.3, 1) both;
-}
-
-/* Mobile Viewport Stabilization - Lock horizontal jitter & wobble */
 html, body {
   position: fixed;
   inset: 0;
@@ -246,10 +598,6 @@ html, body {
   -webkit-overflow-scrolling: touch;
 }
 
-
-/* ==========================================================================
-   SAFE AREA & MOBILE HEADER OPTIMIZATIONS (iPhone Notch & Dynamic Island)
-   ========================================================================== */
 .app-top-header {
   padding-top: env(safe-area-inset-top, 0px);
   padding-left: env(safe-area-inset-left, 0px);
@@ -273,7 +621,6 @@ html, body {
 
 @media (max-width: 767px) {
   .app-top-header {
-    /* Guaranteed generous clearance under iPhone status bar, clock, notch & Dynamic Island */
     padding-top: max(env(safe-area-inset-top, 0px), 44px) !important;
     padding-bottom: 6px !important;
   }
@@ -287,9 +634,6 @@ html, body {
   .app-top-header #reloadBtn {
     display: none !important;
   }
-}
-
-@media (max-width: 767px) {
   #mainScrollArea {
     padding-bottom: calc(6.2rem + env(safe-area-inset-bottom, 0px)) !important;
   }
@@ -300,7 +644,7 @@ html, body {
   }
 }
 
-/* Clean Flat Mobile Bottom Navigation with Edge Fade Scroll Affordance */
+/* Mobile Flat Bottom Navigation with Edge Fade */
 .mobile-flat-nav {
   padding-bottom: max(0.375rem, env(safe-area-inset-bottom));
 }
@@ -326,17 +670,18 @@ html, body {
   gap: 2px;
   padding: 6px 8px;
   border-radius: 12px;
-  color: #6F7C6B;
+  color: var(--soft-text-muted);
   font-size: 10px;
   font-weight: 700;
   line-height: 1.1;
-  transition: background-color 140ms ease, color 140ms ease;
+  transition: background-color 160ms ease, color 160ms ease, transform 140ms ease, box-shadow 160ms ease;
   cursor: pointer;
 }
 
 .mobile-flat-nav__item[aria-selected="true"] {
-  background-color: #3E5247;
-  color: #FFF9F6;
+  background-color: var(--soft-accent);
+  color: var(--soft-accent-text);
+  box-shadow: var(--soft-shadow-xs);
 }
 
 @media (min-width: 768px) {
@@ -350,13 +695,13 @@ html, body {
   }
 }
 
-/* Minimalist Hairline Borders & Clean Elevation */
+/* Minimalist Hairline Borders */
 .border-hairline {
-  border-color: rgba(111, 124, 107, 0.16) !important;
+  border-color: var(--soft-border) !important;
 }
 
 .border-hairline-subtle {
-  border-color: rgba(111, 124, 107, 0.09) !important;
+  border-color: rgba(24, 24, 27, 0.05) !important;
 }
 
 /* Modal Responsive Dialog */
@@ -381,49 +726,71 @@ html, body {
   }
 }
 
-
 /* ==========================================================================
-   ANIMATE-UI INTEGRATION SYSTEM (Micro-interactions & Physics Springs)
-   Inspired by: imskyleen/animate-ui
+   SIDEBAR FLOATING SOFT PILL & MICRO-INTERACTIONS
    ========================================================================== */
 
-/* 1. SLIDING PILL INDICATOR (Sidebar) */
+/* Elevated Pure White Soft Pill in Sidebar (matches reference 00:06/00:09) */
 .sidebar-nav-pill {
   position: absolute;
   top: 0;
   left: 12px;
   right: 12px;
-  background: #3E5247;
+  background: #FFFFFF;
+  border: 1px solid rgba(24, 24, 27, 0.06);
   border-radius: 12px;
   pointer-events: none;
   z-index: 1;
-  transition: transform 0.32s cubic-bezier(0.34, 1.4, 0.64, 1), height 0.22s ease, opacity 0.2s ease;
+  transition: transform 0.34s cubic-bezier(0.22, 1, 0.36, 1), height 0.22s ease, opacity 0.2s ease;
   will-change: transform, height;
-  box-shadow: 0 4px 12px rgba(62, 82, 71, 0.2);
+  box-shadow: 0 2px 6px rgba(0, 0, 0, 0.055), 0 1px 2px rgba(0, 0, 0, 0.03), inset 0 1px 0 rgba(255, 255, 255, 0.9);
 }
 
-/* Icon spring bounce when tab becomes active */
+html.warm-dark .sidebar-nav-pill {
+  background: #242428;
+  border-color: rgba(255, 255, 255, 0.09);
+  box-shadow: 0 4px 12px rgba(0, 0, 0, 0.35), inset 0 1px 0 rgba(255, 255, 255, 0.07);
+}
+
+.sidebar-tab-active {
+  color: var(--soft-text) !important;
+  font-weight: 700 !important;
+}
+
+.sidebar-tab-idle {
+  color: var(--soft-text-muted) !important;
+}
+
+.sidebar-tab-idle:hover {
+  color: var(--soft-text) !important;
+  background-color: rgba(255, 255, 255, 0.55) !important;
+  transform: translateX(2px);
+}
+
+html.warm-dark .sidebar-tab-idle:hover {
+  background-color: rgba(255, 255, 255, 0.05) !important;
+}
+
 @keyframes springBounce {
   0% { transform: scale(1); }
-  30% { transform: scale(1.24) translateY(-2px); }
-  60% { transform: scale(0.92) translateY(1px); }
-  85% { transform: scale(1.04); }
+  30% { transform: scale(1.2) translateY(-1.5px); }
+  65% { transform: scale(0.95); }
   100% { transform: scale(1); }
 }
 
 .animate-spring-icon {
-  animation: springBounce 0.45s cubic-bezier(0.34, 1.56, 0.64, 1) forwards !important;
+  animation: springBounce 0.4s cubic-bezier(0.22, 1, 0.36, 1) forwards !important;
 }
 
-/* Tap Scale feedback on interactive buttons */
 .tap-spring {
-  transition: transform 0.14s cubic-bezier(0.16, 1, 0.3, 1) !important;
-}
-.tap-spring:active {
-  transform: scale(0.94) !important;
+  transition: transform 0.14s cubic-bezier(0.22, 1, 0.36, 1), background-color 0.16s ease, color 0.16s ease !important;
 }
 
-/* 2. RIPPLE & SPRING POP (Dopamine Checkmarks) */
+.tap-spring:active {
+  transform: scale(0.97) !important;
+}
+
+/* Interactive Ripple */
 .ripple-container {
   position: relative;
   overflow: hidden;
@@ -432,63 +799,52 @@ html, body {
 .ripple-wave {
   position: absolute;
   border-radius: 50%;
-  background: radial-gradient(circle, rgba(111, 124, 107, 0.35) 0%, rgba(111, 124, 107, 0) 70%);
+  background: radial-gradient(circle, rgba(24, 24, 27, 0.16) 0%, rgba(24, 24, 27, 0) 70%);
   transform: scale(0);
   pointer-events: none;
-  animation: rippleSpread 0.55s cubic-bezier(0.16, 1, 0.3, 1) forwards;
+  animation: rippleSpread 0.5s cubic-bezier(0.22, 1, 0.36, 1) forwards;
+}
+
+html.warm-dark .ripple-wave {
+  background: radial-gradient(circle, rgba(255, 255, 255, 0.2) 0%, rgba(255, 255, 255, 0) 70%);
 }
 
 @keyframes rippleSpread {
-  0% {
-    transform: scale(0);
-    opacity: 0.6;
-  }
-  100% {
-    transform: scale(2.8);
-    opacity: 0;
-  }
+  0% { transform: scale(0); opacity: 0.6; }
+  100% { transform: scale(2.8); opacity: 0; }
 }
 
-/* Checkmark spring explosion pop */
 @keyframes checkmarkPop {
-  0% { transform: scale(0.65) rotate(-12deg); opacity: 0.4; }
-  45% { transform: scale(1.36) rotate(6deg); opacity: 1; }
-  75% { transform: scale(0.94) rotate(-2deg); }
+  0% { transform: scale(0.7) rotate(-10deg); opacity: 0.4; }
+  45% { transform: scale(1.28) rotate(5deg); opacity: 1; }
+  75% { transform: scale(0.95) rotate(-2deg); }
   100% { transform: scale(1) rotate(0deg); opacity: 1; }
 }
 
 .animate-checkmark-pop {
-  animation: checkmarkPop 0.42s cubic-bezier(0.175, 0.885, 0.32, 1.275) forwards !important;
+  animation: checkmarkPop 0.38s cubic-bezier(0.175, 0.885, 0.32, 1.275) forwards !important;
 }
 
-/* Sparkle / Confetti particle */
 .sparkle-particle {
   position: fixed;
   border-radius: 50%;
   pointer-events: none;
   z-index: 9999;
-  animation: sparkleFly 0.65s cubic-bezier(0.16, 1, 0.3, 1) forwards;
+  animation: sparkleFly 0.6s cubic-bezier(0.22, 1, 0.36, 1) forwards;
 }
 
 @keyframes sparkleFly {
-  0% {
-    transform: translate(0, 0) scale(1);
-    opacity: 1;
-  }
-  100% {
-    transform: translate(var(--dx), var(--dy)) scale(0);
-    opacity: 0;
-  }
+  0% { transform: translate(0, 0) scale(1); opacity: 1; }
+  100% { transform: translate(var(--dx), var(--dy)) scale(0); opacity: 0; }
 }
 
-/* 3. ROLLING NUMBER COUNTER (Odometer/Ticker) */
 .number-counter {
   display: inline-block;
   font-variant-numeric: tabular-nums;
-  transition: color 0.3s ease;
+  transition: color 0.25s ease;
 }
 
-/* 4. SHINE EFFECT (CTA Buttons) */
+/* Subtle CTA Sheen (restrained for monochrome Soft UI) */
 .animate-shine {
   position: relative;
   overflow: hidden;
@@ -499,46 +855,37 @@ html, body {
   position: absolute;
   top: 0;
   left: 0;
-  width: 60%;
+  width: 55%;
   height: 100%;
-  background: linear-gradient(
-    90deg,
-    transparent 0%,
-    rgba(255, 255, 255, 0.22) 50%,
-    transparent 100%
-  );
-  transform: translateX(-160%) skewX(-24deg);
-  animation: shineGlide 4.5s infinite cubic-bezier(0.4, 0, 0.2, 1);
+  background: linear-gradient(90deg, transparent 0%, rgba(255, 255, 255, 0.14) 50%, transparent 100%);
+  transform: translateX(-170%) skewX(-24deg);
+  animation: shineGlide 5.5s infinite cubic-bezier(0.4, 0, 0.2, 1);
   pointer-events: none;
 }
 
 @keyframes shineGlide {
-  0%, 65% {
-    transform: translateX(-160%) skewX(-24deg);
-  }
-  85%, 100% {
-    transform: translateX(240%) skewX(-24deg);
-  }
+  0%, 72% { transform: translateX(-170%) skewX(-24deg); }
+  90%, 100% { transform: translateX(250%) skewX(-24deg); }
 }
 
-/* 5. MODAL SPRING SLIDE-UP & BOTTOM SHEET (iOS Physics) */
+/* Layered Soft Dialog & Nested Modal Depth */
 .modal-overlay-animate {
   opacity: 0;
   backdrop-filter: blur(0px);
   -webkit-backdrop-filter: blur(0px);
-  transition: opacity 0.28s cubic-bezier(0.16, 1, 0.3, 1), backdrop-filter 0.28s ease, -webkit-backdrop-filter 0.28s ease;
+  transition: opacity 0.24s cubic-bezier(0.22, 1, 0.36, 1), backdrop-filter 0.24s ease, -webkit-backdrop-filter 0.24s ease;
 }
 
 .modal-overlay-animate.modal-visible {
   opacity: 1;
-  backdrop-filter: blur(8px);
-  -webkit-backdrop-filter: blur(8px);
+  backdrop-filter: blur(10px);
+  -webkit-backdrop-filter: blur(10px);
 }
 
 .modal-content-animate {
   opacity: 0;
-  transform: translateY(18px) scale(0.94);
-  transition: transform 0.34s cubic-bezier(0.16, 1, 0.3, 1), opacity 0.26s ease;
+  transform: translateY(14px) scale(0.96);
+  transition: transform 0.3s cubic-bezier(0.22, 1, 0.36, 1), opacity 0.22s ease, filter 0.22s ease;
   will-change: transform, opacity;
 }
 
@@ -547,8 +894,14 @@ html, body {
   transform: translateY(0) scale(1);
 }
 
-/* Mobile-specific iOS Bottom Sheet Physics */
-@media (max-width: 768px) {
+/* Underlying modal smoothly recedes when nested confirmation/form modal opens */
+.modal-backdrop-dimmed > div {
+  transform: scale(0.975) translateY(-6px) !important;
+  filter: brightness(0.94);
+  transition: transform 0.28s cubic-bezier(0.22, 1, 0.36, 1), filter 0.28s ease !important;
+}
+
+@media (max-width: 767px) {
   .modal-dialog-bottomsheet {
     position: fixed !important;
     bottom: 0 !important;
@@ -559,12 +912,12 @@ html, body {
     margin: 0 !important;
     border-bottom-left-radius: 0 !important;
     border-bottom-right-radius: 0 !important;
-    border-top-left-radius: 28px !important;
-    border-top-right-radius: 28px !important;
+    border-top-left-radius: 26px !important;
+    border-top-right-radius: 26px !important;
     max-height: 90vh !important;
     max-height: 90dvh !important;
     transform: translateY(100%) !important;
-    transition: transform 0.36s cubic-bezier(0.16, 1, 0.3, 1), opacity 0.2s ease !important;
+    transition: transform 0.34s cubic-bezier(0.22, 1, 0.36, 1), opacity 0.2s ease !important;
     padding-bottom: max(env(safe-area-inset-bottom, 0px), 20px) !important;
   }
 
@@ -573,22 +926,21 @@ html, body {
     opacity: 1 !important;
   }
 
-  /* Sheet drag handle indicator */
   .sheet-handle {
     width: 36px;
     height: 4px;
     border-radius: 9999px;
-    background: #BABDB2;
+    background: var(--soft-border-strong);
     margin: 0 auto 12px auto;
   }
 }
 
-
 /* =========================================================================
-   UNIVERSAL MODERN VINTAGE CUSTOM DROPDOWN (100% Rounded & Soft Elevation)
+   UNIVERSAL SOFT UI CUSTOM DROPDOWN
    ========================================================================= */
+
 select {
-  border-radius: 14px !important;
+  border-radius: 12px !important;
 }
 
 .custom-dropdown-container {
@@ -609,28 +961,28 @@ select {
   align-items: center;
   justify-content: space-between;
   gap: 8px;
-  background: #FFF9F6;
-  border: 1px solid #BABDB2;
-  border-radius: 14px;
+  background: var(--soft-surface);
+  border: 1px solid var(--soft-border);
+  border-radius: 12px;
   padding: 6.5px 12px;
   font-size: 12px;
   font-weight: 600;
-  color: #352116;
-  transition: all 0.2s cubic-bezier(0.16, 1, 0.3, 1);
+  color: var(--soft-text);
+  transition: all 0.18s cubic-bezier(0.22, 1, 0.36, 1);
   cursor: pointer;
-  box-shadow: 0 1px 2px rgba(62, 82, 71, 0.04);
+  box-shadow: var(--soft-shadow-xs);
 }
 
 .custom-dropdown-trigger:hover {
-  border-color: #6F7C6B;
-  background: #FFF9F6;
+  border-color: var(--soft-border-strong);
+  background: var(--soft-surface);
 }
 
 .custom-dropdown-trigger:focus,
 .custom-dropdown-trigger.active {
-  border-color: #6F7C6B;
+  border-color: var(--soft-border-strong);
   outline: none;
-  box-shadow: 0 0 0 2px rgba(111, 124, 107, 0.18);
+  box-shadow: 0 0 0 3px rgba(24, 24, 27, 0.08);
 }
 
 .custom-dropdown-menu {
@@ -643,13 +995,15 @@ select {
   max-height: 250px;
   overscroll-behavior: contain;
   overflow-y: auto;
-  background: #FFF9F6;
-  border: 1px solid #BABDB2;
-  border-radius: 18px !important;
-  box-shadow: 0 16px 36px -4px rgba(62, 82, 71, 0.16), 0 8px 16px -2px rgba(62, 82, 71, 0.08);
-  padding: 6px;
+  background: rgba(255, 255, 255, 0.96);
+  backdrop-filter: blur(14px);
+  -webkit-backdrop-filter: blur(14px);
+  border: 1px solid var(--soft-border);
+  border-radius: 16px !important;
+  box-shadow: var(--soft-shadow-lg);
+  padding: 5px;
   z-index: 9999;
-  animation: dropdownFadeScale 0.18s cubic-bezier(0.16, 1, 0.3, 1);
+  animation: dropdownFadeScale 0.18s cubic-bezier(0.22, 1, 0.36, 1);
 }
 
 .custom-dropdown-menu::-webkit-scrollbar {
@@ -661,7 +1015,7 @@ select {
 }
 
 .custom-dropdown-menu::-webkit-scrollbar-thumb {
-  background: #BABDB2;
+  background: var(--soft-border-strong);
   border-radius: 9999px;
 }
 
@@ -680,23 +1034,23 @@ select {
   align-items: center;
   justify-content: space-between;
   gap: 10px;
-  padding: 8px 12px;
-  border-radius: 12px;
+  padding: 7.5px 11px;
+  border-radius: 10px;
   font-size: 12px;
   font-weight: 600;
-  color: #352116;
-  transition: all 0.15s ease;
+  color: var(--soft-text);
+  transition: background-color 0.14s ease, color 0.14s ease;
   cursor: pointer;
 }
 
 .custom-dropdown-item:hover {
-  background: #F7EAE3;
-  color: #2F4037;
+  background: var(--soft-surface-subtle);
+  color: var(--soft-text);
 }
 
 .custom-dropdown-item.selected {
-  background: rgba(111, 124, 107, 0.14);
-  color: #3E5247;
+  background: var(--soft-surface-muted);
+  color: var(--soft-text);
   font-weight: 700;
 }
 
@@ -711,55 +1065,22 @@ select {
   }
 }
 
-/* Warm Dark Mode: Custom Dropdowns & Leaflet Map */
-html.warm-dark .custom-dropdown-trigger {
-  background: #241F1C;
-  border-color: #4A403A;
-  color: #F5EBE6;
-  box-shadow: 0 1px 2px rgba(0, 0, 0, 0.25);
-}
-
-html.warm-dark .custom-dropdown-trigger:hover {
-  border-color: #7D8C79;
-  background: #2E2723;
-}
-
 html.warm-dark .custom-dropdown-trigger:focus,
 html.warm-dark .custom-dropdown-trigger.active {
-  border-color: #9DC4AE;
-  box-shadow: 0 0 0 2px rgba(157, 196, 174, 0.22);
+  box-shadow: 0 0 0 3px rgba(255, 255, 255, 0.1);
 }
 
 html.warm-dark .custom-dropdown-menu {
-  background: #241F1C;
-  border-color: #4A403A;
-  box-shadow: 0 16px 36px -4px rgba(0, 0, 0, 0.55), 0 8px 16px -2px rgba(0, 0, 0, 0.35);
+  background: rgba(28, 28, 31, 0.96);
 }
 
-html.warm-dark .custom-dropdown-menu::-webkit-scrollbar-thumb {
-  background: #4A403A;
-}
-
-html.warm-dark .custom-dropdown-item {
-  color: #F5EBE6;
-}
-
-html.warm-dark .custom-dropdown-item:hover {
-  background: #352D29;
-  color: #FFF9F6;
-}
-
-html.warm-dark .custom-dropdown-item.selected {
-  background: rgba(157, 196, 174, 0.18);
-  color: #9DC4AE;
-}
-
+/* Studio Dark Leaflet Map */
 html.warm-dark .leaflet-container {
-  background: #1A1614;
+  background: #111113;
 }
 
 html.warm-dark .leaflet-tile-pane {
-  filter: invert(100%) hue-rotate(180deg) brightness(92%) contrast(88%) sepia(14%);
+  filter: invert(100%) hue-rotate(180deg) brightness(90%) contrast(92%) grayscale(35%);
 }
 
 /* Reduced Motion Accessibility (WCAG 2.1) */
@@ -775,7 +1096,11 @@ html.warm-dark .leaflet-tile-pane {
   .animate-shine::after,
   .animate-pulse-subtle,
   .sparkle-particle,
-  .skeleton {
+  .skeleton,
+  .soft-card-enter {
+    animation: none !important;
+  }
+  ::view-transition-new(root) {
     animation: none !important;
   }
 }
