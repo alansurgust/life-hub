@@ -4,26 +4,27 @@
    ========================================================================== */
 
 :root {
-  /* Soft UI Light Mode Tokens */
-  --soft-bg: #E9ECE9;                  /* Neutral Studio Outer Canvas */
-  --soft-panel-bg: #F6F7F6;            /* Unified Right Main Rounded Card Surface */
-  --soft-sidebar: #E2E5E2;             /* Recessed Left Rail */
-  --soft-surface: #FFFFFF;             /* Pure Elevated Soft Card */
-  --soft-surface-muted: #F7F7F5;       /* Soft Inset Tile / Nested Panel */
-  --soft-surface-subtle: #EFEFED;      /* Secondary Pill / Hover Tint */
+  /* Option 1: Studio Neutral Classic (Light Mode) */
+  --soft-bg: #E6E9E6;                  /* Outer Studio Canvas */
+  --soft-panel-bg: #F4F5F4;            /* Unified Right Main Rounded Panel */
+  --soft-sidebar: #E1E4E1;             /* Recessed Left Rail */
+  --soft-surface: #FFFFFF;             /* Pure Elevated Card & Dock Capsule */
+  --soft-surface-muted: #F0F2F0;       /* Soft Inset Tile / Nested Panel */
+  --soft-surface-subtle: #E9ECE9;      /* Secondary Pill / Hover Tint */
 
   /* Soft Hairline Borders & Top Specular Edge */
-  --soft-border: rgba(24, 24, 27, 0.085);
+  --soft-border: rgba(24, 24, 27, 0.08);
   --soft-border-strong: rgba(24, 24, 27, 0.16);
   --soft-border-focus: #18181B;
-  --soft-inner-highlight: rgba(255, 255, 255, 0.92);
+  --soft-inner-highlight: rgba(255, 255, 255, 0.94);
 
-  /* Typography Inks (Classic Monochrome) */
+  /* Typography Inks (Monochrome Studio) */
   --soft-text: #18181B;                /* Zinc-900 Crisp Primary Ink */
   --soft-text-muted: #71717A;          /* Zinc-500 Secondary Ink */
   --soft-text-subtle: #A1A1AA;         /* Zinc-400 Subtle Caption */
+  --soft-neutral-strong: #27272A;      /* Neutral Dark Accent for Icons/Streaks */
 
-  /* Primary Charcoal Accent & Muted Semantic Accents */
+  /* Primary Charcoal Accent & Restrained Semantic Accents */
   --soft-accent: #18181B;
   --soft-accent-hover: #27272A;
   --soft-accent-text: #FFFFFF;
@@ -61,22 +62,23 @@
 }
 
 html.warm-dark {
-  /* Studio Matte Dark Mode Tokens */
-  --soft-bg: #0D0D0F;
-  --soft-panel-bg: #151518;
-  --soft-sidebar: #161618;
-  --soft-surface: #1C1C1F;
-  --soft-surface-muted: #242428;
-  --soft-surface-subtle: #2C2C31;
+  /* Option 1: Studio Neutral Classic (Dark Mode — clearer 3-layer separation) */
+  --soft-bg: #09090B;
+  --soft-panel-bg: #141417;
+  --soft-sidebar: #141417;
+  --soft-surface: #1D1D22;
+  --soft-surface-muted: #26262C;
+  --soft-surface-subtle: #2F2F37;
 
-  --soft-border: rgba(255, 255, 255, 0.085);
-  --soft-border-strong: rgba(255, 255, 255, 0.16);
+  --soft-border: rgba(255, 255, 255, 0.09);
+  --soft-border-strong: rgba(255, 255, 255, 0.18);
   --soft-border-focus: #E4E4E7;
-  --soft-inner-highlight: rgba(255, 255, 255, 0.055);
+  --soft-inner-highlight: rgba(255, 255, 255, 0.065);
 
   --soft-text: #F4F4F5;
   --soft-text-muted: #A1A1AA;
   --soft-text-subtle: #71717A;
+  --soft-neutral-strong: #E4E4E7;
 
   --soft-accent: #27272A;
   --soft-accent-hover: #3F3F46;
@@ -282,6 +284,21 @@ button.bg-\[\#352116\] {
 .from-\[\#FFF9F6\].via-\[\#FFF0E9\].to-\[\#F2E4DC\] {
   background-image: none !important;
   background-color: var(--soft-surface) !important;
+}
+
+/* Legacy fill & warm border cleanup for icons/cards */
+.fill-\[\#D05D0A\],
+.fill-\[\#E7A366\],
+.fill-\[\#6F7C6B\],
+.fill-\[\#3E5247\] {
+  fill: var(--soft-neutral-strong) !important;
+}
+
+.border-\[\#F7D9C4\],
+.border-\[\#E7A366\],
+.border-\[\#E7A366\]\/60,
+.border-\[\#FCEEED\] {
+  border-color: var(--soft-border) !important;
 }
 
 /* Hairline Borders */
@@ -797,14 +814,14 @@ html, body {
     padding-left: 12px;
   }
   .right-main-clip-host .app-top-header {
-    background-color: rgba(246, 247, 246, 0.92) !important;
+    background-color: rgba(244, 245, 244, 0.92) !important;
     box-shadow: none !important;
   }
   html.warm-dark .right-main-card {
-    filter: drop-shadow(0 12px 32px rgba(0, 0, 0, 0.55));
+    filter: drop-shadow(0 12px 32px rgba(0, 0, 0, 0.6));
   }
   html.warm-dark .right-main-clip-host .app-top-header {
-    background-color: rgba(21, 21, 24, 0.92) !important;
+    background-color: rgba(20, 20, 23, 0.92) !important;
   }
 }
 

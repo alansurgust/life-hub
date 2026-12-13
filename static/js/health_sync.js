@@ -623,7 +623,7 @@
     const off = _offsets[metric] || 0;
     const tokens = typeof window.getChartThemeTokens === 'function' ? window.getChartThemeTokens() : null;
     const primaryBarCol = tokens ? tokens.accentPrimary : '#18181B';
-    const warmBarCol = tokens ? tokens.accentWarm : '#DC2626';
+    const secondaryBarCol = tokens ? tokens.accentSecondary : '#52525B';
 
     if (metric === 'steps') {
       const pd = buildCalendarPeriodData('steps', p, off);
@@ -669,7 +669,7 @@
       }
     } else if (metric === 'calories') {
       const pd = buildCalendarPeriodData('calories', p, off);
-      _calChartInstance = renderPeriodBarChart('healthCaloriesChart', _calChartInstance, pd, warmBarCol, 'kcal', false);
+      _calChartInstance = renderPeriodBarChart('healthCaloriesChart', _calChartInstance, pd, secondaryBarCol, 'kcal', false);
       const lbl = document.getElementById('healthCaloriesPeriodLabel');
       const tot = document.getElementById('healthCaloriesSummaryTotal');
       const avg = document.getElementById('healthCaloriesSummaryAvg');
@@ -688,7 +688,7 @@
   window.setHealthCardPeriod = function (metric, period) {
     _periods[metric] = period;
     _offsets[metric] = 0;
-    const activeBg = metric === 'calories' ? 'bg-[#D05D0A]' : 'bg-[#3E5247]';
+    const activeBg = 'bg-[#3E5247]';
     document.querySelectorAll(`.health-pbtn-${metric}`).forEach((btn) => {
       const isAct = btn.getAttribute('data-period') === period;
       btn.className = isAct
@@ -812,7 +812,7 @@
           {
             label: 'Heart Rate Range (bpm)',
             data: rangeData,
-            backgroundColor: tokens ? tokens.accentWarm : '#DC2626',
+            backgroundColor: tokens ? tokens.accentSecondary : '#52525B',
             borderRadius: 6,
             borderSkipped: false,
             minBarLength: 5,
