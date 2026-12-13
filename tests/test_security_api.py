@@ -95,7 +95,7 @@ class TestSecurityAndApi(unittest.TestCase):
             self.assertEqual(r_sepay.status_code, 503, r_sepay.text)
 
             r_tg = client.post("/api/webhook/telegram", json={"update_id": 1})
-            self.assertEqual(r_tg.status_code, 503, r_tg.text)
+            self.assertIn(r_tg.status_code, (401, 503), r_tg.text)
 
     def test_sync_push_ssrf_guard(self):
         client = TestClient(main_mod.app)

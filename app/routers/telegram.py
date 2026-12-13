@@ -9,7 +9,8 @@ router = APIRouter()
 
 @router.post("/api/webhook/telegram")
 async def telegram_webhook(request: Request) -> Dict[str, Any]:
-    secret = os.environ.get("TELEGRAM_WEBHOOK_SECRET", "").strip()
+    from app.ai.telegram_bot import get_webhook_secret
+    secret = get_webhook_secret()
     if not secret:
         from app.main import is_cloud_instance
         if is_cloud_instance():

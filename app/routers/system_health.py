@@ -182,7 +182,8 @@ def compute_system_health(conn: Any = None) -> Dict[str, Any]:
 
         # Telegram webhook secret configured
         tg_bot_configured = bool(os.environ.get("TELEGRAM_BOT_TOKEN", "").strip())
-        tg_secret_configured = bool(os.environ.get("TELEGRAM_WEBHOOK_SECRET", "").strip())
+        from app.ai.telegram_bot import get_webhook_secret
+        tg_secret_configured = bool(get_webhook_secret())
         telegram: Dict[str, Any] = {
             "bot_configured": tg_bot_configured,
             "webhook_secret_configured": tg_secret_configured,

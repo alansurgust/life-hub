@@ -43,7 +43,29 @@ def _get_allowed_chat_ids() -> Set[str]:
 
 
 def get_webhook_secret() -> str:
-    return os.environ.get("TELEGRAM_WEBHOOK_SECRET", "").strip()
+    env_secret = os.environ.get("TELEGRAM_WEBHOOK_SECRET", "").strip()
+    if env_secret:
+        return env_secret
+    try:
+        conn = get_db_connection()
+        try:
+            row = conn.execute(
+                "SELECT value FROM settings WHERE key = 'telegram_webhook_secret'"
+            ).fetchone()
+            if row and str(row["value"] or "").strip():
+                return str(row["value"]).strip()
+            import secrets as _secrets
+            new_secret = _secrets.token_urlsafe(32)
+            conn.execute(
+                "INSERT OR REPLACE INTO settings (key, value) VALUES ('telegram_webhook_secret', ?)",
+                (new_secret,),
+            )
+            conn.commit()
+            return new_secret
+        finally:
+            conn.close()
+    except Exception:
+        return ""
 
 
 def _get_public_base_url() -> str:
