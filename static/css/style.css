@@ -731,7 +731,7 @@ html, body {
    ========================================================================== */
 
 #appSidebar.soft-capsule-rail {
-  width: 90px;
+  width: 94px;
   height: 100%;
   background: var(--soft-bg) !important;
   border-right: none !important;
@@ -792,7 +792,7 @@ html, body {
 .sidebar-dock-stack {
   width: 42px;
   margin: auto 0 auto 12px;
-  padding: 32px 0;
+  padding: 36px 0;
 }
 
 .sidebar-nav-list {
@@ -830,7 +830,7 @@ html.warm-dark .sidebar-dock-btn {
 }
 
 .sidebar-dock-btn.sidebar-tab-active {
-  transform: translate3d(21px, 0, 0) scale(1.06);
+  transform: translate3d(27px, 0, 0) scale(1.06);
   color: var(--soft-text) !important;
   background: var(--soft-surface);
   border-color: var(--soft-border-strong);

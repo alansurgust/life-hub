@@ -31,47 +31,58 @@ function _renderSidebarWaveSvg(notchY) {
 
   svg.setAttribute('viewBox', `0 0 ${W} ${H}`);
 
-  // Capsule bounds relative to #appSidebar
+  // Capsule bounds relative to #appSidebar (cx = 33, width = 42, r = 21)
   const xL = 12;
   const xR = 54;
-  const r = 21; // (54 - 12) / 2
+  const r = 21;
+  const railX = 66;
+  // Exact concentric circle centered midway between xR (54) and railX (66) -> cx = 60
+  // Active circle button shifts +27px from 33 -> 60 with visual radius ~17px; R=22 leaves uniform 5px gap 360deg
+  const R = 22;
+  const rf = 12;
+  const fdx = 60 - (xR - rf); // 18px horizontal distance from circle center (60) to fillet center (42)
+  const dy = Math.sqrt((R + rf) * (R + rf) - fdx * fdx); // exact tangent distance = 28.844px
+  const ratio = R / (R + rf);
+  const txL = (60 - fdx * ratio).toFixed(2);
+  const txR = (60 + fdx * ratio).toFixed(2);
+  const tyOff = (dy * ratio).toFixed(2);
+
   const topY = Math.max(6, inRect.top - sbRect.top);
   const botY = Math.min(H - 6, inRect.bottom - sbRect.top);
-  // Active circle sits symmetrically centered at notchY; capsule has 22px top/bottom pad so notch never clips cap arc
-  const cy = Math.max(topY + r + 2, Math.min(botY - r - 2, notchY));
+  const minCy = topY + r + dy + 1;
+  const maxCy = botY - r - dy - 1;
+  const cy = Math.max(minCy, Math.min(maxCy, notchY));
 
-  // Concave cutout along capsule's right edge hugging the popped-out circle (center x=54, radius=17)
-  const nH = 27;
-  const nX = 33;
-  const cTop = Math.max(topY + r, cy - nH);
-  const cBot = Math.min(botY - r, cy + nH);
+  const yTopTan = (cy - dy).toFixed(2);
+  const yBotTan = (cy + dy).toFixed(2);
+  const yArcTop = (cy - Number(tyOff)).toFixed(2);
+  const yArcBot = (cy + Number(tyOff)).toFixed(2);
+
   const capsuleD = [
     `M ${xL},${topY + r}`,
     `A ${r},${r} 0 0 1 ${xR},${topY + r}`,
-    `L ${xR},${cTop}`,
-    `C ${xR},${cy - 17} ${nX},${cy - 16} ${nX},${cy}`,
-    `C ${nX},${cy + 16} ${xR},${cy + 17} ${xR},${cBot}`,
+    `L ${xR},${yTopTan}`,
+    `A ${rf},${rf} 0 0 1 ${txL},${yArcTop}`,
+    `A ${R},${R} 0 0 0 ${txL},${yArcBot}`,
+    `A ${rf},${rf} 0 0 1 ${xR},${yBotTan}`,
     `L ${xR},${botY - r}`,
     `A ${r},${r} 0 0 1 ${xL},${botY - r}`,
     'Z',
   ].join(' ');
   capPath.setAttribute('d', capsuleD);
 
-  // Unified Rounded Right Panel left wavy edge (topY=10.5 .. botY=H-10.5 with 26px rounded corners)
-  const railX = 65;
-  const wavePeak = 78;
+  // Unified Rounded Right Panel concentric wavy edge (topY=10.5 .. botY=H-10.5 with 26px corners)
   const pTop = 10.5;
   const pBot = Math.max(pTop + 120, H - 10.5);
   const cr = 26;
-  const wTop = Math.max(pTop + cr + 4, cy - 34);
-  const wBot = Math.min(pBot - cr - 4, cy + 34);
   const edgeCurve = [
     `M ${W + 2},${pTop}`,
     `L ${railX + cr},${pTop}`,
     `A ${cr},${cr} 0 0 0 ${railX},${pTop + cr}`,
-    `L ${railX},${wTop}`,
-    `C ${railX},${cy - 19} ${wavePeak},${cy - 17} ${wavePeak},${cy}`,
-    `C ${wavePeak},${cy + 17} ${railX},${cy + 19} ${railX},${wBot}`,
+    `L ${railX},${yTopTan}`,
+    `A ${rf},${rf} 0 0 0 ${txR},${yArcTop}`,
+    `A ${R},${R} 0 0 1 ${txR},${yArcBot}`,
+    `A ${rf},${rf} 0 0 0 ${railX},${yBotTan}`,
     `L ${railX},${pBot - cr}`,
     `A ${cr},${cr} 0 0 0 ${railX + cr},${pBot}`,
     `L ${W + 2},${pBot}`,
