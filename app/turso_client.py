@@ -268,6 +268,53 @@ class TursoConnection:
                 _raise_for_turso_error(item.get("error", {}))
         return results
 
+    def execute_transaction(
+        self,
+        statements: Sequence[Tuple[str, Iterable[Any]]],
+    ) -> List[dict]:
+        """Execute statements atomically via Hrana /v2/pipeline conditional batch with auto-rollback on error."""
+        stmts = []
+        for sql, params in statements:
+            if _is_noop_pragma(sql):
+                continue
+            stmts.append({
+                "sql": sql,
+                "args": [_encode_arg(p) for p in (params or ())],
+            })
+        if not stmts:
+            return []
+
+        steps: List[dict] = [{"stmt": {"sql": "BEGIN"}}]
+        for idx, stmt in enumerate(stmts, start=1):
+            steps.append({
+                "condition": {"type": "ok", "step": idx - 1},
+                "stmt": stmt,
+            })
+        commit_idx = len(steps)
+        steps.append({
+            "condition": {"type": "ok", "step": commit_idx - 1},
+            "stmt": {"sql": "COMMIT"},
+        })
+        steps.append({
+            "condition": {"type": "not", "cond": {"type": "ok", "step": commit_idx}},
+            "stmt": {"sql": "ROLLBACK"},
+        })
+
+        results = self._send_pipeline([{"type": "batch", "batch": {"steps": steps}}], allow_retry=False)
+        if not results:
+            return []
+        item = results[0]
+        if item.get("type") == "error":
+            _raise_for_turso_error(item.get("error", {}))
+        batch_res = (item.get("response") or {}).get("result") or {}
+        step_errors = batch_res.get("step_errors") or []
+        for err in step_errors:
+            if err is not None:
+                _raise_for_turso_error(err)
+        step_results = batch_res.get("step_results") or []
+        # Strip BEGIN (index 0) and COMMIT/ROLLBACK tail
+        return step_results[1:1 + len(stmts)]
+
     def execute_batch_results(self, statements: Sequence[Tuple[str, Iterable[Any]]]) -> List[List[TursoRow]]:
         """Execute multiple SELECT statements in 1 pipeline HTTP call and return decoded TursoRow lists."""
         raw_results = self.execute_batch(statements)

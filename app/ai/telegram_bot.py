@@ -19,6 +19,7 @@ from app.ai.telegram_actions import (
     _normalize_todo_category,
     is_garbage_activity_log,
 )
+from app.config import get_setting
 from app.database import DEFAULT_CATEGORIES, get_db_connection
 from app.parsers.normalizer import parse_vietnamese_date
 
@@ -1058,13 +1059,56 @@ def _load_ai_context(user_text: str = "") -> Dict[str, Any]:
             else:
                 habits_pending_today.append({"id": h_item["id"], "name": h_item["name"]})
 
-    cached_notes = cache_get("ai_ctx_notes") if use_turso_cache else None
+    cached_notes = cache_get("ai_ctx_notes") if (use_turso_cache and not text_clean) else None
     if isinstance(cached_notes, list):
         notes = list(cached_notes)
     else:
-        c.execute("SELECT title, content, category FROM notes ORDER BY is_pinned DESC, updated_at DESC LIMIT 15")
-        notes = [dict(r) for r in c.fetchall()]
-        if use_turso_cache:
+        # Pinned (top 5) + keyword-relevant notes (top 10) when user_text is given, else top 15 recent
+        pinned_rows = [
+            dict(r)
+            for r in c.execute(
+                "SELECT title, content, category FROM notes WHERE is_pinned = 1 ORDER BY updated_at DESC LIMIT 5"
+            ).fetchall()
+        ]
+        seen_titles = {str(n.get("title") or "").lower() for n in pinned_rows}
+        extra_notes: List[Dict[str, Any]] = []
+        if text_clean:
+            kw_tokens = [
+                tok for tok in re.findall(r"[^\W\d_]{3,}", text_clean.lower())
+                if tok not in ("hôm", "nay", "ngày", "nào", "của", "cho", "tôi", "mình", "bạn", "không", "được", "nhé", "với", "như", "thế", "này", "khi", "cần", "muốn", "xem", "giúp")
+            ][:5]
+            if kw_tokens:
+                like_clauses = " OR ".join("(LOWER(title) LIKE ? OR LOWER(content) LIKE ?)" for _ in kw_tokens)
+                params: List[Any] = []
+                for tok in kw_tokens:
+                    params.extend([f"%{tok}%", f"%{tok}%"])
+                try:
+                    for r in c.execute(
+                        f"SELECT title, content, category FROM notes WHERE {like_clauses} ORDER BY is_pinned DESC, updated_at DESC LIMIT 10",
+                        tuple(params),
+                    ).fetchall():
+                        d = dict(r)
+                        tk = str(d.get("title") or "").lower()
+                        if tk not in seen_titles:
+                            seen_titles.add(tk)
+                            extra_notes.append(d)
+                except Exception:
+                    pass
+        if len(pinned_rows) + len(extra_notes) < 15:
+            need = 15 - (len(pinned_rows) + len(extra_notes))
+            for r in c.execute(
+                "SELECT title, content, category FROM notes ORDER BY is_pinned DESC, updated_at DESC LIMIT ?",
+                (need + len(seen_titles),),
+            ).fetchall():
+                d = dict(r)
+                tk = str(d.get("title") or "").lower()
+                if tk not in seen_titles:
+                    seen_titles.add(tk)
+                    extra_notes.append(d)
+                    if len(pinned_rows) + len(extra_notes) >= 15:
+                        break
+        notes = (pinned_rows + extra_notes)[:15]
+        if use_turso_cache and not text_clean:
             cache_set("ai_ctx_notes", notes, ttl_sec=20.0)
 
     today_location: Dict[str, Any] = {"total_km": 0.0, "point_count": 0, "stops": []}
@@ -1570,6 +1614,52 @@ def _load_ai_context(user_text: str = "") -> Dict[str, Any]:
         except Exception:
             recent_workouts = []
 
+    health_insights: Dict[str, Any] = {
+        "sleep_debt_nights_7d": 0,
+        "late_bedtime_nights_7d": 0,
+        "rhr_delta_bpm": 0.0,
+        "days_since_last_workout": None,
+        "warnings": [],
+    }
+    if load_health:
+        h_days = recent_health_7d.get("days") or []
+        sleep_debt_nights = sum(1 for d in h_days if 0 < float(d.get("sleep_minutes") or 0) < 390)
+        late_bed_nights = 0
+        for d in h_days:
+            bt = str(d.get("bed_time") or "").strip()
+            if len(bt) >= 2 and bt[:2].isdigit():
+                bh = int(bt[:2])
+                if bh >= 23 or bh <= 3:
+                    late_bed_nights += 1
+        rhr_vals = [float(d["resting_hr"]) for d in h_days if float(d.get("resting_hr") or 0) > 0]
+        rhr_delta = 0.0
+        if len(rhr_vals) >= 2:
+            avg_rhr = sum(rhr_vals[1:]) / len(rhr_vals[1:])
+            rhr_delta = round(rhr_vals[0] - avg_rhr, 1)
+        days_since_wo: Optional[int] = None
+        if recent_workouts:
+            try:
+                last_wo_d = datetime.date.fromisoformat(str(recent_workouts[0].get("date") or "")[:10])
+                days_since_wo = max(0, (today - last_wo_d).days)
+            except Exception:
+                days_since_wo = None
+        h_warnings: List[str] = []
+        if sleep_debt_nights >= 2:
+            h_warnings.append(f"Thiếu ngủ (<6.5h) {sleep_debt_nights}/7 đêm gần đây")
+        if late_bed_nights >= 3:
+            h_warnings.append(f"Ngủ trễ sau 23:00 ({late_bed_nights} đêm)")
+        if rhr_delta >= 5.0:
+            h_warnings.append(f"Nhịp tim nghỉ tăng +{rhr_delta:.0f} bpm so với TB 7 ngày")
+        if days_since_wo is not None and days_since_wo >= 4:
+            h_warnings.append(f"Đã {days_since_wo} ngày chưa có buổi tập")
+        health_insights = {
+            "sleep_debt_nights_7d": sleep_debt_nights,
+            "late_bedtime_nights_7d": late_bed_nights,
+            "rhr_delta_bpm": rhr_delta,
+            "days_since_last_workout": days_since_wo,
+            "warnings": h_warnings,
+        }
+
     upcoming_birthdays_30d: List[Dict[str, Any]] = []
     if load_schedule or load_tasks:
         try:
@@ -1629,6 +1719,7 @@ def _load_ai_context(user_text: str = "") -> Dict[str, Any]:
         "health_today": health_today,
         "recent_health_7d": recent_health_7d,
         "recent_workouts": recent_workouts,
+        "health_insights": health_insights,
         "today_calendar_events": today_calendar_events,
         "upcoming_calendar_14d": upcoming_calendar_14d,
         "weekly_free_hours": weekly_free_hours,
@@ -1678,7 +1769,7 @@ def _load_chat_history(chat_id: str, limit: int = 6) -> List[Tuple[str, str]]:
 def _append_chat_history(chat_id: str, user_text: str, bot_reply: str) -> None:
     cid = str(chat_id)
     u_short = (user_text or "").strip()[:500]
-    b_short = (bot_reply or "").strip()[:600]
+    b_short = (bot_reply or "").strip()[:1200]
     hist = _load_chat_history(cid, limit=10)
     hist.append((u_short, b_short))
     if len(hist) > 10:
@@ -1746,7 +1837,7 @@ def _pop_pending_action_db(token: str, kind: str) -> Optional[Dict[str, Any]]:
 
 
 async def _handle_ai_message(chat_id: str, text: str) -> Tuple[str, bool, List[Dict[str, Any]], List[Dict[str, Any]]]:
-    openrouter_key = os.environ.get("OPENROUTER_API_KEY", "").strip()
+    openrouter_key = get_setting("OPENROUTER_API_KEY", "openrouter_api_key").strip()
     if not openrouter_key:
         return (
             "OPENROUTER_API_KEY is not configured on the server yet.\n"
@@ -1982,7 +2073,7 @@ async def _handle_ai_message(chat_id: str, text: str) -> Tuple[str, bool, List[D
 
         if action_notes:
             reply = f"{reply}\n\n" + "\n".join(action_notes)
-        _append_chat_history(str(chat_id), text, reply[:300])
+        _append_chat_history(str(chat_id), text, reply[:1200])
         return reply, mutated, created_expenses, created_todos
     except Exception as e:
         logger.warning(f"[Telegram AI] Error: {e}")
@@ -2345,85 +2436,106 @@ async def _refine_voice_transcript(raw_text: str, chat_id: str = "") -> str:
     return await refine_voice_transcript(raw_text, recent_history=hist)
 
 
-async def _transcribe_telegram_voice(file_id: str, chat_id: str = "") -> Tuple[str, str]:
+async def _transcribe_telegram_voice(file_id: str, chat_id: str = "", duration_sec: int = 0) -> Tuple[str, str]:
     hist = _load_chat_history(str(chat_id), limit=3) if chat_id else []
-    return await transcribe_telegram_voice(file_id, _get_bot_token(), recent_history=hist)
+    return await transcribe_telegram_voice(file_id, _get_bot_token(), recent_history=hist, duration_sec=duration_sec, skip_llm_refine=True)
 
 
-async def _extract_receipt_from_photo(file_id: str) -> Tuple[Optional[Dict[str, Any]], str]:
-    """Download Telegram photo and extract transaction JSON via OpenRouter Vision."""
+async def _download_telegram_photo(file_id: str) -> Tuple[Optional[bytes], str, str]:
+    """Download a Telegram photo once and return (img_bytes, img_mime, error_msg)."""
     token = _get_bot_token()
-    openrouter_key = os.environ.get("OPENROUTER_API_KEY", "").strip()
-    if not token or not openrouter_key:
-        return None, "Thiếu TELEGRAM_BOT_TOKEN hoặc OPENROUTER_API_KEY."
-
+    if not token:
+        return None, "", "Thiếu TELEGRAM_BOT_TOKEN."
     try:
         async with httpx.AsyncClient(timeout=30.0) as client:
             meta_res = await client.get(f"https://api.telegram.org/bot{token}/getFile", params={"file_id": file_id})
             if meta_res.status_code != 200:
-                return None, f"Không tải được metadata ảnh (HTTP {meta_res.status_code})."
+                return None, "", f"Không tải được metadata ảnh (HTTP {meta_res.status_code})."
             file_path = (meta_res.json().get("result") or {}).get("file_path") or ""
             if not file_path:
-                return None, "Không tìm thấy file ảnh trên Telegram."
-
+                return None, "", "Không tìm thấy file ảnh trên Telegram."
             img_res = await client.get(f"https://api.telegram.org/file/bot{token}/{file_path}")
             if img_res.status_code != 200 or not img_res.content:
-                return None, f"Không tải được ảnh (HTTP {img_res.status_code})."
-
-            b64 = base64.b64encode(img_res.content).decode("ascii")
+                return None, "", f"Không tải được ảnh (HTTP {img_res.status_code})."
             img_ext = (os.path.splitext(file_path)[1] or ".jpg").lower()
             img_mime = "image/png" if img_ext == ".png" else ("image/webp" if img_ext == ".webp" else "image/jpeg")
-            valid_cats = ", ".join(VALID_FINANCE_CATEGORIES.keys())
-            today_iso = _get_vn_today().isoformat()
-            prompt = (
-                f"Check if this image is a genuine single purchase receipt or bank transfer confirmation slip. Today is {today_iso}. "
-                "If the image is a dashboard, chart, spending summary table, app screenshot, chat screenshot, document, or NOT a single transaction receipt/transfer slip, "
-                "return ONLY: {\"is_receipt\": false, \"reason\": \"short Vietnamese reason\"}. "
-                f"Otherwise, valid categories: {valid_cats}. "
-                "Return ONLY valid JSON: {\"is_receipt\": true, \"amount\": 45000, \"tx_type\": \"expense|income\", \"category\": \"Food\", \"description\": \"Short store/item name\", \"date\": \"YYYY-MM-DD\"}."
-            )
+            return img_res.content, img_mime, ""
+    except Exception as e:
+        return None, "", f"Lỗi tải ảnh từ Telegram: {e}"
 
-            for model in ("google/gemini-2.5-flash-lite", "openai/gpt-4o-mini"):
-                res = await client.post(
-                    "https://openrouter.ai/api/v1/chat/completions",
-                    headers={
-                        "Authorization": f"Bearer {openrouter_key}",
-                        "Content-Type": "application/json",
-                        "HTTP-Referer": "https://surgust.io.vn",
-                    },
-                    json={
-                        "model": model,
-                        "temperature": 0.1,
-                        "response_format": {"type": "json_object"},
-                        "messages": [{
-                            "role": "user",
-                            "content": [
-                                {"type": "text", "text": prompt},
-                                {"type": "image_url", "image_url": {"url": f"data:{img_mime};base64,{b64}"}},
-                            ],
-                        }],
-                    },
-                )
-                if res.status_code == 200:
-                    raw = (((res.json().get("choices") or [{}])[0]).get("message") or {}).get("content") or "{}"
-                    from app.ai.speaking_assessor import _parse_json_response
-                    parsed = _parse_json_response(raw)
-                    if parsed.get("is_receipt") is False:
-                        reason = str(parsed.get("reason") or "Ảnh không phải hóa đơn/biên lai giao dịch").strip()
-                        return None, f"ℹ️ {reason} (không tự ghi giao dịch)."
-                    raw_amt = parsed.get("amount")
-                    try:
-                        if isinstance(raw_amt, str):
-                            raw_amt = raw_amt.replace(",", "").strip()
-                        amt = float(raw_amt or 0)
-                    except (TypeError, ValueError):
-                        amt = 0.0
-                    if amt > 0:
-                        parsed["amount"] = amt
-                        return parsed, ""
-                else:
-                    logger.warning(f"[Telegram OCR] {model} HTTP {res.status_code}: {res.text[:200]}")
-            return None, "Không đọc được số tiền từ ảnh hóa đơn này."
+
+async def _extract_receipt_from_photo(
+    file_id: str,
+    img_bytes: Optional[bytes] = None,
+    img_mime: str = "",
+) -> Tuple[Optional[Dict[str, Any]], str]:
+    """Extract transaction JSON from a Telegram photo via OpenRouter Vision (reuses pre-downloaded bytes)."""
+    openrouter_key = get_setting("OPENROUTER_API_KEY", "openrouter_api_key").strip()
+    if not openrouter_key:
+        return None, "Thiếu OPENROUTER_API_KEY."
+
+    if img_bytes is None:
+        img_bytes, img_mime, dl_err = await _download_telegram_photo(file_id)
+        if dl_err or not img_bytes:
+            return None, dl_err or "Không tải được ảnh."
+
+    try:
+        b64 = base64.b64encode(img_bytes).decode("ascii")
+        mime_use = img_mime or "image/jpeg"
+        valid_cats = ", ".join(VALID_FINANCE_CATEGORIES.keys())
+        today_iso = _get_vn_today().isoformat()
+        prompt = (
+            f"Check if this image is a genuine single purchase receipt or bank transfer confirmation slip. Today is {today_iso}. "
+            "If the image is a dashboard, chart, spending summary table, app screenshot, chat screenshot, document, or NOT a single transaction receipt/transfer slip, "
+            "return ONLY: {\"is_receipt\": false, \"reason\": \"short Vietnamese reason\"}. "
+            f"Otherwise, valid categories: {valid_cats}. "
+            "Return ONLY valid JSON: {\"is_receipt\": true, \"amount\": 45000, \"tx_type\": \"expense|income\", \"category\": \"Food\", \"description\": \"Short store/item name\", \"date\": \"YYYY-MM-DD\"}."
+        )
+
+        from app.ai.llm_client import _get_async_client
+        client = _get_async_client()
+        for model in ("google/gemini-2.5-flash-lite", "openai/gpt-4o-mini"):
+            res = await client.post(
+                "https://openrouter.ai/api/v1/chat/completions",
+                headers={
+                    "Authorization": f"Bearer {openrouter_key}",
+                    "Content-Type": "application/json",
+                    "HTTP-Referer": "https://surgust.io.vn",
+                },
+                json={
+                    "model": model,
+                    "temperature": 0.1,
+                    "max_tokens": 512,
+                    "response_format": {"type": "json_object"},
+                    "messages": [{
+                        "role": "user",
+                        "content": [
+                            {"type": "text", "text": prompt},
+                            {"type": "image_url", "image_url": {"url": f"data:{mime_use};base64,{b64}"}},
+                        ],
+                    }],
+                },
+            )
+            if res.status_code == 200:
+                raw = (((res.json().get("choices") or [{}])[0]).get("message") or {}).get("content") or "{}"
+                from app.ai.speaking_assessor import _parse_json_response
+                parsed = _parse_json_response(raw)
+                if parsed.get("is_receipt") is False:
+                    reason = str(parsed.get("reason") or "Ảnh không phải hóa đơn/biên lai giao dịch").strip()
+                    return None, f"ℹ️ {reason} (không tự ghi giao dịch)."
+                raw_amt = parsed.get("amount")
+                try:
+                    if isinstance(raw_amt, str):
+                        raw_amt = raw_amt.replace(",", "").strip()
+                    amt = float(raw_amt or 0)
+                except (TypeError, ValueError):
+                    amt = 0.0
+                if amt > 0:
+                    parsed["amount"] = amt
+                    return parsed, ""
+            else:
+                logger.warning(f"[Telegram OCR] {model} HTTP {res.status_code}: {res.text[:200]}")
+        return None, "Không đọc được số tiền từ ảnh hóa đơn này."
     except Exception as e:
         logger.warning(f"[Telegram OCR] Error: {e}")
         return None, f"Lỗi đọc ảnh hóa đơn: {e}"
@@ -2437,55 +2549,55 @@ _SEEN_UPDATE_IDS = _PROCESSED_UPDATE_IDS
 _MAX_PROCESSED_UPDATE_IDS = 300
 
 
-async def _analyze_general_photo(file_id: str, caption: str = "") -> str:
-    """Analyze any non-receipt photo (exam schedule, slide, timetable, note) via OpenRouter Vision."""
-    token = _get_bot_token()
-    openrouter_key = os.environ.get("OPENROUTER_API_KEY", "").strip()
-    if not token or not openrouter_key:
-        return "Thiếu TELEGRAM_BOT_TOKEN hoặc OPENROUTER_API_KEY để đọc ảnh."
+async def _analyze_general_photo(
+    file_id: str,
+    caption: str = "",
+    img_bytes: Optional[bytes] = None,
+    img_mime: str = "",
+) -> str:
+    """Analyze any non-receipt photo (exam schedule, slide, timetable, note) via OpenRouter Vision (reuses bytes)."""
+    openrouter_key = get_setting("OPENROUTER_API_KEY", "openrouter_api_key").strip()
+    if not openrouter_key:
+        return "Thiếu OPENROUTER_API_KEY để đọc ảnh."
+    if img_bytes is None:
+        img_bytes, img_mime, dl_err = await _download_telegram_photo(file_id)
+        if dl_err or not img_bytes:
+            return dl_err or "Không tải được nội dung ảnh."
     try:
-        async with httpx.AsyncClient(timeout=30.0) as client:
-            meta_res = await client.get(f"https://api.telegram.org/bot{token}/getFile", params={"file_id": file_id})
-            if meta_res.status_code != 200:
-                return "Không tải được metadata ảnh."
-            file_path = (meta_res.json().get("result") or {}).get("file_path") or ""
-            if not file_path:
-                return "Không tìm thấy file ảnh trên Telegram."
-            img_res = await client.get(f"https://api.telegram.org/file/bot{token}/{file_path}")
-            if img_res.status_code != 200 or not img_res.content:
-                return "Không tải được nội dung ảnh."
-            b64 = base64.b64encode(img_res.content).decode("ascii")
-            img_ext = (os.path.splitext(file_path)[1] or ".jpg").lower()
-            img_mime = "image/png" if img_ext == ".png" else ("image/webp" if img_ext == ".webp" else "image/jpeg")
-            user_q = (caption or "").strip() or "Hãy đọc và tóm tắt ngắn gọn, rõ ràng nội dung chính trong ảnh này bằng tiếng Việt."
-            prompt = (
-                f"{user_q}\n\n"
-                "Trả lời bằng tiếng Việt thuần văn bản (KHÔNG dùng dấu ** hay markdown), trình bày gọn gàng với dấu gạch đầu dòng •."
+        b64 = base64.b64encode(img_bytes).decode("ascii")
+        mime_use = img_mime or "image/jpeg"
+        user_q = (caption or "").strip() or "Hãy đọc và tóm tắt ngắn gọn, rõ ràng nội dung chính trong ảnh này bằng tiếng Việt."
+        prompt = (
+            f"{user_q}\n\n"
+            "Trả lời bằng tiếng Việt thuần văn bản (KHÔNG dùng dấu ** hay markdown), trình bày gọn gàng với dấu gạch đầu dòng •."
+        )
+        from app.ai.llm_client import _get_async_client
+        client = _get_async_client()
+        for model in ("google/gemini-2.5-flash-lite", "openai/gpt-4o-mini"):
+            res = await client.post(
+                "https://openrouter.ai/api/v1/chat/completions",
+                headers={
+                    "Authorization": f"Bearer {openrouter_key}",
+                    "Content-Type": "application/json",
+                    "HTTP-Referer": "https://surgust.io.vn",
+                },
+                json={
+                    "model": model,
+                    "temperature": 0.2,
+                    "max_tokens": 1024,
+                    "messages": [{
+                        "role": "user",
+                        "content": [
+                            {"type": "text", "text": prompt},
+                            {"type": "image_url", "image_url": {"url": f"data:{mime_use};base64,{b64}"}},
+                        ],
+                    }],
+                },
             )
-            for model in ("google/gemini-2.5-flash-lite", "openai/gpt-4o-mini"):
-                res = await client.post(
-                    "https://openrouter.ai/api/v1/chat/completions",
-                    headers={
-                        "Authorization": f"Bearer {openrouter_key}",
-                        "Content-Type": "application/json",
-                        "HTTP-Referer": "https://surgust.io.vn",
-                    },
-                    json={
-                        "model": model,
-                        "temperature": 0.2,
-                        "messages": [{
-                            "role": "user",
-                            "content": [
-                                {"type": "text", "text": prompt},
-                                {"type": "image_url", "image_url": {"url": f"data:{img_mime};base64,{b64}"}},
-                            ],
-                        }],
-                    },
-                )
-                if res.status_code == 200:
-                    ans = ((((res.json().get("choices") or [{}])[0]).get("message") or {}).get("content") or "").strip()
-                    if ans:
-                        return ans.replace("**", "")
+            if res.status_code == 200:
+                ans = ((((res.json().get("choices") or [{}])[0]).get("message") or {}).get("content") or "").strip()
+                if ans:
+                    return ans.replace("**", "")
         return "Không đọc được nội dung từ ảnh này."
     except Exception as e:
         return f"Lỗi phân tích ảnh: {e}"
@@ -3202,13 +3314,17 @@ async def handle_telegram_update(update: Dict[str, Any]) -> bool:
             best_photo = photos[-1] if isinstance(photos[-1], dict) else {}
             fid = str(best_photo.get("file_id") or "")
             if fid:
+                img_bytes, img_mime, dl_err = await _download_telegram_photo(fid)
+                if dl_err or not img_bytes:
+                    await send_telegram_message(chat_id, dl_err or "Không tải được ảnh.")
+                    return False
                 if caption_raw:
-                    ans_photo = await _analyze_general_photo(fid, caption_raw)
+                    ans_photo = await _analyze_general_photo(fid, caption_raw, img_bytes=img_bytes, img_mime=img_mime)
                     await send_telegram_message(chat_id, ans_photo)
                     return False
-                parsed, err = await _extract_receipt_from_photo(fid)
+                parsed, err = await _extract_receipt_from_photo(fid, img_bytes=img_bytes, img_mime=img_mime)
                 if err or not parsed:
-                    ans_photo = await _analyze_general_photo(fid, caption_raw)
+                    ans_photo = await _analyze_general_photo(fid, caption_raw, img_bytes=img_bytes, img_mime=img_mime)
                     await send_telegram_message(chat_id, ans_photo)
                     return False
                 amt = float(parsed.get("amount") or 0)
@@ -3305,7 +3421,8 @@ async def handle_telegram_update(update: Dict[str, Any]) -> bool:
                 await send_telegram_message(chat_id, speak_reply, reply_markup=kb)
                 return speak_mutated
 
-            transcript, err = await _transcribe_telegram_voice(str(voice_obj["file_id"]), str(chat_id))
+            voice_dur = int(voice_obj.get("duration") or 0)
+            transcript, err = await _transcribe_telegram_voice(str(voice_obj["file_id"]), str(chat_id), duration_sec=voice_dur)
             if err:
                 await send_telegram_message(chat_id, err)
                 return False

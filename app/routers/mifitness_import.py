@@ -1,3 +1,6 @@
+from __future__ import annotations
+
+from concurrent.futures import ThreadPoolExecutor
 import csv
 import datetime
 import io
@@ -102,6 +105,7 @@ def import_mifitness_zip(
     zip_source: Union[str, bytes],
     password: str = "",
     conn: Optional[Any] = None,
+    fill_missing_only: bool = False,
 ) -> Dict[str, Any]:
     """
     Parse a Mi Fitness full-export ZIP archive and idempotently upsert daily health
@@ -407,13 +411,27 @@ def import_mifitness_zip(
 
     days_inserted = 0
     days_updated = 0
+    days_filled = 0
     days_skipped_unchanged = 0
     days_with_sleep_stages = 0
+    sleep_stages_backfilled = 0
 
     workouts_inserted = 0
     workouts_updated = 0
     workouts_enriched_strava = 0
     workouts_skipped_unchanged = 0
+
+    def _run_batch(stmts: List[Tuple[str, Tuple[Any, ...]]]) -> None:
+        if not stmts:
+            return
+        if hasattr(db, "execute_batch"):
+            for i in range(0, len(stmts), 50):
+                db.execute_batch(stmts[i : i + 50])
+        else:
+            cur = db.cursor()
+            for sql, params in stmts:
+                cur.execute(sql, params)
+            db.commit()
 
     try:
         existing_days: Dict[str, Dict[str, Any]] = {}
@@ -424,11 +442,11 @@ def import_mifitness_zip(
         ).fetchall():
             existing_days[str(r["date"])] = dict(r)
 
-        pending_ops = 0
+        day_stmts: List[Tuple[str, Tuple[Any, ...]]] = []
         for d_iso in sorted(daily.keys()):
             d = daily[d_iso]
             stages = d["sleep_stages"]
-            has_stages = any(int(stages.get(k) or 0) > 0 for k in ("deep", "light", "rem", "awake"))
+            has_stages = any(int(stages.get(k) or 0) > 0 for k in ("deep", "light", "rem", "awake")) or bool(stages.get("segments"))
             if has_stages:
                 days_with_sleep_stages += 1
             stages_json = json.dumps(stages, ensure_ascii=False) if has_stages else ""
@@ -440,7 +458,7 @@ def import_mifitness_zip(
 
             ex = existing_days.get(d_iso)
             if ex is None:
-                db.execute(
+                day_stmts.append((
                     """
                     INSERT INTO health_metrics
                     (date, steps, sleep_minutes, bed_time, wake_time, resting_hr, avg_hr,
@@ -464,9 +482,99 @@ def import_mifitness_zip(
                         cal_json,
                         stages_json,
                     ),
-                )
+                ))
                 days_inserted += 1
-                pending_ops += 1
+                if has_stages:
+                    sleep_stages_backfilled += 1
+            elif fill_missing_only:
+                ex_steps = int(ex.get("steps") or 0)
+                ex_sleep = int(ex.get("sleep_minutes") or 0)
+                ex_bed = str(ex.get("bed_time") or "").strip()
+                ex_wake = str(ex.get("wake_time") or "").strip()
+                ex_rhr = int(ex.get("resting_hr") or 0)
+                ex_ahr = int(ex.get("avg_hr") or 0)
+                ex_cal = float(ex.get("active_calories") or 0.0)
+                ex_dist = float(ex.get("distance_km") or 0.0)
+                ex_wmin = int(ex.get("workout_minutes") or 0)
+                ex_hr_s = str(ex.get("hr_series") or "").strip()
+                ex_st_s = str(ex.get("steps_series") or "").strip()
+                ex_cal_s = str(ex.get("calories_series") or "").strip()
+                ex_stages_raw = str(ex.get("sleep_stages") or "").strip()
+
+                ex_has_segs = False
+                if ex_stages_raw:
+                    try:
+                        parsed_ex_st = json.loads(ex_stages_raw)
+                        ex_has_segs = isinstance(parsed_ex_st, dict) and bool(parsed_ex_st.get("segments"))
+                    except Exception:
+                        ex_has_segs = False
+
+                merged_steps = ex_steps if ex_steps > 0 else int(d["steps"])
+                merged_sleep = ex_sleep if ex_sleep > 0 else int(d["sleep_minutes"])
+                merged_bed = ex_bed or d["bed_time"]
+                merged_wake = ex_wake or d["wake_time"]
+                merged_rhr = ex_rhr if ex_rhr > 0 else int(d["resting_hr"])
+                merged_ahr = ex_ahr if ex_ahr > 0 else int(d["avg_hr"])
+                merged_cal = ex_cal if ex_cal > 0 else act_cal
+                merged_dist = ex_dist if ex_dist > 0 else dist_km
+                merged_wmin = ex_wmin if ex_wmin > 0 else int(d["workout_minutes"])
+                merged_hr_s = ex_hr_s or hr_json
+                merged_st_s = ex_st_s or st_json
+                merged_cal_s = ex_cal_s or cal_json
+                merged_stages = ex_stages_raw
+                stages_added = False
+                if not ex_has_segs and has_stages:
+                    merged_stages = stages_json
+                    stages_added = True
+
+                changed = (
+                    merged_steps != ex_steps
+                    or merged_sleep != ex_sleep
+                    or merged_bed != ex_bed
+                    or merged_wake != ex_wake
+                    or merged_rhr != ex_rhr
+                    or merged_ahr != ex_ahr
+                    or round(merged_cal, 2) != round(ex_cal, 2)
+                    or round(merged_dist, 2) != round(ex_dist, 2)
+                    or merged_wmin != ex_wmin
+                    or merged_hr_s != ex_hr_s
+                    or merged_st_s != ex_st_s
+                    or merged_cal_s != ex_cal_s
+                    or stages_added
+                )
+                if not changed:
+                    days_skipped_unchanged += 1
+                else:
+                    day_stmts.append((
+                        """
+                        UPDATE health_metrics SET
+                            steps = ?, sleep_minutes = ?, bed_time = ?, wake_time = ?,
+                            resting_hr = ?, avg_hr = ?, active_calories = ?, distance_km = ?,
+                            workout_minutes = ?, hr_series = ?, steps_series = ?, calories_series = ?,
+                            sleep_stages = ?, updated_at = CURRENT_TIMESTAMP
+                        WHERE date = ?
+                        """,
+                        (
+                            merged_steps,
+                            merged_sleep,
+                            merged_bed,
+                            merged_wake,
+                            merged_rhr,
+                            merged_ahr,
+                            merged_cal,
+                            merged_dist,
+                            merged_wmin,
+                            merged_hr_s,
+                            merged_st_s,
+                            merged_cal_s,
+                            merged_stages,
+                            d_iso,
+                        ),
+                    ))
+                    days_updated += 1
+                    days_filled += 1
+                    if stages_added:
+                        sleep_stages_backfilled += 1
             else:
                 new_sig = (
                     int(d["steps"]),
@@ -476,8 +584,12 @@ def import_mifitness_zip(
                     int(d["resting_hr"]),
                     int(d["avg_hr"]),
                     round(act_cal),
+                    round(dist_km, 2),
+                    int(d["workout_minutes"]),
                     stages_json,
-                    bool(hr_json),
+                    len(hr_json),
+                    len(st_json),
+                    len(cal_json),
                 )
                 old_sig = (
                     int(ex.get("steps") or 0),
@@ -487,8 +599,12 @@ def import_mifitness_zip(
                     int(ex.get("resting_hr") or 0),
                     int(ex.get("avg_hr") or 0),
                     round(float(ex.get("active_calories") or 0.0)),
+                    round(float(ex.get("distance_km") or 0.0), 2),
+                    int(ex.get("workout_minutes") or 0),
                     str(ex.get("sleep_stages") or ""),
-                    bool(str(ex.get("hr_series") or "").strip()),
+                    len(str(ex.get("hr_series") or "").strip()),
+                    len(str(ex.get("steps_series") or "").strip()),
+                    len(str(ex.get("calories_series") or "").strip()),
                 )
                 if new_sig == old_sig:
                     days_skipped_unchanged += 1
@@ -518,7 +634,7 @@ def import_mifitness_zip(
                         except Exception:
                             pass
 
-                    db.execute(
+                    day_stmts.append((
                         """
                         UPDATE health_metrics SET
                             steps = ?, sleep_minutes = ?, bed_time = ?, wake_time = ?,
@@ -543,211 +659,223 @@ def import_mifitness_zip(
                             merged_stages,
                             d_iso,
                         ),
-                    )
+                    ))
                     days_updated += 1
-                    pending_ops += 1
+                    days_filled += 1
 
-            if pending_ops >= 40:
-                db.commit()
-                pending_ops = 0
+        _run_batch(day_stmts)
 
-        # Workouts deduplication & Strava enrichment
-        existing_workouts = [
-            dict(r)
-            for r in db.execute(
-                "SELECT id, strava_id, date, start_time, sport_type, duration_sec, distance_m, calories, avg_hr, max_hr, source, raw_json "
-                "FROM health_workouts"
-            ).fetchall()
-        ]
-        by_strava_id = {str(w["strava_id"]): w for w in existing_workouts}
-        non_mifit_by_date: Dict[str, List[Dict[str, Any]]] = {}
-        for w in existing_workouts:
-            if not str(w["strava_id"]).startswith("mifit:"):
-                non_mifit_by_date.setdefault(str(w["date"]), []).append(w)
-
-        for w in workouts_parsed:
-            sid = w["strava_id"]
-            if sid in by_strava_id:
-                exw = by_strava_id[sid]
-                new_wsig = (
-                    int(w["duration_sec"]),
-                    round(float(w["distance_m"])),
-                    round(float(w["calories"])),
-                    round(float(w["avg_hr"])),
-                )
-                old_wsig = (
-                    int(exw.get("duration_sec") or 0),
-                    round(float(exw.get("distance_m") or 0.0)),
-                    round(float(exw.get("calories") or 0.0)),
-                    round(float(exw.get("avg_hr") or 0.0)),
-                )
-                if new_wsig == old_wsig:
-                    workouts_skipped_unchanged += 1
-                else:
-                    db.execute(
-                        """
-                        UPDATE health_workouts SET
-                            sport_type = ?, name = ?, duration_sec = ?, distance_m = ?,
-                            calories = ?, avg_hr = ?, max_hr = ?, raw_json = ?, updated_at = CURRENT_TIMESTAMP
-                        WHERE strava_id = ?
-                        """,
-                        (
-                            w["sport_type"],
-                            w["name"],
-                            w["duration_sec"],
-                            w["distance_m"],
-                            w["calories"],
-                            w["avg_hr"],
-                            w["max_hr"],
-                            w["raw_json"],
-                            sid,
-                        ),
-                    )
-                    workouts_updated += 1
-                    pending_ops += 1
-            else:
-                # Check if a Strava workout already exists at roughly the same time & duration
-                w_min = _hhmm_to_minutes(w["start_time"])
-                matched_strava: Optional[Dict[str, Any]] = None
-                for cand in non_mifit_by_date.get(w["date"], []):
-                    c_min = _hhmm_to_minutes(str(cand.get("start_time") or ""))
-                    if w_min is None or c_min is None or abs(w_min - c_min) > 10:
-                        continue
-                    ex_dur = int(cand.get("duration_sec") or 0)
-                    tol = max(300.0, ex_dur * 0.25)
-                    if abs(w["duration_sec"] - ex_dur) <= tol:
-                        matched_strava = cand
-                        break
-
-                if matched_strava is not None:
-                    new_cal = float(matched_strava.get("calories") or 0.0)
-                    new_ahr = float(matched_strava.get("avg_hr") or 0.0)
-                    new_mhr = float(matched_strava.get("max_hr") or 0.0)
-                    new_dist = float(matched_strava.get("distance_m") or 0.0)
-                    try:
-                        strava_raw = json.loads(str(matched_strava.get("raw_json") or "{}"))
-                        if not isinstance(strava_raw, dict):
-                            strava_raw = {}
-                    except Exception:
-                        strava_raw = {}
-                    try:
-                        mifit_raw = json.loads(str(w.get("raw_json") or "{}"))
-                        if not isinstance(mifit_raw, dict):
-                            mifit_raw = {}
-                    except Exception:
-                        mifit_raw = {}
-                    need_embed_mifit = bool(mifit_raw) and ("mi_fitness" not in strava_raw or matched_strava.get("source") != "strava+mi_fitness")
-                    need_enrich = (
-                        need_embed_mifit
-                        or (new_cal <= 0 and w["calories"] > 0)
-                        or (new_ahr <= 0 and w["avg_hr"] > 0)
-                        or (new_mhr <= 0 and w["max_hr"] > 0)
-                        or (new_dist <= 0 and w["distance_m"] > 0)
-                    )
-                    if need_enrich:
-                        if mifit_raw:
-                            strava_raw["mi_fitness"] = mifit_raw
-                        db.execute(
-                            """
-                            UPDATE health_workouts SET
-                                calories = ?, avg_hr = ?, max_hr = ?, distance_m = ?,
-                                source = 'strava+mi_fitness', raw_json = ?, updated_at = CURRENT_TIMESTAMP
-                            WHERE id = ?
-                            """,
-                            (
-                                w["calories"] if new_cal <= 0 else new_cal,
-                                w["avg_hr"] if new_ahr <= 0 else new_ahr,
-                                w["max_hr"] if new_mhr <= 0 else new_mhr,
-                                w["distance_m"] if new_dist <= 0 else new_dist,
-                                json.dumps(strava_raw, ensure_ascii=False),
-                                matched_strava["id"],
-                            ),
-                        )
-                        workouts_enriched_strava += 1
-                        pending_ops += 1
-                    else:
-                        workouts_skipped_unchanged += 1
-                else:
-                    db.execute(
-                        """
-                        INSERT INTO health_workouts
-                        (strava_id, date, start_time, sport_type, name, duration_sec, distance_m,
-                         calories, avg_hr, max_hr, source, raw_json, updated_at)
-                        VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'mi_fitness', ?, CURRENT_TIMESTAMP)
-                        """,
-                        (
-                            sid,
-                            w["date"],
-                            w["start_time"],
-                            w["sport_type"],
-                            w["name"],
-                            w["duration_sec"],
-                            w["distance_m"],
-                            w["calories"],
-                            w["avg_hr"],
-                            w["max_hr"],
-                            w["raw_json"],
-                        ),
-                    )
-                    workouts_inserted += 1
-                    pending_ops += 1
-
-            if pending_ops >= 40:
-                db.commit()
-                pending_ops = 0
-
-        # 5. Match Mi Fitness GPX tracks from *_hlth_center_sport_track_data.csv onto health_workouts
+        # Workouts deduplication & Strava enrichment (skip gracefully if table absent in minimal DBs)
         tracks_attached = 0
-        if track_rows:
-            all_w_rows = [
+        has_workouts_table = True
+        try:
+            existing_workouts = [
                 dict(r)
                 for r in db.execute(
-                    "SELECT id, date, start_time, raw_json FROM health_workouts ORDER BY date DESC, id DESC"
+                    "SELECT id, strava_id, date, start_time, sport_type, duration_sec, distance_m, calories, avg_hr, max_hr, source, raw_json "
+                    "FROM health_workouts"
                 ).fetchall()
             ]
-            w_by_date: Dict[str, List[Dict[str, Any]]] = {}
-            for wr in all_w_rows:
-                w_by_date.setdefault(str(wr.get("date") or ""), []).append(wr)
+        except Exception:
+            has_workouts_table = False
+            existing_workouts = []
 
-            for tr in track_rows:
-                ts = _safe_int(tr.get("Time"))
-                gpx_url = str(tr.get("GPX") or "").strip()
-                if ts <= 0 or not gpx_url:
-                    continue
-                dt_tr = datetime.datetime.fromtimestamp(ts, VN_TZ)
-                d_iso = dt_tr.strftime("%Y-%m-%d")
-                t_min = dt_tr.hour * 60 + dt_tr.minute
-                cands = w_by_date.get(d_iso, [])
-                best_w = None
-                best_diff = 999
-                for cw in cands:
-                    cm = _hhmm_to_minutes(cw.get("start_time") or "")
-                    if cm is not None:
-                        diff = abs(cm - t_min)
-                        if diff <= 12 and diff < best_diff:
-                            best_diff = diff
-                            best_w = cw
-                if not best_w:
-                    continue
-                try:
-                    raw_obj = json.loads(str(best_w.get("raw_json") or "{}"))
-                    if not isinstance(raw_obj, dict):
-                        raw_obj = {}
-                except Exception:
-                    raw_obj = {}
-                if isinstance(raw_obj.get("mi_fitness_track"), list) and len(raw_obj["mi_fitness_track"]) >= 2:
-                    continue
-                pts = _fetch_and_parse_gpx(gpx_url)
-                if len(pts) >= 2:
-                    raw_obj["mi_fitness_track"] = pts
-                    raw_obj["map_source"] = "mi_fitness"
-                    new_raw = json.dumps(raw_obj, ensure_ascii=False)
-                    db.execute(
-                        "UPDATE health_workouts SET raw_json = ?, updated_at = CURRENT_TIMESTAMP WHERE id = ?",
-                        (new_raw, best_w["id"]),
+        if has_workouts_table:
+            by_strava_id = {str(w["strava_id"]): w for w in existing_workouts}
+            non_mifit_by_date: Dict[str, List[Dict[str, Any]]] = {}
+            for w in existing_workouts:
+                if not str(w["strava_id"]).startswith("mifit:"):
+                    non_mifit_by_date.setdefault(str(w["date"]), []).append(w)
+
+            workout_stmts: List[Tuple[str, Tuple[Any, ...]]] = []
+            for w in workouts_parsed:
+                sid = w["strava_id"]
+                if sid in by_strava_id:
+                    exw = by_strava_id[sid]
+                    new_wsig = (
+                        int(w["duration_sec"]),
+                        round(float(w["distance_m"])),
+                        round(float(w["calories"])),
+                        round(float(w["avg_hr"])),
                     )
-                    best_w["raw_json"] = new_raw
-                    tracks_attached += 1
+                    old_wsig = (
+                        int(exw.get("duration_sec") or 0),
+                        round(float(exw.get("distance_m") or 0.0)),
+                        round(float(exw.get("calories") or 0.0)),
+                        round(float(exw.get("avg_hr") or 0.0)),
+                    )
+                    if new_wsig == old_wsig:
+                        workouts_skipped_unchanged += 1
+                    else:
+                        workout_stmts.append((
+                            """
+                            UPDATE health_workouts SET
+                                sport_type = ?, name = ?, duration_sec = ?, distance_m = ?,
+                                calories = ?, avg_hr = ?, max_hr = ?, raw_json = ?, updated_at = CURRENT_TIMESTAMP
+                            WHERE strava_id = ?
+                            """,
+                            (
+                                w["sport_type"],
+                                w["name"],
+                                w["duration_sec"],
+                                w["distance_m"],
+                                w["calories"],
+                                w["avg_hr"],
+                                w["max_hr"],
+                                w["raw_json"],
+                                sid,
+                            ),
+                        ))
+                        workouts_updated += 1
+                else:
+                    # Check if a Strava workout already exists at roughly the same time & duration
+                    w_min = _hhmm_to_minutes(w["start_time"])
+                    matched_strava: Optional[Dict[str, Any]] = None
+                    for cand in non_mifit_by_date.get(w["date"], []):
+                        c_min = _hhmm_to_minutes(str(cand.get("start_time") or ""))
+                        if w_min is None or c_min is None or abs(w_min - c_min) > 10:
+                            continue
+                        ex_dur = int(cand.get("duration_sec") or 0)
+                        tol = max(300.0, ex_dur * 0.25)
+                        if abs(w["duration_sec"] - ex_dur) <= tol:
+                            matched_strava = cand
+                            break
+
+                    if matched_strava is not None:
+                        new_cal = float(matched_strava.get("calories") or 0.0)
+                        new_ahr = float(matched_strava.get("avg_hr") or 0.0)
+                        new_mhr = float(matched_strava.get("max_hr") or 0.0)
+                        new_dist = float(matched_strava.get("distance_m") or 0.0)
+                        try:
+                            strava_raw = json.loads(str(matched_strava.get("raw_json") or "{}"))
+                            if not isinstance(strava_raw, dict):
+                                strava_raw = {}
+                        except Exception:
+                            strava_raw = {}
+                        try:
+                            mifit_raw = json.loads(str(w.get("raw_json") or "{}"))
+                            if not isinstance(mifit_raw, dict):
+                                mifit_raw = {}
+                        except Exception:
+                            mifit_raw = {}
+                        need_embed_mifit = bool(mifit_raw) and ("mi_fitness" not in strava_raw or matched_strava.get("source") != "strava+mi_fitness")
+                        need_enrich = (
+                            need_embed_mifit
+                            or (new_cal <= 0 and w["calories"] > 0)
+                            or (new_ahr <= 0 and w["avg_hr"] > 0)
+                            or (new_mhr <= 0 and w["max_hr"] > 0)
+                            or (new_dist <= 0 and w["distance_m"] > 0)
+                        )
+                        if need_enrich:
+                            if mifit_raw:
+                                strava_raw["mi_fitness"] = mifit_raw
+                            workout_stmts.append((
+                                """
+                                UPDATE health_workouts SET
+                                    calories = ?, avg_hr = ?, max_hr = ?, distance_m = ?,
+                                    source = 'strava+mi_fitness', raw_json = ?, updated_at = CURRENT_TIMESTAMP
+                                WHERE id = ?
+                                """,
+                                (
+                                    w["calories"] if new_cal <= 0 else new_cal,
+                                    w["avg_hr"] if new_ahr <= 0 else new_ahr,
+                                    w["max_hr"] if new_mhr <= 0 else new_mhr,
+                                    w["distance_m"] if new_dist <= 0 else new_dist,
+                                    json.dumps(strava_raw, ensure_ascii=False),
+                                    matched_strava["id"],
+                                ),
+                            ))
+                            workouts_enriched_strava += 1
+                        else:
+                            workouts_skipped_unchanged += 1
+                    else:
+                        workout_stmts.append((
+                            """
+                            INSERT INTO health_workouts
+                            (strava_id, date, start_time, sport_type, name, duration_sec, distance_m,
+                             calories, avg_hr, max_hr, source, raw_json, updated_at)
+                            VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'mi_fitness', ?, CURRENT_TIMESTAMP)
+                            """,
+                            (
+                                sid,
+                                w["date"],
+                                w["start_time"],
+                                w["sport_type"],
+                                w["name"],
+                                w["duration_sec"],
+                                w["distance_m"],
+                                w["calories"],
+                                w["avg_hr"],
+                                w["max_hr"],
+                                w["raw_json"],
+                            ),
+                        ))
+                        workouts_inserted += 1
+
+            _run_batch(workout_stmts)
+
+            # 5. Match Mi Fitness GPX tracks from *_hlth_center_sport_track_data.csv onto health_workouts
+            if track_rows:
+                all_w_rows = [
+                    dict(r)
+                    for r in db.execute(
+                        "SELECT id, date, start_time, raw_json FROM health_workouts ORDER BY date DESC, id DESC"
+                    ).fetchall()
+                ]
+                w_by_date: Dict[str, List[Dict[str, Any]]] = {}
+                for wr in all_w_rows:
+                    w_by_date.setdefault(str(wr.get("date") or ""), []).append(wr)
+
+                pending_gpx: List[Tuple[Dict[str, Any], Dict[str, Any], str]] = []
+                matched_w_ids: set = set()
+                for tr in track_rows:
+                    ts = _safe_int(tr.get("Time"))
+                    gpx_url = str(tr.get("GPX") or "").strip()
+                    if ts <= 0 or not gpx_url:
+                        continue
+                    dt_tr = datetime.datetime.fromtimestamp(ts, VN_TZ)
+                    d_iso = dt_tr.strftime("%Y-%m-%d")
+                    t_min = dt_tr.hour * 60 + dt_tr.minute
+                    cands = w_by_date.get(d_iso, [])
+                    best_w = None
+                    best_diff = 999
+                    for cw in cands:
+                        cm = _hhmm_to_minutes(cw.get("start_time") or "")
+                        if cm is not None:
+                            diff = abs(cm - t_min)
+                            if diff <= 12 and diff < best_diff:
+                                best_diff = diff
+                                best_w = cw
+                    if not best_w or best_w["id"] in matched_w_ids:
+                        continue
+                    try:
+                        raw_obj = json.loads(str(best_w.get("raw_json") or "{}"))
+                        if not isinstance(raw_obj, dict):
+                            raw_obj = {}
+                    except Exception:
+                        raw_obj = {}
+                    if isinstance(raw_obj.get("mi_fitness_track"), list) and len(raw_obj["mi_fitness_track"]) >= 2:
+                        continue
+                    matched_w_ids.add(best_w["id"])
+                    pending_gpx.append((best_w, raw_obj, gpx_url))
+
+                if pending_gpx:
+                    urls = [item[2] for item in pending_gpx]
+                    with ThreadPoolExecutor(max_workers=min(6, len(urls))) as pool:
+                        fetched_tracks = list(pool.map(_fetch_and_parse_gpx, urls))
+                    track_stmts: List[Tuple[str, Tuple[Any, ...]]] = []
+                    for (best_w, raw_obj, _url), pts in zip(pending_gpx, fetched_tracks):
+                        if len(pts) >= 2:
+                            raw_obj["mi_fitness_track"] = pts
+                            raw_obj["map_source"] = "mi_fitness"
+                            new_raw = json.dumps(raw_obj, ensure_ascii=False)
+                            track_stmts.append((
+                                "UPDATE health_workouts SET raw_json = ?, updated_at = CURRENT_TIMESTAMP WHERE id = ?",
+                                (new_raw, best_w["id"]),
+                            ))
+                            best_w["raw_json"] = new_raw
+                            tracks_attached += 1
+                    _run_batch(track_stmts)
 
         db.commit()
     finally:
@@ -762,8 +890,10 @@ def import_mifitness_zip(
         "days_total_parsed": len(daily),
         "days_inserted": days_inserted,
         "days_updated": days_updated,
+        "days_filled": days_filled,
         "days_skipped_unchanged": days_skipped_unchanged,
         "days_with_sleep_stages": days_with_sleep_stages,
+        "sleep_stages_backfilled": sleep_stages_backfilled,
         "workouts_total_parsed": len(workouts_parsed),
         "workouts_inserted": workouts_inserted,
         "workouts_updated": workouts_updated,

@@ -1,3 +1,5 @@
+from __future__ import annotations
+
 import asyncio
 import json
 import logging
@@ -13,7 +15,7 @@ from app.database import get_db_connection
 
 logger = logging.getLogger("life_hub.voice_stt")
 
-_VOICE_CTX_CACHE: Dict[str, Any] = {"ts": 0.0, "whisper_prompt": "", "domain_terms": []}
+_VOICE_CTX_CACHE: Dict[str, Any] = {"ts": 0.0, "whisper_prompt": "", "domain_terms": [], "correction_pairs": []}
 
 _WHISPER_HALLUCINATIONS = (
     "hãy subscribe cho kênh",
@@ -44,6 +46,7 @@ def build_voice_context_bundle() -> Tuple[str, List[str]]:
         "Google Maps", "OwnTracks", "SpeakUp", "Journal", "SePay", "Home", "Overnight",
     ]
     dynamic_terms: List[str] = []
+    raw_vocab_entries: List[str] = []
     conn = get_db_connection()
     try:
         for r in conn.execute("SELECT name FROM hust_courses WHERE status = 'in_progress'").fetchall():
@@ -61,13 +64,30 @@ def build_voice_context_bundle() -> Tuple[str, List[str]]:
             try:
                 parsed_v = json.loads(raw_v)
                 if isinstance(parsed_v, list):
-                    dynamic_terms.extend(str(x).strip() for x in parsed_v if str(x).strip())
+                    raw_vocab_entries.extend(str(x).strip() for x in parsed_v if str(x).strip())
             except Exception:
-                dynamic_terms.extend(x.strip() for x in raw_v.split(",") if x.strip())
+                raw_vocab_entries.extend(x.strip() for x in raw_v.split(",") if x.strip())
     except Exception:
         pass
     finally:
         conn.close()
+
+    # Separate wrong -> right pairs: only pass the right term to Whisper prompt, apply wrong->right deterministically
+    correction_pairs: List[Tuple[str, str]] = []
+    for entry in raw_vocab_entries:
+        if "->" in entry:
+            parts = entry.split("->", 1)
+            wrong = parts[0].strip()
+            right = parts[1].strip()
+            if wrong and right:
+                correction_pairs.append((wrong, right))
+                dynamic_terms.append(right)
+            elif right:
+                dynamic_terms.append(right)
+            elif wrong:
+                dynamic_terms.append(wrong)
+        else:
+            dynamic_terms.append(entry)
 
     seen = set()
     all_terms: List[str] = []
@@ -90,7 +110,16 @@ def build_voice_context_bundle() -> Tuple[str, List[str]]:
     _VOICE_CTX_CACHE["ts"] = now_ts
     _VOICE_CTX_CACHE["whisper_prompt"] = whisper_prompt
     _VOICE_CTX_CACHE["domain_terms"] = all_terms
+    _VOICE_CTX_CACHE["correction_pairs"] = correction_pairs
     return whisper_prompt, all_terms
+
+
+def get_voice_correction_pairs() -> List[Tuple[str, str]]:
+    """Return cached user-defined wrong->right STT correction pairs from tg_voice_vocab."""
+    now_ts = time.time()
+    if not _VOICE_CTX_CACHE.get("whisper_prompt") or (now_ts - float(_VOICE_CTX_CACHE.get("ts") or 0)) >= 600:
+        build_voice_context_bundle()
+    return list(_VOICE_CTX_CACHE.get("correction_pairs") or [])
 
 
 def add_voice_vocab_entry(term_or_wrong: str, right_term: str = "") -> str:
@@ -126,6 +155,7 @@ def add_voice_vocab_entry(term_or_wrong: str, right_term: str = "") -> str:
 
     _VOICE_CTX_CACHE["ts"] = 0.0
     _VOICE_CTX_CACHE["whisper_prompt"] = ""
+    _VOICE_CTX_CACHE["correction_pairs"] = []
     return entry
 
 
@@ -140,12 +170,22 @@ _DEFAULT_STT_CORRECTIONS: List[Tuple[str, str]] = [
 
 
 def _post_correct_transcript(text: str) -> str:
-    """Apply deterministic Vietnamese STT phrase corrections."""
+    """Apply deterministic Vietnamese STT phrase corrections + user /addstt wrong->right rules."""
     out = (text or "").strip()
     if not out:
         return ""
     for pat, repl in _DEFAULT_STT_CORRECTIONS:
         out = re.sub(pat, repl, out, flags=re.IGNORECASE)
+    # Apply user-defined wrong -> right rules deterministically from tg_voice_vocab
+    try:
+        pairs = get_voice_correction_pairs()
+        for wrong, right in pairs:
+            if not wrong or not right:
+                continue
+            pat = r"\b" + re.escape(wrong) + r"\b" if re.match(r"^\w.*\w$|^\w$", wrong) else re.escape(wrong)
+            out = re.sub(pat, right, out, flags=re.IGNORECASE)
+    except Exception:
+        pass
     # Fix study-planning question ending misheard as "học gì chưa" -> "học gì nhỉ"
     if re.search(r"\b(tối nay|hôm nay|mai|bây giờ|giờ|nên|cần)\b", out, re.IGNORECASE):
         out = re.sub(r"\bhọc gì chưa(?=[?.!\s]*$)", "học gì nhỉ", out, flags=re.IGNORECASE)
@@ -200,8 +240,10 @@ async def transcribe_telegram_voice(
     file_id: str,
     bot_token: str,
     recent_history: Optional[List[Tuple[str, str]]] = None,
+    duration_sec: int = 0,
+    skip_llm_refine: bool = True,
 ) -> Tuple[str, str]:
-    """Download Telegram voice/audio note, transcribe via Groq Whisper (large-v3), and refine by context."""
+    """Download Telegram voice/audio note, transcribe via Groq Whisper, and apply deterministic /addstt rules."""
     if not bot_token:
         return "", "Thiếu TELEGRAM_BOT_TOKEN."
 
@@ -245,10 +287,16 @@ async def transcribe_telegram_voice(
             last_status = 0
             last_err = ""
             transcript = ""
-            for w_model in ("whisper-large-v3", "whisper-large-v3-turbo"):
+            # Prioritize faster whisper-large-v3-turbo for short voice notes (<15s or <120KB)
+            is_short_voice = (0 < duration_sec < 15) or (duration_sec <= 0 and len(audio_res.content) < 120_000)
+            model_order = (
+                ("whisper-large-v3-turbo", "whisper-large-v3")
+                if is_short_voice
+                else ("whisper-large-v3", "whisper-large-v3-turbo")
+            )
+            for w_model in model_order:
                 form_data = {
                     "model": w_model,
-                    "language": "vi",
                     "temperature": "0",
                     "prompt": whisper_prompt,
                     "response_format": "json",
@@ -283,6 +331,8 @@ async def transcribe_telegram_voice(
                 return "", f"Groq Whisper lỗi HTTP {last_status}{detail}"
             if not transcript or is_whisper_hallucination(transcript):
                 return "", "Không nghe rõ giọng nói (file thoại quá nhỏ hoặc nhiễu). Bạn thử nói lại gần mic hơn nhé."
+            if skip_llm_refine:
+                return _post_correct_transcript(transcript), ""
             refined = await refine_voice_transcript(transcript, recent_history=recent_history)
             return refined, ""
     except Exception as e:

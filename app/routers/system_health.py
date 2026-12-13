@@ -1,5 +1,8 @@
+from __future__ import annotations
+
 import datetime
 import os
+import threading
 import time
 from typing import Any, Dict, List, Optional, Tuple
 
@@ -9,6 +12,34 @@ from app.database import get_db_connection, get_db_status, is_turso_enabled
 
 router = APIRouter()
 VN_TZ = datetime.timezone(datetime.timedelta(hours=7))
+
+WORKER_HEARTBEATS: Dict[str, Dict[str, Any]] = {}
+_HEARTBEAT_LOCK = threading.Lock()
+
+
+def record_worker_heartbeat(job_name: str, ok: bool, error: str = "") -> None:
+    now_iso = datetime.datetime.now(VN_TZ).isoformat()
+    with _HEARTBEAT_LOCK:
+        entry = WORKER_HEARTBEATS.get(job_name) or {
+            "last_ok": "",
+            "last_err": "",
+            "last_error_msg": "",
+            "consecutive_failures": 0,
+        }
+        if ok:
+            entry["last_ok"] = now_iso
+            entry["consecutive_failures"] = 0
+            entry["last_error_msg"] = ""
+        else:
+            entry["last_err"] = now_iso
+            entry["last_error_msg"] = (error or "")[:240]
+            entry["consecutive_failures"] = int(entry.get("consecutive_failures") or 0) + 1
+        WORKER_HEARTBEATS[job_name] = entry
+
+
+def get_worker_heartbeats() -> Dict[str, Dict[str, Any]]:
+    with _HEARTBEAT_LOCK:
+        return {k: dict(v) for k, v in WORKER_HEARTBEATS.items()}
 
 _COUNT_TABLES: Tuple[str, ...] = (
     "transactions",
@@ -179,6 +210,7 @@ def compute_system_health(conn: Any = None) -> Dict[str, Any]:
             "tomtom": tomtom,
             "telegram": telegram,
             "row_counts": row_counts,
+            "worker_heartbeats": get_worker_heartbeats(),
         }
     finally:
         if owned_conn:

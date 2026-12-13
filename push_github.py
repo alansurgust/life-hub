@@ -1,5 +1,10 @@
-import base64, os, shutil, subprocess, ctypes, sys
+import argparse, base64, os, shutil, subprocess, ctypes, sys
 from ctypes import wintypes
+
+parser = argparse.ArgumentParser(description="Sync Life Hub OS update/ mirror to GitHub")
+parser.add_argument("--version", default="", help="Optional SemVer tag to create and push (e.g. 2.84.0)")
+parser.add_argument("--message", default="", help="Optional git commit message")
+cli_args = parser.parse_args()
 
 # Pre-push Gate: block push if any unit test or Python 3.11 annotation check fails
 print("[Pre-push Gate] Running automated unittest suite...")
@@ -13,7 +18,11 @@ if gate_res.returncode != 0:
 
 repo_dir = r"D:\app\finance\.git_mirror"
 update_dir = r"D:\app\finance\update"
-git_exe = r"C:\Users\Admin\.gemini\tools\mingit\cmd\git.exe"
+git_exe = (
+    os.environ.get("GIT_EXE", "").strip()
+    or shutil.which("git")
+    or r"C:\Users\Admin\.gemini\tools\mingit\cmd\git.exe"
+)
 
 # Read token from Windows Credential Manager
 class CREDENTIAL(ctypes.Structure):
@@ -116,8 +125,11 @@ for root, dirs, files in os.walk(update_dir):
 subprocess.run([git_exe, "-C", repo_dir, "add", "-A"], check=True, env=git_env)
 status = subprocess.run([git_exe, "-C", repo_dir, "status", "--porcelain"], capture_output=True, text=True, check=True, env=git_env)
 
+commit_msg = cli_args.message.strip() or (
+    f"release: v{cli_args.version.lstrip('v')}" if cli_args.version.strip() else "update: sync changes from D:\\app\\finance"
+)
 if status.stdout.strip():
-    subprocess.run([git_exe, "-C", repo_dir, "commit", "-m", "update: sync changes from D:\\app\\finance"], check=True, env=git_env)
+    subprocess.run([git_exe, "-C", repo_dir, "commit", "-m", commit_msg], check=True, env=git_env)
 
 # Push to remote
 push_res = subprocess.run([git_exe, "-C", repo_dir, "push", remote_url, "main"], env=git_env)
@@ -128,3 +140,9 @@ else:
     subprocess.run([git_exe, "-C", repo_dir, "pull", "--rebase", remote_url, "main"], env=git_env)
     subprocess.run([git_exe, "-C", repo_dir, "push", remote_url, "main"], check=True, env=git_env)
     print("[OK] Da rebase va push len GitHub thanh cong!")
+
+if cli_args.version.strip():
+    tag_name = f"v{cli_args.version.strip().lstrip('v')}"
+    subprocess.run([git_exe, "-C", repo_dir, "tag", "-f", tag_name], check=True, env=git_env)
+    subprocess.run([git_exe, "-C", repo_dir, "push", "-f", remote_url, tag_name], check=True, env=git_env)
+    print(f"[OK] Da tao va push git tag {tag_name}!")

@@ -286,12 +286,23 @@ def _execute_bot_actions(
                 if not title or not content:
                     continue
                 category = str(act.get("category") or "Personal").strip() or "Personal"
-                c.execute("SELECT id FROM notes WHERE title = ?", (title,))
+                replace_mode = bool(act.get("replace"))
+                c.execute("SELECT id, content FROM notes WHERE title = ?", (title,))
                 existing = c.fetchone()
                 if existing:
+                    old_content = str(existing["content"] or "").strip()
+                    if replace_mode or not old_content or content in old_content:
+                        final_content = content if replace_mode or not old_content else old_content
+                    elif old_content in content:
+                        final_content = content
+                    else:
+                        # Server-side merge/append: keep all existing lines and append only genuinely new lines
+                        old_lines_low = {ln.strip().lower() for ln in old_content.splitlines() if ln.strip()}
+                        new_lines = [ln for ln in content.splitlines() if ln.strip() and ln.strip().lower() not in old_lines_low]
+                        final_content = f"{old_content}\n" + "\n".join(new_lines) if new_lines else old_content
                     c.execute(
                         "UPDATE notes SET content = ?, category = ?, is_pinned = 1, updated_at = CURRENT_TIMESTAMP WHERE id = ?",
-                        (content, category, existing["id"]),
+                        (final_content, category, existing["id"]),
                     )
                 else:
                     c.execute(

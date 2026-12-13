@@ -512,8 +512,11 @@ def fetch_bus_route_stops_overpass(bus_line: str) -> List[str]:
         return []
     now_m = time.monotonic()
     cached = _BUS_STOPS_CACHE.get(line)
-    if cached and (now_m - cached[0]) < _BUS_CACHE_TTL_SEC:
-        return list(cached[1])
+    if cached:
+        # Negative-cache empty results for only 5 min (300s) instead of 24h
+        ttl = _BUS_CACHE_TTL_SEC if cached[1] else 300.0
+        if (now_m - cached[0]) < ttl:
+            return list(cached[1])
 
     stops: List[str] = []
     q = (

@@ -1,3 +1,5 @@
+from __future__ import annotations
+
 import asyncio
 import base64
 from collections import OrderedDict
@@ -780,13 +782,16 @@ def compact_old_location_points(conn, retention_days: int = 30, min_dist_m: floa
                 delete_ids.append(int(cur["id"]))
 
     if delete_ids:
+        chunk_stmts = []
+        for i in range(0, len(delete_ids), 200):
+            chunk = delete_ids[i : i + 200]
+            placeholders = ",".join("?" for _ in chunk)
+            chunk_stmts.append((f"DELETE FROM location_points WHERE id IN ({placeholders})", tuple(chunk)))
         if hasattr(conn, "execute_batch"):
-            for i in range(0, len(delete_ids), 200):
-                batch = [("DELETE FROM location_points WHERE id = ?", (pid,)) for pid in delete_ids[i : i + 200]]
-                conn.execute_batch(batch)
+            conn.execute_batch(chunk_stmts)
         else:
-            for pid in delete_ids:
-                conn.execute("DELETE FROM location_points WHERE id = ?", (pid,))
+            for sql, params in chunk_stmts:
+                conn.execute(sql, params)
             conn.commit()
     return {"cutoff_date": cutoff_iso, "compacted_dates": len(dates), "deleted_points": len(delete_ids)}
 

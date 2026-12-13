@@ -209,9 +209,15 @@ function showToast(message, type = 'info') {
   }
 
   toast.className = `pointer-events-auto flex items-center gap-2.5 px-4 py-3 rounded-2xl text-xs font-semibold ${bgClass} toast-enter transition duration-300`;
-  toast.innerHTML = `<i data-lucide="${iconName}" class="w-4 h-4 shrink-0"></i><span>${message}</span>`;
+  const iconEl = document.createElement('i');
+  iconEl.setAttribute('data-lucide', iconName);
+  iconEl.className = 'w-4 h-4 shrink-0';
+  const msgEl = document.createElement('span');
+  msgEl.textContent = String(message ?? '');
+  toast.appendChild(iconEl);
+  toast.appendChild(msgEl);
   container.appendChild(toast);
-  lucide.createIcons({ root: toast });
+  if (window.lucide) lucide.createIcons({ root: toast });
 
   setTimeout(() => {
     toast.style.opacity = '0';
@@ -223,7 +229,282 @@ function showToast(message, type = 'info') {
 // ----------------- INITIALIZATION -----------------
 
 document.addEventListener('DOMContentLoaded', async () => {
-  lucide.createIcons();
+  if (window.lucide) lucide.createIcons({ root: document.body });
+
+  // Unified Modal Accessibility, Escape & Backdrop Manager (all 11 modals)
+  const ALL_APP_MODAL_IDS = [
+    'todoModal', 'habitModal', 'settingsModal', 'addTransactionModal',
+    'englishSessionModal', 'englishVocabModal', 'subscriptionModal',
+    'subRenewModal', 'calendarEventModal', 'aiMemoryModal', 'hustCourseModal'
+  ];
+  const _modalFocusStack = new Map();
+
+  window.openAppModal = function (id) {
+    const el = document.getElementById(id);
+    if (!el) return;
+    _modalFocusStack.set(id, document.activeElement);
+    el.setAttribute('role', 'dialog');
+    el.setAttribute('aria-modal', 'true');
+    if (typeof openAnimatedModal === 'function') {
+      openAnimatedModal(id);
+    } else {
+      el.classList.remove('hidden');
+      el.classList.add('modal-visible');
+    }
+    if (window.lucide) lucide.createIcons({ root: el });
+  };
+
+  window.closeAppModal = function (id) {
+    const el = document.getElementById(id);
+    if (!el || el.classList.contains('hidden')) return;
+    if (typeof closeAnimatedModal === 'function') {
+      closeAnimatedModal(id);
+    } else {
+      el.classList.remove('modal-visible');
+      el.classList.add('hidden');
+    }
+    const prev = _modalFocusStack.get(id);
+    _modalFocusStack.delete(id);
+    if (prev && typeof prev.focus === 'function' && document.contains(prev)) {
+      setTimeout(() => { try { prev.focus(); } catch (_) {} }, 50);
+    }
+  };
+
+  ALL_APP_MODAL_IDS.forEach((id) => {
+    const modal = document.getElementById(id);
+    if (!modal || modal.dataset.backdropBound) return;
+    modal.dataset.backdropBound = '1';
+    modal.addEventListener('click', (e) => {
+      if (e.target === modal) window.closeAppModal(id);
+    });
+  });
+
+  document.addEventListener('keydown', (e) => {
+    if (e.key !== 'Escape') return;
+    const dynamicOverlay = document.getElementById('lhDynamicDialogOverlay');
+    if (dynamicOverlay) {
+      dynamicOverlay.dispatchEvent(new CustomEvent('lh:cancel'));
+      return;
+    }
+    for (let i = ALL_APP_MODAL_IDS.length - 1; i >= 0; i--) {
+      const id = ALL_APP_MODAL_IDS[i];
+      const el = document.getElementById(id);
+      if (el && !el.classList.contains('hidden')) {
+        window.closeAppModal(id);
+        return;
+      }
+    }
+  });
+
+  // Shared iPad / Dark-Mode-friendly Confirm & Form Dialog Helpers
+  window.openConfirmDialog = function (opts) {
+    const cfg = typeof opts === 'string' ? { message: opts } : (opts || {});
+    const title = cfg.title || 'Confirm Action';
+    const message = cfg.message || 'Are you sure?';
+    const confirmText = cfg.confirmText || 'Confirm';
+    const cancelText = cfg.cancelText || 'Cancel';
+    const danger = cfg.danger !== false;
+
+    return new Promise((resolve) => {
+      const existing = document.getElementById('lhDynamicDialogOverlay');
+      if (existing) existing.remove();
+      const prevFocus = document.activeElement;
+
+      const overlay = document.createElement('div');
+      overlay.id = 'lhDynamicDialogOverlay';
+      overlay.setAttribute('role', 'dialog');
+      overlay.setAttribute('aria-modal', 'true');
+      overlay.className = 'fixed inset-0 z-[100] flex items-end sm:items-center justify-center bg-[#352116]/50 backdrop-blur-xs p-0 sm:p-4';
+
+      const card = document.createElement('div');
+      card.className = 'w-full sm:max-w-sm bg-[#FFF9F6] border border-[#BABDB2] rounded-t-3xl sm:rounded-2xl p-5 sm:p-6 shadow-2xl space-y-4 modal-dialog-content';
+
+      const h3 = document.createElement('h3');
+      h3.className = 'text-base font-extrabold text-[#352116]';
+      h3.textContent = title;
+
+      const p = document.createElement('p');
+      p.className = 'text-xs text-[#6F7C6B] leading-relaxed';
+      p.textContent = message;
+
+      const actions = document.createElement('div');
+      actions.className = 'flex justify-end gap-2 pt-2';
+
+      const cancelBtn = document.createElement('button');
+      cancelBtn.type = 'button';
+      cancelBtn.className = 'px-4 py-2 rounded-xl bg-[#F2E4DC] hover:bg-[#E7D6CC] text-[#352116] text-xs font-bold cursor-pointer transition';
+      cancelBtn.textContent = cancelText;
+
+      const okBtn = document.createElement('button');
+      okBtn.type = 'button';
+      okBtn.className = danger
+        ? 'px-4 py-2 rounded-xl bg-[#D05D0A] hover:bg-[#B34E06] text-[#FFF9F6] text-xs font-bold cursor-pointer transition'
+        : 'px-4 py-2 rounded-xl bg-[#3E5247] hover:bg-[#2F4037] text-[#FFF9F6] text-xs font-bold cursor-pointer transition';
+      okBtn.textContent = confirmText;
+
+      actions.appendChild(cancelBtn);
+      actions.appendChild(okBtn);
+      card.appendChild(h3);
+      card.appendChild(p);
+      card.appendChild(actions);
+      overlay.appendChild(card);
+      document.body.appendChild(overlay);
+
+      const finish = (val) => {
+        overlay.remove();
+        if (prevFocus && typeof prevFocus.focus === 'function' && document.contains(prevFocus)) {
+          try { prevFocus.focus(); } catch (_) {}
+        }
+        resolve(val);
+      };
+
+      cancelBtn.addEventListener('click', () => finish(false));
+      okBtn.addEventListener('click', () => finish(true));
+      overlay.addEventListener('click', (e) => { if (e.target === overlay) finish(false); });
+      overlay.addEventListener('lh:cancel', () => finish(false));
+      setTimeout(() => okBtn.focus(), 30);
+    });
+  };
+
+  window.openFormModal = function (opts = {}) {
+    const title = opts.title || 'Enter Details';
+    const subtitle = opts.subtitle || '';
+    const submitText = opts.submitText || 'Save';
+    const cancelText = opts.cancelText || 'Cancel';
+    const fields = Array.isArray(opts.fields) ? opts.fields : [];
+
+    return new Promise((resolve) => {
+      const existing = document.getElementById('lhDynamicDialogOverlay');
+      if (existing) existing.remove();
+      const prevFocus = document.activeElement;
+
+      const overlay = document.createElement('div');
+      overlay.id = 'lhDynamicDialogOverlay';
+      overlay.setAttribute('role', 'dialog');
+      overlay.setAttribute('aria-modal', 'true');
+      overlay.className = 'fixed inset-0 z-[100] flex items-end sm:items-center justify-center bg-[#352116]/50 backdrop-blur-xs p-0 sm:p-4';
+
+      const card = document.createElement('div');
+      card.className = 'w-full sm:max-w-md bg-[#FFF9F6] border border-[#BABDB2] rounded-t-3xl sm:rounded-2xl p-5 sm:p-6 shadow-2xl space-y-4 modal-dialog-content';
+
+      const header = document.createElement('div');
+      const h3 = document.createElement('h3');
+      h3.className = 'text-base font-extrabold text-[#352116]';
+      h3.textContent = title;
+      header.appendChild(h3);
+      if (subtitle) {
+        const sub = document.createElement('p');
+        sub.className = 'text-xs text-[#6F7C6B] mt-1';
+        sub.textContent = subtitle;
+        header.appendChild(sub);
+      }
+
+      const form = document.createElement('form');
+      form.className = 'space-y-3 text-xs';
+      const controls = {};
+
+      fields.forEach((f) => {
+        const wrap = document.createElement('div');
+        const label = document.createElement('label');
+        label.className = 'block font-bold text-[#6F7C6B] mb-1';
+        label.textContent = f.label || f.name;
+        wrap.appendChild(label);
+
+        let el;
+        if (f.type === 'select') {
+          el = document.createElement('select');
+          (f.options || []).forEach((opt) => {
+            const o = document.createElement('option');
+            o.value = opt.value;
+            o.textContent = opt.label;
+            if (String(opt.value) === String(f.value ?? '')) o.selected = true;
+            el.appendChild(o);
+          });
+        } else {
+          el = document.createElement('input');
+          el.type = f.type || 'text';
+          if (f.inputmode) el.setAttribute('inputmode', f.inputmode);
+          if (f.min !== undefined) el.min = String(f.min);
+          if (f.max !== undefined) el.max = String(f.max);
+          if (f.step !== undefined) el.step = String(f.step);
+          if (f.placeholder) el.placeholder = f.placeholder;
+          el.value = f.value !== undefined && f.value !== null ? String(f.value) : '';
+        }
+        if (f.required) el.required = true;
+        el.className = 'w-full px-3 py-2 rounded-xl bg-[#FFF0E9] border border-[#BABDB2] text-[#352116] font-semibold outline-none focus:border-[#6F7C6B]';
+        wrap.appendChild(el);
+        form.appendChild(wrap);
+        controls[f.name] = el;
+      });
+
+      const actions = document.createElement('div');
+      actions.className = 'flex justify-end gap-2 pt-2';
+
+      const cancelBtn = document.createElement('button');
+      cancelBtn.type = 'button';
+      cancelBtn.className = 'px-4 py-2 rounded-xl bg-[#F2E4DC] hover:bg-[#E7D6CC] text-[#352116] text-xs font-bold cursor-pointer transition';
+      cancelBtn.textContent = cancelText;
+
+      const submitBtn = document.createElement('button');
+      submitBtn.type = 'submit';
+      submitBtn.className = opts.danger
+        ? 'px-4 py-2 rounded-xl bg-[#D05D0A] hover:bg-[#B34E06] text-[#FFF9F6] text-xs font-bold cursor-pointer transition'
+        : 'px-4 py-2 rounded-xl bg-[#3E5247] hover:bg-[#2F4037] text-[#FFF9F6] text-xs font-bold cursor-pointer transition';
+      submitBtn.textContent = submitText;
+
+      actions.appendChild(cancelBtn);
+      actions.appendChild(submitBtn);
+      form.appendChild(actions);
+      card.appendChild(header);
+      card.appendChild(form);
+      overlay.appendChild(card);
+      document.body.appendChild(overlay);
+
+      const finish = (val) => {
+        overlay.remove();
+        if (prevFocus && typeof prevFocus.focus === 'function' && document.contains(prevFocus)) {
+          try { prevFocus.focus(); } catch (_) {}
+        }
+        resolve(val);
+      };
+
+      cancelBtn.addEventListener('click', () => finish(null));
+      overlay.addEventListener('click', (e) => { if (e.target === overlay) finish(null); });
+      overlay.addEventListener('lh:cancel', () => finish(null));
+      form.addEventListener('submit', (e) => {
+        e.preventDefault();
+        const result = {};
+        Object.keys(controls).forEach((k) => { result[k] = controls[k].value; });
+        finish(result);
+      });
+
+      const firstKey = fields[0] && fields[0].name;
+      if (firstKey && controls[firstKey]) {
+        setTimeout(() => { try { controls[firstKey].focus(); } catch (_) {} }, 30);
+      }
+    });
+  };
+
+  window.renderErrorRetry = function (container, msg, retryFn) {
+    const el = typeof container === 'string' ? document.getElementById(container) : container;
+    if (!el) return;
+    el.innerHTML = '';
+    const box = document.createElement('div');
+    box.className = 'flex flex-col items-center justify-center gap-2 py-6 px-4 rounded-xl bg-[#FCEEED]/60 border border-[#D05D0A]/30 text-center';
+    const text = document.createElement('p');
+    text.className = 'text-xs font-semibold text-[#D05D0A]';
+    text.textContent = msg || 'Failed to load data. Please try again.';
+    const btn = document.createElement('button');
+    btn.type = 'button';
+    btn.className = 'px-3.5 py-1.5 rounded-xl bg-[#3E5247] hover:bg-[#2F4037] text-[#FFF9F6] text-xs font-bold cursor-pointer transition';
+    btn.textContent = 'Retry';
+    if (typeof retryFn === 'function') {
+      btn.addEventListener('click', () => retryFn());
+    }
+    box.appendChild(text);
+    box.appendChild(btn);
+    el.appendChild(box);
+  };
 
   // Close dropdowns on outside click
   document.addEventListener('click', (e) => {
@@ -462,7 +743,8 @@ function switchMainView(mode) {
 
     loadTransactions();
   }
-  lucide.createIcons();
+  const finSec = document.getElementById('section-finance');
+  if (window.lucide) lucide.createIcons({ root: finSec || document.body });
 }
 
 // ----------------- 3-COLUMN KANBAN BOARD -----------------
@@ -678,7 +960,13 @@ async function handleColumnCategoryChange(transId, newCategory, sourceColumn) {
 }
 
 async function handleDeleteFromColumn(transId) {
-  if (!confirm('Are you sure you want to delete this transaction?')) return;
+  const ok = await window.openConfirmDialog({
+    title: 'Delete Transaction',
+    message: 'Are you sure you want to delete this transaction?',
+    confirmText: 'Delete',
+    danger: true
+  });
+  if (!ok) return;
   try {
     const res = await fetch(`/api/transactions/${transId}`, { method: 'DELETE' });
     if (!res.ok) throw new Error('Failed to delete transaction');
@@ -1860,7 +2148,13 @@ async function handleInlineCategoryChange(transactionId, newCategory) {
 }
 
 async function deleteTransaction(id) {
-  if (!confirm('Are you sure you want to delete this transaction?')) return;
+  const ok = await window.openConfirmDialog({
+    title: 'Delete Transaction',
+    message: 'Are you sure you want to delete this transaction?',
+    confirmText: 'Delete',
+    danger: true
+  });
+  if (!ok) return;
 
   try {
     const res = await fetch(`/api/transactions/${id}`, { method: 'DELETE' });
@@ -1983,7 +2277,13 @@ async function submitUploadStatement() {
 // ----------------- BULK ACTIONS -----------------
 
 async function seedDemoData() {
-  if (!confirm('Load 32 sample transactions for testing?')) return;
+  const ok = await window.openConfirmDialog({
+    title: 'Load Sample Data',
+    message: 'Load 32 sample transactions for testing?',
+    confirmText: 'Load Samples',
+    danger: false
+  });
+  if (!ok) return;
 
   try {
     const res = await fetch('/api/seed-demo', { method: 'POST' });
@@ -2010,9 +2310,17 @@ async function triggerAICategorize() {
 }
 
 async function resetAllData() {
-  const typed = prompt('WARNING: This will delete all transactions in the database. Type "DELETE" to confirm:');
-  if (typed !== 'DELETE') {
-    if (typed !== null) showToast('Data deletion cancelled', 'info');
+  const resForm = await window.openFormModal({
+    title: 'Reset All Transactions',
+    subtitle: 'WARNING: This will permanently delete all transactions in the database.',
+    submitText: 'Delete All',
+    danger: true,
+    fields: [
+      { name: 'confirmText', label: 'Type "DELETE" to confirm', placeholder: 'DELETE', required: true }
+    ]
+  });
+  if (!resForm || resForm.confirmText.trim() !== 'DELETE') {
+    if (resForm !== null) showToast('Data deletion cancelled', 'info');
     return;
   }
 

@@ -42,14 +42,22 @@ function escHust(str) {
 }
 
 async function loadHustAcademic() {
+  const semList = document.getElementById('hustSemestersContainer') || document.getElementById('hustCoursesList');
+  if (semList && !hustData) {
+    semList.innerHTML = '<div class="space-y-3"><div class="h-20 rounded-2xl skeleton"></div><div class="h-20 rounded-2xl skeleton"></div></div>';
+  }
   try {
     const res = await fetch('/api/hust/summary');
     if (!res.ok) throw new Error('Failed to load HUST summary');
     hustData = await res.json();
     renderHustAcademic();
-    if (window.lucide && typeof lucide.createIcons === 'function') lucide.createIcons();
+    const studySec = document.getElementById('section-study');
+    if (window.lucide && typeof lucide.createIcons === 'function') lucide.createIcons({ root: studySec || document.body });
   } catch (err) {
     console.error('loadHustAcademic error:', err);
+    if (semList && typeof window.renderErrorRetry === 'function') {
+      window.renderErrorRetry(semList, 'Không thể tải dữ liệu HUST Academic.', () => loadHustAcademic());
+    }
     if (typeof showToast === 'function') showToast('Không thể tải dữ liệu HUST Academic', 'error');
   }
 }

@@ -1,6 +1,9 @@
+from __future__ import annotations
+
 import os
 import sys
 import time
+import uuid
 import hmac
 import hashlib
 import threading
@@ -14,13 +17,22 @@ import urllib.parse
 import logging
 import datetime
 import calendar
+from contextlib import asynccontextmanager
 from typing import Any, Dict, List, Optional, Tuple
 import asyncio
 from pydantic import BaseModel
 from fastapi import FastAPI, UploadFile, File, Form, Query, HTTPException, Depends, WebSocket, WebSocketDisconnect, Request
 from fastapi.middleware.cors import CORSMiddleware
+from fastapi.middleware.gzip import GZipMiddleware
 from fastapi.staticfiles import StaticFiles
 from fastapi.responses import FileResponse, StreamingResponse, JSONResponse
+
+from app.core.sync_helpers import (
+    export_extra_sync_tables,
+    import_extra_sync_tables,
+    is_secret_setting_key,
+)
+from app.routers.system_health import record_worker_heartbeat
 
 from app.database import (
     get_db_connection, init_db, migrate_categories_to_english, ensure_opening_balance,
@@ -41,9 +53,50 @@ from app.ai.categorizer import batch_categorize_transactions, learn_user_rule
 
 logging.basicConfig(level=logging.INFO)
 logger = logging.getLogger(__name__)
+access_logger = logging.getLogger("life_hub.access")
 
-# Initialize DB on start
-init_db()
+
+def _read_app_version() -> str:
+    try:
+        v_path = os.path.join(os.path.dirname(os.path.dirname(__file__)), "VERSION")
+        if os.path.exists(v_path):
+            with open(v_path, "r", encoding="utf-8") as fp:
+                val = fp.read().strip()
+                if val:
+                    return val
+    except Exception:
+        pass
+    return "2.84.0"
+
+
+APP_VERSION = _read_app_version()
+_BACKGROUND_TASKS: set = set()
+
+
+def _spawn_bg_task(coro) -> asyncio.Task:
+    task = asyncio.create_task(coro)
+    _BACKGROUND_TASKS.add(task)
+    task.add_done_callback(_BACKGROUND_TASKS.discard)
+    return task
+
+
+@asynccontextmanager
+async def _app_lifespan(fastapi_app: FastAPI):
+    await asyncio.to_thread(init_db)
+    await _on_startup_tasks()
+    try:
+        yield
+    finally:
+        for t in list(_BACKGROUND_TASKS):
+            t.cancel()
+        if _BACKGROUND_TASKS:
+            await asyncio.gather(*list(_BACKGROUND_TASKS), return_exceptions=True)
+        _BACKGROUND_TASKS.clear()
+
+
+# Keep fast local test/CLI import behavior while avoiding blocking Render cloud cold-start at import time
+if not (os.environ.get("RENDER") or os.environ.get("IS_CLOUD") or os.environ.get("DB_PATH") == "/data/expense_data.db"):
+    init_db()
 
 # Vietnam Standard Time (UTC+7) for all operations across both Desktop and Cloud
 VN_TZ = datetime.timezone(datetime.timedelta(hours=7))
@@ -54,7 +107,7 @@ def get_vn_now():
 def get_vn_today():
     return get_vn_now().date()
 
-app = FastAPI(title="Finance - Quản Lý & Thống Kê Chi Tiêu AI", version="3.0.0")
+app = FastAPI(title="Finance - Quản Lý & Thống Kê Chi Tiêu AI", version=APP_VERSION, lifespan=_app_lifespan)
 
 from app.routers.budgets import router as budgets_router
 from app.routers.backup import router as backup_router
@@ -101,18 +154,54 @@ app.add_middleware(
     allow_methods=["*"],
     allow_headers=["*"],
 )
+app.add_middleware(GZipMiddleware, minimum_size=500)
 
-# Prevent phones / home-screen PWAs from serving a stale cached index.html or JS/CSS
+_CSP_HEADER = (
+    "default-src 'self'; "
+    "script-src 'self' 'unsafe-inline' 'unsafe-eval' https://cdn.jsdelivr.net https://unpkg.com https://cdnjs.cloudflare.com https://cdn.tailwindcss.com; "
+    "style-src 'self' 'unsafe-inline' https://fonts.googleapis.com https://cdn.jsdelivr.net https://unpkg.com https://cdnjs.cloudflare.com; "
+    "font-src 'self' data: https://fonts.gstatic.com https://cdn.jsdelivr.net https://cdnjs.cloudflare.com; "
+    "img-src 'self' data: blob: https: http:; "
+    "media-src 'self' data: blob: https:; "
+    "connect-src 'self' wss: ws: https:; "
+    "frame-ancestors 'none'"
+)
+
+
+# Prevent phones / home-screen PWAs from serving stale HTML, attach security headers & structured access log
 @app.middleware("http")
-async def no_stale_cache_middleware(request, call_next):
+async def no_stale_cache_middleware(request: Request, call_next):
+    req_id = (request.headers.get("X-Request-ID") or "").strip() or uuid.uuid4().hex[:12]
+    start_ts = time.perf_counter()
     response = await call_next(request)
+    elapsed_ms = round((time.perf_counter() - start_ts) * 1000.0, 2)
+
     path = request.url.path
-    if path == "/" or path.endswith(".html") or path.endswith("manifest.json"):
+    if path == "/" or path.endswith(".html") or path.endswith("manifest.json") or path.endswith("sw.js"):
         response.headers["Cache-Control"] = "no-store, no-cache, must-revalidate, max-age=0"
         response.headers["Pragma"] = "no-cache"
         response.headers["Expires"] = "0"
+    elif path.startswith("/static/vendor/") or (path.startswith("/static/") and "v" in request.query_params):
+        response.headers["Cache-Control"] = "public, max-age=31536000, immutable"
     elif path.startswith("/static/") and (path.endswith(".js") or path.endswith(".css")):
         response.headers["Cache-Control"] = "no-cache, must-revalidate"
+
+    response.headers["X-Request-ID"] = req_id
+    response.headers["X-Content-Type-Options"] = "nosniff"
+    response.headers["X-Frame-Options"] = "DENY"
+    response.headers["Referrer-Policy"] = "strict-origin-when-cross-origin"
+    response.headers["Content-Security-Policy"] = _CSP_HEADER
+
+    if path.startswith("/api/"):
+        access_logger.info(json.dumps({
+            "ts": get_vn_now().isoformat(),
+            "level": "INFO",
+            "req_id": req_id,
+            "method": request.method,
+            "path": path,
+            "status": response.status_code,
+            "ms": elapsed_ms,
+        }))
     return response
 
 # ================= PIN LOCK SECURITY & HEALTHCHECK =================
@@ -142,8 +231,20 @@ def _get_configured_pin() -> Tuple[str, str]:
     return "", "none"
 
 
-def _make_pin_token(pin: str) -> str:
-    return hmac.new(pin.encode("utf-8"), b"lifehub-pin-v1", hashlib.sha256).hexdigest()
+_PIN_SESSION_TTL_SEC = 30 * 86400
+
+
+def _get_session_secret(pin: str) -> bytes:
+    env_secret = os.environ.get("APP_SESSION_SECRET", "").strip()
+    if env_secret:
+        return f"{env_secret}:{pin}".encode("utf-8")
+    return f"lifehub-pin-v2:{pin}".encode("utf-8")
+
+
+def _make_pin_token(pin: str, issued_at: Optional[int] = None) -> str:
+    ts = int(issued_at if issued_at is not None else time.time())
+    sig = hmac.new(_get_session_secret(pin), f"{ts}".encode("utf-8"), hashlib.sha256).hexdigest()
+    return f"{ts}.{sig}"
 
 
 def _is_cookie_valid(cookie_val: Optional[str], pin: str) -> bool:
@@ -151,8 +252,35 @@ def _is_cookie_valid(cookie_val: Optional[str], pin: str) -> bool:
         return True
     if not cookie_val:
         return False
-    expected = _make_pin_token(pin)
-    return hmac.compare_digest(cookie_val, expected)
+    # New v2 sliding-TTL token: "<unix_ts>.<hmac_hex>"
+    if "." in cookie_val:
+        parts = cookie_val.split(".", 1)
+        if len(parts) == 2 and parts[0].isdigit():
+            ts = int(parts[0])
+            now_s = int(time.time())
+            if now_s - ts > _PIN_SESSION_TTL_SEC or ts > now_s + 300:
+                return False
+            expected = _make_pin_token(pin, issued_at=ts)
+            return hmac.compare_digest(cookie_val, expected)
+        return False
+    # Legacy v1 fallback when APP_SESSION_SECRET is not explicitly rotated
+    if not os.environ.get("APP_SESSION_SECRET", "").strip():
+        legacy_expected = hmac.new(pin.encode("utf-8"), b"lifehub-pin-v1", hashlib.sha256).hexdigest()
+        return hmac.compare_digest(cookie_val, legacy_expected)
+    return False
+
+
+def _get_client_ip(request: Request) -> str:
+    xff = (request.headers.get("X-Forwarded-For") or "").strip()
+    if xff:
+        # Take the rightmost non-empty client/edge hop safely, or first client IP behind single reverse proxy
+        hops = [h.strip() for h in xff.split(",") if h.strip()]
+        if hops:
+            return hops[0]
+    x_real = (request.headers.get("X-Real-IP") or "").strip()
+    if x_real:
+        return x_real
+    return (request.client.host if request.client else "unknown") or "unknown"
 
 
 @app.middleware("http")
@@ -177,12 +305,10 @@ async def pin_auth_middleware(request: Request, call_next):
 
 @app.api_route("/api/health", methods=["GET", "HEAD"])
 def health_check():
-    from app.cloud_persistence import get_gist_status
     return {
         "status": "ok",
+        "version": APP_VERSION,
         "timestamp": get_vn_now().isoformat(),
-        "database": get_db_status(),
-        "gist": get_gist_status(),
     }
 
 @app.get("/api/auth/status")
@@ -216,7 +342,7 @@ def _clear_pin_failures(client_ip: str) -> None:
 
 @app.post("/api/auth/login")
 def auth_login(payload: PinLoginRequest, request: Request):
-    client_ip = (request.client.host if request.client else "unknown") or "unknown"
+    client_ip = _get_client_ip(request)
     _check_pin_rate_limit(client_ip)
 
     pin, _ = _get_configured_pin()
@@ -293,8 +419,8 @@ class RealtimeSyncManager:
                 except Exception as ex:
                     logger.debug(f"[WS-Sync] Gist backup error: {ex}")
 
-            # If running locally on laptop, immediately push fresh state to Render Cloud in background
-            if source not in ("import_sync", "cloud_pull", "cloud_sync", "gist_restore") and not is_cloud_instance():
+            # If running locally on laptop without Turso, push fresh state to Render Cloud in background
+            if source not in ("import_sync", "cloud_pull", "cloud_sync", "gist_restore") and not is_cloud_instance() and not is_turso_enabled():
                 try:
                     schedule_cloud_push(delay_sec=1.0)
                 except Exception as ex:
@@ -419,8 +545,23 @@ def schedule_cloud_push(delay_sec: float = 1.0):
 
 sync_manager = RealtimeSyncManager()
 
-@app.on_event("startup")
-async def startup_cloud_listener():
+async def _run_worker_job(job_name: str, coro, timeout_sec: float = 45.0):
+    try:
+        res = await asyncio.wait_for(coro, timeout=timeout_sec)
+        record_worker_heartbeat(job_name, ok=True)
+        return res
+    except asyncio.TimeoutError:
+        record_worker_heartbeat(job_name, ok=False, error=f"timeout after {timeout_sec}s")
+        logger.warning(f"[Worker:{job_name}] Timed out after {timeout_sec}s")
+    except asyncio.CancelledError:
+        raise
+    except Exception as exc:
+        record_worker_heartbeat(job_name, ok=False, error=str(exc))
+        logger.warning(f"[Worker:{job_name}] Failed: {exc}", exc_info=True)
+    return None
+
+
+async def _on_startup_tasks():
     # Store running event loop for threadsafe broadcast
     try:
         sync_manager.loop = asyncio.get_running_loop()
@@ -431,12 +572,17 @@ async def startup_cloud_listener():
     should_restore_gist = True
     if is_turso_enabled():
         try:
-            conn = get_db_connection()
-            row = conn.execute(
-                "SELECT (SELECT COUNT(*) FROM transactions) + (SELECT COUNT(*) FROM subscriptions) + (SELECT COUNT(*) FROM notes) AS cnt"
-            ).fetchone()
-            conn.close()
-            if row and (row[0] or 0) > 0:
+            def _check_turso_populated():
+                conn = get_db_connection()
+                try:
+                    row = conn.execute(
+                        "SELECT (SELECT COUNT(*) FROM transactions) + (SELECT COUNT(*) FROM subscriptions) + (SELECT COUNT(*) FROM notes) AS cnt"
+                    ).fetchone()
+                    return bool(row and (row[0] or 0) > 0)
+                finally:
+                    conn.close()
+
+            if await asyncio.to_thread(_check_turso_populated):
                 should_restore_gist = False
                 logger.info("⚡ [Boot Sync] Turso Cloud SQLite active with existing data; skipping Gist boot restore.")
         except Exception as e:
@@ -447,7 +593,7 @@ async def startup_cloud_listener():
             from app.cloud_persistence import load_data_from_gist
             gist_data = await asyncio.to_thread(load_data_from_gist)
             if gist_data:
-                res = import_sync_data(gist_data)
+                res = await asyncio.to_thread(import_sync_data, gist_data)
                 logger.info(f"⚡ [Boot Sync] Restored latest state from GitHub Gist! (changes: {res.get('changes_count', 0)})")
         except Exception as e:
             logger.warning(f"Failed to load from Gist on startup: {e}")
@@ -455,17 +601,13 @@ async def startup_cloud_listener():
     if os.environ.get("GWORKSPACE_WEBHOOK_URL", "").strip():
         async def _boot_calendar_sync():
             await asyncio.sleep(3)
-            try:
-                from app.routers.calendar import sync_google_calendar_to_turso
-                await sync_google_calendar_to_turso()
-            except Exception as cal_boot_err:
-                logger.debug(f"[Boot Calendar Sync] Skipped: {cal_boot_err}")
+            from app.routers.calendar import sync_google_calendar_to_turso
+            await _run_worker_job("boot_calendar_sync", sync_google_calendar_to_turso(), timeout_sec=45.0)
 
-        asyncio.create_task(_boot_calendar_sync())
+        _spawn_bg_task(_boot_calendar_sync())
 
-    # If running locally on PC (not on Render Cloud), maintain a background connection to Cloud WebSocket
-    if not is_cloud_instance():
-        # Also pull any active state from Render Cloud and push merged state back so both are 100% in sync
+    # If running locally on PC without Turso, maintain a background connection to Cloud WebSocket
+    if not is_cloud_instance() and not is_turso_enabled():
         async def _initial_pc_cloud_sync():
             try:
                 await asyncio.sleep(1.0)
@@ -474,8 +616,8 @@ async def startup_cloud_listener():
                     await sync_manager._broadcast_async({"event": "data_changed", "source": "cloud_sync", "changes_count": pull_res.get("changes_count", 0)})
                 schedule_cloud_push(delay_sec=1.5)
             except Exception as e:
-                logger.debug(f"[Initial PC Cloud Sync] Warning: {e}")
-        asyncio.create_task(_initial_pc_cloud_sync())
+                logger.warning(f"[Initial PC Cloud Sync] Warning: {e}")
+        _spawn_bg_task(_initial_pc_cloud_sync())
 
         async def _cloud_ws_worker():
             import websockets
@@ -496,14 +638,16 @@ async def startup_cloud_listener():
                                     if isinstance(pull_res, dict) and pull_res.get("changes_count", 0) > 0:
                                         await sync_manager._broadcast_async({"event": "data_changed", "source": "cloud_sync", "changes_count": pull_res.get("changes_count", 0)})
                             except Exception as ex:
-                                logger.debug(f"[Cloud Listener] Message handle error: {ex}")
+                                logger.warning(f"[Cloud Listener] Message handle error: {ex}")
+                except asyncio.CancelledError:
+                    raise
                 except Exception as conn_err:
                     logger.debug(f"[Cloud Listener] Reconnecting in {retry_delay}s... ({conn_err})")
                     await asyncio.sleep(retry_delay)
                     retry_delay = min(retry_delay * 1.5, 30)
 
-        asyncio.create_task(_cloud_ws_worker())
-    else:
+        _spawn_bg_task(_cloud_ws_worker())
+    elif is_cloud_instance():
         async def _cloud_keep_alive_worker():
             import httpx
             await asyncio.sleep(120)
@@ -511,105 +655,99 @@ async def startup_cloud_listener():
                 try:
                     async with httpx.AsyncClient(timeout=15.0) as client:
                         await client.get("https://surgust.io.vn/api/health")
+                    record_worker_heartbeat("keep_alive", ok=True)
+                except asyncio.CancelledError:
+                    raise
                 except Exception as ka_err:
-                    logger.debug(f"[Keep-Alive] Self-ping error: {ka_err}")
+                    record_worker_heartbeat("keep_alive", ok=False, error=str(ka_err))
+                    logger.warning(f"[Keep-Alive] Self-ping error: {ka_err}")
                 await asyncio.sleep(600)
 
-        asyncio.create_task(_cloud_keep_alive_worker())
+        _spawn_bg_task(_cloud_keep_alive_worker())
 
         if os.environ.get("TELEGRAM_BOT_TOKEN", "").strip():
             async def _register_tg_webhook_on_boot():
                 await asyncio.sleep(5)
-                try:
-                    from app.ai.telegram_bot import register_telegram_webhook
-                    await register_telegram_webhook()
-                except Exception as tg_err:
-                    logger.warning(f"[Telegram] Boot webhook registration skipped: {tg_err}")
+                from app.ai.telegram_bot import register_telegram_webhook
+                await _run_worker_job("tg_webhook_boot", register_telegram_webhook(), timeout_sec=30.0)
 
-            asyncio.create_task(_register_tg_webhook_on_boot())
+            _spawn_bg_task(_register_tg_webhook_on_boot())
 
             if os.environ.get("TELEGRAM_ALLOWED_CHAT_ID", "").strip():
                 async def _reminder_worker():
                     await asyncio.sleep(30)
                     tick = 0
                     while True:
-                        try:
-                            from app.ai.telegram_bot import check_and_send_subscription_reminders
-                            await check_and_send_subscription_reminders()
-                        except Exception as sub_err:
-                            logger.debug(f"[SubReminder] Loop error: {sub_err}")
+                        from app.ai.telegram_bot import (
+                            check_and_send_subscription_reminders,
+                            check_and_send_daily_briefings,
+                            check_and_send_birthday_reminders,
+                            check_and_send_vocab_review,
+                            check_and_send_weekly_digest,
+                            check_and_send_important_gmail,
+                            check_and_send_debt_reminders,
+                            check_and_send_quick_reminders,
+                            check_and_send_calendar_reminders,
+                        )
+                        from app.routers.budgets import check_and_send_budget_alerts
+                        from app.routers.backup import check_and_run_nightly_backup
+                        from app.ai.daily_journal import check_and_run_midday_journal
 
-                        try:
-                            from app.ai.telegram_bot import check_and_send_daily_briefings
-                            await check_and_send_daily_briefings()
-                        except Exception as brief_err:
-                            logger.debug(f"[DailyBriefing] Loop error: {brief_err}")
+                        await _run_worker_job("sub_reminders", check_and_send_subscription_reminders(), timeout_sec=30.0)
+                        await _run_worker_job("daily_briefings", check_and_send_daily_briefings(), timeout_sec=45.0)
+                        await _run_worker_job("birthday_reminders", check_and_send_birthday_reminders(), timeout_sec=30.0)
+                        await _run_worker_job("budget_alerts", check_and_send_budget_alerts(), timeout_sec=30.0)
 
-                        try:
-                            from app.ai.telegram_bot import check_and_send_birthday_reminders
-                            await check_and_send_birthday_reminders()
-                        except Exception as bday_err:
-                            logger.debug(f"[BirthdayReminder] Loop error: {bday_err}")
+                        async def _nightly_backup_job():
+                            snapshot_holder: Dict[str, Any] = {}
 
-                        try:
-                            from app.routers.budgets import check_and_send_budget_alerts
-                            await check_and_send_budget_alerts()
-                        except Exception as bud_err:
-                            logger.debug(f"[BudgetAlert] Loop error: {bud_err}")
+                            def _cached_export() -> Dict[str, Any]:
+                                if "data" not in snapshot_holder:
+                                    snapshot_holder["data"] = export_sync_data()
+                                return snapshot_holder["data"]
 
-                        try:
-                            from app.routers.backup import check_and_run_nightly_backup
-                            ran_nightly = await check_and_run_nightly_backup(export_sync_data)
+                            ran_nightly = await check_and_run_nightly_backup(_cached_export)
                             if ran_nightly and is_turso_enabled():
                                 from app.cloud_persistence import save_data_to_gist_sync
-                                await asyncio.to_thread(save_data_to_gist_sync, await asyncio.to_thread(export_sync_data))
-                        except Exception as bkp_err:
-                            logger.debug(f"[NightlyBackup] Loop error: {bkp_err}")
+                                snap = snapshot_holder.get("data") or await asyncio.to_thread(export_sync_data)
+                                await asyncio.to_thread(save_data_to_gist_sync, snap)
 
-                        try:
-                            from app.ai.telegram_bot import check_and_send_vocab_review, check_and_send_weekly_digest, check_and_send_important_gmail, check_and_send_debt_reminders, check_and_send_quick_reminders
-                            await check_and_send_quick_reminders()
-                            await check_and_send_vocab_review()
-                            await check_and_send_weekly_digest()
-                            await check_and_send_debt_reminders()
-                            if tick % 3 == 0:
-                                await check_and_send_important_gmail(dry_run=False)
-                        except Exception as extra_tg_err:
-                            logger.debug(f"[ExtraTGWorkers] Loop error: {extra_tg_err}")
+                        await _run_worker_job("nightly_backup", _nightly_backup_job(), timeout_sec=90.0)
+
+                        if tick % 288 == 0:
+                            from app.maintenance import prune_old_records
+                            await _run_worker_job("db_retention_prune", asyncio.to_thread(prune_old_records), timeout_sec=60.0)
+
+                        await _run_worker_job("quick_reminders", check_and_send_quick_reminders(), timeout_sec=25.0)
+                        await _run_worker_job("vocab_review", check_and_send_vocab_review(), timeout_sec=25.0)
+                        await _run_worker_job("weekly_digest", check_and_send_weekly_digest(), timeout_sec=45.0)
+                        await _run_worker_job("debt_reminders", check_and_send_debt_reminders(), timeout_sec=25.0)
+                        if tick % 3 == 0:
+                            await _run_worker_job("important_gmail", check_and_send_important_gmail(dry_run=False), timeout_sec=45.0)
 
                         if os.environ.get("GWORKSPACE_WEBHOOK_URL", "").strip():
-                            try:
-                                if tick % 12 == 0:
-                                    from app.routers.calendar import sync_google_calendar_to_turso
-                                    await sync_google_calendar_to_turso()
-                                else:
-                                    from app.routers.calendar import sync_google_calendar_upcoming
-                                    await sync_google_calendar_upcoming(3)
-                            except Exception as cal_sync_err:
-                                logger.debug(f"[CalendarSync] Loop error: {cal_sync_err}")
-                            try:
-                                from app.ai.telegram_bot import check_and_send_calendar_reminders
-                                await check_and_send_calendar_reminders()
-                            except Exception as rem_err:
-                                logger.debug(f"[CalendarReminder] Loop error: {rem_err}")
+                            if tick % 12 == 0:
+                                from app.routers.calendar import sync_google_calendar_to_turso
+                                await _run_worker_job("calendar_full_sync", sync_google_calendar_to_turso(), timeout_sec=60.0)
+                            else:
+                                from app.routers.calendar import sync_google_calendar_upcoming
+                                await _run_worker_job("calendar_upcoming_sync", sync_google_calendar_upcoming(3), timeout_sec=45.0)
+                            await _run_worker_job("calendar_reminders", check_and_send_calendar_reminders(), timeout_sec=30.0)
+
                         if tick % 6 == 0:
-                            try:
+                            async def _strava_job():
                                 from app.routers.strava_sync import is_strava_configured, sync_strava_workouts
                                 if is_strava_configured():
                                     await asyncio.to_thread(sync_strava_workouts, per_page=20)
-                            except Exception as strava_err:
-                                logger.debug(f"[StravaSync] Loop error: {strava_err}")
 
-                        try:
-                            from app.ai.daily_journal import check_and_run_midday_journal
-                            await check_and_run_midday_journal()
-                        except Exception as j_err:
-                            logger.debug(f"[MiddayJournal] Loop error: {j_err}")
+                            await _run_worker_job("strava_sync", _strava_job(), timeout_sec=45.0)
+
+                        await _run_worker_job("midday_journal", check_and_run_midday_journal(), timeout_sec=60.0)
 
                         tick += 1
                         await asyncio.sleep(300)
 
-                asyncio.create_task(_reminder_worker())
+                _spawn_bg_task(_reminder_worker())
 
 @app.websocket("/ws/sync")
 async def websocket_sync_endpoint(websocket: WebSocket):
@@ -759,6 +897,10 @@ def get_bootstrap_overview() -> Dict[str, Any]:
     today_vn = get_vn_today()
     today_iso = today_vn.isoformat()
     curr_month = today_vn.strftime("%Y-%m")
+    cache_key = f"stats:bootstrap:{today_iso}"
+    cached = cache_get(cache_key)
+    if cached is not None:
+        return cached
 
     conn = get_db_connection()
     try:
@@ -839,7 +981,7 @@ def get_bootstrap_overview() -> Dict[str, Any]:
             "total_transactions": tx_count,
         }
 
-        return {
+        result = {
             "today": today_iso,
             "todos": todos,
             "habits": habits,
@@ -850,6 +992,8 @@ def get_bootstrap_overview() -> Dict[str, Any]:
             "finance_month_summary": finance_summary,
             "finance_summary": finance_summary,
         }
+        cache_set(cache_key, result, ttl_sec=5.0)
+        return result
     finally:
         conn.close()
 
@@ -969,6 +1113,10 @@ def get_stats_overview(month: Optional[str] = Query(None)):
 @app.get("/api/stats/monthly")
 def get_stats_monthly():
     """Returns monthly income, expense and balance timeline for charts."""
+    cache_key = "stats:monthly"
+    cached = cache_get(cache_key)
+    if cached is not None:
+        return cached
     conn = get_db_connection()
     try:
         c = conn.cursor()
@@ -996,6 +1144,7 @@ def get_stats_monthly():
                 "expense": exp,
                 "balance": inc + ref - raw_exp
             })
+        cache_set(cache_key, result, ttl_sec=5.0)
         return result
     finally:
         conn.close()
@@ -1003,6 +1152,10 @@ def get_stats_monthly():
 @app.get("/api/stats/weekly")
 def get_stats_weekly(month: Optional[str] = Query(None)):
     """Returns weekly expense and income breakdown using Sunday-Saturday calendar weeks clipped to the month."""
+    cache_key = f"stats:weekly:{month or 'default'}"
+    cached = cache_get(cache_key)
+    if cached is not None:
+        return cached
     import calendar
     conn = get_db_connection()
     try:
@@ -1063,6 +1216,7 @@ def get_stats_weekly(month: Optional[str] = Query(None)):
                 buckets[w_idx]["income"] += amt
             buckets[w_idx]["count"] += 1
 
+        cache_set(cache_key, buckets, ttl_sec=5.0)
         return buckets
     finally:
         conn.close()
@@ -1070,6 +1224,10 @@ def get_stats_weekly(month: Optional[str] = Query(None)):
 @app.get("/api/stats/categories")
 def get_stats_categories(month: Optional[str] = Query(None), type: str = "expense"):
     """Returns category breakdown with percentages and colors for Pie / Donut Chart."""
+    cache_key = f"stats:categories:{month or 'all'}:{type}"
+    cached = cache_get(cache_key)
+    if cached is not None:
+        return cached
     conn = get_db_connection()
     try:
         c = conn.cursor()
@@ -1112,19 +1270,25 @@ def get_stats_categories(month: Optional[str] = Query(None), type: str = "expens
                 "percentage": pct
             })
 
-        return {"total": total_sum, "breakdown": result}
+        res_obj = {"total": total_sum, "breakdown": result}
+        cache_set(cache_key, res_obj, ttl_sec=5.0)
+        return res_obj
     finally:
         conn.close()
 
 @app.get("/api/stats/daily")
 def get_stats_daily(month: Optional[str] = Query(None)):
     """Returns daily income, expense, transfer, and count breakdown for a calendar month."""
+    target_month = month
+    if not target_month or target_month == "all":
+        target_month = get_vn_now().strftime("%Y-%m")
+    cache_key = f"stats:daily:{target_month}"
+    cached = cache_get(cache_key)
+    if cached is not None:
+        return cached
     conn = get_db_connection()
     try:
         c = conn.cursor()
-        target_month = month
-        if not target_month or target_month == "all":
-            target_month = get_vn_now().strftime("%Y-%m")
 
         c.execute("""
             SELECT
@@ -1151,7 +1315,9 @@ def get_stats_daily(month: Optional[str] = Query(None)):
                 "transfer": r["transfer"] or 0,
                 "count": r["count"] or 0
             }
-        return {"month": target_month, "days": days}
+        res_obj = {"month": target_month, "days": days}
+        cache_set(cache_key, res_obj, ttl_sec=5.0)
+        return res_obj
     finally:
         conn.close()
 
@@ -2264,12 +2430,14 @@ def get_settings():
     settings = {r["key"]: r["value"] for r in c.fetchall()}
     conn.close()
     cfg = _get_sepay_config()
-    # Mask secret keys for security in UI display
+    # Mask secret keys by pattern (*_key, *_token, *_secret, *_webhook_url, app_pin) for security in UI display
     masked = dict(settings)
-    for secret_key in ("gemini_api_key", "openai_api_key", "sepay_api_token", "sepay_webhook_api_key", "app_pin"):
-        raw_val = masked.pop(secret_key, "")
-        if raw_val:
-            masked[f"{secret_key}_masked"] = raw_val[:4] + "..." + raw_val[-4:] if len(raw_val) > 8 else "••••"
+    for secret_key in list(masked.keys()):
+        if is_secret_setting_key(secret_key):
+            raw_val = masked.pop(secret_key, "")
+            if raw_val:
+                s_val = str(raw_val)
+                masked[f"{secret_key}_masked"] = s_val[:4] + "..." + s_val[-4:] if len(s_val) > 8 else "••••"
     masked["sepay_webhook_configured"] = bool(cfg["webhook_key"])
     masked["sepay_webhook_source"] = cfg["webhook_source"]
     masked["sepay_api_configured"] = bool(cfg["api_token"])
@@ -4058,6 +4226,7 @@ def export_sync_data():
         subscription_renewals = _safe_fetch_all("subscription_renewals")
         health_metrics = _safe_fetch_all("health_metrics")
         user_rules = _safe_fetch_all("user_rules")
+        extra_tables = export_extra_sync_tables(c)
 
         # Clean up and exclude any stale tombstones for habits that are actively logged
         active_habit_log_uids = {f"{r['habit_name']}||{r['date']}" for r in habit_logs if r.get('habit_name') and r.get('date')}
@@ -4088,6 +4257,7 @@ def export_sync_data():
             "subscription_renewals": subscription_renewals,
             "health_metrics": health_metrics,
             "user_rules": user_rules,
+            **extra_tables,
         }
     finally:
         conn.close()
@@ -4910,6 +5080,8 @@ def import_sync_data(payload: dict):
                         (d_note, d_due, d_status, db_item.get("settled_at"), rem_up, existing_d["id"]),
                     )
                     changes_count += 1
+
+        changes_count += import_extra_sync_tables(conn, payload)
 
         migrate_categories_to_english(conn)
         ensure_opening_balance(conn)

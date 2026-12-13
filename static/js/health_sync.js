@@ -585,15 +585,31 @@
           tooltip.style.top = '6px';
         }
       };
-      box.addEventListener('mousemove', (ev) => handleMove(ev.clientX));
-      box.addEventListener('touchmove', (ev) => {
-        if (ev.touches && ev.touches[0]) handleMove(ev.touches[0].clientX);
-      }, { passive: true });
-      box.addEventListener('mouseleave', () => {
+      let _hypnoHideTimer = null;
+      const hideHypnoHover = () => {
         const hLine = document.getElementById('hypnoHoverLine');
         if (hLine) hLine.style.display = 'none';
         if (tooltip) tooltip.classList.add('hidden');
+      };
+      const scheduleHypnoHide = () => {
+        if (_hypnoHideTimer) clearTimeout(_hypnoHideTimer);
+        _hypnoHideTimer = setTimeout(hideHypnoHover, 1200);
+      };
+      box.addEventListener('mousemove', (ev) => {
+        if (_hypnoHideTimer) clearTimeout(_hypnoHideTimer);
+        handleMove(ev.clientX);
       });
+      box.addEventListener('touchstart', (ev) => {
+        if (_hypnoHideTimer) clearTimeout(_hypnoHideTimer);
+        if (ev.touches && ev.touches[0]) handleMove(ev.touches[0].clientX);
+      }, { passive: true });
+      box.addEventListener('touchmove', (ev) => {
+        if (_hypnoHideTimer) clearTimeout(_hypnoHideTimer);
+        if (ev.touches && ev.touches[0]) handleMove(ev.touches[0].clientX);
+      }, { passive: true });
+      box.addEventListener('touchend', scheduleHypnoHide, { passive: true });
+      box.addEventListener('touchcancel', scheduleHypnoHide, { passive: true });
+      box.addEventListener('mouseleave', hideHypnoHover);
     }
   }
 
@@ -1053,10 +1069,23 @@
     if (!stepsEl) return;
 
     const selEl = document.getElementById('dashHealthDateSelect');
+    const retryHost = document.getElementById('healthErrorRetryBanner');
+    if (retryHost) retryHost.remove();
+    const kpiIds = ['dashHealthSteps', 'dashHealthSleep', 'dashHealthHr', 'dashHealthCalories'];
+    if (!_healthHistory.length) {
+      kpiIds.forEach((id) => {
+        const el = document.getElementById(id);
+        if (el) el.classList.add('skeleton', 'rounded-md');
+      });
+    }
     try {
       const res = await fetch('/api/health-metrics/summary?days=365');
-      if (!res.ok) return;
+      if (!res.ok) throw new Error(`HTTP ${res.status}`);
       const data = await res.json();
+      kpiIds.forEach((id) => {
+        const el = document.getElementById(id);
+        if (el) el.classList.remove('skeleton', 'rounded-md');
+      });
 
       _healthHistory = Array.isArray(data.history) ? data.history : [];
       _allDaysLite = Array.isArray(data.all_days_lite) ? data.all_days_lite : _healthHistory;
@@ -1115,6 +1144,21 @@
       }
     } catch (e) {
       console.error('loadHealthSummary error:', e);
+      kpiIds.forEach((id) => {
+        const el = document.getElementById(id);
+        if (el) el.classList.remove('skeleton', 'rounded-md');
+      });
+      const sec = document.getElementById('section-health');
+      if (sec && typeof window.renderErrorRetry === 'function') {
+        let banner = document.getElementById('healthErrorRetryBanner');
+        if (!banner) {
+          banner = document.createElement('div');
+          banner.id = 'healthErrorRetryBanner';
+          banner.className = 'mb-4';
+          sec.prepend(banner);
+        }
+        window.renderErrorRetry(banner, 'Failed to load Health summary.', () => window.loadHealthSummary());
+      }
     } finally {
       if (window.lucide) {
         const sec = document.getElementById('section-health');

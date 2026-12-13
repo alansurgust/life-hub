@@ -1,5 +1,8 @@
+from __future__ import annotations
+
 import os
 import json
+import time
 import logging
 import asyncio
 import threading
@@ -98,27 +101,60 @@ def _get_github_headers(token: str) -> dict:
         "User-Agent": "LifeHubApp/1.0"
     }
 
+def _http_request_with_retry(method: str, url: str, headers: dict, json_payload: Optional[dict] = None, timeout: float = 20.0, max_retries: int = 2):
+    import httpx
+    last_exc: Optional[Exception] = None
+    for attempt in range(max_retries + 1):
+        try:
+            if method == "GET":
+                res = httpx.get(url, headers=headers, timeout=timeout, follow_redirects=True)
+            else:
+                res = httpx.patch(url, headers=headers, json=json_payload, timeout=timeout)
+        except (httpx.TimeoutException, httpx.ConnectError) as exc:
+            last_exc = exc
+            if attempt < max_retries:
+                time.sleep(0.5 * (2 ** attempt))
+                continue
+            raise
+        if res.status_code in (502, 503, 504) and attempt < max_retries:
+            time.sleep(0.5 * (2 ** attempt))
+            continue
+        return res
+    if last_exc is not None:
+        raise last_exc
+    return None
+
+
 def load_data_from_gist() -> Optional[dict]:
     token = get_token()
     if not token or not GITHUB_GIST_ID:
         logger.info("[Gist-Storage] GITHUB_TOKEN or GITHUB_GIST_ID not set. Skipping cloud restore.")
         return None
 
-    import httpx
     try:
         url = f"https://api.github.com/gists/{GITHUB_GIST_ID}"
         headers = _get_github_headers(token)
-        res = httpx.get(url, headers=headers, timeout=15.0)
-        if res.status_code == 200:
+        res = _http_request_with_retry("GET", url, headers=headers, timeout=15.0)
+        if res is not None and res.status_code == 200:
             gist_data = res.json()
             files = gist_data.get("files", {})
             file_obj = files.get("life_hub_data.json")
-            if file_obj and file_obj.get("content"):
-                data = json.loads(file_obj["content"])
-                logger.info("[Gist-Storage] Successfully loaded latest state from GitHub Gist!")
-                return data
-        else:
-            logger.warning(f"[Gist-Storage] Gist fetch failed HTTP {res.status_code}: {res.text}")
+            if file_obj:
+                content_str = file_obj.get("content") or ""
+                if file_obj.get("truncated") and file_obj.get("raw_url"):
+                    raw_res = _http_request_with_retry("GET", str(file_obj["raw_url"]), headers=headers, timeout=30.0)
+                    if raw_res is not None and raw_res.status_code == 200:
+                        content_str = raw_res.text
+                    else:
+                        code = raw_res.status_code if raw_res is not None else "no_response"
+                        logger.warning(f"[Gist-Storage] Failed to fetch truncated raw_url HTTP {code}")
+                        return None
+                if content_str:
+                    data = json.loads(content_str)
+                    logger.info("[Gist-Storage] Successfully loaded latest state from GitHub Gist!")
+                    return data
+        elif res is not None:
+            logger.warning(f"[Gist-Storage] Gist fetch failed HTTP {res.status_code}: {res.text[:300]}")
     except Exception as e:
         logger.error(f"[Gist-Storage] Error loading from Gist: {e}")
     return None
@@ -131,7 +167,6 @@ def save_data_to_gist_sync(data_dict: dict) -> bool:
         _last_gist_error = "missing_token" if not token else "missing_gist_id"
         return False
 
-    import httpx
     try:
         url = f"https://api.github.com/gists/{GITHUB_GIST_ID}"
         headers = _get_github_headers(token)
@@ -139,20 +174,21 @@ def save_data_to_gist_sync(data_dict: dict) -> bool:
         payload = {
             "files": {
                 "life_hub_data.json": {
-                    "content": json.dumps(data_dict, ensure_ascii=False, indent=2)
+                    "content": json.dumps(data_dict, ensure_ascii=False, separators=(",", ":"))
                 }
             }
         }
-        res = httpx.patch(url, headers=headers, json=payload, timeout=20.0)
-        if res.status_code == 200:
+        res = _http_request_with_retry("PATCH", url, headers=headers, json_payload=payload, timeout=25.0)
+        if res is not None and res.status_code == 200:
             _last_gist_save_ok = True
             _last_gist_error = ""
             logger.info("[Gist-Storage] Successfully backed up state to GitHub Gist!")
             return True
         else:
+            code = res.status_code if res is not None else 0
             _last_gist_save_ok = False
-            _last_gist_error = f"HTTP {res.status_code}"
-            logger.warning(f"[Gist-Storage] Gist patch failed HTTP {res.status_code}: {res.text}")
+            _last_gist_error = f"HTTP {code}"
+            logger.warning(f"[Gist-Storage] Gist patch failed HTTP {code}: {(res.text[:300] if res is not None else '')}")
     except Exception as e:
         _last_gist_save_ok = False
         _last_gist_error = str(e)[:120]

@@ -154,7 +154,7 @@ function switchEnglishSubTab(subTab) {
   } else if (subTab === 'flashcards') {
     renderEnglishFlashcards();
   }
-  if (window.lucide) lucide.createIcons();
+  if (window.lucide) lucide.createIcons({ root: document.getElementById('section-english') || document.body });
 }
 
 function renderEnglishAll() {
@@ -162,7 +162,7 @@ function renderEnglishAll() {
   renderEnglishSessions();
   renderEnglishVocabulary();
   renderEnglishFlashcards();
-  if (window.lucide) lucide.createIcons();
+  if (window.lucide) lucide.createIcons({ root: document.getElementById('section-english') || document.body });
 }
 
 // ----------------- OVERVIEW -----------------
@@ -406,7 +406,7 @@ function renderEnglishReviewVocab() {
 function onEnglishSessionSearch(val) {
   engState.sessionSearch = (val || '').trim().toLowerCase();
   renderEnglishSessions();
-  if (window.lucide) lucide.createIcons();
+  if (window.lucide) lucide.createIcons({ root: document.getElementById('section-english') || document.body });
 }
 
 function renderEnglishSessions() {
@@ -473,7 +473,7 @@ function renderEnglishSessions() {
 function onEnglishVocabSearch(val) {
   engState.vocabSearch = (val || '').trim().toLowerCase();
   renderEnglishVocabulary();
-  if (window.lucide) lucide.createIcons();
+  if (window.lucide) lucide.createIcons({ root: document.getElementById('section-english') || document.body });
 }
 
 function setEnglishVocabFilter(filter) {
@@ -487,7 +487,7 @@ function setEnglishVocabFilter(filter) {
     }
   });
   renderEnglishVocabulary();
-  if (window.lucide) lucide.createIcons();
+  if (window.lucide) lucide.createIcons({ root: document.getElementById('section-english') || document.body });
 }
 
 function renderEnglishVocabulary() {
@@ -572,7 +572,7 @@ function setEnglishFlashcardFilter(filter) {
   });
   _rebuildEnglishFlashcardOrder();
   renderEnglishFlashcards();
-  if (window.lucide) lucide.createIcons();
+  if (window.lucide) lucide.createIcons({ root: document.getElementById('section-english') || document.body });
 }
 
 function shuffleEnglishFlashcards() {
@@ -583,13 +583,13 @@ function shuffleEnglishFlashcards() {
   engState.fcIndex = 0;
   engState.fcFlipped = false;
   renderEnglishFlashcards();
-  if (window.lucide) lucide.createIcons();
+  if (window.lucide) lucide.createIcons({ root: document.getElementById('section-english') || document.body });
 }
 
 function flipEnglishFlashcard() {
   engState.fcFlipped = !engState.fcFlipped;
   renderEnglishFlashcards();
-  if (window.lucide) lucide.createIcons();
+  if (window.lucide) lucide.createIcons({ root: document.getElementById('section-english') || document.body });
 }
 
 function moveEnglishFlashcard(delta) {
@@ -597,7 +597,7 @@ function moveEnglishFlashcard(delta) {
   engState.fcIndex = (engState.fcIndex + delta + engState.fcOrder.length) % engState.fcOrder.length;
   engState.fcFlipped = false;
   renderEnglishFlashcards();
-  if (window.lucide) lucide.createIcons();
+  if (window.lucide) lucide.createIcons({ root: document.getElementById('section-english') || document.body });
 }
 
 async function markCurrentEnglishFlashcard(status) {
@@ -615,7 +615,7 @@ async function markCurrentEnglishFlashcard(status) {
     return;
   }
   renderEnglishFlashcards();
-  if (window.lucide) lucide.createIcons();
+  if (window.lucide) lucide.createIcons({ root: document.getElementById('section-english') || document.body });
 }
 
 function renderEnglishFlashcards() {

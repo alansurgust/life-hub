@@ -337,7 +337,7 @@ function toggleHabitMonthView(habitId) {
     if (chev) chev.style.transform = 'rotate(0deg)';
     if (txt) txt.textContent = 'Month Grid';
   }
-  if (window.lucide) lucide.createIcons();
+  if (window.lucide) lucide.createIcons({ root: document.getElementById(`section-${lifeState.currentTab || 'dashboard'}`) || document.body });
 }
 
 const habitToggleLock = new Set();
@@ -479,7 +479,7 @@ function switchNotebookSubTab(sub) {
     if (jBtn) jBtn.className = 'flex items-center gap-1.5 px-4 py-1.5 rounded-xl text-xs font-medium transition cursor-pointer text-[#6F7C6B] hover:text-[#352116]';
     loadNotes();
   }
-  if (window.lucide) lucide.createIcons();
+  if (window.lucide) lucide.createIcons({ root: document.getElementById(`section-${lifeState.currentTab || 'dashboard'}`) || document.body });
 }
 
 function switchPlannerSubTab(sub) {
@@ -536,7 +536,7 @@ function switchPlannerSubTab(sub) {
     if (!lifeState.habits || lifeState.habits.length === 0) renderHabitSkeletons();
     loadHabits();
   }
-  if (window.lucide) lucide.createIcons();
+  if (window.lucide) lucide.createIcons({ root: document.getElementById(`section-${lifeState.currentTab || 'dashboard'}`) || document.body });
 }
 
 function switchLifeTab(tabName) {
@@ -599,11 +599,15 @@ function switchLifeTab(tabName) {
   const todosBadge = document.getElementById('sidebarTodosBadge');
   if (todosBadge) todosBadge.className = tabName === 'todos' ? 'text-[10px] px-2 py-0.5 rounded-full font-bold bg-white/20 text-[#FFF9F6]' : 'text-[10px] px-2 py-0.5 rounded-full font-bold bg-[#BABDB2] text-[#352116]';
 
-  // Update mobile bottom navigation bar active button state for Liquid Glass Track
+  // Update mobile bottom navigation bar active button state and center active tab in view
   tabs.forEach(t => {
     const mBtn = document.getElementById(`mobileNav_${t}`);
     if (mBtn) {
-      mBtn.setAttribute('aria-selected', t === tabName ? 'true' : 'false');
+      const isSelected = t === tabName;
+      mBtn.setAttribute('aria-selected', isSelected ? 'true' : 'false');
+      if (isSelected && typeof mBtn.scrollIntoView === 'function') {
+        mBtn.scrollIntoView({ behavior: 'smooth', inline: 'center', block: 'nearest' });
+      }
     }
   });
 
@@ -728,7 +732,7 @@ function switchLifeTab(tabName) {
             if (typeof renderCategoryPieChart === 'function') renderCategoryPieChart();
             if (typeof renderActiveTrendChart === 'function') renderActiveTrendChart();
           });
-          if (window.lucide) lucide.createIcons();
+          if (window.lucide) lucide.createIcons({ root: document.getElementById(`section-${lifeState.currentTab || 'dashboard'}`) || document.body });
           return;
         }
       }
@@ -740,7 +744,7 @@ function switchLifeTab(tabName) {
       }
     }
 
-    if (window.lucide) lucide.createIcons();
+    if (window.lucide) lucide.createIcons({ root: document.getElementById(`section-${lifeState.currentTab || 'dashboard'}`) || document.body });
   };
 
   showNewSection();
@@ -1286,7 +1290,7 @@ function renderDashboard(data) {
     }
   }
 
-  if (window.lucide) lucide.createIcons();
+  if (window.lucide) lucide.createIcons({ root: document.getElementById(`section-${lifeState.currentTab || 'dashboard'}`) || document.body });
 }
 
 async function quickAddTodoFromDash() {
@@ -1652,7 +1656,7 @@ function renderTodoList() {
         <p class="text-xs">Add a new task or change the filter above!</p>
       </div>
     `;
-    if (window.lucide) lucide.createIcons();
+    if (window.lucide) lucide.createIcons({ root: document.getElementById(`section-${lifeState.currentTab || 'dashboard'}`) || document.body });
     return;
   }
 
@@ -1711,7 +1715,7 @@ function renderTodoList() {
       </div>
     `;
   }).join('');
-  if (window.lucide) lucide.createIcons();
+  if (window.lucide) lucide.createIcons({ root: document.getElementById(`section-${lifeState.currentTab || 'dashboard'}`) || document.body });
 }
 
 function renderTodoKanban() {
@@ -1776,7 +1780,7 @@ function renderTodoKanban() {
   inProgCol.innerHTML = cols.in_progress.map(renderCard).join('') || '<p class="text-xs text-[#9BA59D] text-center py-4">Empty</p>';
   doneCol.innerHTML = cols.completed.map(renderCard).join('') || '<p class="text-xs text-[#9BA59D] text-center py-4">Empty</p>';
 
-  if (window.lucide) lucide.createIcons();
+  if (window.lucide) lucide.createIcons({ root: document.getElementById(`section-${lifeState.currentTab || 'dashboard'}`) || document.body });
 }
 
 function setTodoFilter(filter) {
@@ -1891,7 +1895,13 @@ async function toggleTodo(id) {
 }
 
 async function deleteTodo(id) {
-  if (!confirm('Delete this task?')) return;
+  const ok = await window.openConfirmDialog({
+    title: 'Delete Task',
+    message: 'Delete this task?',
+    confirmText: 'Delete',
+    danger: true
+  });
+  if (!ok) return;
   try {
     const res = await fetch(`/api/todos/${id}`, { method: 'DELETE' });
     if (!res.ok) throw new Error('Failed to delete task');
@@ -1925,7 +1935,13 @@ async function updateTodoStatus(id, status) {
 }
 
 async function clearCompletedTodosAction() {
-  if (!confirm('Clear all completed tasks?')) return;
+  const ok = await window.openConfirmDialog({
+    title: 'Clear Completed Tasks',
+    message: 'Clear all completed tasks?',
+    confirmText: 'Clear All',
+    danger: true
+  });
+  if (!ok) return;
   try {
     const res = await fetch('/api/todos/completed/clear', { method: 'DELETE' });
     if (!res.ok) throw new Error('Failed to clear completed tasks');
@@ -2381,7 +2397,7 @@ function renderHabits(data) {
       </div>
     `;
   }).join('');
-  if (window.lucide) lucide.createIcons();
+  if (window.lucide) lucide.createIcons({ root: document.getElementById(`section-${lifeState.currentTab || 'dashboard'}`) || document.body });
 }
 
 function renderHabitAreaChart(chartData) {
@@ -2634,7 +2650,13 @@ function editHabit(id) {
 }
 
 async function deleteHabit(id) {
-  if (!confirm('Delete this habit?')) return;
+  const ok = await window.openConfirmDialog({
+    title: 'Delete Habit',
+    message: 'Delete this habit?',
+    confirmText: 'Delete',
+    danger: true
+  });
+  if (!ok) return;
   try {
     const res = await fetch(`/api/habits/${id}`, { method: 'DELETE' });
     if (!res.ok) throw new Error('Failed to delete habit');
@@ -2823,7 +2845,7 @@ function renderNotes() {
         <p class="text-xs">Click "+ New Note" to capture your ideas!</p>
       </div>
     `;
-    if (window.lucide) lucide.createIcons();
+    if (window.lucide) lucide.createIcons({ root: document.getElementById(`section-${lifeState.currentTab || 'dashboard'}`) || document.body });
     return;
   }
 
@@ -2854,7 +2876,7 @@ function renderNotes() {
       </div>
     </div>
   `).join('');
-  if (window.lucide) lucide.createIcons();
+  if (window.lucide) lucide.createIcons({ root: document.getElementById(`section-${lifeState.currentTab || 'dashboard'}`) || document.body });
 }
 
 function openNoteModal(noteId = null) {
@@ -2968,7 +2990,13 @@ async function togglePinNote(id) {
 }
 
 async function deleteNote(id) {
-  if (!confirm('Delete this note?')) return;
+  const ok = await window.openConfirmDialog({
+    title: 'Delete Note',
+    message: 'Delete this note?',
+    confirmText: 'Delete',
+    danger: true
+  });
+  if (!ok) return;
   try {
     const res = await fetch(`/api/notes/${id}`, { method: 'DELETE' });
     if (!res.ok) throw new Error('Failed to delete note');
@@ -3202,7 +3230,7 @@ function updatePomoUI() {
 
   if (icon) {
     icon.setAttribute('data-lucide', lifeState.pomoIsRunning ? 'pause' : 'play');
-    if (window.lucide) lucide.createIcons();
+    if (window.lucide) lucide.createIcons({ root: document.getElementById(`section-${lifeState.currentTab || 'dashboard'}`) || document.body });
   }
 
   if (sessions) {
@@ -3261,7 +3289,7 @@ async function openMobileConnectModal() {
   } catch (e) {
     console.error('Error fetching network info:', e);
   }
-  if (window.lucide) lucide.createIcons();
+  if (window.lucide) lucide.createIcons({ root: document.getElementById(`section-${lifeState.currentTab || 'dashboard'}`) || document.body });
 }
 
 function closeMobileConnectModal() {
@@ -3338,226 +3366,7 @@ async function triggerCloudSyncNow() {
 }
 
 // Auto-run on DOM ready
-
-// =========================================================================
-// AUTOMATIC 2-WAY SYNC ENGINE (PC <-> Render Cloud)
-// =========================================================================
-function isLocalEnvironment() {
-  const h = window.location.hostname;
-  return h === '127.0.0.1' || h === 'localhost' || /^(192\.168\.|10\.|172\.(1[6-9]|2[0-9]|3[0-1])\.)/.test(h);
-}
-
-let autoSyncTimeout = null;
-let lastAutoSyncTime = 0;
-let isSyncing = false;
-
-function updateSyncStatusUI(status) {
-  const dot = document.getElementById('syncPulseDot');
-  const icon = document.getElementById('liveSyncCloudIcon');
-  const container = document.getElementById('liveSyncStatus');
-  if (!dot) return;
-
-  if (status === 'syncing') {
-    dot.className = 'absolute top-1.5 right-1.5 w-2 h-2 rounded-full bg-amber-500 animate-ping ring-1 ring-white';
-    if (icon) icon.className = 'w-4 h-4 text-amber-600 animate-pulse';
-    if (container) container.title = 'Syncing in real time...';
-  } else if (status === 'synced') {
-    dot.className = 'absolute top-1.5 right-1.5 w-2 h-2 rounded-full bg-emerald-500 transition-colors ring-1 ring-white';
-    if (icon) icon.className = 'w-4 h-4 text-[#6F7C6B] transition-colors';
-    if (container) container.title = 'Real-time sync: Up to date';
-  } else if (status === 'error') {
-    dot.className = 'absolute top-1.5 right-1.5 w-2 h-2 rounded-full bg-rose-500 ring-1 ring-white';
-    if (icon) icon.className = 'w-4 h-4 text-rose-500';
-    if (container) container.title = 'Sync connection error';
-  }
-}
-
-async function autoCloudSync(silent = true, isBackgroundPoll = false) {
-  const isLocal = isLocalEnvironment();
-  if (isSyncing) return;
-  if (!isLocal) {
-    lastAutoSyncTime = Date.now();
-    // On surgust.io.vn: pull latest from GitHub Gist AND fetch any new SePay MB transactions
-    try {
-      const res = await fetch('/api/sync/refresh-latest', { method: 'POST' });
-      if (res.ok) {
-        const data = await res.json();
-        if (data.sepay_inserted > 0) {
-          showToast(`Synced +${data.sepay_inserted} new SePay transactions`, 'success');
-        } else if (!silent) {
-          showToast('Synced latest data!', 'success');
-        }
-        if (data.has_updates || !silent) {
-          reloadActiveTabData(true);
-        }
-      }
-    } catch (e) {}
-    return;
-  }
-
-  isSyncing = true;
-  updateSyncStatusUI('syncing');
-
-  const badge = document.getElementById('syncLastTimeBadge');
-  const icon = document.getElementById('syncSpinIcon');
-  if (icon && !silent) icon.classList.add('animate-spin');
-
-  try {
-    const res = await fetch('/api/sync/trigger', {
-      method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({})
-    });
-    if (res.ok) {
-      const data = await res.json();
-      lastAutoSyncTime = Date.now();
-      updateSyncStatusUI('synced');
-      if (badge && data.last_synced) {
-        badge.textContent = `Synced: ${data.last_synced}`;
-      }
-      if (!silent) {
-        showToast(data.message || '2-way sync complete!', 'success');
-      }
-      // Silently refresh view ONLY if this was a background poll that actually received new items from phone,
-      // avoiding canvas chart recreation or scroll jumps right after local user clicks!
-      if (isBackgroundPoll && data.pulled_changes) {
-        reloadActiveTabData(true);
-      }
-    } else {
-      updateSyncStatusUI('error');
-    }
-  } catch (err) {
-    updateSyncStatusUI('error');
-    if (!silent) {
-      showToast(err.message, 'error');
-    }
-    console.warn('Auto sync skipped/failed:', err);
-  } finally {
-    isSyncing = false;
-    if (icon && !silent) icon.classList.remove('animate-spin');
-  }
-}
-
-// ================= REALTIME WEBSOCKET SYNC CLIENT =================
-let realtimeWs = null;
-let wsReconnectTimeout = null;
-let wsReconnectDelay = 1500;
-
-function getRealtimeWsUrl() {
-  const isLocal = isLocalEnvironment();
-  if (isLocal) {
-    const cloudSetting = (lifeState.cloudRunUrl || 'https://surgust.io.vn').trim().replace(/\/+$/, '');
-    const wsProto = cloudSetting.startsWith('https:') ? 'wss://' : 'ws://';
-    const hostPart = cloudSetting.replace(/^https?:\/\//, '');
-    return `${wsProto}${hostPart}/ws/sync`;
-  } else {
-    const wsProto = location.protocol === 'https:' ? 'wss://' : 'ws://';
-    return `${wsProto}${location.host}/ws/sync`;
-  }
-}
-
-function initRealtimeSync() {
-  if (realtimeWs && (realtimeWs.readyState === WebSocket.OPEN || realtimeWs.readyState === WebSocket.CONNECTING)) {
-    return;
-  }
-
-  const wsUrl = getRealtimeWsUrl();
-  try {
-    realtimeWs = new WebSocket(wsUrl);
-
-    realtimeWs.onopen = () => {
-      console.log('⚡ [Realtime Sync] Connected to:', wsUrl);
-      wsReconnectDelay = 1500;
-      updateSyncStatusUI('synced');
-    };
-
-    realtimeWs.onmessage = (event) => {
-      try {
-        const msg = JSON.parse(event.data);
-        if (msg.event === 'data_changed') {
-          if (msg.changes_count !== undefined && msg.changes_count === 0) return;
-          console.log('⚡ [Realtime Sync] Event received:', msg);
-          const isLocal = isLocalEnvironment();
-          if (isLocal) {
-            if (msg.source === 'import_sync' || msg.source === 'gist_restore') return;
-            if (msg.source === 'cloud_sync' || msg.source === 'cloud_pull') {
-              reloadActiveTabData(true);
-            } else {
-              pullFromCloudSilently();
-            }
-          } else {
-            reloadActiveTabData(true);
-          }
-        }
-      } catch (e) {
-        console.debug('WS parse error:', e);
-      }
-    };
-
-    realtimeWs.onclose = () => {
-      if (wsReconnectTimeout) clearTimeout(wsReconnectTimeout);
-      wsReconnectTimeout = setTimeout(initRealtimeSync, wsReconnectDelay);
-      wsReconnectDelay = Math.min(wsReconnectDelay * 1.5, 10000);
-    };
-
-    realtimeWs.onerror = () => {
-      try { realtimeWs.close(); } catch (e) {}
-    };
-  } catch (err) {
-    console.debug('WebSocket connection failed:', err);
-  }
-}
-
-
-let isPullingFromCloud = false;
-async function pullFromCloudSilently() {
-  if (isPullingFromCloud) return;
-  isPullingFromCloud = true;
-  try {
-    const res = await fetch('/api/sync/pull', {
-      method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({})
-    });
-    if (res.ok) {
-      const data = await res.json();
-      const badge = document.getElementById('syncLastTimeBadge');
-      if (badge && data.last_synced) badge.textContent = `Synced: ${data.last_synced}`;
-      if (data.changes_count > 0) {
-        reloadActiveTabData(true);
-        console.log('⚡ [Realtime Sync] Desktop pulled new changes from cloud:', data.changes_count);
-      }
-    }
-  } catch (err) {
-    console.debug('Silent cloud pull error:', err);
-  } finally {
-    isPullingFromCloud = false;
-  }
-}
-
-window.scheduleAutoSync = function(delayMs = 80) {
-  const isLocal = isLocalEnvironment();
-  if (!isLocal) {
-    // On Mobile: notify Cloud that user performed an action
-    try {
-      if (realtimeWs && realtimeWs.readyState === WebSocket.OPEN) {
-        realtimeWs.send(JSON.stringify({ action: "notify", event: "data_changed", source: "mobile" }));
-      } else {
-        fetch('/api/sync/notify', {
-          method: 'POST',
-          headers: { 'Content-Type': 'application/json' },
-          body: JSON.stringify({ event: 'data_changed', source: 'mobile' })
-        }).catch(() => {});
-      }
-    } catch (e) {}
-    return;
-  }
-  updateSyncStatusUI('syncing');
-  if (autoSyncTimeout) clearTimeout(autoSyncTimeout);
-  autoSyncTimeout = setTimeout(() => {
-    autoCloudSync(true, false); // Local mutation push
-  }, delayMs);
-};
+// (2-way sync & WebSocket realtime client live in static/js/realtime_sync.js)
 
 function _bootLifeHubProtected() {
   if (window.__lifeHubBooted) return;
@@ -3615,7 +3424,7 @@ document.addEventListener('DOMContentLoaded', () => {
     }
   });
 
-  // Global Keyboard Shortcuts
+  // Global Keyboard Shortcuts (Escape & backdrop click for all 11 modals are handled in app.js)
   document.addEventListener('keydown', (e) => {
     // Ctrl+S or Cmd+S in Journal tab
     if ((e.ctrlKey || e.metaKey) && (e.key === 's' || e.key === 'S')) {
@@ -3623,26 +3432,6 @@ document.addEventListener('DOMContentLoaded', () => {
         e.preventDefault();
         saveCurrentJournal();
       }
-    }
-
-    // Escape key closes open modals
-    if (e.key === 'Escape') {
-      if (typeof closeTodoModal === 'function') closeTodoModal();
-      if (typeof closeHabitModal === 'function') closeHabitModal();
-      if (typeof closeSettingsModal === 'function') closeSettingsModal();
-      if (typeof closeAddTransactionModal === 'function') closeAddTransactionModal();
-    }
-  });
-
-  // Modal Backdrop Click to Close
-  ['todoModal', 'habitModal', 'settingsModal', 'addTransactionModal'].forEach(id => {
-    const modal = document.getElementById(id);
-    if (modal) {
-      modal.addEventListener('click', (e) => {
-        if (e.target === modal) {
-          modal.classList.add('hidden');
-        }
-      });
     }
   });
 });
@@ -3681,7 +3470,12 @@ async function headerPushData() {
 
       showToast(data.message || '✅ Uploaded to Cloud!', 'success');
     } else {
-      const proceed = confirm('Upload a backup (.json) file?');
+      const proceed = await window.openConfirmDialog({
+        title: 'Upload Backup',
+        message: 'Upload a backup (.json) file to restore data?',
+        confirmText: 'Choose File',
+        danger: false
+      });
       if (proceed) {
         const fileInput = document.getElementById('headerBackupFileInput');
         if (fileInput) fileInput.click();
@@ -4425,7 +4219,13 @@ async function renewSubscription(id) {
 }
 
 async function deleteSubscription(id) {
-  if (!confirm('Delete this subscription?')) return;
+  const ok = await window.openConfirmDialog({
+    title: 'Delete Subscription',
+    message: 'Delete this subscription?',
+    confirmText: 'Delete',
+    danger: true
+  });
+  if (!ok) return;
   try {
     const res = await fetch(`/api/subscriptions/${id}`, { method: 'DELETE' });
     if (!res.ok) throw new Error('Failed to delete subscription');

@@ -187,9 +187,14 @@
     currentRouteDate = targetDate;
     if (input) input.value = targetDate;
 
+    const stopsList = document.getElementById('routesStopsList');
+    if (stopsList) {
+      stopsList.innerHTML = '<div class="space-y-2"><div class="h-12 rounded-xl skeleton"></div><div class="h-12 rounded-xl skeleton"></div></div>';
+    }
+
     try {
       const res = await fetch(`/api/location/day?date=${encodeURIComponent(targetDate)}`);
-      if (!res.ok) return;
+      if (!res.ok) throw new Error(`HTTP ${res.status}`);
       const data = await res.json();
 
       const kmEl = document.getElementById('routesKpiDayKm');
@@ -236,6 +241,9 @@
       await renderRouteMap(data);
     } catch (e) {
       console.error('loadRoutesDay error:', e);
+      if (stopsList && typeof window.renderErrorRetry === 'function') {
+        window.renderErrorRetry(stopsList, 'Không tải được dữ liệu lộ trình.', () => window.loadRoutesDay(targetDate));
+      }
     }
   };
 
@@ -354,9 +362,16 @@
   };
 
   window.editSavedPlaceRadius = async function (name, lat, lon, curRad) {
-    const val = window.prompt(`Nhập bán kính mới (mét, 30-5000) cho "${name}":`, String(curRad || 150));
-    if (!val) return;
-    const rad = parseInt(val, 10);
+    const formRes = await window.openFormModal({
+      title: `Bán kính địa điểm — ${name}`,
+      subtitle: 'Nhập bán kính mới (30 – 5000 mét).',
+      submitText: 'Cập nhật',
+      fields: [
+        { name: 'radius', label: 'Bán kính (m)', type: 'number', inputmode: 'numeric', min: 30, max: 5000, value: String(curRad || 150), required: true }
+      ]
+    });
+    if (!formRes) return;
+    const rad = parseInt(formRes.radius, 10);
     if (!Number.isFinite(rad) || rad < 30 || rad > 5000) return;
     try {
       const res = await fetch('/api/location/places', {
@@ -375,7 +390,14 @@
   };
 
   window.deleteSavedPlace = async function (id, name) {
-    if (!window.confirm(`Xóa địa điểm "${name}"?`)) return;
+    const ok = await window.openConfirmDialog({
+      title: 'Xóa địa điểm',
+      message: `Xóa địa điểm "${name}"?`,
+      confirmText: 'Xóa',
+      cancelText: 'Hủy',
+      danger: true
+    });
+    if (!ok) return;
     try {
       const res = await fetch(`/api/location/places/${id}`, { method: 'DELETE' });
       if (res.ok) {
@@ -431,13 +453,21 @@
   };
 
   window.savePlacePrompt = async function (lat, lon) {
-    const name = window.prompt('Đặt tên cho địa điểm này (vd: Nhà, Quán cafe, Phòng gym):');
-    if (!name || !name.trim()) return;
+    const formRes = await window.openFormModal({
+      title: 'Đặt tên địa điểm',
+      submitText: 'Lưu địa điểm',
+      fields: [
+        { name: 'name', label: 'Tên địa điểm', placeholder: 'vd: Nhà, Quán cafe, Phòng gym', required: true },
+        { name: 'radius', label: 'Bán kính nhận diện (m)', type: 'number', inputmode: 'numeric', min: 30, max: 5000, value: '150' }
+      ]
+    });
+    if (!formRes || !formRes.name.trim()) return;
+    const rad = Math.max(30, Math.min(5000, parseInt(formRes.radius, 10) || 150));
     try {
       const res = await fetch('/api/location/places', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ name: name.trim(), lat, lon, radius_m: 150 }),
+        body: JSON.stringify({ name: formRes.name.trim(), lat, lon, radius_m: rad }),
       });
       if (res.ok) {
         window.loadRoutesDay(currentRouteDate);
@@ -449,7 +479,14 @@
 
   window.deleteRoutesDay = async function () {
     const d = currentRouteDate || getTodayIsoVN();
-    if (!window.confirm(`Xóa toàn bộ điểm GPS của ngày ${d}?`)) return;
+    const ok = await window.openConfirmDialog({
+      title: 'Xóa dữ liệu GPS',
+      message: `Xóa toàn bộ điểm GPS của ngày ${d}?`,
+      confirmText: 'Xóa',
+      cancelText: 'Hủy',
+      danger: true
+    });
+    if (!ok) return;
     try {
       const res = await fetch(`/api/location/day?date=${encodeURIComponent(d)}`, { method: 'DELETE' });
       if (res.ok) {

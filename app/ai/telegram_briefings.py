@@ -333,6 +333,30 @@ async def build_morning_briefing() -> str:
                 lines.append(f"\n📝 Môn thi gần nhất: {ex_row['title']} ({str(ex_row['date'])[:10]} {ex_row['start_time']}{loc_txt} — còn {ex_days} ngày)")
             except Exception:
                 pass
+
+        # Adaptive Health & Sleep coaching alert
+        try:
+            h_rows = c.execute(
+                "SELECT date, sleep_minutes, bed_time, resting_hr FROM health_metrics ORDER BY date DESC LIMIT 7"
+            ).fetchall()
+            h_alerts: List[str] = []
+            sleep_debt = sum(1 for r in h_rows if 0 < float(r["sleep_minutes"] or 0) < 390)
+            if sleep_debt >= 2:
+                h_alerts.append(f"thiếu ngủ {sleep_debt}/7 đêm (<6.5h)")
+            rhr_vals = [float(r["resting_hr"]) for r in h_rows if float(r["resting_hr"] or 0) > 0]
+            if len(rhr_vals) >= 2:
+                rhr_delta = rhr_vals[0] - (sum(rhr_vals[1:]) / len(rhr_vals[1:]))
+                if rhr_delta >= 5.0:
+                    h_alerts.append(f"RHR tăng +{rhr_delta:.0f} bpm")
+            wo_row = c.execute("SELECT date FROM health_workouts ORDER BY date DESC LIMIT 1").fetchone()
+            if wo_row and wo_row["date"]:
+                wo_days = (today_vn - datetime.date.fromisoformat(str(wo_row["date"])[:10])).days
+                if wo_days >= 4:
+                    h_alerts.append(f"{wo_days} ngày chưa tập luyện")
+            if h_alerts:
+                lines.append(f"\n❤️ Gợi ý sức khỏe: {', '.join(h_alerts)} — hôm nay nhớ nghỉ ngơi và ưu tiên ngủ sớm nhé!")
+        except Exception:
+            pass
     finally:
         conn.close()
 

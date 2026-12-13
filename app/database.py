@@ -1,3 +1,6 @@
+from __future__ import annotations
+
+import collections
 import os
 import sqlite3
 import threading
@@ -5,9 +8,10 @@ import time
 from typing import Any, Dict, List, Optional, Tuple
 
 
-CURRENT_SCHEMA_VERSION = "2026-12-12-v5"
+CURRENT_SCHEMA_VERSION = "2026-12-12-v6"
 
-_TTL_CACHE: Dict[str, Tuple[float, Any]] = {}
+_TTL_CACHE_MAXSIZE = 256
+_TTL_CACHE: "collections.OrderedDict[str, Tuple[float, Any]]" = collections.OrderedDict()
 _TTL_LOCK = threading.Lock()
 
 
@@ -21,13 +25,18 @@ def cache_get(key: str) -> Any:
         if now > exp:
             _TTL_CACHE.pop(key, None)
             return None
+        _TTL_CACHE.move_to_end(key)
         return val
 
 
 def cache_set(key: str, val: Any, ttl_sec: float = 10.0) -> None:
     exp = time.monotonic() + ttl_sec
     with _TTL_LOCK:
+        if key in _TTL_CACHE:
+            _TTL_CACHE.move_to_end(key)
         _TTL_CACHE[key] = (exp, val)
+        while len(_TTL_CACHE) > _TTL_CACHE_MAXSIZE:
+            _TTL_CACHE.popitem(last=False)
 
 
 def cache_invalidate(prefix: str = "") -> None:
@@ -248,23 +257,41 @@ def ensure_default_budgets(conn):
 def ensure_initial_subscriptions(conn):
     """Idempotently ensure the user's confirmed subscriptions exist (respecting edits and deletions)."""
     cursor = conn.cursor()
+    if hasattr(conn, "execute_batch_results"):
+        res_pair = conn.execute_batch_results([
+            ("SELECT name FROM subscriptions", ()),
+            ("SELECT record_uid FROM deleted_records WHERE table_name = 'subscriptions'", ()),
+        ])
+        existing_names = {str(r[0]) for r in res_pair[0] if r and r[0]}
+        deleted_uids = [str(r[0]) for r in res_pair[1] if r and r[0]]
+    else:
+        cursor.execute("SELECT name FROM subscriptions")
+        existing_names = {str(r[0]) for r in cursor.fetchall() if r and r[0]}
+        cursor.execute("SELECT record_uid FROM deleted_records WHERE table_name = 'subscriptions'")
+        deleted_uids = [str(r[0]) for r in cursor.fetchall() if r and r[0]]
+
+    insert_stmts = []
     for name, amount, cycle, start_d, end_d, cat, status, notes in INITIAL_SUBSCRIPTIONS:
-        cursor.execute("SELECT 1 FROM subscriptions WHERE name = ?", (name,))
-        if cursor.fetchone():
+        if name in existing_names:
             continue
-        cursor.execute(
-            "SELECT 1 FROM deleted_records WHERE table_name = 'subscriptions' AND record_uid LIKE ?",
-            (f"{name}||%",),
-        )
-        if cursor.fetchone():
+        prefix = f"{name}||"
+        if any(uid.startswith(prefix) for uid in deleted_uids):
             continue
-        cursor.execute(
+        insert_stmts.append((
             """
             INSERT INTO subscriptions (name, amount, billing_cycle, start_date, end_date, category, status, notes, updated_at)
             VALUES (?, ?, ?, ?, ?, ?, ?, ?, CURRENT_TIMESTAMP)
             """,
             (name, amount, cycle, start_d, end_d, cat, status, notes),
-        )
+        ))
+
+    if not insert_stmts:
+        return
+    if hasattr(conn, "execute_batch"):
+        conn.execute_batch(insert_stmts)
+    else:
+        for sql, params in insert_stmts:
+            cursor.execute(sql, params)
 
 def get_db_connection():
     if is_turso_enabled():
@@ -660,6 +687,8 @@ def init_db():
         )
         """, ()),
         ("CREATE INDEX IF NOT EXISTS idx_cal_events_date ON calendar_events(date)", ()),
+        ("CREATE INDEX IF NOT EXISTS idx_cal_events_synced ON calendar_events(synced_to_google)", ()),
+        ("CREATE INDEX IF NOT EXISTS idx_cal_events_google_id ON calendar_events(google_event_id)", ()),
         ("""
         CREATE TABLE IF NOT EXISTS debts (
             id INTEGER PRIMARY KEY AUTOINCREMENT,
@@ -682,7 +711,7 @@ def init_db():
             PRIMARY KEY (table_name, record_uid)
         )
         """, ()),
-        ("CREATE INDEX IF NOT EXISTS idx_del_rec ON deleted_records(table_name, record_uid)", ()),
+        ("DROP INDEX IF EXISTS idx_del_rec", ()),
         ("""
         CREATE TABLE IF NOT EXISTS hust_profile (
             id INTEGER PRIMARY KEY CHECK (id = 1),
@@ -756,6 +785,8 @@ def init_db():
         )
         """, ()),
         ("CREATE INDEX IF NOT EXISTS idx_location_date_tst ON location_points(date, tst)", ()),
+        ("CREATE INDEX IF NOT EXISTS idx_location_tst_desc ON location_points(tst DESC)", ()),
+        ("CREATE INDEX IF NOT EXISTS idx_location_lat_lon ON location_points(lat, lon)", ()),
         ("""
         CREATE TABLE IF NOT EXISTS saved_places (
             id INTEGER PRIMARY KEY AUTOINCREMENT,
@@ -811,7 +842,7 @@ def init_db():
             updated_at DATETIME DEFAULT CURRENT_TIMESTAMP
         )
         """, ()),
-        ("CREATE INDEX IF NOT EXISTS idx_health_metrics_date ON health_metrics(date)", ()),
+        ("DROP INDEX IF EXISTS idx_health_metrics_date", ()),
         ("""
         CREATE TABLE IF NOT EXISTS commute_sessions (
             id INTEGER PRIMARY KEY AUTOINCREMENT,
@@ -874,6 +905,7 @@ def init_db():
         )
         """, ()),
         ("CREATE INDEX IF NOT EXISTS idx_commute_samples_session ON commute_samples(session_id, tst)", ()),
+        ("CREATE INDEX IF NOT EXISTS idx_commute_samples_traffic_tst ON commute_samples(traffic_level, tst)", ()),
         ("""
         CREATE TABLE IF NOT EXISTS commute_stops (
             id INTEGER PRIMARY KEY AUTOINCREMENT,

@@ -2,7 +2,7 @@
 <html lang="en">
 <head>
   <meta charset="UTF-8">
-  <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no, viewport-fit=cover">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover">
   <title>Life Hub OS — Personal Finance & Life System</title>
   <link rel="icon" type="image/png" href="/static/Finance_500k.png?v=3">
   <link rel="shortcut icon" href="/static/Finance_500k.ico?v=3">
@@ -64,7 +64,7 @@
     }
   </script>
   <script src="/static/vendor/lucide.min.js"></script>
-  <link rel="stylesheet" href="/static/css/style.css?v=2.25.0">
+  <link rel="stylesheet" href="/static/css/style.css?v=2.84.0">
   <style>
     /* Warm Dark Mode overrides */
     html.warm-dark body { background-color: #1A1614 !important; color: #F5EBE6 !important; }
@@ -416,7 +416,7 @@
               <!-- 5 Quick Pulse Metric Pills (Interactive shortcuts) -->
               <div class="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-5 gap-3 w-full">
                 <!-- Finance pulse -->
-                <div onclick="switchLifeTab('finance')" class="bg-[#FFF9F6]/95 hover:bg-white p-3.5 sm:p-4 min-h-[84px] rounded-2xl border border-[#BABDB2] shadow-2xs hover:shadow-sm cursor-pointer transition flex flex-col justify-between min-w-0">
+                <div role="button" tabindex="0" onkeydown="if(event.key==='Enter'||event.key===' '){event.preventDefault();this.click();}" onclick="switchLifeTab('finance')" class="bg-[#FFF9F6]/95 hover:bg-white p-3.5 sm:p-4 min-h-[84px] rounded-2xl border border-[#BABDB2] shadow-2xs hover:shadow-sm cursor-pointer transition flex flex-col justify-between min-w-0">
                   <div class="flex items-center justify-between text-xs font-bold text-[#6F7C6B]">
                     <span>Finance</span>
                     <i data-lucide="wallet" class="w-4 h-4 text-[#6F7C6B] shrink-0"></i>
@@ -426,7 +426,7 @@
                 </div>
 
                 <!-- Todos pulse -->
-                <div onclick="switchLifeTab('todos')" class="bg-[#FFF9F6]/95 hover:bg-white p-3.5 sm:p-4 min-h-[84px] rounded-2xl border border-[#BABDB2] shadow-2xs hover:shadow-sm cursor-pointer transition flex flex-col justify-between min-w-0">
+                <div role="button" tabindex="0" onkeydown="if(event.key==='Enter'||event.key===' '){event.preventDefault();this.click();}" onclick="switchLifeTab('todos')" class="bg-[#FFF9F6]/95 hover:bg-white p-3.5 sm:p-4 min-h-[84px] rounded-2xl border border-[#BABDB2] shadow-2xs hover:shadow-sm cursor-pointer transition flex flex-col justify-between min-w-0">
                   <div class="flex items-center justify-between text-xs font-bold text-[#6F7C6B]">
                     <span>Tasks</span>
                     <i data-lucide="check-square" class="w-4 h-4 text-[#3E5247] shrink-0"></i>
@@ -436,7 +436,7 @@
                 </div>
 
                 <!-- Habits pulse -->
-                <div onclick="switchLifeTab('habits')" class="bg-[#FFF9F6]/95 hover:bg-white p-3.5 sm:p-4 min-h-[84px] rounded-2xl border border-[#BABDB2] shadow-2xs hover:shadow-sm cursor-pointer transition flex flex-col justify-between min-w-0">
+                <div role="button" tabindex="0" onkeydown="if(event.key==='Enter'||event.key===' '){event.preventDefault();this.click();}" onclick="switchLifeTab('habits')" class="bg-[#FFF9F6]/95 hover:bg-white p-3.5 sm:p-4 min-h-[84px] rounded-2xl border border-[#BABDB2] shadow-2xs hover:shadow-sm cursor-pointer transition flex flex-col justify-between min-w-0">
                   <div class="flex items-center justify-between text-xs font-bold text-[#6F7C6B]">
                     <span>Habits</span>
                     <i data-lucide="flame" class="w-4 h-4 text-[#D05D0A] shrink-0"></i>
@@ -446,7 +446,7 @@
                 </div>
 
                 <!-- Mood pulse -->
-                <div onclick="switchLifeTab('journal')" class="bg-[#FFF9F6]/95 hover:bg-white p-3.5 sm:p-4 min-h-[84px] rounded-2xl border border-[#BABDB2] shadow-2xs hover:shadow-sm cursor-pointer transition flex flex-col justify-between min-w-0">
+                <div role="button" tabindex="0" onkeydown="if(event.key==='Enter'||event.key===' '){event.preventDefault();this.click();}" onclick="switchLifeTab('journal')" class="bg-[#FFF9F6]/95 hover:bg-white p-3.5 sm:p-4 min-h-[84px] rounded-2xl border border-[#BABDB2] shadow-2xs hover:shadow-sm cursor-pointer transition flex flex-col justify-between min-w-0">
                   <div class="flex items-center justify-between text-xs font-bold text-[#6F7C6B]">
                     <span>Mood</span>
                     <i data-lucide="smile" class="w-4 h-4 text-[#E7A366] shrink-0"></i>
@@ -455,7 +455,7 @@
                 </div>
 
                 <!-- Speaking pulse -->
-                <div onclick="switchLifeTab('english')" class="col-span-2 sm:col-span-1 bg-[#FFF9F6]/95 hover:bg-white p-3.5 sm:p-4 min-h-[84px] rounded-2xl border border-[#BABDB2] shadow-2xs hover:shadow-sm cursor-pointer transition flex flex-col justify-between min-w-0">
+                <div role="button" tabindex="0" onkeydown="if(event.key==='Enter'||event.key===' '){event.preventDefault();this.click();}" onclick="switchLifeTab('english')" class="col-span-2 sm:col-span-1 bg-[#FFF9F6]/95 hover:bg-white p-3.5 sm:p-4 min-h-[84px] rounded-2xl border border-[#BABDB2] shadow-2xs hover:shadow-sm cursor-pointer transition flex flex-col justify-between min-w-0">
                   <div class="flex items-center justify-between text-xs font-bold text-[#6F7C6B]">
                     <span>Speaking</span>
                     <i data-lucide="mic" class="w-4 h-4 text-[#3E5247] shrink-0"></i>
@@ -544,7 +544,7 @@
               </div>
 
               <!-- Card: Health Overview -->
-              <div id="dashHealthOverviewCard" onclick="switchLifeTab('health')" class="bg-[#FFF9F6] p-5 sm:p-6 rounded-2xl border border-[#BABDB2] shadow-2xs hover:shadow-sm transition cursor-pointer space-y-3">
+              <div id="dashHealthOverviewCard" role="button" tabindex="0" onkeydown="if(event.key==='Enter'||event.key===' '){event.preventDefault();this.click();}" onclick="switchLifeTab('health')" class="bg-[#FFF9F6] p-5 sm:p-6 rounded-2xl border border-[#BABDB2] shadow-2xs hover:shadow-sm transition cursor-pointer space-y-3">
                 <div class="flex items-center justify-between">
                   <div class="flex items-center gap-2">
                     <i data-lucide="heart-pulse" class="w-4 h-4 text-[#3E5247]"></i>
@@ -2183,7 +2183,7 @@
 </div>
 
   <!-- ================= SETTINGS MODAL (SePay, User Rules, PIN & AI) ================= -->
-  <div id="settingsModal" class="hidden fixed inset-0 z-50 flex items-end md:items-center justify-center bg-[#352116]/45 backdrop-blur-sm p-0 md:p-4 modal-overlay-animate">
+  <div id="settingsModal" role="dialog" aria-modal="true" class="hidden fixed inset-0 z-50 flex items-end md:items-center justify-center bg-[#352116]/45 backdrop-blur-sm p-0 md:p-4 modal-overlay-animate">
     <div class="bg-[#FFF9F6] rounded-t-[28px] md:rounded-3xl max-w-lg w-full p-5 sm:p-6 shadow-2xl border border-[#BABDB2] relative space-y-4 modal-dialog-content modal-content-animate modal-dialog-bottomsheet"><div class="sheet-handle md:hidden"></div>
       <div class="flex items-center justify-between border-b border-[#BABDB2]/70 pb-3">
         <div class="flex items-center gap-2">
@@ -2330,7 +2330,7 @@
   </div>
 
   <!-- ================= ADD TRANSACTION MODAL ================= -->
-  <div id="addTransactionModal" class="hidden fixed inset-0 z-50 flex items-end sm:items-center justify-center bg-[#352116]/45 backdrop-blur-sm p-0 sm:p-4 modal-overlay-animate">
+  <div id="addTransactionModal" role="dialog" aria-modal="true" class="hidden fixed inset-0 z-50 flex items-end sm:items-center justify-center bg-[#352116]/45 backdrop-blur-sm p-0 sm:p-4 modal-overlay-animate">
     <div class="bg-[#FFF9F6] rounded-t-[28px] sm:rounded-3xl max-w-md w-full p-5 sm:p-6 shadow-2xl border border-[#BABDB2] relative space-y-4 modal-dialog-content modal-content-animate modal-dialog-bottomsheet"><div class="sheet-handle md:hidden"></div>
       <div class="flex items-center justify-between border-b border-[#BABDB2]/70 pb-3">
         <div class="flex items-center gap-2">
@@ -2386,7 +2386,7 @@
   </div>
 
   <!-- ================= TO-DO MODAL (CREATE / EDIT) ================= -->
-  <div id="todoModal" class="hidden fixed inset-0 z-50 flex items-end sm:items-center justify-center bg-[#352116]/45 backdrop-blur-sm p-0 sm:p-4 modal-overlay-animate">
+  <div id="todoModal" role="dialog" aria-modal="true" class="hidden fixed inset-0 z-50 flex items-end sm:items-center justify-center bg-[#352116]/45 backdrop-blur-sm p-0 sm:p-4 modal-overlay-animate">
     <div class="bg-[#FFF9F6] rounded-t-[28px] sm:rounded-3xl max-w-md w-full p-5 sm:p-6 shadow-2xl border border-[#BABDB2] relative space-y-4 modal-dialog-content modal-content-animate modal-dialog-bottomsheet"><div class="sheet-handle md:hidden"></div>
       <div class="flex items-center justify-between border-b border-[#BABDB2]/70 pb-3">
         <div class="flex items-center gap-2">
@@ -2465,7 +2465,7 @@
   </div>
 
   <!-- ================= HABIT MODAL (CREATE / EDIT) ================= -->
-  <div id="habitModal" class="hidden fixed inset-0 z-50 flex items-end sm:items-center justify-center bg-[#352116]/45 backdrop-blur-sm p-0 sm:p-4 modal-overlay-animate">
+  <div id="habitModal" role="dialog" aria-modal="true" class="hidden fixed inset-0 z-50 flex items-end sm:items-center justify-center bg-[#352116]/45 backdrop-blur-sm p-0 sm:p-4 modal-overlay-animate">
     <div class="bg-[#FFF9F6] rounded-t-[28px] sm:rounded-3xl max-w-lg w-full p-5 sm:p-6 shadow-2xl border border-[#BABDB2] relative space-y-4 modal-dialog-content modal-content-animate modal-dialog-bottomsheet"><div class="sheet-handle md:hidden"></div>
       <div class="flex items-center justify-between border-b border-[#BABDB2]/70 pb-3">
         <div class="flex items-center gap-2">
@@ -2494,7 +2494,7 @@
           <div>
             <label class="block font-bold text-[#352116] mb-1">Icon</label>
             <select id="habitModalIcon" class="w-full bg-[#FFF0E9] border border-[#BABDB2] rounded-xl px-3 py-2 text-xs font-semibold text-[#352116] outline-none">
-              <option value="sparkles">✨ Tinh hoa (Sparkles)</option>
+              <option value="sparkles">✨ Sparkles</option>
               <option value="book-open">📖 Reading</option>
               <option value="dumbbell">💪 Workout / Gym</option>
               <option value="glass-water">💧 Drink Water</option>
@@ -2534,7 +2534,7 @@
   </div>
 
   <!-- ================= ENGLISH TRACKER MODALS ================= -->
-  <div id="englishSessionModal" class="hidden fixed inset-0 z-50 bg-black/40 backdrop-blur-xs flex items-center justify-center p-4 overflow-y-auto">
+  <div id="englishSessionModal" role="dialog" aria-modal="true" class="hidden fixed inset-0 z-50 bg-black/40 backdrop-blur-xs flex items-end sm:items-center justify-center p-0 sm:p-4 overflow-y-auto modal-overlay-animate">
     <div class="w-full max-w-lg bg-[#FFF9F6] border border-[#BABDB2] rounded-3xl p-5 sm:p-6 shadow-xl space-y-4 my-auto">
       <div class="flex items-center justify-between">
         <h3 id="engSessionModalTitle" class="text-base font-extrabold text-[#352116]">Log Speaking Session</h3>
@@ -2596,7 +2596,7 @@
     </div>
   </div>
 
-  <div id="englishVocabModal" class="hidden fixed inset-0 z-50 bg-black/40 backdrop-blur-xs flex items-center justify-center p-4 overflow-y-auto">
+  <div id="englishVocabModal" role="dialog" aria-modal="true" class="hidden fixed inset-0 z-50 bg-black/40 backdrop-blur-xs flex items-end sm:items-center justify-center p-0 sm:p-4 overflow-y-auto modal-overlay-animate">
     <div class="w-full max-w-md bg-[#FFF9F6] border border-[#BABDB2] rounded-3xl p-5 sm:p-6 shadow-xl space-y-4 my-auto">
       <div class="flex items-center justify-between">
         <h3 id="engVocabModalTitle" class="text-base font-extrabold text-[#352116]">Add Vocabulary</h3>
@@ -2635,7 +2635,7 @@
   </div>
 
   <!-- ================= SUBSCRIPTION MODAL ================= -->
-  <div id="subscriptionModal" class="hidden fixed inset-0 z-50 bg-black/40 backdrop-blur-xs flex items-center justify-center p-4">
+  <div id="subscriptionModal" role="dialog" aria-modal="true" class="hidden fixed inset-0 z-50 bg-black/40 backdrop-blur-xs flex items-end sm:items-center justify-center p-0 sm:p-4 modal-overlay-animate">
     <div class="bg-[#FFF9F6] border border-[#BABDB2] rounded-3xl w-full max-w-md p-5 sm:p-6 shadow-xl space-y-4">
       <div class="flex items-center justify-between border-b border-[#BABDB2]/60 pb-3">
         <h3 id="subModalTitle" class="text-base font-extrabold text-[#352116]">Add Subscription</h3>
@@ -2696,8 +2696,8 @@
   </div>
 
   <!-- Renew Subscription Modal (with Date & New Amount) -->
-  <div id="subRenewModal" class="hidden fixed inset-0 z-50 bg-black/40 backdrop-blur-xs flex items-center justify-center p-4">
-    <div class="bg-[#FFF9F6] border border-[#BABDB2] rounded-2xl w-full max-w-sm p-5 sm:p-6 shadow-2xl space-y-4">
+  <div id="subRenewModal" role="dialog" aria-modal="true" class="hidden fixed inset-0 z-50 bg-black/40 backdrop-blur-xs flex items-end sm:items-center justify-center p-0 sm:p-4 modal-overlay-animate">
+    <div class="bg-[#FFF9F6] border border-[#BABDB2] rounded-t-3xl sm:rounded-2xl w-full max-w-sm p-5 sm:p-6 shadow-2xl space-y-4 modal-dialog-content modal-dialog-bottomsheet">
       <div class="flex items-center justify-between">
         <h3 id="subRenewTitle" class="text-base font-extrabold text-[#352116]">Renew Subscription</h3>
         <button type="button" onclick="closeRenewSubscriptionModal()" class="text-[#6F7C6B] hover:text-[#352116] cursor-pointer"><i data-lucide="x" class="w-4 h-4"></i></button>
@@ -2710,12 +2710,12 @@
         </div>
         <div>
           <label class="block font-bold text-[#6F7C6B] mb-1">Amount Paid (VND)</label>
-          <input type="number" id="subRenewAmountInput" required min="0" step="1" class="w-full px-3 py-2 rounded-xl bg-[#FFF0E9] border border-[#BABDB2] text-[#352116] font-bold outline-none">
-          <p class="text-[10px] text-[#6F7C6B] mt-1">Nếu số tiền khác giá cũ, gói sẽ tự cập nhật theo giá mới này.</p>
+          <input type="number" inputmode="numeric" id="subRenewAmountInput" required min="0" step="1" class="w-full px-3 py-2 rounded-xl bg-[#FFF0E9] border border-[#BABDB2] text-[#352116] font-bold outline-none">
+          <p class="text-[10px] text-[#6F7C6B] mt-1">If the amount differs from the previous price, the subscription will update to the new price.</p>
         </div>
         <div>
           <label class="block font-bold text-[#6F7C6B] mb-1">Note (optional)</label>
-          <input type="text" id="subRenewNoteInput" placeholder="VD: Thu qua MB Bank..." class="w-full px-3 py-2 rounded-xl bg-[#FFF0E9] border border-[#BABDB2] text-[#352116] outline-none">
+          <input type="text" id="subRenewNoteInput" placeholder="e.g. Charged via MB Bank..." class="w-full px-3 py-2 rounded-xl bg-[#FFF0E9] border border-[#BABDB2] text-[#352116] outline-none">
         </div>
         <div class="flex justify-end gap-2 pt-2">
           <button type="button" onclick="closeRenewSubscriptionModal()" class="px-4 py-2 rounded-xl bg-[#F2E4DC] text-[#352116] font-bold cursor-pointer">Cancel</button>
@@ -2794,7 +2794,7 @@
   </div>
 
   <!-- Calendar Event Modal -->
-  <div id="calendarEventModal" class="hidden fixed inset-0 z-50 bg-black/40 backdrop-blur-xs flex items-center justify-center p-4">
+  <div id="calendarEventModal" role="dialog" aria-modal="true" class="hidden fixed inset-0 z-50 bg-black/40 backdrop-blur-xs flex items-end sm:items-center justify-center p-0 sm:p-4 modal-overlay-animate">
     <div class="bg-[#FFF9F6] w-full max-w-md rounded-2xl border border-[#BABDB2] shadow-xl p-5 space-y-4">
       <div class="flex items-center justify-between border-b border-[#BABDB2]/70 pb-3">
         <h3 id="calEvModalTitle" class="text-base font-extrabold text-[#352116]">Add Google Calendar Event</h3>
@@ -2837,7 +2837,7 @@
   </div>
 
   <!-- AI Memory Manager Modal -->
-  <div id="aiMemoryModal" class="hidden fixed inset-0 z-50 bg-black/40 backdrop-blur-xs flex items-center justify-center p-4">
+  <div id="aiMemoryModal" role="dialog" aria-modal="true" class="hidden fixed inset-0 z-50 bg-black/40 backdrop-blur-xs flex items-end sm:items-center justify-center p-0 sm:p-4 modal-overlay-animate">
     <div class="bg-[#FFF9F6] border border-[#BABDB2] rounded-3xl w-full max-w-lg p-5 shadow-xl space-y-4 max-h-[85vh] flex flex-col">
       <div class="flex items-center justify-between">
         <div>
@@ -2856,7 +2856,7 @@
   </div>
 
   <!-- HUST Course Edit Modal -->
-  <div id="hustCourseModal" class="hidden fixed inset-0 z-50 bg-black/40 backdrop-blur-xs flex items-center justify-center p-4">
+  <div id="hustCourseModal" role="dialog" aria-modal="true" class="hidden fixed inset-0 z-50 bg-black/40 backdrop-blur-xs flex items-end sm:items-center justify-center p-0 sm:p-4 modal-overlay-animate">
     <div class="bg-[#FFF9F6] border border-[#BABDB2] rounded-3xl w-full max-w-md p-5 shadow-xl space-y-3">
       <div class="flex items-center justify-between">
         <h3 id="hustEditCourseHeader" class="text-sm font-extrabold text-[#352116]">Cập nhật học phần</h3>
@@ -2915,8 +2915,9 @@
   <div id="toastContainer" class="fixed top-4 right-4 z-50 flex flex-col gap-2 pointer-events-none max-w-sm"></div>
 
   <!-- Application Logic -->
-  <script src="/static/js/app.js?v=3.8.0"></script>
-  <script src="/static/js/life_hub.js?v=3.9.0"></script>
+  <script src="/static/js/app.js?v=3.9.0"></script>
+  <script src="/static/js/life_hub.js?v=3.10.0"></script>
+  <script src="/static/js/realtime_sync.js?v=1.0.0"></script>
   <script src="/static/js/calendar_budgets.js?v=3.8.0"></script>
   <script src="/static/js/hust_academic.js?v=3.9.2"></script>
   <script src="/static/js/location_tracker.js?v=1.0.2"></script>

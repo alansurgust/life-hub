@@ -289,237 +289,18 @@ html, body {
   }
 }
 
-/* ==========================================================================
-   APPLE iOS 26 LIQUID GLASS TAB BAR (Exact iOS 26 App Store Video Optics + 120fps WebGL Engine)
-   ========================================================================== */
-:root {
-  --lg-fg: #1C1C1E;
-  --lg-fg-muted: rgba(28, 28, 30, 0.65);
-  --lg-accent: #007AFF;
-  --lg-track-active: #007AFF;
-  --lg-fill: rgba(255, 255, 255, 0.16);
-  --lg-navigation-fill: rgba(255, 255, 255, 0.14);
-  --lg-blur: 1.4px;
-  --lg-saturate: 1.75;
-  --lg-brightness: 1.02;
-  --lg-edge: rgba(0, 0, 0, 0.09);
-  --lg-shadow: 0 8px 26px rgba(0, 0, 0, 0.08), 0 1px 3px rgba(0, 0, 0, 0.05);
-  --lg-rim-opacity: 1;
-  --lg-glow: rgba(255, 255, 255, 0.38);
-  --lg-tab-selection: rgba(0, 0, 0, 0.058);
-}
-
-.app-bottom-nav.lg-track:not([data-lg-copy]) {
-  --lg-pad: 4px;
-  --lg-item-h: 56px;
-  --lg-item-w: 56px;
-  position: fixed !important;
-  bottom: max(env(safe-area-inset-bottom, 0px), 12px) !important;
-  left: max(env(safe-area-inset-left, 0px), 14px) !important;
-  right: max(env(safe-area-inset-right, 0px), 14px) !important;
-  z-index: 40 !important;
-  overflow: visible !important;
-  display: grid !important;
-  grid-auto-flow: column !important;
-  grid-auto-columns: minmax(var(--lg-item-w), 1fr) !important;
-  padding: var(--lg-pad) !important;
-  border-radius: 999px !important;
-  touch-action: none !important;
-  user-select: none !important;
-  -webkit-user-select: none !important;
-  -webkit-tap-highlight-color: transparent !important;
-  transform-origin: center !important;
-  will-change: transform;
-  background: transparent !important;
-  border: none !important;
-  box-shadow: none !important;
-}
-
-.lg-glass {
-  position: relative;
-  box-sizing: border-box;
-  background-color: var(--lg-glass-fill, var(--lg-fill));
-  -webkit-backdrop-filter: blur(var(--lg-glass-blur, var(--lg-blur))) saturate(var(--lg-saturate)) brightness(var(--lg-brightness));
-  backdrop-filter: var(--lg-bar-refract, ) blur(var(--lg-glass-blur, var(--lg-blur))) saturate(var(--lg-saturate)) brightness(var(--lg-brightness));
-  box-shadow:
-    var(--lg-glass-shadow, var(--lg-shadow)),
-    inset 0 0 0 0.75px var(--lg-edge),
-    inset 0 1.5px 2px rgba(255, 255, 255, 0.82),
-    inset 0 -1.5px 2px rgba(255, 255, 255, 0.45),
-    inset 8px 0 12px -6px rgba(255, 255, 255, 0.55),
-    inset -8px 0 12px -6px rgba(255, 255, 255, 0.55);
-  -webkit-tap-highlight-color: transparent;
-}
-
-/* True 1px hollow specular rim ring (never covers or fogs the interior) */
-.lg-track__glass.lg-glass::before {
-  content: '';
-  position: absolute;
-  inset: 0;
-  padding: 1px;
-  border-radius: inherit;
-  background: linear-gradient(135deg, rgba(255, 255, 255, 0.95) 0%, rgba(255, 255, 255, 0.25) 50%, rgba(255, 255, 255, 0.85) 100%);
-  -webkit-mask: linear-gradient(#000 0 0) content-box, linear-gradient(#000 0 0);
-  -webkit-mask-composite: xor;
-  mask: linear-gradient(#000 0 0) content-box, linear-gradient(#000 0 0);
-  mask-composite: exclude;
-  pointer-events: none;
-  z-index: 2;
-}
-
-/* Pure GPU-composited light bloom under the finger */
-.lg-glass__bloom {
-  position: absolute;
-  top: -10%;
-  bottom: -10%;
-  left: 0;
-  width: 180px;
-  border-radius: 999px;
-  background: radial-gradient(ellipse 50% 60% at 50% 50%, var(--lg-glow), transparent 75%);
-  opacity: 0;
-  pointer-events: none;
-  will-change: transform, opacity;
-  transition: opacity 220ms ease;
-  z-index: 0;
-}
-
-.lg-glass[data-pressed] .lg-glass__bloom,
-.lg-track[data-lifted] .lg-glass__bloom {
-  opacity: 0.75;
-  transition-duration: 70ms;
-}
-
-.lg-track__glass {
-  --lg-glass-fill: var(--lg-navigation-fill);
-  position: absolute !important;
-  inset: 0 !important;
-  border-radius: inherit !important;
-  overflow: hidden !important;
-  pointer-events: none !important;
-  z-index: 0 !important;
-}
-
-.lg-track__item {
-  position: relative;
-  z-index: 2;
-  display: flex;
-  flex-direction: column;
-  align-items: center;
-  justify-content: center;
-  gap: 2px;
-  height: var(--lg-item-h);
-  min-width: 0;
-  padding: 0 4px 2px 4px;
-  margin: 0;
-  border: 0;
-  border-radius: 999px;
-  background: none;
-  color: var(--lg-fg);
-  font-size: 10px;
-  font-weight: 600;
-  letter-spacing: 0.01em;
-  white-space: nowrap;
-  cursor: pointer;
-  -webkit-touch-callout: none;
-  transition: color 0.08s ease;
-}
-
-/* At rest, the selected tab has the vibrant active color */
-.lg-track:not([data-lifted]) > .lg-track__item[aria-selected='true'] {
-  color: var(--lg-track-active);
-  font-weight: 700;
-}
-
-/* While the droplet lens is lifted, ALL underlying DOM tabs are dark (#1C1C1E) so any portion sticking outside the lens is dark while the portion inside the lens is vibrant blue (#007AFF) */
-.lg-track[data-lifted] > .lg-track__item {
-  color: var(--lg-fg) !important;
-  font-weight: 600 !important;
-  transition: none !important;
-}
-
-.lg-track--tabbar .lg-nav__icon {
-  display: grid;
-  place-items: center;
-  width: 24px;
-  height: 24px;
-  pointer-events: none;
-}
-
-.lg-track--tabbar .lg-nav__icon svg {
-  width: 21px;
-  height: 21px;
-  stroke-width: 2.25px;
-}
-
-.lg-track--tabbar .lg-nav__label {
-  line-height: 1.1;
-  pointer-events: none;
-}
-
-.lg-track__lens,
-.lg-track__select {
-  position: absolute;
-  top: var(--lg-pad);
-  left: var(--lg-pad);
-  width: calc((100% - var(--lg-pad) * 2) / var(--lg-count));
-  height: calc(100% - var(--lg-pad) * 2);
-  border-radius: 999px;
-  pointer-events: none;
-  will-change: transform, opacity;
-  transform: translate3d(0, 0, 0);
-}
-
-/* The Lifted Liquid Glass Water Droplet Lens (WebGL Optical Shader) */
-.lg-track__lens.lg-glass {
-  z-index: 4;
-  opacity: 0;
-  overflow: hidden;
-  background: rgba(255, 255, 255, 0.03);
-  -webkit-backdrop-filter: none;
-  backdrop-filter: none;
-  box-shadow:
-    0 8px 24px rgba(0, 0, 0, 0.12),
-    0 2px 6px rgba(0, 0, 0, 0.06);
-  transition: none;
-}
-
-.lg-track__lens.lg-glass::before {
-  display: none !important;
-}
-
-.lg-lens__canvas {
-  position: absolute !important;
-  inset: 0 !important;
-  width: 100% !important;
-  height: 100% !important;
-  border-radius: inherit !important;
-  pointer-events: none !important;
-  z-index: 2 !important;
-  display: block;
-}
-
-/* Cut out the lens's capsule footprint on the real buttons underneath so only the WebGL refracted & prism-dispersed view shows inside the lens */
-.lg-track[data-lifted] > .lg-track__item {
-  -webkit-mask: var(--lg-content-hide, none);
-  mask: var(--lg-content-hide, none);
-  -webkit-mask-composite: source-out, source-over, source-over, source-over;
-  mask-composite: subtract, add, add, add;
-}
-
-/* The Resting Selection Pill */
-.lg-track__select {
-  z-index: 1;
-  background: var(--lg-tab-selection);
-  box-shadow: inset 0 0.5px 1px rgba(255, 255, 255, 0.7);
-}
-
-@media (max-width: 768px) {
+@media (max-width: 767px) {
   #mainScrollArea {
     padding-bottom: calc(6.2rem + env(safe-area-inset-bottom, 0px)) !important;
   }
+  input,
+  select,
+  textarea {
+    font-size: 16px !important;
+  }
 }
 
-/* Clean Flat Mobile Bottom Navigation (replaces Liquid Glass) */
+/* Clean Flat Mobile Bottom Navigation with Edge Fade Scroll Affordance */
 .mobile-flat-nav {
   padding-bottom: max(0.375rem, env(safe-area-inset-bottom));
 }
@@ -527,6 +308,8 @@ html, body {
 .mobile-flat-nav__scroll {
   -webkit-overflow-scrolling: touch;
   scrollbar-width: none;
+  -webkit-mask-image: linear-gradient(to right, transparent 0, #000 16px, #000 calc(100% - 16px), transparent 100%);
+  mask-image: linear-gradient(to right, transparent 0, #000 16px, #000 calc(100% - 16px), transparent 100%);
 }
 
 .mobile-flat-nav__scroll::-webkit-scrollbar {
@@ -562,8 +345,7 @@ html, body {
   }
   #mobileBottomNav,
   .mobile-flat-nav,
-  .app-bottom-nav,
-  .app-bottom-nav.lg-track:not([data-lg-copy]) {
+  .app-bottom-nav {
     display: none !important;
   }
 }
@@ -605,34 +387,7 @@ html, body {
    Inspired by: imskyleen/animate-ui
    ========================================================================== */
 
-/* 1. SLIDING PILL INDICATOR (Apple Liquid Glass Lens Pill & Sidebar) */
-.bottom-nav-pill {
-  position: absolute;
-  top: 5px;
-  bottom: 5px;
-  left: 0;
-  height: calc(100% - 10px);
-  background: linear-gradient(
-    180deg,
-    rgba(255, 255, 255, 0.88) 0%,
-    rgba(255, 249, 246, 0.66) 52%,
-    rgba(238, 241, 237, 0.80) 100%
-  );
-  backdrop-filter: blur(12px) saturate(160%);
-  -webkit-backdrop-filter: blur(12px) saturate(160%);
-  border: 1px solid rgba(255, 255, 255, 0.96);
-  border-radius: 9999px;
-  pointer-events: none;
-  z-index: 1;
-  transition: transform 0.38s cubic-bezier(0.22, 1.32, 0.36, 1), width 0.28s cubic-bezier(0.16, 1, 0.3, 1), opacity 0.2s ease;
-  will-change: transform, width;
-  box-shadow:
-    inset 0 1.5px 2px rgba(255, 255, 255, 1),
-    inset 0 -1.5px 2px rgba(111, 124, 107, 0.16),
-    0 4px 14px rgba(62, 82, 71, 0.14),
-    0 1px 3px rgba(53, 33, 22, 0.08);
-}
-
+/* 1. SLIDING PILL INDICATOR (Sidebar) */
 .sidebar-nav-pill {
   position: absolute;
   top: 0;
@@ -1005,4 +760,22 @@ html.warm-dark .leaflet-container {
 
 html.warm-dark .leaflet-tile-pane {
   filter: invert(100%) hue-rotate(180deg) brightness(92%) contrast(88%) sepia(14%);
+}
+
+/* Reduced Motion Accessibility (WCAG 2.1) */
+@media (prefers-reduced-motion: reduce) {
+  *,
+  *::before,
+  *::after {
+    animation-duration: 0.01ms !important;
+    animation-iteration-count: 1 !important;
+    transition-duration: 0.01ms !important;
+    scroll-behavior: auto !important;
+  }
+  .animate-shine::after,
+  .animate-pulse-subtle,
+  .sparkle-particle,
+  .skeleton {
+    animation: none !important;
+  }
 }

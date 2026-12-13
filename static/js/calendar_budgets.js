@@ -57,9 +57,16 @@ function renderMonthlyBudgets(items) {
 }
 
 async function editCategoryBudget(category, currentLimit) {
-  const val = prompt(`Monthly budget limit (VND) for "${category}" (0 to remove limit):`, currentLimit > 0 ? String(currentLimit) : '');
-  if (val === null) return;
-  const num = Number(String(val).replace(/[^\d.]/g, '')) || 0;
+  const formRes = await window.openFormModal({
+    title: `Monthly Budget — ${category}`,
+    subtitle: 'Set monthly limit in VND (enter 0 to remove limit).',
+    submitText: 'Save Budget',
+    fields: [
+      { name: 'limit', label: 'Monthly Limit (VND)', type: 'number', inputmode: 'numeric', min: 0, step: 1000, value: currentLimit > 0 ? String(currentLimit) : '' }
+    ]
+  });
+  if (!formRes) return;
+  const num = Number(String(formRes.limit).replace(/[^\d.]/g, '')) || 0;
   try {
     const res = await fetch(`/api/budgets/${encodeURIComponent(category)}`, {
       method: 'PUT',
@@ -100,11 +107,11 @@ async function loadCalendarMonth(monthOverride) {
   if (monthOverride) calState.month = monthOverride;
   const grid = document.getElementById('unifiedCalendarGrid');
   if (grid && !calState.events.length) {
-    grid.innerHTML = '<div class="col-span-7 py-10 text-center text-xs text-[#6F7C6B]">Loading calendar...</div>';
+    grid.innerHTML = Array.from({ length: 14 }).map(() => '<div class="h-14 rounded-xl skeleton"></div>').join('');
   }
   try {
     const res = await fetch(`/api/calendar/month?month=${encodeURIComponent(calState.month)}`);
-    if (!res.ok) return;
+    if (!res.ok) throw new Error(`HTTP ${res.status}`);
     const data = await res.json();
     calState.month = data.month || calState.month;
     calState.today = data.today || calState.today;
@@ -120,6 +127,10 @@ async function loadCalendarMonth(monthOverride) {
     renderUnifiedCalendar();
   } catch (e) {
     console.warn('[Calendar] Load error:', e);
+    if (grid && typeof window.renderErrorRetry === 'function') {
+      grid.innerHTML = '<div class="col-span-7" id="calRetrySlot"></div>';
+      window.renderErrorRetry('calRetrySlot', 'Failed to load calendar events.', () => loadCalendarMonth(monthOverride));
+    }
   }
 }
 
@@ -329,7 +340,8 @@ function renderUnifiedCalendar() {
     }
   }
 
-  if (window.lucide) window.lucide.createIcons();
+  const calSec = document.getElementById('section-calendar');
+  if (window.lucide) window.lucide.createIcons({ root: calSec || document.body });
 }
 
 function openCalendarEventModal(dateOverride) {
@@ -428,7 +440,13 @@ async function syncCalendarNow() {
 }
 
 async function deleteCalendarEvent(eventId) {
-  if (!confirm('Remove this calendar event?')) return;
+  const ok = await window.openConfirmDialog({
+    title: 'Remove Event',
+    message: 'Remove this calendar event?',
+    confirmText: 'Remove',
+    danger: true
+  });
+  if (!ok) return;
   try {
     const res = await fetch(`/api/calendar/events/${encodeURIComponent(eventId)}`, { method: 'DELETE' });
     if (res.ok) await loadCalendarMonth();
@@ -572,20 +590,38 @@ async function loadDebts() {
 }
 
 async function openAddDebtPrompt() {
-  const person = prompt('Person name (e.g. Minh, Lan):');
-  if (!person || !person.trim()) return;
-  const amtRaw = prompt('Amount (VND):');
-  const amount = Number(String(amtRaw || '').replace(/[^\d.]/g, ''));
-  if (!amount || amount <= 0) return;
-  const dirChoice = prompt('Type 1 if they owe you, or 2 if you owe them:', '1');
-  const direction = String(dirChoice || '').trim() === '2' ? 'i_owe' : 'owed_to_me';
-  const note = prompt('Note (optional):', '') || '';
-  const due_date = prompt('Due date YYYY-MM-DD (optional):', '') || '';
+  const formRes = await window.openFormModal({
+    title: 'Add Debt / Loan Entry',
+    submitText: 'Save Entry',
+    fields: [
+      { name: 'person', label: 'Person Name', placeholder: 'e.g. Minh, Lan', required: true },
+      { name: 'amount', label: 'Amount (VND)', type: 'number', inputmode: 'numeric', min: 1, step: 1000, placeholder: '500000', required: true },
+      {
+        name: 'direction',
+        label: 'Direction',
+        type: 'select',
+        value: 'owed_to_me',
+        options: [
+          { value: 'owed_to_me', label: 'They owe me' },
+          { value: 'i_owe', label: 'I owe them' }
+        ]
+      },
+      { name: 'due_date', label: 'Due Date (optional)', type: 'date' },
+      { name: 'note', label: 'Note (optional)', placeholder: 'e.g. Dinner split' }
+    ]
+  });
+  if (!formRes) return;
+  const person = (formRes.person || '').trim();
+  const amount = Number(String(formRes.amount || '').replace(/[^\d.]/g, ''));
+  if (!person || !amount || amount <= 0) return;
+  const direction = formRes.direction === 'i_owe' ? 'i_owe' : 'owed_to_me';
+  const note = (formRes.note || '').trim();
+  const due_date = (formRes.due_date || '').trim();
   try {
     const res = await fetch('/api/debts', {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ person: person.trim(), amount, direction, note: note.trim(), due_date: due_date.trim() })
+      body: JSON.stringify({ person, amount, direction, note, due_date })
     });
     if (res.ok) await loadDebts();
   } catch (e) {
@@ -599,7 +635,13 @@ async function toggleSettleDebt(id) {
 }
 
 async function deleteDebt(id) {
-  if (!confirm('Delete this debt entry?')) return;
+  const ok = await window.openConfirmDialog({
+    title: 'Delete Debt Entry',
+    message: 'Delete this debt entry?',
+    confirmText: 'Delete',
+    danger: true
+  });
+  if (!ok) return;
   const res = await fetch(`/api/debts/${id}`, { method: 'DELETE' });
   if (res.ok) await loadDebts();
 }
@@ -648,21 +690,43 @@ async function loadAiMemories() {
 }
 
 async function addAiMemoryPrompt() {
-  const title = prompt('Memory title (e.g. Sở thích cá nhân):');
-  if (!title || !title.trim()) return;
-  const content = prompt('Details for tiểu cường to remember:');
-  if (!content || !content.trim()) return;
-  const category = prompt('Category (Personal / Family / Health):', 'Personal') || 'Personal';
+  const formRes = await window.openFormModal({
+    title: 'Add AI Memory',
+    submitText: 'Save Memory',
+    fields: [
+      { name: 'title', label: 'Memory Title', placeholder: 'e.g. Personal preferences', required: true },
+      { name: 'content', label: 'Details to Remember', placeholder: 'What should the assistant remember?', required: true },
+      {
+        name: 'category',
+        label: 'Category',
+        type: 'select',
+        value: 'Personal',
+        options: [
+          { value: 'Personal', label: 'Personal' },
+          { value: 'Family', label: 'Family' },
+          { value: 'Health', label: 'Health' },
+          { value: 'Study', label: 'Study' }
+        ]
+      }
+    ]
+  });
+  if (!formRes || !formRes.title.trim() || !formRes.content.trim()) return;
   await fetch('/api/notes', {
     method: 'POST',
     headers: { 'Content-Type': 'application/json' },
-    body: JSON.stringify({ title: title.trim(), content: content.trim(), category: category.trim(), is_pinned: 1 })
+    body: JSON.stringify({ title: formRes.title.trim(), content: formRes.content.trim(), category: (formRes.category || 'Personal').trim(), is_pinned: 1 })
   });
   await loadAiMemories();
 }
 
 async function deleteAiMemory(id) {
-  if (!confirm('Delete this AI memory note?')) return;
+  const ok = await window.openConfirmDialog({
+    title: 'Delete AI Memory',
+    message: 'Delete this AI memory note?',
+    confirmText: 'Delete',
+    danger: true
+  });
+  if (!ok) return;
   await fetch(`/api/notes/${id}`, { method: 'DELETE' });
   await loadAiMemories();
 }

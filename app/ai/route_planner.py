@@ -259,22 +259,95 @@ def _extract_curated_hubs(place_name: str) -> Set[str]:
     return matched
 
 
+def _format_bus_dir_meta(ref: str) -> Tuple[str, Optional[int]]:
+    """Return compact metadata suffix from HANOI_BUS_DIRECTORY and closing hour (24h) if parseable."""
+    try:
+        from app.ai.hanoi_bus_data import HANOI_BUS_DIRECTORY, normalize_bus_line
+        info = HANOI_BUS_DIRECTORY.get(normalize_bus_line(ref)) or {}
+    except Exception:
+        return "", None
+    if not info:
+        return "", None
+    parts: List[str] = []
+    hours = str(info.get("hours") or "").strip()
+    if hours:
+        parts.append(f"giờ {hours}")
+    freq = str(info.get("freq_min") or "").strip()
+    if freq:
+        parts.append(f"tần suất {freq}p")
+    fare = str(info.get("fare") or "").strip()
+    if fare:
+        parts.append(f"vé {fare}")
+    tip = str(info.get("user_tip") or "").strip()
+    if tip:
+        parts.append(tip)
+
+    close_hour: Optional[int] = None
+    m_end = re.search(r"-\s*(\d{1,2}):(\d{2})", hours)
+    if m_end:
+        try:
+            close_hour = int(m_end.group(1))
+        except Exception:
+            close_hour = None
+    return (" | ".join(parts)), close_hour
+
+
 def lookup_curated_hanoi_bus_routes(origin_name: str, dest_name: str) -> List[Dict[str, Any]]:
-    """Fallback curated Hanoi/Ocean Park/HUST/Bac Ninh bus lookup when Overpass returns empty."""
+    """Unified fallback bus lookup combining curated hubs and HANOI_BUS_DIRECTORY (45+ routes)."""
     hubs_a = _extract_curated_hubs(origin_name)
     hubs_b = _extract_curated_hubs(dest_name)
-    if not hubs_a or not hubs_b:
-        return []
     hits: List[Dict[str, Any]] = []
-    for route in _CURATED_HANOI_BUS_ROUTES:
-        r_hubs = route["hubs"]
-        if (hubs_a & r_hubs) and (hubs_b & r_hubs):
-            hits.append({
-                "ref": route["ref"],
-                "name": route["name"],
-                "corridor": route["corridor"],
-                "note": route["note"],
-            })
+    seen_refs: Set[str] = set()
+
+    if hubs_a and hubs_b:
+        for route in _CURATED_HANOI_BUS_ROUTES:
+            r_hubs = route["hubs"]
+            if (hubs_a & r_hubs) and (hubs_b & r_hubs):
+                ref_u = str(route["ref"]).upper()
+                seen_refs.add(ref_u)
+                meta_txt, close_hr = _format_bus_dir_meta(ref_u)
+                hits.append({
+                    "ref": ref_u,
+                    "name": route["name"],
+                    "corridor": route["corridor"],
+                    "note": meta_txt or route["note"],
+                    "close_hour": close_hr,
+                })
+
+    # Also search HANOI_BUS_DIRECTORY by place keywords (covers all 45+ Hanoi routes)
+    try:
+        from app.ai.hanoi_bus_data import HANOI_BUS_DIRECTORY
+
+        def _place_tokens(s: str) -> List[str]:
+            stop_w = {"hà", "nội", "ha", "noi", "quận", "quan", "phường", "phuong", "đường", "duong", "phố", "pho", "việt", "nam", "đại", "học", "dai", "hoc"}
+            return [w for w in re.findall(r"[^\W_]{3,}", (s or "").lower()) if w not in stop_w][:5]
+
+        toks_a = _place_tokens(origin_name)
+        toks_b = _place_tokens(dest_name)
+        if toks_a and toks_b:
+            for ref_k, info in HANOI_BUS_DIRECTORY.items():
+                if ref_k.upper() in seen_refs:
+                    continue
+                hay = " ".join([
+                    str(info.get("name") or ""),
+                    str(info.get("corridor") or ""),
+                    " ".join(str(x) for x in (info.get("key_stops") or [])),
+                ]).lower()
+                if any(t in hay for t in toks_a) and any(t in hay for t in toks_b):
+                    seen_refs.add(ref_k.upper())
+                    meta_txt, close_hr = _format_bus_dir_meta(ref_k)
+                    hits.append({
+                        "ref": ref_k.upper(),
+                        "name": str(info.get("name") or f"Tuyến {ref_k}"),
+                        "corridor": str(info.get("corridor") or ""),
+                        "note": meta_txt or str(info.get("user_tip") or ""),
+                        "close_hour": close_hr,
+                    })
+                    if len(hits) >= 5:
+                        break
+    except Exception:
+        pass
+
     return hits[:4]
 
 
@@ -543,12 +616,19 @@ def cancel_pending_route(token: str) -> str:
     return "Đã hủy yêu cầu tìm đường. Bạn có thể nhắn lại điểm đi A và điểm đến B rõ hơn nhé."
 
 
+_OVERPASS_AROUND_CACHE: Dict[Tuple[float, float, int], Tuple[float, Dict[str, Dict[str, Any]], Dict[str, str]]] = {}
+_OVERPASS_AROUND_TTL_SEC = 21600.0  # 6 hours for positive results
+_OVERPASS_AROUND_EMPTY_TTL_SEC = 300.0  # 5 minutes for negative/empty results
+
+
 def _match_bus_transfers_from_sets(
     routes_a: Dict[str, Dict[str, Any]],
     routes_b: Dict[str, Dict[str, Any]],
     stops_by_route: Dict[str, List[Dict[str, Any]]],
+    origin_coords: Optional[Tuple[float, float]] = None,
+    dest_coords: Optional[Tuple[float, float]] = None,
 ) -> Dict[str, Any]:
-    """Pure helper to compute direct routes and 1-transfer bus routes with shared transfer stops."""
+    """Pure helper to compute direct routes and 1-transfer bus routes with distance-optimal transfer stops."""
     direct: List[Dict[str, Any]] = []
     for ref in sorted(set(routes_a.keys()) & set(routes_b.keys())):
         ra = routes_a[ref]
@@ -565,6 +645,7 @@ def _match_bus_transfers_from_sets(
     transfers: List[Dict[str, Any]] = []
     if not direct:
         seen_pairs = set()
+        scored_transfers: List[Tuple[float, Dict[str, Any]]] = []
         for ref_a, ra in list(routes_a.items())[:8]:
             stops_a = stops_by_route.get(ref_a) or []
             for ref_b, rb in list(routes_b.items())[:8]:
@@ -572,42 +653,59 @@ def _match_bus_transfers_from_sets(
                     continue
                 stops_b = stops_by_route.get(ref_b) or []
                 best_transfer = None
+                best_score = float("inf")
                 for sa in stops_a:
                     sa_name = str(sa.get("name") or "").strip()
                     for sb in stops_b:
                         sb_name = str(sb.get("name") or "").strip()
-                        same_id = sa.get("id") and sa.get("id") == sb.get("id")
+                        same_id = bool(sa.get("id") and sa.get("id") == sb.get("id"))
                         same_name = bool(sa_name and sb_name and sa_name.lower() == sb_name.lower())
+                        pair_d = 0.0
                         near = False
                         if sa.get("lat") and sb.get("lat"):
-                            d = _haversine_m(float(sa["lat"]), float(sa["lon"]), float(sb["lat"]), float(sb["lon"]))
-                            near = d <= 250.0
+                            pair_d = _haversine_m(float(sa["lat"]), float(sa["lon"]), float(sb["lat"]), float(sb["lon"]))
+                            near = pair_d <= 250.0
                         if same_id or same_name or near:
-                            best_transfer = sa_name or sb_name or "Trạm trung chuyển"
-                            break
-                    if best_transfer:
-                        break
+                            # Score transfer stop by total path distance (A->transfer + transfer->B + inter-stop walk)
+                            score = pair_d + (0.0 if (same_id or same_name) else 100.0)
+                            if origin_coords and dest_coords and sa.get("lat") and sa.get("lon"):
+                                t_lat, t_lon = float(sa["lat"]), float(sa["lon"])
+                                score += _haversine_m(origin_coords[0], origin_coords[1], t_lat, t_lon)
+                                score += _haversine_m(t_lat, t_lon, dest_coords[0], dest_coords[1])
+                            if score < best_score:
+                                best_score = score
+                                best_transfer = sa_name or sb_name or "Trạm trung chuyển"
                 if best_transfer:
                     seen_pairs.add((ref_a, ref_b))
-                    transfers.append({
-                        "ref1": ref_a,
-                        "ref2": ref_b,
-                        "board_stop": ra.get("stop_name") or "Trạm gần điểm A",
-                        "board_walk_m": int(round(float(ra.get("walk_m") or 0))),
-                        "transfer_stop": best_transfer,
-                        "alight_stop": rb.get("stop_name") or "Trạm gần điểm B",
-                        "alight_walk_m": int(round(float(rb.get("walk_m") or 0))),
-                    })
-                    if len(transfers) >= 4:
-                        break
-            if len(transfers) >= 4:
-                break
+                    walk_penalty = float(ra.get("walk_m") or 0) + float(rb.get("walk_m") or 0)
+                    scored_transfers.append((
+                        best_score + walk_penalty,
+                        {
+                            "ref1": ref_a,
+                            "ref2": ref_b,
+                            "board_stop": ra.get("stop_name") or "Trạm gần điểm A",
+                            "board_walk_m": int(round(float(ra.get("walk_m") or 0))),
+                            "transfer_stop": best_transfer,
+                            "alight_stop": rb.get("stop_name") or "Trạm gần điểm B",
+                            "alight_walk_m": int(round(float(rb.get("walk_m") or 0))),
+                        },
+                    ))
+        scored_transfers.sort(key=lambda item: item[0])
+        transfers = [item[1] for item in scored_transfers[:4]]
 
     return {"direct": direct[:4], "transfers": transfers[:4]}
 
 
 def _query_overpass_bus_around(lat: float, lon: float, radius_m: int = 750) -> Tuple[Dict[str, Dict[str, Any]], Dict[str, str]]:
-    """Query nearby bus stops and parent bus route relations around (lat, lon). Returns (routes_by_ref, rel_id_by_ref)."""
+    """Query nearby bus stops and parent bus route relations around (lat, lon) with 110m spatial grid cache."""
+    grid_key = (round(float(lat), 3), round(float(lon), 3), int(radius_m))
+    now_m = time.monotonic()
+    cached = _OVERPASS_AROUND_CACHE.get(grid_key)
+    if cached:
+        ttl = _OVERPASS_AROUND_TTL_SEC if cached[1] else _OVERPASS_AROUND_EMPTY_TTL_SEC
+        if (now_m - cached[0]) < ttl:
+            return dict(cached[1]), dict(cached[2])
+
     q = (
         f'[out:json][timeout:10];'
         f'node["highway"="bus_stop"](around:{radius_m},{lat},{lon})->.stops;'
@@ -621,6 +719,7 @@ def _query_overpass_bus_around(lat: float, lon: float, radius_m: int = 750) -> T
         with httpx.Client(timeout=12.0) as client:
             r = client.post("https://overpass-api.de/api/interpreter", data={"data": q})
         if r.status_code != 200:
+            _OVERPASS_AROUND_CACHE[grid_key] = (now_m, {}, {})
             return routes, rel_ids
         elements = r.json().get("elements") or []
         stops_by_id: Dict[int, Dict[str, Any]] = {}
@@ -658,12 +757,20 @@ def _query_overpass_bus_around(lat: float, lon: float, radius_m: int = 750) -> T
                     rel_ids[ref] = str(el["id"])
     except Exception as e:
         logger.debug(f"[RoutePlanner] Overpass around error: {e}")
+    if len(_OVERPASS_AROUND_CACHE) > 256:
+        _OVERPASS_AROUND_CACHE.pop(next(iter(_OVERPASS_AROUND_CACHE)), None)
+    _OVERPASS_AROUND_CACHE[grid_key] = (now_m, dict(routes), dict(rel_ids))
     return routes, rel_ids
 
 
 def find_hanoi_bus_routes_overpass(lat1: float, lon1: float, lat2: float, lon2: float) -> Dict[str, Any]:
-    routes_a, rel_a = _query_overpass_bus_around(lat1, lon1, radius_m=750)
-    routes_b, rel_b = _query_overpass_bus_around(lat2, lon2, radius_m=750)
+    from concurrent.futures import ThreadPoolExecutor
+
+    with ThreadPoolExecutor(max_workers=2) as pool:
+        fut_a = pool.submit(_query_overpass_bus_around, lat1, lon1, 750)
+        fut_b = pool.submit(_query_overpass_bus_around, lat2, lon2, 750)
+        routes_a, rel_a = fut_a.result()
+        routes_b, rel_b = fut_b.result()
     if not routes_a or not routes_b:
         return {"direct": [], "transfers": []}
 
@@ -700,7 +807,13 @@ def find_hanoi_bus_routes_overpass(lat1: float, lon1: float, lat2: float, lon2: 
             except Exception as e:
                 logger.debug(f"[RoutePlanner] Overpass transfer lookup error: {e}")
 
-    return _match_bus_transfers_from_sets(routes_a, routes_b, stops_by_route)
+    return _match_bus_transfers_from_sets(
+        routes_a,
+        routes_b,
+        stops_by_route,
+        origin_coords=(lat1, lon1),
+        dest_coords=(lat2, lon2),
+    )
 
 
 def _query_road_route(lat1: float, lon1: float, lat2: float, lon2: float, mode: str, tomtom_key: str) -> Dict[str, Any]:
@@ -797,15 +910,27 @@ def compute_confirmed_route(token: str, mode_override: Optional[str] = None) -> 
         f"• Đến (B): {dest['name']}",
         f"• Quãng đường tham khảo: ~{road['distance_km']} km (~{road['duration_min']} phút, tới ~{eta_clock})",
     ]
+    now_vn_hour = datetime.datetime.now(VN_TZ).hour
+    late_routes: List[str] = []
     if bus_res["direct"]:
         lines.append("• Các tuyến đi thẳng:")
         for d in bus_res["direct"]:
+            meta_txt, close_hr = _format_bus_dir_meta(d["ref"])
+            meta_sfx = f" [{meta_txt}]" if meta_txt else ""
+            if close_hr is not None and now_vn_hour >= close_hr:
+                late_routes.append(f"{d['ref']} (đóng ~{close_hr}:00)")
             lines.append(
-                f"  - Tuyến {d['ref']}: Lên tại {d['board_stop']} (đi bộ ~{d['board_walk_m']}m) -> Xuống tại {d['alight_stop']} (đi bộ ~{d['alight_walk_m']}m)"
+                f"  - Tuyến {d['ref']}: Lên tại {d['board_stop']} (đi bộ ~{d['board_walk_m']}m) -> Xuống tại {d['alight_stop']} (đi bộ ~{d['alight_walk_m']}m){meta_sfx}"
             )
     elif bus_res["transfers"]:
         lines.append("• Các phương án trung chuyển (1 lần đổi tuyến):")
         for tr in bus_res["transfers"]:
+            _, c1 = _format_bus_dir_meta(tr["ref1"])
+            _, c2 = _format_bus_dir_meta(tr["ref2"])
+            if c1 is not None and now_vn_hour >= c1:
+                late_routes.append(f"{tr['ref1']} (đóng ~{c1}:00)")
+            if c2 is not None and now_vn_hour >= c2:
+                late_routes.append(f"{tr['ref2']} (đóng ~{c2}:00)")
             lines.append(
                 f"  - Tuyến {tr['ref1']} -> Tuyến {tr['ref2']}: Lên tại {tr['board_stop']} (~{tr['board_walk_m']}m) -> Đổi tuyến tại trạm {tr['transfer_stop']} -> Xuống tại {tr['alight_stop']} (~{tr['alight_walk_m']}m)"
             )
@@ -814,9 +939,16 @@ def compute_confirmed_route(token: str, mode_override: Optional[str] = None) -> 
         if curated:
             lines.append("• Gợi ý tuyến buýt Hà Nội / liên tỉnh phù hợp (dữ liệu nhanh):")
             for cr in curated:
+                if cr.get("close_hour") is not None and now_vn_hour >= int(cr["close_hour"]):
+                    late_routes.append(f"{cr['ref']} (đóng ~{cr['close_hour']}:00)")
                 lines.append(f"  - Tuyến {cr['ref']}: {cr['corridor']} ({cr['note']})")
         else:
             lines.append("• Dữ liệu trạm OSM quanh điểm này chưa khớp tuyến trực tiếp; bạn xem chi tiết tuyến & giờ xe chạy tại Google Maps Transit bên dưới.")
+
+    if late_routes:
+        lines.append(f"• ⚠️ Lưu ý cuối ngày: Hiện đã muộn, các tuyến {', '.join(dict.fromkeys(late_routes))} có thể đã hết chuyến.")
+    elif now_vn_hour >= 21 or now_vn_hour < 5:
+        lines.append("• ⚠️ Lưu ý giờ chạy: Xe buýt Hà Nội thường nghỉ sau 21:00–21:30, bạn nên kiểm tra giờ chuyến cuối.")
 
     lines.append(f"• Xem tuyến buýt & giờ chạy: {gmap_bus}")
     return "\n".join(lines)

@@ -317,52 +317,14 @@ def _call_openrouter_json(
     api_key: str,
     model: str = "",
 ) -> Dict[str, Any]:
-    import httpx
-
-    primary = (model or os.environ.get("OPENROUTER_MODEL", "google/gemini-2.5-flash-lite")).strip() or "google/gemini-2.5-flash-lite"
-    candidate_models = []
-    for m in [primary, "google/gemini-2.5-flash-lite", "openai/gpt-4o-mini", "google/gemini-2.0-flash-001"]:
-        if m and m not in candidate_models:
-            candidate_models.append(m)
-
-    last_err = ""
-    for target_model in candidate_models:
-        try:
-            res = httpx.post(
-                "https://openrouter.ai/api/v1/chat/completions",
-                headers={
-                    "Authorization": f"Bearer {api_key}",
-                    "Content-Type": "application/json",
-                    "HTTP-Referer": "https://surgust.io.vn",
-                    "X-Title": "Life Hub OS SpeakUp",
-                },
-                json={
-                    "model": target_model,
-                    "temperature": 0.4,
-                    "response_format": {"type": "json_object"},
-                    "messages": [
-                        {"role": "system", "content": system_prompt},
-                        {"role": "user", "content": user_prompt},
-                    ],
-                },
-                timeout=45.0,
-            )
-            if res.status_code == 200:
-                body = res.json()
-                raw_text = (((body.get("choices") or [{}])[0]).get("message") or {}).get("content") or ""
-                return _parse_json_response(raw_text)
-
-            last_err = f"OpenRouter API lỗi HTTP {res.status_code}: {res.text[:200]}"
-            if res.status_code in (401, 402):
-                raise RuntimeError(last_err)
-            logger.warning(f"[OpenRouter] Model {target_model} failed ({res.status_code}), trying fallback...")
-        except RuntimeError:
-            raise
-        except Exception as e:
-            last_err = f"OpenRouter error ({target_model}): {e}"
-            logger.warning(f"[OpenRouter] {last_err}, trying fallback...")
-
-    raise RuntimeError(last_err or "Không có model OpenRouter khả dụng.")
+    from app.ai.llm_client import call_openrouter_json_sync
+    return call_openrouter_json_sync(
+        system_prompt,
+        user_prompt,
+        api_key=api_key,
+        model=model,
+        feature="openrouter_json",
+    )
 
 
 def generate_reading_passage(

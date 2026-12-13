@@ -1,3 +1,5 @@
+from __future__ import annotations
+
 import asyncio
 import base64
 import datetime
@@ -7,7 +9,8 @@ import json
 import logging
 import os
 import secrets
-from typing import Any, Callable, Dict
+import sys
+from typing import Any, Callable, Dict, Tuple
 
 import httpx
 from fastapi import APIRouter, HTTPException
@@ -19,6 +22,21 @@ router = APIRouter()
 
 VN_TZ = datetime.timezone(datetime.timedelta(hours=7))
 MAGIC_HEADER = b"LHENC1"
+MAGIC_HEADER_V2 = b"LHENC2"
+
+try:
+    from cryptography.hazmat.primitives.ciphers.aead import AESGCM as _AESGCM
+except Exception:
+    _AESGCM = None
+
+
+def _is_cloud_env() -> bool:
+    return bool(
+        os.environ.get("RENDER")
+        or os.environ.get("IS_CLOUD")
+        or os.environ.get("DB_PATH") == "/data/expense_data.db"
+        or sys.platform != "win32"
+    )
 
 
 def _get_vn_now() -> datetime.datetime:
@@ -26,15 +44,19 @@ def _get_vn_now() -> datetime.datetime:
 
 
 def _get_encryption_secret() -> str:
+    explicit_key = os.environ.get("BACKUP_ENCRYPTION_KEY", "").strip()
+    if explicit_key:
+        return explicit_key
+    if _is_cloud_env():
+        raise ValueError("BACKUP_ENCRYPTION_KEY must be configured on cloud instances")
     return (
-        os.environ.get("BACKUP_ENCRYPTION_KEY", "").strip()
-        or os.environ.get("TURSO_AUTH_TOKEN", "").strip()
+        os.environ.get("TURSO_AUTH_TOKEN", "").strip()
         or os.environ.get("GITHUB_TOKEN", "").strip()
         or "lifehub-default-backup-secret"
     )
 
 
-def _derive_keys(secret: str, salt: bytes) -> tuple[bytes, bytes]:
+def _derive_keys(secret: str, salt: bytes) -> Tuple[bytes, bytes]:
     dk = hashlib.pbkdf2_hmac("sha256", secret.encode("utf-8"), salt, 100_000, dklen=64)
     return dk[:32], dk[32:]
 
@@ -55,14 +77,34 @@ def _keystream_xor(data: bytes, enc_key: bytes, nonce: bytes) -> bytes:
 
 def encrypt_payload(plaintext: bytes, secret: str) -> bytes:
     salt = secrets.token_bytes(16)
-    nonce = secrets.token_bytes(16)
     enc_key, mac_key = _derive_keys(secret, salt)
+    if _AESGCM is not None:
+        nonce = secrets.token_bytes(12)
+        ciphertext = _AESGCM(enc_key).encrypt(nonce, plaintext, MAGIC_HEADER_V2 + salt)
+        return MAGIC_HEADER_V2 + salt + nonce + ciphertext
+    nonce = secrets.token_bytes(16)
     ciphertext = _keystream_xor(plaintext, enc_key, nonce)
     mac = hmac.new(mac_key, salt + nonce + ciphertext, "sha256").digest()
     return MAGIC_HEADER + salt + nonce + mac + ciphertext
 
 
 def decrypt_payload(blob: bytes, secret: str) -> bytes:
+    if blob.startswith(MAGIC_HEADER_V2):
+        min_v2 = len(MAGIC_HEADER_V2) + 16 + 12 + 16
+        if len(blob) < min_v2:
+            raise ValueError("Invalid encrypted backup format")
+        if _AESGCM is None:
+            raise ValueError("cryptography package is required to decrypt LHENC2 backups")
+        pos = len(MAGIC_HEADER_V2)
+        salt = blob[pos:pos + 16]
+        nonce = blob[pos + 16:pos + 28]
+        ciphertext = blob[pos + 28:]
+        enc_key, _ = _derive_keys(secret, salt)
+        try:
+            return _AESGCM(enc_key).decrypt(nonce, ciphertext, MAGIC_HEADER_V2 + salt)
+        except Exception:
+            raise ValueError("Backup authentication failed (wrong key or corrupted file)")
+
     min_len = len(MAGIC_HEADER) + 16 + 16 + 32
     if len(blob) < min_len or not blob.startswith(MAGIC_HEADER):
         raise ValueError("Invalid encrypted backup format")
@@ -96,8 +138,12 @@ async def run_encrypted_gdrive_backup(export_fn: Callable[[], Dict[str, Any]]) -
         return {"ok": False, "error": "GDRIVE_WEBHOOK_URL not configured"}
 
     data_dict = await asyncio.to_thread(export_fn)
-    raw_json = json.dumps(data_dict, ensure_ascii=False).encode("utf-8")
-    encrypted = encrypt_payload(raw_json, _get_encryption_secret())
+    try:
+        secret = _get_encryption_secret()
+    except ValueError as exc:
+        return {"ok": False, "error": str(exc)}
+    raw_json = await asyncio.to_thread(lambda: json.dumps(data_dict, ensure_ascii=False, separators=(",", ":")).encode("utf-8"))
+    encrypted = await asyncio.to_thread(encrypt_payload, raw_json, secret)
     b64_data = base64.b64encode(encrypted).decode("ascii")
 
     today_iso = _get_vn_now().date().isoformat()

@@ -1,4 +1,7 @@
+from __future__ import annotations
+
 import asyncio
+from collections import OrderedDict
 import csv
 import datetime
 import hmac
@@ -8,6 +11,7 @@ import logging
 import os
 import re
 import secrets
+import time
 import zipfile
 from typing import Any, Dict, List, Optional, Tuple
 
@@ -19,6 +23,14 @@ from app.database import get_db_connection
 logger = logging.getLogger("life_hub.health")
 router = APIRouter()
 VN_TZ = datetime.timezone(datetime.timedelta(hours=7))
+
+_HEALTH_SUMMARY_CACHE: OrderedDict = OrderedDict()
+_HEALTH_SUMMARY_TTL_SEC = 60.0
+_HEALTH_SUMMARY_MAX_KEYS = 32
+
+
+def invalidate_health_summary_cache() -> None:
+    _HEALTH_SUMMARY_CACHE.clear()
 
 
 def _get_vn_today() -> datetime.date:
@@ -980,6 +992,7 @@ def _generate_and_save_doctor_reviews(
             conn_r.commit()
         finally:
             conn_r.close()
+        invalidate_health_summary_cache()
     except Exception as ex:
         logger.debug(f"[Health Webhook] Background doctor review skipped: {ex}")
 
@@ -1050,6 +1063,7 @@ async def webhook_health(request: Request, background_tasks: BackgroundTasks):
             conn.close()
 
     merged, merged_sleep, ticked = await asyncio.to_thread(_persist_health_payload)
+    invalidate_health_summary_cache()
 
     # Generate & persist daily doctor review asynchronously so webhook returns immediately
     background_tasks.add_task(
@@ -1081,8 +1095,19 @@ async def webhook_health(request: Request, background_tasks: BackgroundTasks):
 
 
 @router.get("/api/health-metrics/summary")
-def get_health_summary(days: int = Query(365, ge=1, le=730), anchor_date: Optional[str] = None):
+def get_health_summary(
+    days: int = Query(365, ge=1, le=730),
+    anchor_date: Optional[str] = None,
+    include_series: bool = Query(False),
+):
     today_iso = _get_vn_today().isoformat()
+    cache_key = (today_iso, int(days), str(anchor_date or ""), bool(include_series))
+    now_mono = time.monotonic()
+    cached = _HEALTH_SUMMARY_CACHE.get(cache_key)
+    if cached is not None and (now_mono - cached[0]) < _HEALTH_SUMMARY_TTL_SEC:
+        _HEALTH_SUMMARY_CACHE.move_to_end(cache_key)
+        return cached[1]
+
     conn = get_db_connection()
     try:
         rows = conn.execute(
@@ -1103,32 +1128,51 @@ def get_health_summary(days: int = Query(365, ge=1, le=730), anchor_date: Option
             sleep_m_val = int(d.get("sleep_minutes") or 0)
             d["sleep_label"] = _format_sleep_vn(sleep_m_val)
             d["sleep_label_en"] = _format_sleep_en(sleep_m_val)
-            pts = _decode_hr_series(d.get("hr_series"))
+            raw_hr = d.pop("hr_series", None)
+            raw_steps = d.pop("steps_series", None)
+            raw_cal = d.pop("calories_series", None)
+            raw_stages = d.pop("sleep_stages", None)
+            raw_ai = d.pop("ai_review", None)
+            pts = _decode_hr_series(raw_hr)
             d["hr_points"] = pts
-            d["steps_points"] = _decode_hourly_metric_series(d.get("steps_series"))
-            d["calories_points"] = _decode_hourly_metric_series(d.get("calories_series"))
+            d["steps_points"] = _decode_hourly_metric_series(raw_steps)
+            d["calories_points"] = _decode_hourly_metric_series(raw_cal)
             d["min_hr"] = min((p.get("min", p["bpm"]) for p in pts), default=0)
             d["max_hr"] = max((p.get("max", p["bpm"]) for p in pts), default=0)
-            d["sleep_stages_obj"] = _decode_sleep_stages(d.get("sleep_stages"))
-            d["ai_review_obj"] = _decode_ai_review(d.get("ai_review"))
+            d["sleep_stages_obj"] = _decode_sleep_stages(raw_stages)
+            d["ai_review_obj"] = _decode_ai_review(raw_ai)
             d["daily_score"] = compute_daily_health_score(d)
             history_all.append(d)
 
-        all_days_lite = [
-            {
-                "date": h.get("date"),
-                "steps": int(h.get("steps") or 0),
-                "sleep_minutes": int(h.get("sleep_minutes") or 0),
-                "active_calories": float(h.get("active_calories") or 0.0),
-                "distance_km": float(h.get("distance_km") or 0.0),
-                "bed_time": h.get("bed_time") or "",
-                "wake_time": h.get("wake_time") or "",
-                "steps_series": h.get("steps_points") or [],
-                "calories_series": h.get("calories_points") or [],
-                "sleep_stages_obj": h.get("sleep_stages_obj") or {},
-            }
-            for h in history_all
-        ]
+        if include_series:
+            all_days_lite = [
+                {
+                    "date": h.get("date"),
+                    "steps": int(h.get("steps") or 0),
+                    "sleep_minutes": int(h.get("sleep_minutes") or 0),
+                    "active_calories": float(h.get("active_calories") or 0.0),
+                    "distance_km": float(h.get("distance_km") or 0.0),
+                    "bed_time": h.get("bed_time") or "",
+                    "wake_time": h.get("wake_time") or "",
+                    "steps_series": h.get("steps_points") or [],
+                    "calories_series": h.get("calories_points") or [],
+                    "sleep_stages_obj": h.get("sleep_stages_obj") or {},
+                }
+                for h in history_all
+            ]
+        else:
+            all_days_lite = [
+                {
+                    "date": h.get("date"),
+                    "steps": int(h.get("steps") or 0),
+                    "sleep_minutes": int(h.get("sleep_minutes") or 0),
+                    "active_calories": float(h.get("active_calories") or 0.0),
+                    "distance_km": float(h.get("distance_km") or 0.0),
+                    "bed_time": h.get("bed_time") or "",
+                    "wake_time": h.get("wake_time") or "",
+                }
+                for h in history_all
+            ]
 
         today_row = next((h for h in history_all if h.get("date") == today_iso), None)
         latest_row = history_all[0] if history_all else None
@@ -1151,7 +1195,7 @@ def get_health_summary(days: int = Query(365, ge=1, le=730), anchor_date: Option
             "active_calories": _avg_nonzero("active_calories"),
         }
 
-        return {
+        result = {
             "has_data": bool(history),
             "today_date": today_iso,
             "today": today_row,
@@ -1162,6 +1206,11 @@ def get_health_summary(days: int = Query(365, ge=1, le=730), anchor_date: Option
             "analytics": analytics,
             "calories_goal": int(CALORIES_GOAL),
         }
+        _HEALTH_SUMMARY_CACHE[cache_key] = (now_mono, result)
+        _HEALTH_SUMMARY_CACHE.move_to_end(cache_key)
+        while len(_HEALTH_SUMMARY_CACHE) > _HEALTH_SUMMARY_MAX_KEYS:
+            _HEALTH_SUMMARY_CACHE.popitem(last=False)
+        return result
     finally:
         conn.close()
 
@@ -1225,6 +1274,7 @@ async def post_doctor_review(date: Optional[str] = Query(None)):
         conn2.commit()
     finally:
         conn2.close()
+    invalidate_health_summary_cache()
 
     return {"status": "ok", "date": d["date"], "review": rev}
 
@@ -1282,6 +1332,7 @@ def post_manual_health(payload: ManualHealthPayload):
         conn.commit()
     finally:
         conn.close()
+    invalidate_health_summary_cache()
     return {"status": "ok", "metrics": merged, "auto_ticked_habits": ticked}
 
 
@@ -1636,6 +1687,35 @@ async def import_health_metrics_bulk(
     if len(raw_bytes) > 60 * 1024 * 1024:
         raise HTTPException(status_code=413, detail="File too large (max 60MB).")
 
+    fname = (file.filename or "").lower()
+    if fname.endswith(".zip"):
+        from app.routers.mifitness_import import import_mifitness_zip
+
+        def _run_unified_zip() -> Dict[str, Any]:
+            conn = get_db_connection()
+            try:
+                return import_mifitness_zip(raw_bytes, password.strip(), conn=conn, fill_missing_only=True)
+            finally:
+                conn.close()
+
+        try:
+            res = await asyncio.to_thread(_run_unified_zip)
+        except (ValueError, RuntimeError) as ve:
+            raise HTTPException(status_code=400, detail=str(ve))
+        except Exception as exc:
+            raise HTTPException(status_code=400, detail=f"Failed to parse export file: {exc}")
+
+        invalidate_health_summary_cache()
+        return {
+            "status": "ok",
+            "days_processed": res.get("days_total_parsed", 0),
+            "days_inserted": res.get("days_inserted", 0),
+            "days_filled": res.get("days_filled", 0),
+            "sleep_stages_backfilled": res.get("sleep_stages_backfilled", 0),
+            "workouts_inserted": res.get("workouts_inserted", 0),
+            "workouts_enriched_strava": res.get("workouts_enriched_strava", 0),
+        }
+
     try:
         day_records = await asyncio.to_thread(parse_mi_fitness_zip_or_csv, raw_bytes, file.filename or "", password.strip())
     except ValueError as ve:
@@ -1643,22 +1723,27 @@ async def import_health_metrics_bulk(
     except Exception as exc:
         raise HTTPException(status_code=400, detail=f"Failed to parse export file: {exc}")
 
-    inserted = 0
-    filled = 0
-    stages_backfilled = 0
-    conn = get_db_connection()
-    try:
-        for rec in day_records:
-            status, st_added = merge_health_metrics_fill_missing(conn, rec)
-            if status == "inserted":
-                inserted += 1
-            elif status == "filled":
-                filled += 1
-            if st_added:
-                stages_backfilled += 1
-        conn.commit()
-    finally:
-        conn.close()
+    def _apply_records() -> Tuple[int, int, int]:
+        ins = 0
+        fl = 0
+        st_bf = 0
+        conn = get_db_connection()
+        try:
+            for rec in day_records:
+                status, st_added = merge_health_metrics_fill_missing(conn, rec)
+                if status == "inserted":
+                    ins += 1
+                elif status == "filled":
+                    fl += 1
+                if st_added:
+                    st_bf += 1
+            conn.commit()
+            return ins, fl, st_bf
+        finally:
+            conn.close()
+
+    inserted, filled, stages_backfilled = await asyncio.to_thread(_apply_records)
+    invalidate_health_summary_cache()
 
     return {
         "status": "ok",
@@ -1679,7 +1764,9 @@ async def post_import_mifitness_zip(
     if not raw_bytes:
         raise HTTPException(status_code=400, detail="Uploaded file is empty")
     try:
-        return await asyncio.to_thread(import_mifitness_zip, raw_bytes, password)
+        res = await asyncio.to_thread(import_mifitness_zip, raw_bytes, password)
+        invalidate_health_summary_cache()
+        return res
     except RuntimeError as e:
         raise HTTPException(status_code=400, detail=f"Invalid ZIP password or archive: {e}")
     except Exception as e:
