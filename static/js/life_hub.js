@@ -35,44 +35,45 @@ function _renderSidebarWaveSvg(notchY) {
   const xL = 12;
   const xR = 54;
   const r = 21; // (54 - 12) / 2
-  const topY = Math.max(8, inRect.top - sbRect.top - 4);
-  const botY = Math.min(H - 8, inRect.bottom - sbRect.top + 4);
-  const cy = Math.max(topY + r + 14, Math.min(botY - r - 14, notchY));
+  const topY = Math.max(6, inRect.top - sbRect.top);
+  const botY = Math.min(H - 6, inRect.bottom - sbRect.top);
+  // Active circle sits symmetrically centered at notchY; capsule has 22px top/bottom pad so notch never clips cap arc
+  const cy = Math.max(topY + r + 2, Math.min(botY - r - 2, notchY));
 
-  // Concave cutout along capsule's right edge hugging the popped-out active circle
-  const nH = 33;
-  const nX = 31;
+  // Concave cutout along capsule's right edge hugging the popped-out circle (center x=54, radius=17)
+  const nH = 27;
+  const nX = 33;
   const cTop = Math.max(topY + r, cy - nH);
   const cBot = Math.min(botY - r, cy + nH);
   const capsuleD = [
     `M ${xL},${topY + r}`,
     `A ${r},${r} 0 0 1 ${xR},${topY + r}`,
     `L ${xR},${cTop}`,
-    `C ${xR},${cy - 19} ${nX},${cy - 17} ${nX},${cy}`,
-    `C ${nX},${cy + 17} ${xR},${cy + 19} ${xR},${cBot}`,
+    `C ${xR},${cy - 17} ${nX},${cy - 16} ${nX},${cy}`,
+    `C ${nX},${cy + 16} ${xR},${cy + 17} ${xR},${cBot}`,
     `L ${xR},${botY - r}`,
     `A ${r},${r} 0 0 1 ${xL},${botY - r}`,
     'Z',
   ].join(' ');
   capPath.setAttribute('d', capsuleD);
 
-  // Parallel right-edge boundary wave strip
+  // Parallel right-edge boundary wave strip (center of active button right edge is ~71, peak at 78)
   const railX = 65;
   const wavePeak = 78;
-  const wTop = Math.max(0, cy - 38);
-  const wBot = Math.min(H, cy + 38);
+  const wTop = Math.max(0, cy - 34);
+  const wBot = Math.min(H, cy + 34);
   const edgeCurve = [
     `M ${railX},0`,
     `L ${railX},${wTop}`,
-    `C ${railX},${cy - 21} ${wavePeak},${cy - 18} ${wavePeak},${cy}`,
-    `C ${wavePeak},${cy + 18} ${railX},${cy + 21} ${railX},${wBot}`,
+    `C ${railX},${cy - 19} ${wavePeak},${cy - 17} ${wavePeak},${cy}`,
+    `C ${wavePeak},${cy + 17} ${railX},${cy + 19} ${railX},${wBot}`,
     `L ${railX},${H}`,
   ].join(' ');
   linePath.setAttribute('d', edgeCurve);
-  stripPath.setAttribute('d', `${edgeCurve} L ${W},${H} L ${W},0 Z`);
+  stripPath.setAttribute('d', `${edgeCurve} L ${W + 2},${H} L ${W + 2},0 Z`);
 }
 
-function updateSlidingPills(activeTabKey) {
+function updateSlidingPills(activeTabKey, instant = false) {
   if (!activeTabKey) activeTabKey = lifeState.currentTab || 'dashboard';
   const sidebar = document.getElementById('appSidebar');
   const activeBtn = document.getElementById(`navTab${activeTabKey.charAt(0).toUpperCase() + activeTabKey.slice(1)}`);
@@ -83,7 +84,11 @@ function updateSlidingPills(activeTabKey) {
   const btnRect = activeBtn.getBoundingClientRect();
   const targetY = (btnRect.top - sbRect.top) + (btnRect.height / 2);
 
-  if (_sidebarWaveCurrentY === null || Math.abs(_sidebarWaveCurrentY - targetY) < 0.5) {
+  if (instant || _sidebarWaveCurrentY === null || Math.abs(_sidebarWaveCurrentY - targetY) < 0.5) {
+    if (_sidebarWaveRafId) {
+      cancelAnimationFrame(_sidebarWaveRafId);
+      _sidebarWaveRafId = null;
+    }
     _sidebarWaveCurrentY = targetY;
     _renderSidebarWaveSvg(targetY);
     return;
@@ -104,7 +109,6 @@ function updateSlidingPills(activeTabKey) {
 
   function step(now) {
     const t = Math.min(1, (now - startTime) / duration);
-    // Cubic ease-out matching spring button transform
     const ease = 1 - Math.pow(1 - t, 3);
     _sidebarWaveCurrentY = startY + deltaY * ease;
     _renderSidebarWaveSvg(_sidebarWaveCurrentY);
@@ -118,15 +122,26 @@ function updateSlidingPills(activeTabKey) {
 }
 
 document.addEventListener('DOMContentLoaded', () => {
-  setTimeout(() => {
-    _sidebarWaveCurrentY = null;
-    updateSlidingPills(lifeState.currentTab || 'dashboard');
-  }, 60);
+  const syncInstant = () => updateSlidingPills(lifeState.currentTab || 'dashboard', true);
+  requestAnimationFrame(syncInstant);
+  setTimeout(syncInstant, 80);
+
+  const inner = document.getElementById('sidebarCapsuleInner');
+  const sidebar = document.getElementById('appSidebar');
+  if (typeof ResizeObserver !== 'undefined') {
+    const ro = new ResizeObserver(syncInstant);
+    if (inner) ro.observe(inner);
+    if (sidebar) ro.observe(sidebar);
+  }
+  const lockBtn = document.getElementById('sidebarLockBtn');
+  if (lockBtn && typeof MutationObserver !== 'undefined') {
+    new MutationObserver(syncInstant).observe(lockBtn, { attributes: true, attributeFilter: ['class'] });
+  }
+  window.addEventListener('app:unlocked', () => setTimeout(syncInstant, 50));
 });
 
 window.addEventListener('resize', () => {
-  _sidebarWaveCurrentY = null;
-  if (lifeState.currentTab) updateSlidingPills(lifeState.currentTab);
+  if (lifeState.currentTab) updateSlidingPills(lifeState.currentTab, true);
 });
 
 // 2. Rolling Number Counter (Odometer Animation)
