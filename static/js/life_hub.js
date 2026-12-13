@@ -10,104 +10,122 @@ if (typeof Chart !== 'undefined' && Chart.defaults) {
 // Inspired by: imskyleen/animate-ui
 // =========================================================================
 
-// 1. Sliding Pill Indicator & Expandable Capsule Sidebar Controller
+// 1. Curved-Notch Soft Capsule Dock & Wavy Boundary Rail Engine
+let _sidebarWaveCurrentY = null;
+let _sidebarWaveRafId = null;
+
+function _renderSidebarWaveSvg(notchY) {
+  const sidebar = document.getElementById('appSidebar');
+  const inner = document.getElementById('sidebarCapsuleInner');
+  const svg = document.getElementById('sidebarWaveSvg');
+  const capPath = document.getElementById('sidebarCapsulePath');
+  const stripPath = document.getElementById('sidebarRailStripPath');
+  const linePath = document.getElementById('sidebarRailLinePath');
+  if (!sidebar || !inner || !svg || !capPath || !stripPath || !linePath) return;
+
+  const sbRect = sidebar.getBoundingClientRect();
+  const inRect = inner.getBoundingClientRect();
+  const H = Math.max(200, Math.round(sbRect.height || window.innerHeight));
+  const W = Math.max(88, Math.round(sbRect.width || 90));
+  if (sbRect.width < 10) return;
+
+  svg.setAttribute('viewBox', `0 0 ${W} ${H}`);
+
+  // Capsule bounds relative to #appSidebar
+  const xL = 12;
+  const xR = 54;
+  const r = 21; // (54 - 12) / 2
+  const topY = Math.max(8, inRect.top - sbRect.top - 4);
+  const botY = Math.min(H - 8, inRect.bottom - sbRect.top + 4);
+  const cy = Math.max(topY + r + 14, Math.min(botY - r - 14, notchY));
+
+  // Concave cutout along capsule's right edge hugging the popped-out active circle
+  const nH = 33;
+  const nX = 31;
+  const cTop = Math.max(topY + r, cy - nH);
+  const cBot = Math.min(botY - r, cy + nH);
+  const capsuleD = [
+    `M ${xL},${topY + r}`,
+    `A ${r},${r} 0 0 1 ${xR},${topY + r}`,
+    `L ${xR},${cTop}`,
+    `C ${xR},${cy - 19} ${nX},${cy - 17} ${nX},${cy}`,
+    `C ${nX},${cy + 17} ${xR},${cy + 19} ${xR},${cBot}`,
+    `L ${xR},${botY - r}`,
+    `A ${r},${r} 0 0 1 ${xL},${botY - r}`,
+    'Z',
+  ].join(' ');
+  capPath.setAttribute('d', capsuleD);
+
+  // Parallel right-edge boundary wave strip
+  const railX = 65;
+  const wavePeak = 78;
+  const wTop = Math.max(0, cy - 38);
+  const wBot = Math.min(H, cy + 38);
+  const edgeCurve = [
+    `M ${railX},0`,
+    `L ${railX},${wTop}`,
+    `C ${railX},${cy - 21} ${wavePeak},${cy - 18} ${wavePeak},${cy}`,
+    `C ${wavePeak},${cy + 18} ${railX},${cy + 21} ${railX},${wBot}`,
+    `L ${railX},${H}`,
+  ].join(' ');
+  linePath.setAttribute('d', edgeCurve);
+  stripPath.setAttribute('d', `${edgeCurve} L ${W},${H} L ${W},0 Z`);
+}
+
 function updateSlidingPills(activeTabKey) {
   if (!activeTabKey) activeTabKey = lifeState.currentTab || 'dashboard';
-
   const sidebar = document.getElementById('appSidebar');
-  const sidebarNav = document.querySelector('#appSidebar nav');
-  const sidebarPill = document.getElementById('sidebarNavPill');
-  const activeDesktopBtn = document.getElementById(`navTab${activeTabKey.charAt(0).toUpperCase() + activeTabKey.slice(1)}`);
-  if (sidebarNav && sidebarPill && activeDesktopBtn) {
-    const isCapsule = sidebar && sidebar.classList.contains('is-collapsed') && !sidebar.classList.contains('is-peeking');
-    const navRect = sidebarNav.getBoundingClientRect();
-    const btnRect = activeDesktopBtn.getBoundingClientRect();
-    const topOffset = btnRect.top - navRect.top;
-    const height = btnRect.height || 38;
-    if (isCapsule) {
-      const leftOffset = Math.max(0, Math.round((navRect.width - height) / 2));
-      sidebarPill.style.width = `${height}px`;
-      sidebarPill.style.transform = `translate3d(${leftOffset}px, ${topOffset}px, 0)`;
+  const activeBtn = document.getElementById(`navTab${activeTabKey.charAt(0).toUpperCase() + activeTabKey.slice(1)}`);
+  if (!sidebar || !activeBtn) return;
+
+  const sbRect = sidebar.getBoundingClientRect();
+  if (sbRect.width < 10) return;
+  const btnRect = activeBtn.getBoundingClientRect();
+  const targetY = (btnRect.top - sbRect.top) + (btnRect.height / 2);
+
+  if (_sidebarWaveCurrentY === null || Math.abs(_sidebarWaveCurrentY - targetY) < 0.5) {
+    _sidebarWaveCurrentY = targetY;
+    _renderSidebarWaveSvg(targetY);
+    return;
+  }
+
+  const reduced = typeof window.matchMedia === 'function' && window.matchMedia('(prefers-reduced-motion: reduce)').matches;
+  if (reduced) {
+    _sidebarWaveCurrentY = targetY;
+    _renderSidebarWaveSvg(targetY);
+    return;
+  }
+
+  if (_sidebarWaveRafId) cancelAnimationFrame(_sidebarWaveRafId);
+  const startY = _sidebarWaveCurrentY;
+  const deltaY = targetY - startY;
+  const startTime = performance.now();
+  const duration = 320;
+
+  function step(now) {
+    const t = Math.min(1, (now - startTime) / duration);
+    // Cubic ease-out matching spring button transform
+    const ease = 1 - Math.pow(1 - t, 3);
+    _sidebarWaveCurrentY = startY + deltaY * ease;
+    _renderSidebarWaveSvg(_sidebarWaveCurrentY);
+    if (t < 1) {
+      _sidebarWaveRafId = requestAnimationFrame(step);
     } else {
-      sidebarPill.style.width = '';
-      sidebarPill.style.transform = `translate3d(0, ${topOffset}px, 0)`;
+      _sidebarWaveRafId = null;
     }
-    sidebarPill.style.height = `${height}px`;
-    sidebarPill.classList.remove('opacity-0');
   }
-}
-
-function _syncSidebarPinIcon() {
-  const sidebar = document.getElementById('appSidebar');
-  const icon = document.getElementById('sidebarPinIcon');
-  if (!sidebar || !icon) return;
-  const pinned = !sidebar.classList.contains('is-collapsed');
-  icon.setAttribute('data-lucide', pinned ? 'panel-left-close' : 'panel-left-open');
-  if (window.lucide) lucide.createIcons({ root: document.getElementById('sidebarBrandRow') || sidebar });
-}
-
-window.toggleSidebarPin = function (ev) {
-  if (ev && ev.stopPropagation) ev.stopPropagation();
-  const sidebar = document.getElementById('appSidebar');
-  if (!sidebar) return;
-  const currentlyCollapsed = sidebar.classList.contains('is-collapsed');
-  if (currentlyCollapsed) {
-    sidebar.classList.remove('is-collapsed', 'is-peeking');
-    localStorage.setItem('lh_sidebar_pinned', '1');
-  } else {
-    sidebar.classList.add('is-collapsed');
-    sidebar.classList.remove('is-peeking');
-    localStorage.setItem('lh_sidebar_pinned', '0');
-  }
-  _syncSidebarPinIcon();
-  setTimeout(() => {
-    updateSlidingPills(lifeState.currentTab || 'dashboard');
-    window.dispatchEvent(new Event('resize'));
-  }, 340);
-};
-
-function initSoftSidebar() {
-  const sidebar = document.getElementById('appSidebar');
-  if (!sidebar) return;
-  const savedPinned = localStorage.getItem('lh_sidebar_pinned') === '1';
-  if (savedPinned) {
-    sidebar.classList.remove('is-collapsed', 'is-peeking');
-  } else {
-    sidebar.classList.add('is-collapsed');
-  }
-  _syncSidebarPinIcon();
-
-  let peekOpenTimer = null;
-  let peekCloseTimer = null;
-  const hasHoverPointer = typeof window.matchMedia === 'function' && window.matchMedia('(hover: hover) and (pointer: fine)').matches;
-  if (hasHoverPointer) {
-    sidebar.addEventListener('mouseenter', () => {
-      if (!sidebar.classList.contains('is-collapsed')) return;
-      clearTimeout(peekCloseTimer);
-      peekOpenTimer = setTimeout(() => {
-        sidebar.classList.add('is-peeking');
-        requestAnimationFrame(() => updateSlidingPills(lifeState.currentTab || 'dashboard'));
-        setTimeout(() => updateSlidingPills(lifeState.currentTab || 'dashboard'), 220);
-      }, 80);
-    });
-    sidebar.addEventListener('mouseleave', () => {
-      clearTimeout(peekOpenTimer);
-      if (!sidebar.classList.contains('is-collapsed')) return;
-      peekCloseTimer = setTimeout(() => {
-        sidebar.classList.remove('is-peeking');
-        requestAnimationFrame(() => updateSlidingPills(lifeState.currentTab || 'dashboard'));
-        setTimeout(() => updateSlidingPills(lifeState.currentTab || 'dashboard'), 240);
-      }, 180);
-    });
-  }
+  _sidebarWaveRafId = requestAnimationFrame(step);
 }
 
 document.addEventListener('DOMContentLoaded', () => {
-  initSoftSidebar();
-  setTimeout(() => updateSlidingPills(lifeState.currentTab || 'dashboard'), 60);
+  setTimeout(() => {
+    _sidebarWaveCurrentY = null;
+    updateSlidingPills(lifeState.currentTab || 'dashboard');
+  }, 60);
 });
 
 window.addEventListener('resize', () => {
+  _sidebarWaveCurrentY = null;
   if (lifeState.currentTab) updateSlidingPills(lifeState.currentTab);
 });
 
@@ -659,11 +677,11 @@ function switchLifeTab(tabName) {
   // Immediately spring slide navigation indicator pill on both desktop & mobile
   updateSlidingPills(tabName);
 
-  // Update sidebar active classes immediately (Soft UI elevated pill pairs with dark ink in Light, light ink in Dark)
+  // Update sidebar active classes immediately (Curved-Notch Capsule pop-out active button)
   tabs.forEach(t => {
     const btn = document.getElementById(`navTab${t.charAt(0).toUpperCase() + t.slice(1)}`);
     if (btn) {
-      btn.classList.add('sidebar-nav-item');
+      btn.classList.add('sidebar-dock-btn');
       if (t === tabName) {
         btn.classList.add('sidebar-tab-active');
         btn.classList.remove('sidebar-tab-idle');
@@ -676,9 +694,9 @@ function switchLifeTab(tabName) {
 
   // Update sidebar badge styling cleanly
   const dashBadge = document.getElementById('sidebarDashBadge');
-  if (dashBadge) dashBadge.className = 'sidebar-item-extra text-[10px] px-2 py-0.5 rounded-full font-bold bg-[#F2E4DC] text-[#352116]';
+  if (dashBadge) dashBadge.className = 'hidden';
   const todosBadge = document.getElementById('sidebarTodosBadge');
-  if (todosBadge) todosBadge.className = 'sidebar-item-extra text-[10px] px-2 py-0.5 rounded-full font-bold bg-[#F2E4DC] text-[#352116]';
+  if (todosBadge) todosBadge.className = 'hidden';
 
   // Update mobile bottom navigation bar active button state and center active tab in view
   tabs.forEach(t => {

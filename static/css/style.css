@@ -724,212 +724,106 @@ html, body {
 }
 
 /* ==========================================================================
-   VIDEO-STYLE FLOATING VERTICAL CAPSULE DOCK & EXPANDABLE SOFT SIDEBAR
-   - Default (is-collapsed): Centered floating pill dock with circular icons
-   - Hover Peek (is-collapsed.is-peeking): Smooth floating 232px Soft Drawer
-   - Pinned Open (:not(.is-collapsed)): Docked 236px Soft Sidebar
+   STATIC CURVED-NOTCH SOFT CAPSULE DOCK & WAVY BOUNDARY RAIL
+   Exact match to reference screenshot (no hover-expand drawer)
    ========================================================================== */
 
-#appSidebar {
-  width: 236px;
-  padding: 0;
-  background: var(--soft-sidebar);
-  border-right: 1px solid var(--soft-border);
-  transition: width 0.32s cubic-bezier(0.22, 1, 0.36, 1), background-color 0.24s ease, border-color 0.24s ease;
-  position: relative;
+#appSidebar.soft-capsule-rail {
+  width: 90px;
+  height: 100%;
+  background: var(--soft-bg) !important;
+  border-right: none !important;
+  padding: 0 !important;
+  justify-content: flex-start;
+  overflow: visible;
 }
 
-#appSidebar.is-collapsed {
-  width: 74px;
-  background: transparent !important;
-  border-right-color: transparent !important;
-  padding: 12px 6px 12px 12px;
-  align-items: flex-start;
-  justify-content: center;
-}
-
-.sidebar-shell-inner {
+.sidebar-wave-svg {
+  position: absolute;
+  inset: 0;
   width: 100%;
   height: 100%;
-  padding: 12px;
-  transition: width 0.32s cubic-bezier(0.22, 1, 0.36, 1), border-radius 0.32s cubic-bezier(0.22, 1, 0.36, 1), box-shadow 0.28s ease, background-color 0.24s ease, padding 0.28s ease;
-}
-
-/* Collapsed Floating Capsule Dock (matches video 00:02 - 00:05, 00:11, 00:15) */
-#appSidebar.is-collapsed:not(.is-peeking) .sidebar-shell-inner {
-  width: 52px;
-  height: auto;
-  max-height: calc(100dvh - 36px);
-  overflow-y: auto;
-  overflow-x: hidden;
-  scrollbar-width: none;
-  margin: auto 0;
-  padding: 7px 6px;
-  border-radius: 9999px;
-  background: var(--soft-surface);
-  border: 1px solid var(--soft-border);
-  box-shadow: var(--soft-shadow-md), inset 0 1px 0 var(--soft-inner-highlight);
-}
-
-#appSidebar.is-collapsed:not(.is-peeking) .sidebar-shell-inner::-webkit-scrollbar {
-  display: none;
-}
-
-#appSidebar.is-collapsed:not(.is-peeking) .sidebar-brand-label,
-#appSidebar.is-collapsed:not(.is-peeking) .sidebar-item-text,
-#appSidebar.is-collapsed:not(.is-peeking) .sidebar-item-extra {
-  display: none !important;
-}
-
-#appSidebar.is-collapsed:not(.is-peeking) .sidebar-brand-row {
-  justify-content: center;
-  padding: 2px 0 6px 0;
-  margin-bottom: 4px;
-  border-bottom: 1px solid var(--soft-border);
-}
-
-#appSidebar.is-collapsed:not(.is-peeking) .sidebar-nav-list {
-  display: flex;
-  flex-direction: column;
-  align-items: center;
-  gap: 3px;
-}
-
-#appSidebar.is-collapsed:not(.is-peeking) .sidebar-nav-item,
-#appSidebar.is-collapsed:not(.is-peeking) .sidebar-settings-btn {
-  width: 38px !important;
-  height: 38px !important;
-  padding: 0 !important;
-  justify-content: center !important;
-  border-radius: 9999px !important;
-  margin: 0 auto;
-}
-
-#appSidebar.is-collapsed:not(.is-peeking) .sidebar-settings-btn {
-  background: transparent !important;
-  border-color: transparent !important;
-  box-shadow: none !important;
-}
-
-#appSidebar.is-collapsed:not(.is-peeking) .sidebar-settings-btn:hover {
-  background: var(--soft-surface-subtle) !important;
-}
-
-#appSidebar.is-collapsed:not(.is-peeking) .sidebar-item-left {
-  gap: 0 !important;
-  justify-content: center;
-}
-
-#appSidebar.is-collapsed:not(.is-peeking) .sidebar-footer-wrap {
-  padding-top: 6px;
-  margin-top: 6px;
-  display: flex;
-  flex-direction: column;
-  align-items: center;
-  gap: 2px;
-}
-
-#appSidebar.is-collapsed:not(.is-peeking) .sidebar-meta-row {
-  justify-content: center;
-  padding: 0;
-}
-
-/* Hover-Peek Floating Soft Drawer (matches video 00:06, 00:07, 00:20) */
-#appSidebar.is-collapsed.is-peeking .sidebar-shell-inner {
-  position: fixed;
-  top: 12px;
-  left: 12px;
-  bottom: 12px;
-  width: 236px;
-  height: calc(100dvh - 24px);
-  border-radius: 22px;
-  background: var(--soft-sidebar);
-  border: 1px solid var(--soft-border-strong);
-  box-shadow: var(--soft-shadow-lg), inset 0 1px 0 var(--soft-inner-highlight);
-  padding: 12px;
-  z-index: 60;
-  overflow-y: auto;
-}
-
-/* Expanded Nav Item Sizing */
-.sidebar-nav-item {
-  padding: 9px 12px;
-}
-
-.dark-brand-badge {
-  background-color: var(--soft-accent) !important;
-  color: var(--soft-accent-text) !important;
-}
-
-/* Sliding Pill Indicator (Adapts automatically: Circle in Capsule vs Rounded Rect in Drawer) */
-.sidebar-nav-pill {
-  position: absolute;
-  top: 0;
-  left: 0;
-  right: 0;
-  background: #FFFFFF;
-  border: 1px solid rgba(24, 24, 27, 0.06);
-  border-radius: 12px;
-  pointer-events: none;
+  overflow: visible;
   z-index: 1;
-  transition: transform 0.34s cubic-bezier(0.22, 1, 0.36, 1), height 0.22s ease, width 0.22s ease, border-radius 0.24s ease, opacity 0.2s ease, background-color 0.2s ease;
-  will-change: transform, height, width;
-  box-shadow: 0 2px 6px rgba(0, 0, 0, 0.055), 0 1px 2px rgba(0, 0, 0, 0.03), inset 0 1px 0 rgba(255, 255, 255, 0.9);
 }
 
-#appSidebar.is-collapsed:not(.is-peeking) .sidebar-nav-pill {
-  width: 38px;
-  right: auto;
+.sidebar-capsule-svg-fill {
+  fill: var(--soft-surface);
+  stroke: var(--soft-border);
+  stroke-width: 1;
+}
+
+.sidebar-rail-strip-fill {
+  fill: var(--soft-surface);
+}
+
+.sidebar-rail-line-stroke {
+  stroke: var(--soft-border);
+  stroke-width: 1;
+}
+
+html.warm-dark .sidebar-rail-strip-fill {
+  fill: #161618;
+}
+
+.sidebar-dock-stack {
+  width: 42px;
+  margin: auto 0 auto 12px;
+  padding: 10px 0;
+}
+
+.sidebar-nav-list {
+  width: 100%;
+}
+
+.sidebar-dock-btn {
+  width: 32px;
+  height: 32px;
   border-radius: 9999px;
-  background: var(--soft-surface-subtle);
-  border-color: var(--soft-border);
-  box-shadow: inset 0 1px 0 var(--soft-inner-highlight), var(--soft-shadow-xs);
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  position: relative;
+  background: var(--soft-surface);
+  border: 1px solid rgba(24, 24, 27, 0.055);
+  box-shadow: 0 2px 5px rgba(0, 0, 0, 0.05), inset 0 1px 0 var(--soft-inner-highlight);
+  color: var(--soft-text-muted);
+  cursor: pointer;
+  transition: transform 0.34s cubic-bezier(0.22, 1, 0.36, 1), box-shadow 0.28s ease, color 0.18s ease, background-color 0.18s ease, border-color 0.18s ease;
+  will-change: transform;
 }
 
-html.warm-dark .sidebar-nav-pill {
+html.warm-dark .sidebar-dock-btn {
   background: #242428;
-  border-color: rgba(255, 255, 255, 0.09);
-  box-shadow: 0 4px 12px rgba(0, 0, 0, 0.35), inset 0 1px 0 rgba(255, 255, 255, 0.07);
+  border-color: rgba(255, 255, 255, 0.08);
+  box-shadow: 0 2px 6px rgba(0, 0, 0, 0.35), inset 0 1px 0 rgba(255, 255, 255, 0.06);
 }
 
-html.warm-dark #appSidebar.is-collapsed:not(.is-peeking) .sidebar-nav-pill {
+.sidebar-dock-btn.sidebar-tab-idle:hover {
+  color: var(--soft-text) !important;
+  transform: scale(1.07);
+  border-color: var(--soft-border-strong);
+}
+
+.sidebar-dock-btn.sidebar-tab-active {
+  transform: translate3d(19px, 0, 0) scale(1.1);
+  color: var(--soft-text) !important;
+  background: var(--soft-surface);
+  border-color: var(--soft-border-strong);
+  box-shadow: 0 5px 14px rgba(0, 0, 0, 0.10), 0 1px 3px rgba(0, 0, 0, 0.06), inset 0 1px 0 var(--soft-inner-highlight);
+  z-index: 20;
+}
+
+html.warm-dark .sidebar-dock-btn.sidebar-tab-active {
   background: #2C2C31;
-}
-
-.sidebar-tab-active {
-  color: var(--soft-text) !important;
-  font-weight: 700 !important;
-}
-
-.sidebar-tab-idle {
-  color: var(--soft-text-muted) !important;
-}
-
-.sidebar-tab-idle:hover {
-  color: var(--soft-text) !important;
-  background-color: rgba(255, 255, 255, 0.55) !important;
-}
-
-#appSidebar:not(.is-collapsed) .sidebar-tab-idle:hover,
-#appSidebar.is-peeking .sidebar-tab-idle:hover {
-  transform: translateX(2px);
-}
-
-#appSidebar.is-collapsed:not(.is-peeking) .sidebar-tab-idle:hover {
-  background-color: var(--soft-surface-muted) !important;
-}
-
-html.warm-dark .sidebar-tab-idle:hover {
-  background-color: rgba(255, 255, 255, 0.06) !important;
+  color: #F4F4F5 !important;
+  border-color: rgba(255, 255, 255, 0.16);
+  box-shadow: 0 6px 16px rgba(0, 0, 0, 0.5), inset 0 1px 0 rgba(255, 255, 255, 0.1);
 }
 
 @media (display-mode: standalone) and (min-width: 768px) {
-  #appSidebar.is-collapsed:not(.is-peeking) {
-    padding-top: max(calc(env(safe-area-inset-top, 0px) + 12px), 36px) !important;
-  }
-  #appSidebar:not(.is-collapsed) .sidebar-shell-inner,
-  #appSidebar.is-peeking .sidebar-shell-inner {
-    padding-top: max(calc(env(safe-area-inset-top, 0px) + 12px), 40px) !important;
+  #appSidebar.soft-capsule-rail {
+    padding-top: max(env(safe-area-inset-top, 0px), 16px) !important;
   }
 }
 
