@@ -5,8 +5,9 @@
 
 :root {
   /* Soft UI Light Mode Tokens */
-  --soft-bg: #F3F3F1;                  /* Neutral Studio Canvas */
-  --soft-sidebar: #EAEAE8;             /* Recessed Left Rail */
+  --soft-bg: #E9ECE9;                  /* Neutral Studio Outer Canvas */
+  --soft-panel-bg: #F6F7F6;            /* Unified Right Main Rounded Card Surface */
+  --soft-sidebar: #E2E5E2;             /* Recessed Left Rail */
   --soft-surface: #FFFFFF;             /* Pure Elevated Soft Card */
   --soft-surface-muted: #F7F7F5;       /* Soft Inset Tile / Nested Panel */
   --soft-surface-subtle: #EFEFED;      /* Secondary Pill / Hover Tint */
@@ -61,7 +62,8 @@
 
 html.warm-dark {
   /* Studio Matte Dark Mode Tokens */
-  --soft-bg: #111113;
+  --soft-bg: #0D0D0F;
+  --soft-panel-bg: #151518;
   --soft-sidebar: #161618;
   --soft-surface: #1C1C1F;
   --soft-surface-muted: #242428;
@@ -754,7 +756,7 @@ html, body {
 }
 
 .sidebar-rail-strip-fill {
-  fill: var(--soft-surface);
+  fill: var(--soft-panel-bg);
 }
 
 .sidebar-rail-line-stroke {
@@ -762,8 +764,29 @@ html, body {
   stroke-width: 1;
 }
 
-html.warm-dark .sidebar-rail-strip-fill {
-  fill: #161618;
+@media (min-width: 768px) {
+  .right-main-card {
+    height: calc(100dvh - 20px) !important;
+    margin: 10px 12px 10px 0;
+    border-top-right-radius: 26px;
+    border-bottom-right-radius: 26px;
+    background-color: var(--soft-panel-bg);
+    border-top: 1px solid var(--soft-border);
+    border-right: 1px solid var(--soft-border);
+    border-bottom: 1px solid var(--soft-border);
+    border-left: none;
+    box-shadow: 0 8px 28px rgba(0, 0, 0, 0.045), 0 1px 3px rgba(0, 0, 0, 0.025);
+  }
+  .right-main-card .app-top-header {
+    background-color: rgba(246, 247, 246, 0.9) !important;
+    box-shadow: none !important;
+  }
+  html.warm-dark .right-main-card {
+    box-shadow: 0 12px 34px rgba(0, 0, 0, 0.55);
+  }
+  html.warm-dark .right-main-card .app-top-header {
+    background-color: rgba(21, 21, 24, 0.9) !important;
+  }
 }
 
 .sidebar-dock-stack {

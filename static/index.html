@@ -64,7 +64,7 @@
     }
   </script>
   <script src="/static/vendor/lucide.min.js"></script>
-  <link rel="stylesheet" href="/static/css/style.css?v=2.85.3">
+  <link rel="stylesheet" href="/static/css/style.css?v=2.85.4">
   <style>
     /* Studio Dark Mode base transitions (detailed tokens in style.css) */
     html.warm-dark body { background-color: #111113 !important; color: #F4F4F5 !important; }
@@ -96,8 +96,8 @@
           <filter id="capsuleSoftShadow" x="-30%" y="-10%" width="180%" height="120%">
             <feDropShadow dx="0" dy="4" stdDeviation="6" flood-color="#000000" flood-opacity="0.07" />
           </filter>
-          <filter id="railWaveShadow" x="-50%" y="-5%" width="220%" height="110%">
-            <feDropShadow dx="1" dy="0" stdDeviation="2.5" flood-color="#000000" flood-opacity="0.05" />
+          <filter id="railWaveShadow" x="-50%" y="-5%" width="180%" height="110%">
+            <feDropShadow dx="-2" dy="2" stdDeviation="4" flood-color="#000000" flood-opacity="0.045" />
           </filter>
         </defs>
         <path id="sidebarCapsulePath" class="sidebar-capsule-svg-fill" filter="url(#capsuleSoftShadow)" />
@@ -161,8 +161,8 @@
       </div>
     </aside>
 
-    <!-- ================= RIGHT MAIN SHELL (Fixed Header + Scrollable Content) ================= -->
-    <div class="flex-1 flex flex-col min-w-0 h-full overflow-hidden">
+    <!-- ================= RIGHT MAIN SHELL (Unified Rounded Soft UI Card + Header + Content) ================= -->
+    <div id="rightMainShell" class="right-main-card flex-1 flex flex-col min-w-0 h-full overflow-hidden">
 
       <!-- TOP HEADER -->
       <header class="app-top-header shrink-0 bg-[#FFF9F6]/95 backdrop-blur-md border-b border-[#BABDB2] z-30 shadow-xs max-w-full">
@@ -2843,7 +2843,7 @@
 
   <!-- Application Logic -->
   <script src="/static/js/app.js?v=3.9.1"></script>
-  <script src="/static/js/life_hub.js?v=3.10.4"></script>
+  <script src="/static/js/life_hub.js?v=3.10.5"></script>
   <script src="/static/js/realtime_sync.js?v=1.0.0"></script>
   <script src="/static/js/calendar_budgets.js?v=3.8.1"></script>
   <script src="/static/js/hust_academic.js?v=3.9.2"></script>

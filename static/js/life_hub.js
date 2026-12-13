@@ -57,20 +57,27 @@ function _renderSidebarWaveSvg(notchY) {
   ].join(' ');
   capPath.setAttribute('d', capsuleD);
 
-  // Parallel right-edge boundary wave strip (center of active button right edge is ~71, peak at 78)
+  // Unified Rounded Right Panel left wavy edge (topY=10.5 .. botY=H-10.5 with 26px rounded corners)
   const railX = 65;
   const wavePeak = 78;
-  const wTop = Math.max(0, cy - 34);
-  const wBot = Math.min(H, cy + 34);
+  const pTop = 10.5;
+  const pBot = Math.max(pTop + 120, H - 10.5);
+  const cr = 26;
+  const wTop = Math.max(pTop + cr + 4, cy - 34);
+  const wBot = Math.min(pBot - cr - 4, cy + 34);
   const edgeCurve = [
-    `M ${railX},0`,
+    `M ${W + 2},${pTop}`,
+    `L ${railX + cr},${pTop}`,
+    `A ${cr},${cr} 0 0 0 ${railX},${pTop + cr}`,
     `L ${railX},${wTop}`,
     `C ${railX},${cy - 19} ${wavePeak},${cy - 17} ${wavePeak},${cy}`,
     `C ${wavePeak},${cy + 17} ${railX},${cy + 19} ${railX},${wBot}`,
-    `L ${railX},${H}`,
+    `L ${railX},${pBot - cr}`,
+    `A ${cr},${cr} 0 0 0 ${railX + cr},${pBot}`,
+    `L ${W + 2},${pBot}`,
   ].join(' ');
   linePath.setAttribute('d', edgeCurve);
-  stripPath.setAttribute('d', `${edgeCurve} L ${W + 2},${H} L ${W + 2},0 Z`);
+  stripPath.setAttribute('d', `${edgeCurve} Z`);
 }
 
 function updateSlidingPills(activeTabKey, instant = false) {
