@@ -14,19 +14,53 @@ if (typeof Chart !== 'undefined' && Chart.defaults) {
 let _sidebarWaveCurrentY = null;
 let _sidebarWaveRafId = null;
 
+function _buildRoundedRightShellPath(Wr, Hr, cr, cxLocal, cyLocal, R, rf) {
+  const x0 = 0.5;
+  const xMax = Math.max(cr * 2 + 20, Wr - 0.5);
+  const y0 = 0.5;
+  const yMax = Math.max(cr * 2 + 20, Hr - 0.5);
+
+  const fdx = Math.max(1, (x0 + rf) - cxLocal);
+  const dy = fdx < (R + rf) ? Math.sqrt((R + rf) * (R + rf) - fdx * fdx) : 28.844;
+  const ratio = R / (R + rf);
+  const tx = (cxLocal + fdx * ratio).toFixed(2);
+  const tyOff = dy * ratio;
+
+  const cy = Math.max(y0 + cr + dy + 2, Math.min(yMax - cr - dy - 2, cyLocal));
+  const yTopTan = (cy - dy).toFixed(2);
+  const yBotTan = (cy + dy).toFixed(2);
+  const yArcTop = (cy - tyOff).toFixed(2);
+  const yArcBot = (cy + tyOff).toFixed(2);
+
+  return [
+    `M ${x0 + cr},${y0}`,
+    `L ${xMax - cr},${y0}`,
+    `A ${cr},${cr} 0 0 1 ${xMax},${y0 + cr}`,
+    `L ${xMax},${yMax - cr}`,
+    `A ${cr},${cr} 0 0 1 ${xMax - cr},${yMax}`,
+    `L ${x0 + cr},${yMax}`,
+    `A ${cr},${cr} 0 0 1 ${x0},${yMax - cr}`,
+    `L ${x0},${yBotTan}`,
+    `A ${rf},${rf} 0 0 1 ${tx},${yArcBot}`,
+    `A ${R},${R} 0 0 0 ${tx},${yArcTop}`,
+    `A ${rf},${rf} 0 0 1 ${x0},${yTopTan}`,
+    `L ${x0},${y0 + cr}`,
+    `A ${cr},${cr} 0 0 1 ${x0 + cr},${y0}`,
+    'Z',
+  ].join(' ');
+}
+
 function _renderSidebarWaveSvg(notchY) {
   const sidebar = document.getElementById('appSidebar');
   const inner = document.getElementById('sidebarCapsuleInner');
   const svg = document.getElementById('sidebarWaveSvg');
   const capPath = document.getElementById('sidebarCapsulePath');
-  const stripPath = document.getElementById('sidebarRailStripPath');
-  const linePath = document.getElementById('sidebarRailLinePath');
-  if (!sidebar || !inner || !svg || !capPath || !stripPath || !linePath) return;
+  if (!sidebar || !inner || !svg || !capPath) return;
 
   const sbRect = sidebar.getBoundingClientRect();
   const inRect = inner.getBoundingClientRect();
   const H = Math.max(200, Math.round(sbRect.height || window.innerHeight));
-  const W = Math.max(88, Math.round(sbRect.width || 90));
+  const W = Math.max(60, Math.round(sbRect.width || 62));
   if (sbRect.width < 10) return;
 
   svg.setAttribute('viewBox', `0 0 ${W} ${H}`);
@@ -35,17 +69,13 @@ function _renderSidebarWaveSvg(notchY) {
   const xL = 12;
   const xR = 54;
   const r = 21;
-  const railX = 66;
-  // Exact concentric circle centered midway between xR (54) and railX (66) -> cx = 60
-  // Active circle button shifts +27px from 33 -> 60 with visual radius ~17px; R=22 leaves uniform 5px gap 360deg
   const R = 22;
   const rf = 12;
-  const fdx = 60 - (xR - rf); // 18px horizontal distance from circle center (60) to fillet center (42)
-  const dy = Math.sqrt((R + rf) * (R + rf) - fdx * fdx); // exact tangent distance = 28.844px
+  const fdx = 60 - (xR - rf); // 18px
+  const dy = Math.sqrt((R + rf) * (R + rf) - fdx * fdx); // 28.844px
   const ratio = R / (R + rf);
   const txL = (60 - fdx * ratio).toFixed(2);
-  const txR = (60 + fdx * ratio).toFixed(2);
-  const tyOff = (dy * ratio).toFixed(2);
+  const tyOff = dy * ratio;
 
   const topY = Math.max(6, inRect.top - sbRect.top);
   const botY = Math.min(H - 6, inRect.bottom - sbRect.top);
@@ -55,8 +85,8 @@ function _renderSidebarWaveSvg(notchY) {
 
   const yTopTan = (cy - dy).toFixed(2);
   const yBotTan = (cy + dy).toFixed(2);
-  const yArcTop = (cy - Number(tyOff)).toFixed(2);
-  const yArcBot = (cy + Number(tyOff)).toFixed(2);
+  const yArcTop = (cy - tyOff).toFixed(2);
+  const yArcBot = (cy + tyOff).toFixed(2);
 
   const capsuleD = [
     `M ${xL},${topY + r}`,
@@ -71,24 +101,22 @@ function _renderSidebarWaveSvg(notchY) {
   ].join(' ');
   capPath.setAttribute('d', capsuleD);
 
-  // Unified Rounded Right Panel concentric wavy edge (topY=10.5 .. botY=H-10.5 with 26px corners)
-  const pTop = 10.5;
-  const pBot = Math.max(pTop + 120, H - 10.5);
-  const cr = 26;
-  const edgeCurve = [
-    `M ${W + 2},${pTop}`,
-    `L ${railX + cr},${pTop}`,
-    `A ${cr},${cr} 0 0 0 ${railX},${pTop + cr}`,
-    `L ${railX},${yTopTan}`,
-    `A ${rf},${rf} 0 0 0 ${txR},${yArcTop}`,
-    `A ${R},${R} 0 0 1 ${txR},${yArcBot}`,
-    `A ${rf},${rf} 0 0 0 ${railX},${yBotTan}`,
-    `L ${railX},${pBot - cr}`,
-    `A ${cr},${cr} 0 0 0 ${railX + cr},${pBot}`,
-    `L ${W + 2},${pBot}`,
-  ].join(' ');
-  linePath.setAttribute('d', edgeCurve);
-  stripPath.setAttribute('d', `${edgeCurve} Z`);
+  // Unified Rounded Right Panel seamless SVG clip-path & continuous border
+  const rightShell = document.getElementById('rightMainShell');
+  const rSvg = document.getElementById('rightShellOverlaySvg');
+  const rClipPath = document.getElementById('rightShellClipPath');
+  const rBorderPath = document.getElementById('rightShellBorderPath');
+  if (rightShell && rSvg && rClipPath && rBorderPath) {
+    const rRect = rightShell.getBoundingClientRect();
+    if (rRect.width > 120 && rRect.height > 120) {
+      rSvg.setAttribute('viewBox', `0 0 ${rRect.width} ${rRect.height}`);
+      const cxLocal = (sbRect.left + 60) - rRect.left;
+      const cyLocal = (sbRect.top + cy) - rRect.top;
+      const shellD = _buildRoundedRightShellPath(rRect.width, rRect.height, 26, cxLocal, cyLocal, R, rf);
+      rClipPath.setAttribute('d', shellD);
+      rBorderPath.setAttribute('d', shellD);
+    }
+  }
 }
 
 function updateSlidingPills(activeTabKey, instant = false) {
@@ -146,10 +174,12 @@ document.addEventListener('DOMContentLoaded', () => {
 
   const inner = document.getElementById('sidebarCapsuleInner');
   const sidebar = document.getElementById('appSidebar');
+  const rightShell = document.getElementById('rightMainShell');
   if (typeof ResizeObserver !== 'undefined') {
     const ro = new ResizeObserver(syncInstant);
     if (inner) ro.observe(inner);
     if (sidebar) ro.observe(sidebar);
+    if (rightShell) ro.observe(rightShell);
   }
   const lockBtn = document.getElementById('sidebarLockBtn');
   if (lockBtn && typeof MutationObserver !== 'undefined') {

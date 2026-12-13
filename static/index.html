@@ -64,7 +64,7 @@
     }
   </script>
   <script src="/static/vendor/lucide.min.js"></script>
-  <link rel="stylesheet" href="/static/css/style.css?v=2.85.5">
+  <link rel="stylesheet" href="/static/css/style.css?v=2.85.6">
   <style>
     /* Studio Dark Mode base transitions (detailed tokens in style.css) */
     html.warm-dark body { background-color: #111113 !important; color: #F4F4F5 !important; }
@@ -88,21 +88,16 @@
   <!-- ================= APP WRAPPER WITH LEFT SIDEBAR ================= -->
   <div class="flex h-screen h-[100dvh] overflow-hidden bg-[#FFF0E9]">
 
-    <!-- ================= LEFT NAVIGATION SIDEBAR (Static Curved-Notch Soft Capsule Dock + Wavy Rail) ================= -->
-    <aside id="appSidebar" class="soft-capsule-rail shrink-0 select-none z-40 hidden md:flex items-center relative">
-      <!-- Dynamic SVG Canvas for Concave Capsule Notch & Parallel Right Boundary Wave -->
+    <!-- ================= LEFT NAVIGATION SIDEBAR (Static Curved-Notch Soft Capsule Dock) ================= -->
+    <aside id="appSidebar" class="soft-capsule-rail shrink-0 select-none z-50 hidden md:flex items-center relative">
+      <!-- Dynamic SVG Canvas for Concave Capsule Notch -->
       <svg id="sidebarWaveSvg" class="sidebar-wave-svg pointer-events-none" aria-hidden="true">
         <defs>
           <filter id="capsuleSoftShadow" x="-30%" y="-10%" width="180%" height="120%">
             <feDropShadow dx="0" dy="4" stdDeviation="6" flood-color="#000000" flood-opacity="0.07" />
           </filter>
-          <filter id="railWaveShadow" x="-50%" y="-5%" width="180%" height="110%">
-            <feDropShadow dx="-2" dy="2" stdDeviation="4" flood-color="#000000" flood-opacity="0.045" />
-          </filter>
         </defs>
         <path id="sidebarCapsulePath" class="sidebar-capsule-svg-fill" filter="url(#capsuleSoftShadow)" />
-        <path id="sidebarRailStripPath" class="sidebar-rail-strip-fill" filter="url(#railWaveShadow)" />
-        <path id="sidebarRailLinePath" class="sidebar-rail-line-stroke" fill="none" />
       </svg>
 
       <div id="sidebarCapsuleInner" class="sidebar-dock-stack relative z-10 flex flex-col items-center">
@@ -161,8 +156,17 @@
       </div>
     </aside>
 
-    <!-- ================= RIGHT MAIN SHELL (Unified Rounded Soft UI Card + Header + Content) ================= -->
-    <div id="rightMainShell" class="right-main-card flex-1 flex flex-col min-w-0 h-full overflow-hidden">
+    <!-- ================= RIGHT MAIN SHELL (Unified Rounded Soft UI Card + Seamless SVG Wave Clip) ================= -->
+    <div id="rightMainShell" class="right-main-card flex-1 flex flex-col min-w-0 h-full relative">
+      <svg id="rightShellOverlaySvg" class="right-shell-overlay-svg pointer-events-none hidden md:block" aria-hidden="true">
+        <defs>
+          <clipPath id="rightShellClip" clipPathUnits="userSpaceOnUse">
+            <path id="rightShellClipPath" />
+          </clipPath>
+        </defs>
+        <path id="rightShellBorderPath" class="sidebar-rail-line-stroke" fill="none" />
+      </svg>
+      <div id="rightMainClipHost" class="right-main-clip-host flex-1 flex flex-col min-w-0 h-full overflow-hidden">
 
       <!-- TOP HEADER -->
       <header class="app-top-header shrink-0 bg-[#FFF9F6]/95 backdrop-blur-md border-b border-[#BABDB2] z-30 shadow-xs max-w-full">
@@ -2107,6 +2111,7 @@
   </main>
   </div>
   </div>
+  </div>
 </div>
 
   <!-- ================= SETTINGS MODAL (SePay, User Rules, PIN & AI) ================= -->
@@ -2843,7 +2848,7 @@
 
   <!-- Application Logic -->
   <script src="/static/js/app.js?v=3.9.1"></script>
-  <script src="/static/js/life_hub.js?v=3.10.6"></script>
+  <script src="/static/js/life_hub.js?v=3.10.7"></script>
   <script src="/static/js/realtime_sync.js?v=1.0.0"></script>
   <script src="/static/js/calendar_budgets.js?v=3.8.1"></script>
   <script src="/static/js/hust_academic.js?v=3.9.2"></script>
