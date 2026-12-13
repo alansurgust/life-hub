@@ -10,24 +10,102 @@ if (typeof Chart !== 'undefined' && Chart.defaults) {
 // Inspired by: imskyleen/animate-ui
 // =========================================================================
 
-// 1. Sliding Pill Indicator (Bottom Nav & Sidebar)
+// 1. Sliding Pill Indicator & Expandable Capsule Sidebar Controller
 function updateSlidingPills(activeTabKey) {
   if (!activeTabKey) activeTabKey = lifeState.currentTab || 'dashboard';
 
-  // Desktop Sidebar Pill
+  const sidebar = document.getElementById('appSidebar');
   const sidebarNav = document.querySelector('#appSidebar nav');
   const sidebarPill = document.getElementById('sidebarNavPill');
   const activeDesktopBtn = document.getElementById(`navTab${activeTabKey.charAt(0).toUpperCase() + activeTabKey.slice(1)}`);
   if (sidebarNav && sidebarPill && activeDesktopBtn) {
+    const isCapsule = sidebar && sidebar.classList.contains('is-collapsed') && !sidebar.classList.contains('is-peeking');
     const navRect = sidebarNav.getBoundingClientRect();
     const btnRect = activeDesktopBtn.getBoundingClientRect();
     const topOffset = btnRect.top - navRect.top;
-    const height = btnRect.height;
-    sidebarPill.style.transform = `translateY(${topOffset}px)`;
+    const height = btnRect.height || 38;
+    if (isCapsule) {
+      const leftOffset = Math.max(0, Math.round((navRect.width - height) / 2));
+      sidebarPill.style.width = `${height}px`;
+      sidebarPill.style.transform = `translate3d(${leftOffset}px, ${topOffset}px, 0)`;
+    } else {
+      sidebarPill.style.width = '';
+      sidebarPill.style.transform = `translate3d(0, ${topOffset}px, 0)`;
+    }
     sidebarPill.style.height = `${height}px`;
     sidebarPill.classList.remove('opacity-0');
   }
 }
+
+function _syncSidebarPinIcon() {
+  const sidebar = document.getElementById('appSidebar');
+  const icon = document.getElementById('sidebarPinIcon');
+  if (!sidebar || !icon) return;
+  const pinned = !sidebar.classList.contains('is-collapsed');
+  icon.setAttribute('data-lucide', pinned ? 'panel-left-close' : 'panel-left-open');
+  if (window.lucide) lucide.createIcons({ root: document.getElementById('sidebarBrandRow') || sidebar });
+}
+
+window.toggleSidebarPin = function (ev) {
+  if (ev && ev.stopPropagation) ev.stopPropagation();
+  const sidebar = document.getElementById('appSidebar');
+  if (!sidebar) return;
+  const currentlyCollapsed = sidebar.classList.contains('is-collapsed');
+  if (currentlyCollapsed) {
+    sidebar.classList.remove('is-collapsed', 'is-peeking');
+    localStorage.setItem('lh_sidebar_pinned', '1');
+  } else {
+    sidebar.classList.add('is-collapsed');
+    sidebar.classList.remove('is-peeking');
+    localStorage.setItem('lh_sidebar_pinned', '0');
+  }
+  _syncSidebarPinIcon();
+  setTimeout(() => {
+    updateSlidingPills(lifeState.currentTab || 'dashboard');
+    window.dispatchEvent(new Event('resize'));
+  }, 340);
+};
+
+function initSoftSidebar() {
+  const sidebar = document.getElementById('appSidebar');
+  if (!sidebar) return;
+  const savedPinned = localStorage.getItem('lh_sidebar_pinned') === '1';
+  if (savedPinned) {
+    sidebar.classList.remove('is-collapsed', 'is-peeking');
+  } else {
+    sidebar.classList.add('is-collapsed');
+  }
+  _syncSidebarPinIcon();
+
+  let peekOpenTimer = null;
+  let peekCloseTimer = null;
+  const hasHoverPointer = typeof window.matchMedia === 'function' && window.matchMedia('(hover: hover) and (pointer: fine)').matches;
+  if (hasHoverPointer) {
+    sidebar.addEventListener('mouseenter', () => {
+      if (!sidebar.classList.contains('is-collapsed')) return;
+      clearTimeout(peekCloseTimer);
+      peekOpenTimer = setTimeout(() => {
+        sidebar.classList.add('is-peeking');
+        requestAnimationFrame(() => updateSlidingPills(lifeState.currentTab || 'dashboard'));
+        setTimeout(() => updateSlidingPills(lifeState.currentTab || 'dashboard'), 220);
+      }, 80);
+    });
+    sidebar.addEventListener('mouseleave', () => {
+      clearTimeout(peekOpenTimer);
+      if (!sidebar.classList.contains('is-collapsed')) return;
+      peekCloseTimer = setTimeout(() => {
+        sidebar.classList.remove('is-peeking');
+        requestAnimationFrame(() => updateSlidingPills(lifeState.currentTab || 'dashboard'));
+        setTimeout(() => updateSlidingPills(lifeState.currentTab || 'dashboard'), 240);
+      }, 180);
+    });
+  }
+}
+
+document.addEventListener('DOMContentLoaded', () => {
+  initSoftSidebar();
+  setTimeout(() => updateSlidingPills(lifeState.currentTab || 'dashboard'), 60);
+});
 
 window.addEventListener('resize', () => {
   if (lifeState.currentTab) updateSlidingPills(lifeState.currentTab);
@@ -585,19 +663,22 @@ function switchLifeTab(tabName) {
   tabs.forEach(t => {
     const btn = document.getElementById(`navTab${t.charAt(0).toUpperCase() + t.slice(1)}`);
     if (btn) {
+      btn.classList.add('sidebar-nav-item');
       if (t === tabName) {
-        btn.className = 'relative z-10 w-full flex items-center justify-between px-3.5 py-2.5 rounded-xl transition cursor-pointer bg-transparent tap-spring sidebar-tab-active';
+        btn.classList.add('sidebar-tab-active');
+        btn.classList.remove('sidebar-tab-idle');
       } else {
-        btn.className = 'relative z-10 w-full flex items-center justify-between px-3.5 py-2.5 rounded-xl transition cursor-pointer bg-transparent tap-spring sidebar-tab-idle';
+        btn.classList.remove('sidebar-tab-active');
+        btn.classList.add('sidebar-tab-idle');
       }
     }
   });
 
   // Update sidebar badge styling cleanly
   const dashBadge = document.getElementById('sidebarDashBadge');
-  if (dashBadge) dashBadge.className = 'text-[10px] px-2 py-0.5 rounded-full font-bold bg-[#F2E4DC] text-[#352116]';
+  if (dashBadge) dashBadge.className = 'sidebar-item-extra text-[10px] px-2 py-0.5 rounded-full font-bold bg-[#F2E4DC] text-[#352116]';
   const todosBadge = document.getElementById('sidebarTodosBadge');
-  if (todosBadge) todosBadge.className = 'text-[10px] px-2 py-0.5 rounded-full font-bold bg-[#F2E4DC] text-[#352116]';
+  if (todosBadge) todosBadge.className = 'sidebar-item-extra text-[10px] px-2 py-0.5 rounded-full font-bold bg-[#F2E4DC] text-[#352116]';
 
   // Update mobile bottom navigation bar active button state and center active tab in view
   tabs.forEach(t => {
