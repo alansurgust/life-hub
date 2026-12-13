@@ -53,14 +53,14 @@ window.getChartThemeTokens = function () {
       grid: 'rgba(255, 255, 255, 0.08)',
       gridAlpha: 'rgba(255, 255, 255, 0.08)',
       border: 'rgba(255, 255, 255, 0.14)',
-      surface: '#1C1C1F',
+      surface: '#1D1D22',
       tooltipBg: '#27272A',
       tooltipTitle: '#F4F4F5',
       tooltipBody: '#E4E4E7',
       tooltipBorder: 'rgba(255, 255, 255, 0.12)',
-      doughnutBorder: '#1C1C1F',
+      doughnutBorder: '#1D1D22',
       avgPillBg: '#242428',
-      accentPrimary: '#E4E4E7',
+      accentPrimary: '#F4F4F5',
       accentSecondary: '#A1A1AA',
       accentWarm: '#F87171',
       accentMuted: '#71717A',
@@ -84,10 +84,49 @@ window.getChartThemeTokens = function () {
     avgPillBg: '#FFFFFF',
     accentPrimary: '#18181B',
     accentSecondary: '#52525B',
-    accentWarm: '#DC2626',
+    accentWarm: '#71717A',
     accentMuted: '#A1A1AA',
     emptyBar: 'rgba(24, 24, 27, 0.08)'
   };
+};
+
+// Studio Neutral Classic (Option 1) Monochrome/Slate Category Color Mapping
+window.getCategorySoftColor = function (categoryName, idx = 0) {
+  const isDark = document.documentElement.classList.contains('warm-dark');
+  const lightSteps = ['#18181B', '#3F3F46', '#64748B', '#52525B', '#71717A', '#94A3B8', '#A1A1AA', '#27272A', '#CBD5E1'];
+  const darkSteps  = ['#F4F4F5', '#D4D4D8', '#94A3B8', '#A1A1AA', '#71717A', '#64748B', '#52525B', '#E4E4E7', '#3F3F46'];
+  const mapLight = {
+    'Food': '#18181B',
+    'Health': '#3F3F46',
+    'Bills & Utilities': '#64748B',
+    'Shopping': '#27272A',
+    'Beverage': '#52525B',
+    'Transport': '#71717A',
+    'Invest & Savings': '#475569',
+    'Entertainment': '#94A3B8',
+    'Robotics': '#A1A1AA',
+    'Salary & Income': '#18181B',
+    'Other': '#71717A',
+    'Refund / Excluded': '#A1A1AA'
+  };
+  const mapDark = {
+    'Food': '#F4F4F5',
+    'Health': '#D4D4D8',
+    'Bills & Utilities': '#94A3B8',
+    'Shopping': '#E4E4E7',
+    'Beverage': '#A1A1AA',
+    'Transport': '#71717A',
+    'Invest & Savings': '#CBD5E1',
+    'Entertainment': '#64748B',
+    'Robotics': '#52525B',
+    'Salary & Income': '#F4F4F5',
+    'Other': '#A1A1AA',
+    'Refund / Excluded': '#71717A'
+  };
+  const map = isDark ? mapDark : mapLight;
+  if (categoryName && map[categoryName]) return map[categoryName];
+  const steps = isDark ? darkSteps : lightSteps;
+  return steps[Math.abs(idx) % steps.length];
 };
 
 window.applyThemeToChart = function (chart, opts = {}) {
@@ -870,34 +909,33 @@ function renderColumnList(containerId, items, columnType) {
     let statusBanner = '';
 
     if (columnType === 'unclassified') {
-      cardBorder = 'border-2 border-[#E7A366] bg-[#FFF9F6] hover:border-[#D05D0A] shadow-xs';
+      cardBorder = 'border border-[#3E5247]/40 bg-[#FFF9F6] hover:border-[#3E5247] shadow-xs';
       const confPct = Math.round((t.ai_confidence || 0.4) * 100);
       statusBanner = `
-        <div class="flex items-center justify-between gap-1 text-[11px] font-bold text-[#9E4405] bg-[#FCF0E3] px-2.5 py-1 rounded-lg border border-[#E7A366]">
+        <div class="flex items-center justify-between gap-1 text-[11px] font-bold text-[#352116] bg-[#F2E4DC] px-2.5 py-1 rounded-lg border border-[#BABDB2]">
           <div class="flex items-center gap-1.5">
-            <i data-lucide="sparkles" class="w-3.5 h-3.5 text-[#E7A366]"></i>
+            <i data-lucide="sparkles" class="w-3.5 h-3.5 text-[#6F7C6B]"></i>
             <span>AI confidence: ${confPct}%</span>
           </div>
-          <span class="text-[10px] uppercase tracking-wider text-[#9E4405] bg-[#FFF9F6] px-1.5 py-0.5 rounded font-extrabold border border-[#E7A366]">&lt; 65%</span>
+          <span class="text-[10px] uppercase tracking-wider text-[#6F7C6B] bg-[#FFF9F6] px-1.5 py-0.5 rounded font-extrabold border border-[#BABDB2]">&lt; 65%</span>
         </div>
       `;
     }
 
     card.className = `p-3.5 rounded-2xl border ${cardBorder} shadow-2xs hover:shadow-xs transition duration-200 text-xs space-y-2.5 card-hover group`;
 
-    // Soft Category Button (matches 'Thao tác' soft style)
+    // Soft Category Button
     let catButtonHtml = '';
-    const catObj = state.categories.find(c => c.name === t.category);
-    const catColor = catObj ? catObj.color : '#3E5247';
+    const catColor = window.getCategorySoftColor ? window.getCategorySoftColor(t.category) : '#18181B';
 
     if (columnType === 'unclassified') {
       catButtonHtml = `
-        <button type="button" onclick="openCardCategoryPicker(event, ${t.id}, '${columnType}')" id="cardCatBtn-${t.id}" class="w-full flex items-center justify-between bg-[#FCF0E3] hover:bg-[#F9E4CC] border-2 border-[#E7A366] text-[#352116] font-extrabold rounded-xl px-3 py-2 text-xs transition shadow-2xs cursor-pointer focus:ring-2 focus:ring-[#E7A366]">
+        <button type="button" onclick="openCardCategoryPicker(event, ${t.id}, '${columnType}')" id="cardCatBtn-${t.id}" class="w-full flex items-center justify-between bg-[#F2E4DC] hover:bg-[#E2E5DE] border border-[#3E5247]/40 text-[#352116] font-extrabold rounded-xl px-3 py-2 text-xs transition shadow-2xs cursor-pointer">
           <span class="flex items-center gap-1.5 truncate">
-            <i data-lucide="sparkles" class="w-3.5 h-3.5 text-[#E7A366] shrink-0"></i>
+            <i data-lucide="sparkles" class="w-3.5 h-3.5 text-[#6F7C6B] shrink-0"></i>
             <span class="truncate">Select category</span>
           </span>
-          <i data-lucide="chevron-down" class="w-3.5 h-3.5 text-[#9E4405] shrink-0"></i>
+          <i data-lucide="chevron-down" class="w-3.5 h-3.5 text-[#6F7C6B] shrink-0"></i>
         </button>
       `;
     } else {
@@ -1096,9 +1134,9 @@ function updateMonthDropdownUI() {
 
   const isAll = state.selectedMonth === 'all';
   let html = `
-    <button onclick="selectMonth('all')" class="w-full flex items-center justify-between px-3 py-2 rounded-xl text-left transition font-medium ${isAll ? 'bg-[#FCF0E3] text-[#9E4405] font-bold' : 'text-[#352116] hover:bg-[#F2E4DC]'}">
+    <button onclick="selectMonth('all')" class="w-full flex items-center justify-between px-3 py-2 rounded-xl text-left transition font-medium ${isAll ? 'bg-[#F2E4DC] text-[#352116] font-bold' : 'text-[#352116] hover:bg-[#F2E4DC]'}">
       <span>All Time</span>
-      ${isAll ? '<i data-lucide="check" class="w-3.5 h-3.5 text-[#E7A366]"></i>' : ''}
+      ${isAll ? '<i data-lucide="check" class="w-3.5 h-3.5 text-[#352116]"></i>' : ''}
     </button>
   `;
 
@@ -1106,9 +1144,9 @@ function updateMonthDropdownUI() {
     const [yr, mo] = m.split('-');
     const isSelected = state.selectedMonth === m;
     html += `
-      <button onclick="selectMonth('${m}')" class="w-full flex items-center justify-between px-3 py-2 rounded-xl text-left transition font-medium ${isSelected ? 'bg-[#FCF0E3] text-[#9E4405] font-bold' : 'text-[#352116] hover:bg-[#F2E4DC]'}">
+      <button onclick="selectMonth('${m}')" class="w-full flex items-center justify-between px-3 py-2 rounded-xl text-left transition font-medium ${isSelected ? 'bg-[#F2E4DC] text-[#352116] font-bold' : 'text-[#352116] hover:bg-[#F2E4DC]'}">
         <span>${mo}/${yr}</span>
-        ${isSelected ? '<i data-lucide="check" class="w-3.5 h-3.5 text-[#E7A366]"></i>' : ''}
+        ${isSelected ? '<i data-lucide="check" class="w-3.5 h-3.5 text-[#352116]"></i>' : ''}
       </button>
     `;
   });
@@ -1231,15 +1269,16 @@ function openCardCategoryPicker(event, transId, columnType) {
   }
 
   const filteredCats = state.categories.filter(c => c.name !== 'Uncategorized' && c.name !== 'Chưa phân loại');
-  picker.innerHTML = filteredCats.map(c => {
+  picker.innerHTML = filteredCats.map((c, idx) => {
     const isSelected = (c.name === currentCategory && columnType !== 'unclassified');
+    const dotColor = window.getCategorySoftColor ? window.getCategorySoftColor(c.name, idx) : '#18181B';
     return `
-      <button type="button" onclick="onSelectCardCategory(${transId}, '${escapeHtml(c.name)}', '${columnType}')" class="w-full flex items-center justify-between gap-2 px-3 py-2 rounded-xl text-left transition font-medium ${isSelected ? 'bg-[#FCF0E3] text-[#9E4405] font-bold' : 'text-[#352116] hover:bg-[#F2E4DC]'}">
+      <button type="button" onclick="onSelectCardCategory(${transId}, '${escapeHtml(c.name)}', '${columnType}')" class="w-full flex items-center justify-between gap-2 px-3 py-2 rounded-xl text-left transition font-medium ${isSelected ? 'bg-[#F2E4DC] text-[#352116] font-bold' : 'text-[#352116] hover:bg-[#F2E4DC]'}">
         <div class="flex items-center gap-2.5 truncate">
-          <span class="w-2.5 h-2.5 rounded-full shrink-0 shadow-2xs" style="background-color: ${c.color}"></span>
+          <span class="w-2.5 h-2.5 rounded-full shrink-0" style="background-color: ${dotColor}"></span>
           <span class="truncate">${escapeHtml(c.name)}</span>
         </div>
-        ${isSelected ? '<i data-lucide="check" class="w-3.5 h-3.5 text-[#E7A366] shrink-0"></i>' : ''}
+        ${isSelected ? '<i data-lucide="check" class="w-3.5 h-3.5 text-[#352116] shrink-0"></i>' : ''}
       </button>
     `;
   }).join('');
@@ -1358,9 +1397,9 @@ async function loadOverview() {
       if (typeof animateNumberValue === 'function') animateNumberValue(netElem, data.net_balance, 650, v => formatCurrency(v));
       else netElem.textContent = formatCurrency(data.net_balance);
       if (data.net_balance >= 0) {
-        netElem.className = 'text-2xl sm:text-[28px] font-black text-[#6F7C6B] tabular-nums tracking-tight my-1';
+        netElem.className = 'text-2xl sm:text-[28px] font-extrabold text-[#352116] tabular-nums tracking-tight my-1';
       } else {
-        netElem.className = 'text-2xl sm:text-[28px] font-black text-[#D05D0A] tabular-nums tracking-tight my-1';
+        netElem.className = 'text-2xl sm:text-[28px] font-extrabold text-[#D05D0A] tabular-nums tracking-tight my-1';
       }
     }
 
@@ -1374,9 +1413,9 @@ async function loadOverview() {
     if (pBar) {
       pBar.style.width = `${rate}%`;
       if (rate >= 30) {
-        pBar.className = 'bg-[#6F7C6B] h-1.5 rounded-full transition-all duration-500';
+        pBar.className = 'bg-[#3E5247] h-1.5 rounded-full transition-all duration-500';
       } else if (rate >= 10) {
-        pBar.className = 'bg-[#E7A366] h-1.5 rounded-full transition-all duration-500';
+        pBar.className = 'bg-[#6F7C6B] h-1.5 rounded-full transition-all duration-500';
       } else {
         pBar.className = 'bg-[#D05D0A] h-1.5 rounded-full transition-all duration-500';
       }
@@ -1431,13 +1470,19 @@ async function renderCategoryPieChart() {
 
     noDataEl.classList.add('hidden');
 
+    if (charts.pie) charts.pie.destroy();
+    const theme = window.getChartThemeTokens();
+
     const labels = breakdown.map(b => displayCategoryName(b.category));
     const amounts = breakdown.map(b => b.amount);
-    const fallbackPalette = ['#18181B', '#52525B', '#71717A', '#A1A1AA', '#059669', '#D97706', '#2563EB', '#E11D48', '#D4D4D8'];
-    const colors = breakdown.map((b, i) => b.color || fallbackPalette[i % fallbackPalette.length]);
+    const monoPalette = theme.isDark
+      ? ['#F4F4F5', '#D4D4D8', '#A1A1AA', '#71717A', '#64748B', '#52525B', '#475569', '#3F3F46', '#94A3B8']
+      : ['#18181B', '#3F3F46', '#64748B', '#52525B', '#71717A', '#94A3B8', '#A1A1AA', '#CBD5E1', '#27272A'];
+    const colors = breakdown.map((b, i) => monoPalette[i % monoPalette.length]);
 
     // Populate Legend List
-    breakdown.forEach(item => {
+    breakdown.forEach((item, idx) => {
+      const dotColor = colors[idx];
       const row = document.createElement('div');
       row.className = 'flex items-center justify-between text-xs py-1.5 px-2 rounded-xl hover:bg-[#FFF0E9] cursor-pointer transition border border-transparent hover:border-[#BABDB2]';
       row.onclick = () => {
@@ -1449,7 +1494,7 @@ async function renderCategoryPieChart() {
       };
       row.innerHTML = `
         <div class="flex items-center gap-2 truncate">
-          <span class="w-2.5 h-2.5 rounded-full shrink-0 shadow-2xs" style="background-color: ${item.color}"></span>
+          <span class="w-2.5 h-2.5 rounded-full shrink-0" style="background-color: ${dotColor}"></span>
           <span class="font-semibold text-[#352116] truncate">${item.category}</span>
           <span class="text-[10px] text-[#6F7C6B]">(${item.count})</span>
         </div>
@@ -1460,9 +1505,6 @@ async function renderCategoryPieChart() {
       `;
       legendEl.appendChild(row);
     });
-
-    if (charts.pie) charts.pie.destroy();
-    const theme = window.getChartThemeTokens();
 
     charts.pie = new Chart(ctx, {
       type: 'doughnut',
@@ -1562,7 +1604,7 @@ async function renderWeeklyChart() {
           {
             label: 'Expense',
             data: expenses,
-            backgroundColor: theme.isDark ? 'rgba(248, 113, 113, 0.85)' : 'rgba(220, 38, 38, 0.82)',
+            backgroundColor: theme.isDark ? '#71717A' : '#A1A1AA',
             borderRadius: 6,
             maxBarThickness: 32,
             barPercentage: 0.7,
@@ -1726,7 +1768,7 @@ async function renderMonthlyChart() {
           {
             label: 'Expense',
             data: expenses,
-            backgroundColor: theme.isDark ? 'rgba(248, 113, 113, 0.85)' : 'rgba(220, 38, 38, 0.82)',
+            backgroundColor: theme.isDark ? '#71717A' : '#A1A1AA',
             borderRadius: 6,
             maxBarThickness: 28,
             barPercentage: 0.75,
@@ -2031,8 +2073,7 @@ async function loadTransactions() {
           ? 'text-[#3E5247] font-bold tabular-nums'
           : (isExp ? 'text-[#D05D0A] font-bold tabular-nums' : 'text-[#6F7C6B] font-bold tabular-nums');
 
-        const catObj = state.categories.find(c => c.name === t.category);
-        const catColor = catObj ? catObj.color : '#3E5247';
+        const catColor = window.getCategorySoftColor ? window.getCategorySoftColor(t.category) : '#18181B';
 
         let timeStr = '';
         if (t.created_at) {

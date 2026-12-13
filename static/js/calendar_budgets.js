@@ -29,13 +29,13 @@ function renderMonthlyBudgets(items) {
   grid.innerHTML = items.map((b) => {
     const hasLimit = b.monthly_limit > 0;
     const pct = Math.min(100, Math.max(0, Number(b.pct || 0)));
-    const barColor = b.status === 'exceeded' ? '#D05D0A' : (b.status === 'warning' ? '#E7A366' : '#3E5247');
+    const barColor = b.status === 'exceeded' ? 'var(--soft-negative)' : (b.status === 'warning' ? 'var(--soft-warn)' : 'var(--soft-accent)');
     const badgeHtml = !hasLimit
       ? '<span class="text-[10px] font-semibold text-[#9BA59D]">No limit</span>'
       : (b.status === 'exceeded'
         ? `<span class="text-[10px] font-extrabold text-[#D05D0A]">${b.pct}% (Over)</span>`
         : (b.status === 'warning'
-          ? `<span class="text-[10px] font-extrabold text-[#B34E06]">${b.pct}%</span>`
+          ? `<span class="text-[10px] font-extrabold text-[#6F7C6B]">${b.pct}%</span>`
           : `<span class="text-[10px] font-bold text-[#3E5247]">${b.pct}%</span>`));
     const safeCat = String(b.category || '').replace(/'/g, "\\'");
     return `
