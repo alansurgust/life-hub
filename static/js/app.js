@@ -47,83 +47,99 @@ window.getChartThemeTokens = function () {
   if (isDark) {
     return {
       isDark: true,
-      text: '#F8FAFC',
-      muted: '#94A3B8',
-      subtle: '#64748B',
-      grid: 'rgba(248, 250, 252, 0.08)',
-      gridAlpha: 'rgba(248, 250, 252, 0.08)',
-      border: 'rgba(248, 250, 252, 0.14)',
-      surface: '#182030',
-      tooltipBg: '#212B3D',
-      tooltipTitle: '#F8FAFC',
-      tooltipBody: '#E2E8F0',
-      tooltipBorder: 'rgba(248, 250, 252, 0.12)',
-      doughnutBorder: '#182030',
-      avgPillBg: '#212B3D',
-      accentPrimary: '#E2E8F0',
-      accentSecondary: '#94A3B8',
-      accentCobalt: '#3B82F6',
-      accentWarm: '#F87171',
-      accentMuted: '#64748B',
-      emptyBar: 'rgba(248, 250, 252, 0.08)'
+      text: '#F4F5F3',
+      muted: '#9CA39E',
+      subtle: '#6E7470',
+      grid: 'rgba(244, 245, 243, 0.08)',
+      gridAlpha: 'rgba(244, 245, 243, 0.08)',
+      border: 'rgba(244, 245, 243, 0.14)',
+      surface: '#181B19',
+      tooltipBg: '#222624',
+      tooltipTitle: '#F4F5F3',
+      tooltipBody: '#E4E7E4',
+      tooltipBorder: 'rgba(244, 245, 243, 0.12)',
+      doughnutBorder: '#181B19',
+      avgPillBg: '#222624',
+      accentPrimary: '#639278',
+      accentSecondary: '#E07D5A',
+      accentCobalt: '#6BA3D6',
+      accentWarm: '#E07D5A',
+      accentMuted: '#6E7470',
+      emptyBar: 'rgba(244, 245, 243, 0.08)',
+      catMint: '#639278',
+      catCoral: '#E07D5A',
+      catBlue: '#6BA3D6',
+      catAmber: '#D8A85B',
+      catLavender: '#9C8ED9',
+      catOlive: '#89A86C',
+      catRose: '#C97E99',
+      catTeal: '#5CA8AE'
     };
   }
   return {
     isDark: false,
-    text: '#0F172A',
-    muted: '#64748B',
-    subtle: '#94A3B8',
-    grid: 'rgba(15, 23, 42, 0.06)',
-    gridAlpha: 'rgba(15, 23, 42, 0.06)',
-    border: 'rgba(15, 23, 42, 0.12)',
+    text: '#111312',
+    muted: '#6E726E',
+    subtle: '#9BA09B',
+    grid: 'rgba(17, 19, 18, 0.06)',
+    gridAlpha: 'rgba(17, 19, 18, 0.06)',
+    border: 'rgba(17, 19, 18, 0.12)',
     surface: '#FFFFFF',
-    tooltipBg: '#0F172A',
+    tooltipBg: '#121413',
     tooltipTitle: '#FFFFFF',
-    tooltipBody: '#E2E8F0',
-    tooltipBorder: 'rgba(248, 250, 252, 0.1)',
+    tooltipBody: '#E4E7E4',
+    tooltipBorder: 'rgba(244, 245, 243, 0.1)',
     doughnutBorder: '#FFFFFF',
     avgPillBg: '#FFFFFF',
-    accentPrimary: '#0F172A',
-    accentSecondary: '#475569',
-    accentCobalt: '#2563EB',
-    accentWarm: '#64748B',
-    accentMuted: '#94A3B8',
-    emptyBar: 'rgba(15, 23, 42, 0.08)'
+    accentPrimary: '#526F5D',
+    accentSecondary: '#C25E3A',
+    accentCobalt: '#3B6B9B',
+    accentWarm: '#C25E3A',
+    accentMuted: '#9BA09B',
+    emptyBar: 'rgba(17, 19, 18, 0.07)',
+    catMint: '#526F5D',
+    catCoral: '#C25E3A',
+    catBlue: '#3B6B9B',
+    catAmber: '#B07D35',
+    catLavender: '#6D5BA3',
+    catOlive: '#5C7346',
+    catRose: '#9B536D',
+    catTeal: '#2E7A80'
   };
 };
 
-// Option 2 Porcelain & Cool Slate + Cobalt Category Color Mapping
+// Video-Matched Distinct 8-Hue Category Color Mapping
 window.getCategorySoftColor = function (categoryName, idx = 0) {
   const isDark = document.documentElement.classList.contains('warm-dark');
-  const lightSteps = ['#0F172A', '#2563EB', '#334155', '#64748B', '#475569', '#94A3B8', '#CBD5E1', '#1E293B', '#3B82F6'];
-  const darkSteps  = ['#F8FAFC', '#60A5FA', '#CBD5E1', '#94A3B8', '#64748B', '#475569', '#334155', '#E2E8F0', '#3B82F6'];
+  const lightSteps = ['#526F5D', '#B07D35', '#3B6B9B', '#C25E3A', '#6D5BA3', '#9B536D', '#2E7A80', '#5C7346', '#1E4E68'];
+  const darkSteps  = ['#639278', '#D8A85B', '#6BA3D6', '#E07D5A', '#9C8ED9', '#C97E99', '#5CA8AE', '#89A86C', '#4A8DA8'];
   const mapLight = {
-    'Food': '#0F172A',
-    'Health': '#3B82F6',
-    'Bills & Utilities': '#64748B',
-    'Shopping': '#1E293B',
-    'Beverage': '#475569',
-    'Transport': '#334155',
-    'Invest & Savings': '#2563EB',
-    'Entertainment': '#94A3B8',
-    'Robotics': '#CBD5E1',
-    'Salary & Income': '#0F172A',
-    'Other': '#64748B',
-    'Refund / Excluded': '#94A3B8'
+    'Health': '#526F5D',
+    'Food': '#B07D35',
+    'Bills & Utilities': '#3B6B9B',
+    'Shopping': '#C25E3A',
+    'Beverage': '#9B536D',
+    'Transport': '#2E7A80',
+    'Invest & Savings': '#5C7346',
+    'Entertainment': '#6D5BA3',
+    'Robotics': '#1E4E68',
+    'Salary & Income': '#2D6A4F',
+    'Other': '#6E726E',
+    'Refund / Excluded': '#9CA39E'
   };
   const mapDark = {
-    'Food': '#F8FAFC',
-    'Health': '#60A5FA',
-    'Bills & Utilities': '#94A3B8',
-    'Shopping': '#E2E8F0',
-    'Beverage': '#CBD5E1',
-    'Transport': '#64748B',
-    'Invest & Savings': '#3B82F6',
-    'Entertainment': '#475569',
-    'Robotics': '#334155',
-    'Salary & Income': '#F8FAFC',
-    'Other': '#94A3B8',
-    'Refund / Excluded': '#64748B'
+    'Health': '#639278',
+    'Food': '#D8A85B',
+    'Bills & Utilities': '#6BA3D6',
+    'Shopping': '#E07D5A',
+    'Beverage': '#C97E99',
+    'Transport': '#5CA8AE',
+    'Invest & Savings': '#89A86C',
+    'Entertainment': '#9C8ED9',
+    'Robotics': '#4A8DA8',
+    'Salary & Income': '#639278',
+    'Other': '#9CA39E',
+    'Refund / Excluded': '#6E7470'
   };
   const map = isDark ? mapDark : mapLight;
   if (categoryName && map[categoryName]) return map[categoryName];
@@ -1477,10 +1493,7 @@ async function renderCategoryPieChart() {
 
     const labels = breakdown.map(b => displayCategoryName(b.category));
     const amounts = breakdown.map(b => b.amount);
-    const monoPalette = theme.isDark
-      ? ['#F8FAFC', '#60A5FA', '#CBD5E1', '#94A3B8', '#64748B', '#475569', '#334155', '#E2E8F0', '#3B82F6']
-      : ['#0F172A', '#2563EB', '#334155', '#64748B', '#475569', '#94A3B8', '#CBD5E1', '#1E293B', '#3B82F6'];
-    const colors = breakdown.map((b, i) => monoPalette[i % monoPalette.length]);
+    const colors = breakdown.map((b, i) => window.getCategorySoftColor(b.category, i));
 
     // Populate Legend List
     breakdown.forEach((item, idx) => {
@@ -1606,7 +1619,7 @@ async function renderWeeklyChart() {
           {
             label: 'Expense',
             data: expenses,
-            backgroundColor: theme.isDark ? '#475569' : '#94A3B8',
+            backgroundColor: theme.isDark ? '#E07D5A' : '#C25E3A',
             borderRadius: 6,
             maxBarThickness: 32,
             barPercentage: 0.7,
@@ -1770,7 +1783,7 @@ async function renderMonthlyChart() {
           {
             label: 'Expense',
             data: expenses,
-            backgroundColor: theme.isDark ? '#475569' : '#94A3B8',
+            backgroundColor: theme.isDark ? '#E07D5A' : '#C25E3A',
             borderRadius: 6,
             maxBarThickness: 28,
             barPercentage: 0.75,
@@ -1936,35 +1949,35 @@ function renderFinanceCalendar(monthStr) {
       const darkTheme = document.documentElement.classList.contains('warm-dark');
       let r, g, b;
       if (darkTheme) {
-        r = Math.round(36 + (228 - 36) * ratio);
-        g = Math.round(36 + (228 - 36) * ratio);
-        b = Math.round(40 + (231 - 40) * ratio);
-        isDark = ratio < 0.55;
+        r = Math.round(34 + (194 - 34) * ratio);
+        g = Math.round(38 + (94 - 38) * ratio);
+        b = Math.round(36 + (58 - 36) * ratio);
+        isDark = true;
       } else {
-        r = Math.round(255 + (24 - 255) * ratio);
-        g = Math.round(255 + (24 - 255) * ratio);
-        b = Math.round(255 + (27 - 255) * ratio);
-        isDark = ratio >= 0.52;
+        r = Math.round(252 + (194 - 252) * ratio);
+        g = Math.round(247 + (94 - 247) * ratio);
+        b = Math.round(245 + (58 - 245) * ratio);
+        isDark = ratio >= 0.58;
       }
       inlineStyle = `style="background-color: rgb(${r}, ${g}, ${b});"`;
       cellClass = isDark
-        ? 'border-[#3E5247] text-[#FFF9F6] hover:opacity-95'
-        : 'border-[#BABDB2] text-[#352116] hover:border-[#3E5247]';
+        ? 'border-[#C25E3A]/60 text-white hover:opacity-95'
+        : 'border-[#BABDB2] text-[#111312] hover:border-[#C25E3A]';
     } else if (isToday) {
-      cellClass = 'bg-[#EEF1ED] border-[#3E5247] text-[#352116] font-extrabold';
+      cellClass = 'bg-[#D8EBE4] border-[#526F5D] text-[#111312] font-extrabold';
     } else if (info && info.count > 0) {
-      cellClass = 'bg-[#FFF9F6] border-[#BABDB2] text-[#352116] hover:border-[#3E5247]';
+      cellClass = 'bg-[#FFF9F6] border-[#BABDB2] text-[#111312] hover:border-[#526F5D]';
     }
 
     if (isSelected) {
-      cellClass += ' ring-2 ring-[#D05D0A] ring-offset-1 shadow-xs';
+      cellClass += ' ring-2 ring-[#526F5D] ring-offset-1 shadow-xs';
     }
 
     const expText = dayExp > 0
-      ? `<span class="text-[9px] font-bold ${isDark ? 'text-[#FFF0E9]' : 'text-[#111111]'} leading-none">-${formatCompactMoney(dayExp)}</span>`
+      ? `<span class="text-[9px] font-bold ${isDark ? 'text-white/95' : 'text-[#C25E3A]'} leading-none">-${formatCompactMoney(dayExp)}</span>`
       : '';
     const incDot = info && info.income > 0
-      ? `<span class="w-1.5 h-1.5 rounded-full ${isDark ? 'bg-[#A7D7B8]' : 'bg-[#6F7C6B]'}"></span>`
+      ? `<span class="w-1.5 h-1.5 rounded-full ${isDark ? 'bg-[#A7D7B8]' : 'bg-[#526F5D]'}"></span>`
       : '';
 
     html += `
@@ -1991,7 +2004,7 @@ function renderFinanceCalendar(monthStr) {
       `;
     } else {
       const activeDays = Object.keys(state.dailyStats).length;
-      sumEl.innerHTML = `<span>${activeDays} active days this month</span><span class="font-semibold text-[#3E5247]">Click a day to filter</span>`;
+      sumEl.innerHTML = `<span>${activeDays} active days</span><span class="font-semibold text-[#526F5D]">Select day</span>`;
     }
   }
 }
@@ -2042,14 +2055,13 @@ async function loadTransactions() {
         tbody.innerHTML = `
           <tr>
             <td colspan="5" class="py-10 px-4 text-center">
-              <div class="w-11 h-11 rounded-2xl bg-[#F2E4DC] border border-[#BABDB2] text-[#6F7C6B] flex items-center justify-center mx-auto mb-2.5">
+              <div class="w-11 h-11 rounded-full pastel-mint flex items-center justify-center mx-auto mb-2.5">
                 <i data-lucide="wallet" class="w-5 h-5"></i>
               </div>
-              <p class="text-xs font-bold text-[#352116]">No transactions yet${state.selectedDate ? ' on ' + formatDate(state.selectedDate) : ''}</p>
-              <p class="text-[11px] text-[#6F7C6B] mt-1 mb-3">Transactions synced from MB Bank via SePay will appear here automatically.</p>
+              <p class="text-xs font-bold text-[#352116] mb-3">No transactions${state.selectedDate ? ' · ' + formatDate(state.selectedDate) : ''}</p>
               <div class="flex items-center justify-center gap-2">
-                ${state.selectedDate ? `<button type="button" onclick="selectFinanceDate(null)" class="px-3 py-1.5 rounded-xl bg-[#F2E4DC] text-[#352116] text-xs font-bold hover:bg-[#E7D8CE] transition cursor-pointer">View whole month</button>` : ''}
-                <button type="button" onclick="openAddTransactionModal()" class="px-3 py-1.5 rounded-xl bg-[#3E5247] text-[#FFF9F6] text-xs font-bold hover:bg-[#2F4037] transition cursor-pointer">+ Add Tx</button>
+                ${state.selectedDate ? `<button type="button" onclick="selectFinanceDate(null)" class="px-3 py-1.5 rounded-xl bg-[#F4F3EF] text-[#352116] text-xs font-bold hover:bg-[#EAE8E2] transition cursor-pointer">Whole month</button>` : ''}
+                <button type="button" onclick="openAddTransactionModal()" class="soft-cta-btn px-3 py-1.5 rounded-xl text-xs font-bold transition cursor-pointer">+ Add Tx</button>
               </div>
             </td>
           </tr>

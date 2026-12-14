@@ -13,7 +13,7 @@
   <meta name="apple-mobile-web-app-title" content="Life Hub">
   <link rel="apple-touch-icon" href="/static/Finance_500k.png?v=3">
   <link rel="manifest" href="/static/manifest.json">
-  <meta name="theme-color" content="#E7ECF1">
+  <meta name="theme-color" content="#ECEAE4">
 
   <!-- Local Offline Vendor Assets (Instant Startup, Zero CDN Blocking) -->
   <script src="/static/vendor/tailwind.min.js"></script>
@@ -24,28 +24,28 @@
         extend: {
           colors: {
             vintage: {
-              bg: '#F4F7FA',
+              bg: '#ECEAE4',
               surface: '#FFFFFF',
-              muted: '#EDF1F5',
-              subtle: '#E4EAF1',
-              border: 'rgba(15,23,42,0.08)',
-              'border-strong': 'rgba(15,23,42,0.16)',
-              text: '#0F172A',
-              'text-muted': '#64748B',
-              'text-subtle': '#94A3B8',
-              sage: '#475569',
-              'sage-light': '#EDF1F5',
-              gold: '#64748B',
-              'gold-light': '#FFFBEB',
-              terracotta: '#DC2626',
-              'terracotta-light': '#FEF2F2',
-              olive: '#0F172A',
-              rust: '#DC2626',
-              sienna: '#64748B',
-              brick: '#B91C1C',
-              espresso: '#0F172A',
-              forest: '#0F172A',
-              'forest-hover': '#1E293B'
+              muted: '#F4F3EF',
+              subtle: '#EAE8E2',
+              border: 'rgba(17,19,18,0.06)',
+              'border-strong': 'rgba(17,19,18,0.14)',
+              text: '#111312',
+              'text-muted': '#6E726E',
+              'text-subtle': '#9BA09B',
+              sage: '#526F5D',
+              'sage-light': '#D8EBE4',
+              gold: '#B07D35',
+              'gold-light': '#F3E6CE',
+              terracotta: '#C25E3A',
+              'terracotta-light': '#F6DDD4',
+              olive: '#5C7346',
+              rust: '#C25E3A',
+              sienna: '#9B536D',
+              brick: '#A64D2D',
+              espresso: '#111312',
+              forest: '#526F5D',
+              'forest-hover': '#425B4C'
             }
           },
           fontFamily: {
@@ -64,12 +64,12 @@
     }
   </script>
   <script src="/static/vendor/lucide.min.js"></script>
-  <link rel="stylesheet" href="/static/css/style.css?v=2.86.0">
+  <link rel="stylesheet" href="/static/css/style.css?v=2.87.0">
   <style>
-    /* Option 2 Porcelain & Cool Slate Dark Mode base (detailed tokens in style.css) */
-    html.warm-dark body { background-color: #080C14 !important; color: #F8FAFC !important; }
+    /* Video-Matched Dark Mode base (detailed tokens in style.css) */
+    html.warm-dark body { background-color: #0F1110 !important; color: #F4F5F3 !important; }
     html.warm-dark input, html.warm-dark select, html.warm-dark textarea {
-      background-color: #212B3D !important; color: #F8FAFC !important; border-color: rgba(248,250,252,0.10) !important;
+      background-color: #222624 !important; color: #F4F5F3 !important; border-color: rgba(244,245,243,0.10) !important;
     }
   </style>
   <script>
@@ -78,7 +78,7 @@
       if (savedTheme === 'warm-dark' || savedTheme === 'dark') {
         document.documentElement.classList.add('warm-dark');
         var metaTheme = document.querySelector('meta[name="theme-color"]');
-        if (metaTheme) metaTheme.setAttribute('content', '#080C14');
+        if (metaTheme) metaTheme.setAttribute('content', '#0F1110');
       }
     })();
   </script>
@@ -324,72 +324,70 @@
         <!-- ================= SECTION 0: DASHBOARD / OVERVIEW ================= -->
         <section id="section-dashboard" class="space-y-6">
 
-          <!-- 1. Hero Pulse Greeting & High-level Status -->
-          <div class="bg-gradient-to-br from-[#FFF9F6] via-[#FFF0E9] to-[#F2E4DC] p-6 sm:p-7 rounded-3xl border border-[#BABDB2] shadow-xs relative overflow-hidden">
-            <div class="relative z-10 flex flex-col gap-5">
-              <div>
-                <div class="flex flex-wrap items-center gap-2 mb-2">
-                  <div class="inline-flex items-center gap-2 px-3 py-1 rounded-full bg-[#BABDB2]/60 text-[#3E5247] text-xs font-bold">
-                    <span class="w-2 h-2 rounded-full bg-[#6F7C6B] animate-pulse"></span>
+          <!-- 1. Hero Greeting & 5 Color-Coded Pulse Cards -->
+          <div class="bg-[#FFF9F6] p-5 sm:p-6 rounded-3xl border border-[#BABDB2] shadow-xs relative overflow-hidden">
+            <div class="relative z-10 flex flex-col gap-4">
+              <div class="flex flex-wrap items-center justify-between gap-2">
+                <div class="flex items-center gap-3 flex-wrap">
+                  <h2 class="text-xl sm:text-2xl font-extrabold text-[#352116] tracking-tight" id="dashHeroGreeting">Welcome back</h2>
+                  <span class="inline-flex items-center gap-1.5 px-2.5 py-0.5 rounded-full bg-[#F4F3EF] text-[#6E726E] text-[11px] font-bold">
+                    <span class="w-1.5 h-1.5 rounded-full bg-[#526F5D] animate-pulse"></span>
                     <span id="dashHeroDate">Monday, 11/02/2026</span>
-                  </div>
-                  <button type="button" id="dashWeeklyReviewBtn" onclick="generateWeeklyAiReview()" class="inline-flex items-center gap-1.5 px-3 py-1 rounded-full bg-[#3E5247] hover:bg-[#2F4037] text-[#FFF9F6] text-xs font-bold shadow-2xs transition cursor-pointer">
-                    <i data-lucide="sparkles" class="w-3.5 h-3.5 text-[#E7A366]"></i>
-                    <span>Weekly AI Review</span>
-                  </button>
+                  </span>
                 </div>
-                <h2 class="text-2xl sm:text-3xl font-extrabold text-[#352116] tracking-tight" id="dashHeroGreeting">Welcome back!</h2>
-                <p class="text-xs sm:text-sm text-[#6F7C6B] mt-1 max-w-xl" id="dashHeroQuote">
-                  "Small daily consistency compounds into extraordinary results."
-                </p>
+                <button type="button" id="dashWeeklyReviewBtn" onclick="generateWeeklyAiReview()" class="soft-cta-btn inline-flex items-center gap-1.5 px-3 py-1.5 rounded-full text-xs font-bold shadow-2xs transition cursor-pointer tap-spring">
+                  <i data-lucide="sparkles" class="w-3.5 h-3.5"></i>
+                  <span>AI Review</span>
+                </button>
               </div>
+              <p class="hidden" id="dashHeroQuote"></p>
 
-              <!-- 5 Quick Pulse Metric Pills (Interactive shortcuts) -->
+              <!-- 5 Quick Pulse Metric Pills (Distinct Pastel Accents) -->
               <div class="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-5 gap-3 w-full">
                 <!-- Finance pulse -->
-                <div role="button" tabindex="0" onkeydown="if(event.key==='Enter'||event.key===' '){event.preventDefault();this.click();}" onclick="switchLifeTab('finance')" class="bg-[#FFF9F6]/95 hover:bg-white p-3.5 sm:p-4 min-h-[84px] rounded-2xl border border-[#BABDB2] shadow-2xs hover:shadow-sm cursor-pointer transition flex flex-col justify-between min-w-0">
+                <div role="button" tabindex="0" onkeydown="if(event.key==='Enter'||event.key===' '){event.preventDefault();this.click();}" onclick="switchLifeTab('finance')" class="bg-[#F4F3EF] hover:bg-white p-3.5 sm:p-4 min-h-[80px] rounded-2xl border border-transparent hover:border-[#BABDB2] cursor-pointer transition flex flex-col justify-between min-w-0">
                   <div class="flex items-center justify-between text-xs font-bold text-[#6F7C6B]">
-                    <span>Finance</span>
-                    <i data-lucide="wallet" class="w-4 h-4 text-[#6F7C6B] shrink-0"></i>
+                    <span>Balance</span>
+                    <span class="w-7 h-7 rounded-full pastel-mint flex items-center justify-center shrink-0"><i data-lucide="wallet" class="w-3.5 h-3.5"></i></span>
                   </div>
                   <div class="text-sm sm:text-base font-extrabold text-[#352116] mt-2 whitespace-nowrap tabular-nums" id="dashPulseBalance">0 ₫</div>
                   <span id="dashPulseExpenseSub" class="hidden"></span>
                 </div>
 
                 <!-- Todos pulse -->
-                <div role="button" tabindex="0" onkeydown="if(event.key==='Enter'||event.key===' '){event.preventDefault();this.click();}" onclick="switchLifeTab('todos')" class="bg-[#FFF9F6]/95 hover:bg-white p-3.5 sm:p-4 min-h-[84px] rounded-2xl border border-[#BABDB2] shadow-2xs hover:shadow-sm cursor-pointer transition flex flex-col justify-between min-w-0">
+                <div role="button" tabindex="0" onkeydown="if(event.key==='Enter'||event.key===' '){event.preventDefault();this.click();}" onclick="switchLifeTab('todos')" class="bg-[#F4F3EF] hover:bg-white p-3.5 sm:p-4 min-h-[80px] rounded-2xl border border-transparent hover:border-[#BABDB2] cursor-pointer transition flex flex-col justify-between min-w-0">
                   <div class="flex items-center justify-between text-xs font-bold text-[#6F7C6B]">
                     <span>Tasks</span>
-                    <i data-lucide="check-square" class="w-4 h-4 text-[#3E5247] shrink-0"></i>
+                    <span class="w-7 h-7 rounded-full pastel-blue flex items-center justify-center shrink-0"><i data-lucide="check-square" class="w-3.5 h-3.5"></i></span>
                   </div>
                   <div class="text-sm sm:text-base font-extrabold text-[#352116] mt-2 whitespace-nowrap tabular-nums" id="dashPulseTodos">0 pending</div>
                   <span class="hidden" id="dashPulseTodosSub">0% completed</span>
                 </div>
 
                 <!-- Habits pulse -->
-                <div role="button" tabindex="0" onkeydown="if(event.key==='Enter'||event.key===' '){event.preventDefault();this.click();}" onclick="switchLifeTab('habits')" class="bg-[#FFF9F6]/95 hover:bg-white p-3.5 sm:p-4 min-h-[84px] rounded-2xl border border-[#BABDB2] shadow-2xs hover:shadow-sm cursor-pointer transition flex flex-col justify-between min-w-0">
+                <div role="button" tabindex="0" onkeydown="if(event.key==='Enter'||event.key===' '){event.preventDefault();this.click();}" onclick="switchLifeTab('habits')" class="bg-[#F4F3EF] hover:bg-white p-3.5 sm:p-4 min-h-[80px] rounded-2xl border border-transparent hover:border-[#BABDB2] cursor-pointer transition flex flex-col justify-between min-w-0">
                   <div class="flex items-center justify-between text-xs font-bold text-[#6F7C6B]">
                     <span>Habits</span>
-                    <i data-lucide="flame" class="w-4 h-4 text-[#352116] shrink-0"></i>
+                    <span class="w-7 h-7 rounded-full pastel-olive flex items-center justify-center shrink-0"><i data-lucide="flame" class="w-3.5 h-3.5"></i></span>
                   </div>
                   <div class="text-sm sm:text-base font-extrabold text-[#352116] mt-2 whitespace-nowrap tabular-nums" id="dashPulseHabits">0/0 done</div>
                   <span class="hidden" id="dashPulseHabitsSub">Current streak</span>
                 </div>
 
                 <!-- Mood pulse -->
-                <div role="button" tabindex="0" onkeydown="if(event.key==='Enter'||event.key===' '){event.preventDefault();this.click();}" onclick="switchLifeTab('journal')" class="bg-[#FFF9F6]/95 hover:bg-white p-3.5 sm:p-4 min-h-[84px] rounded-2xl border border-[#BABDB2] shadow-2xs hover:shadow-sm cursor-pointer transition flex flex-col justify-between min-w-0">
+                <div role="button" tabindex="0" onkeydown="if(event.key==='Enter'||event.key===' '){event.preventDefault();this.click();}" onclick="switchLifeTab('journal')" class="bg-[#F4F3EF] hover:bg-white p-3.5 sm:p-4 min-h-[80px] rounded-2xl border border-transparent hover:border-[#BABDB2] cursor-pointer transition flex flex-col justify-between min-w-0">
                   <div class="flex items-center justify-between text-xs font-bold text-[#6F7C6B]">
                     <span>Mood</span>
-                    <i data-lucide="smile" class="w-4 h-4 text-[#E7A366] shrink-0"></i>
+                    <span class="w-7 h-7 rounded-full pastel-amber flex items-center justify-center shrink-0"><i data-lucide="smile" class="w-3.5 h-3.5"></i></span>
                   </div>
                   <div class="text-sm sm:text-base font-extrabold text-[#352116] mt-2 whitespace-nowrap" id="dashPulseMood">Great</div>
                 </div>
 
                 <!-- Speaking pulse -->
-                <div role="button" tabindex="0" onkeydown="if(event.key==='Enter'||event.key===' '){event.preventDefault();this.click();}" onclick="switchLifeTab('english')" class="col-span-2 sm:col-span-1 bg-[#FFF9F6]/95 hover:bg-white p-3.5 sm:p-4 min-h-[84px] rounded-2xl border border-[#BABDB2] shadow-2xs hover:shadow-sm cursor-pointer transition flex flex-col justify-between min-w-0">
+                <div role="button" tabindex="0" onkeydown="if(event.key==='Enter'||event.key===' '){event.preventDefault();this.click();}" onclick="switchLifeTab('english')" class="col-span-2 sm:col-span-1 bg-[#F4F3EF] hover:bg-white p-3.5 sm:p-4 min-h-[80px] rounded-2xl border border-transparent hover:border-[#BABDB2] cursor-pointer transition flex flex-col justify-between min-w-0">
                   <div class="flex items-center justify-between text-xs font-bold text-[#6F7C6B]">
                     <span>Speaking</span>
-                    <i data-lucide="mic" class="w-4 h-4 text-[#3E5247] shrink-0"></i>
+                    <span class="w-7 h-7 rounded-full pastel-lavender flex items-center justify-center shrink-0"><i data-lucide="mic" class="w-3.5 h-3.5"></i></span>
                   </div>
                   <div class="text-sm sm:text-base font-extrabold text-[#352116] mt-2 whitespace-nowrap tabular-nums" id="dashPulseSpeaking">0/1 today</div>
                   <span class="hidden" id="dashPulseSpeakingSub">Tap to practice</span>
@@ -478,8 +476,8 @@
               <div id="dashHealthOverviewCard" role="button" tabindex="0" onkeydown="if(event.key==='Enter'||event.key===' '){event.preventDefault();this.click();}" onclick="switchLifeTab('health')" class="bg-[#FFF9F6] p-5 sm:p-6 rounded-2xl border border-[#BABDB2] shadow-2xs hover:shadow-sm transition cursor-pointer space-y-3">
                 <div class="flex items-center justify-between">
                   <div class="flex items-center gap-2">
-                    <i data-lucide="heart-pulse" class="w-4 h-4 text-[#3E5247]"></i>
-                    <h3 class="font-bold text-[#352116] text-sm tracking-tight">Health Overview</h3>
+                    <span class="w-7 h-7 rounded-full pastel-mint flex items-center justify-center"><i data-lucide="heart-pulse" class="w-3.5 h-3.5"></i></span>
+                    <h3 class="font-bold text-[#352116] text-sm tracking-tight">Health</h3>
                     <span id="ovHealthDateLabel" class="text-[11px] font-semibold text-[#6F7C6B]"></span>
                   </div>
                   <span class="text-xs font-bold text-[#6F7C6B] hover:text-[#3E5247] flex items-center gap-1">
@@ -488,25 +486,25 @@
                   </span>
                 </div>
                 <div class="grid grid-cols-2 sm:grid-cols-3 gap-2.5">
-                  <div class="bg-[#FFF0E9] rounded-xl p-3 border border-[#BABDB2]/60 min-w-0">
-                    <div class="text-[11px] font-bold text-[#6F7C6B] whitespace-nowrap">Steps</div>
-                    <div id="ovHealthSteps" class="text-sm font-extrabold text-[#352116] mt-1 whitespace-nowrap tabular-nums">--</div>
+                  <div class="pastel-mint rounded-2xl p-3 min-w-0">
+                    <div class="text-[11px] font-bold opacity-80 whitespace-nowrap">Steps</div>
+                    <div id="ovHealthSteps" class="text-sm font-extrabold mt-1 whitespace-nowrap tabular-nums">--</div>
                   </div>
-                  <div class="bg-[#FFF0E9] rounded-xl p-3 border border-[#BABDB2]/60 min-w-0">
-                    <div class="text-[11px] font-bold text-[#6F7C6B] whitespace-nowrap">Sleep</div>
-                    <div id="ovHealthSleep" class="text-sm font-extrabold text-[#352116] mt-1 whitespace-nowrap tabular-nums">--</div>
+                  <div class="pastel-lavender rounded-2xl p-3 min-w-0">
+                    <div class="text-[11px] font-bold opacity-80 whitespace-nowrap">Sleep</div>
+                    <div id="ovHealthSleep" class="text-sm font-extrabold mt-1 whitespace-nowrap tabular-nums">--</div>
                   </div>
-                  <div class="bg-[#FFF0E9] rounded-xl p-3 border border-[#BABDB2]/60 min-w-0">
-                    <div class="text-[11px] font-bold text-[#6F7C6B] whitespace-nowrap">Heart Rate</div>
-                    <div id="ovHealthHr" class="text-sm font-extrabold text-[#352116] mt-1 whitespace-nowrap tabular-nums">--</div>
+                  <div class="pastel-rose rounded-2xl p-3 min-w-0">
+                    <div class="text-[11px] font-bold opacity-80 whitespace-nowrap">Heart Rate</div>
+                    <div id="ovHealthHr" class="text-sm font-extrabold mt-1 whitespace-nowrap tabular-nums">--</div>
                   </div>
-                  <div class="bg-[#FFF0E9] rounded-xl p-3 border border-[#BABDB2]/60 min-w-0">
-                    <div class="text-[11px] font-bold text-[#6F7C6B] whitespace-nowrap">Calories</div>
-                    <div id="ovHealthCal" class="text-sm font-extrabold text-[#352116] mt-1 whitespace-nowrap tabular-nums">--</div>
+                  <div class="pastel-coral rounded-2xl p-3 min-w-0">
+                    <div class="text-[11px] font-bold opacity-80 whitespace-nowrap">Calories</div>
+                    <div id="ovHealthCal" class="text-sm font-extrabold mt-1 whitespace-nowrap tabular-nums">--</div>
                   </div>
-                  <div class="col-span-2 sm:col-span-2 bg-[#EEF1ED] rounded-xl p-3 border border-[#CFD5CE] min-w-0">
-                    <div class="text-[11px] font-bold text-[#3E5247] whitespace-nowrap">Health Score</div>
-                    <div id="ovHealthScore" class="text-sm font-extrabold text-[#3E5247] mt-1 whitespace-nowrap tabular-nums">--</div>
+                  <div class="col-span-2 sm:col-span-2 hero-forest-card rounded-2xl p-3 min-w-0">
+                    <div class="text-[11px] font-bold opacity-90 whitespace-nowrap">Score</div>
+                    <div id="ovHealthScore" class="text-sm font-extrabold mt-1 whitespace-nowrap tabular-nums">--</div>
                   </div>
                 </div>
               </div>
@@ -540,15 +538,15 @@
       <!-- Total Expense -->
       <div class="bg-[#FFF9F6] p-5 sm:p-6 rounded-2xl border border-[#BABDB2] shadow-2xs card-hover relative overflow-hidden flex flex-col justify-between">
         <div class="flex items-center justify-between mb-3">
-          <span class="text-xs font-bold text-[#6F7C6B] uppercase tracking-wider">Total Expenses</span>
-          <div class="w-10 h-10 rounded-xl bg-[#FFF0E9] border border-[#BABDB2] text-[#352116] flex items-center justify-center">
+          <span class="text-xs font-bold text-[#6F7C6B] uppercase tracking-wider">Expenses</span>
+          <div class="w-10 h-10 rounded-full pastel-coral flex items-center justify-center">
             <i data-lucide="arrow-up-right" class="w-5 h-5"></i>
           </div>
         </div>
         <div class="text-2xl sm:text-[28px] font-extrabold text-[#352116] tabular-nums tracking-tight my-1" id="cardTotalExpense">0 ₫</div>
         <div class="mt-3 flex items-center gap-2 text-xs text-[#6F7C6B] font-semibold">
-          <span class="w-2 h-2 rounded-full bg-[#D05D0A] shrink-0"></span>
-          <span id="cardExpenseCount">0 expense transactions</span>
+          <span class="w-2 h-2 rounded-full bg-[#C25E3A] shrink-0"></span>
+          <span id="cardExpenseCount">0 items</span>
         </div>
         <div id="cardExpenseForecast" class="mt-1 text-[11px] font-semibold text-[#6F7C6B] hidden"></div>
       </div>
@@ -556,35 +554,35 @@
       <!-- Total Income -->
       <div class="bg-[#FFF9F6] p-5 sm:p-6 rounded-2xl border border-[#BABDB2] shadow-2xs card-hover relative overflow-hidden flex flex-col justify-between">
         <div class="flex items-center justify-between mb-3">
-          <span class="text-xs font-bold text-[#6F7C6B] uppercase tracking-wider">Total Income</span>
-          <div class="w-10 h-10 rounded-xl bg-[#FFF0E9] border border-[#BABDB2] text-[#352116] flex items-center justify-center">
+          <span class="text-xs font-bold text-[#6F7C6B] uppercase tracking-wider">Income</span>
+          <div class="w-10 h-10 rounded-full pastel-mint flex items-center justify-center">
             <i data-lucide="arrow-down-left" class="w-5 h-5"></i>
           </div>
         </div>
         <div class="text-2xl sm:text-[28px] font-extrabold text-[#352116] tabular-nums tracking-tight my-1" id="cardTotalIncome">0 ₫</div>
         <div class="mt-3 flex items-center gap-2 text-xs text-[#6F7C6B] font-semibold">
-          <span class="w-2 h-2 rounded-full bg-[#3E5247] shrink-0"></span>
-          <span id="cardIncomeCount">Incoming funds</span>
+          <span class="w-2 h-2 rounded-full bg-[#526F5D] shrink-0"></span>
+          <span id="cardIncomeCount">Inflow</span>
         </div>
       </div>
 
       <!-- Net Balance & Savings Progress -->
       <div class="bg-[#FFF9F6] p-5 sm:p-6 rounded-2xl border border-[#BABDB2] shadow-2xs card-hover relative overflow-hidden flex flex-col justify-between">
         <div class="flex items-center justify-between mb-3">
-          <span class="text-xs font-bold text-[#6F7C6B] uppercase tracking-wider">Net Balance</span>
-          <div class="w-10 h-10 rounded-xl bg-[#FFF0E9] border border-[#E2E5DE] text-[#3E5247] flex items-center justify-center">
+          <span class="text-xs font-bold text-[#6F7C6B] uppercase tracking-wider">Balance</span>
+          <div class="w-10 h-10 rounded-full pastel-blue flex items-center justify-center">
             <i data-lucide="wallet" class="w-5 h-5"></i>
           </div>
         </div>
         <div class="text-2xl sm:text-[28px] font-extrabold text-[#352116] tabular-nums tracking-tight my-1" id="cardNetBalance">0 ₫</div>
         <div class="mt-3 space-y-1.5">
           <div class="flex items-center justify-between text-xs text-[#6F7C6B] font-medium">
-            <span>Savings rate:</span>
-            <span id="cardSavingsRate" class="font-bold text-[#6F7C6B]">0%</span>
+            <span>Savings</span>
+            <span id="cardSavingsRate" class="font-bold text-[#352116]">0%</span>
           </div>
           <!-- Visual Mini Bar -->
           <div class="w-full bg-[#F2E4DC] rounded-full h-1.5 overflow-hidden">
-            <div id="savingsProgressBar" class="bg-[#6F7C6B] h-1.5 rounded-full transition-all duration-500" style="width: 0%"></div>
+            <div id="savingsProgressBar" class="bg-[#526F5D] h-1.5 rounded-full transition-all duration-500" style="width: 0%"></div>
           </div>
         </div>
       </div>
@@ -599,8 +597,7 @@
         <div>
           <div class="flex items-center justify-between mb-1">
             <div>
-              <h3 class="font-extrabold text-base text-[#352116] tracking-tight">Expense Breakdown</h3>
-              <p class="text-xs text-[#6F7C6B]">Share by category</p>
+              <h3 class="font-extrabold text-base text-[#352116] tracking-tight">Breakdown</h3>
             </div>
             <span class="hidden text-[11px] px-2.5 py-0.5 rounded-full bg-[#F2E4DC] text-[#6F7C6B] font-semibold border border-[#BABDB2]" id="pieChartMonthLabel">This month</span>
           </div>
@@ -610,7 +607,7 @@
             <canvas id="categoryPieChart"></canvas>
             <div id="pieNoData" class="hidden absolute inset-0 flex flex-col items-center justify-center text-[#9BA59D]">
               <i data-lucide="pie-chart" class="w-8 h-8 mb-1.5 opacity-40"></i>
-              <span class="text-xs">No expense transactions yet</span>
+              <span class="text-xs">No data</span>
             </div>
           </div>
         </div>
@@ -626,8 +623,8 @@
         <div>
           <div class="flex flex-wrap items-center justify-between gap-2 mb-2">
             <div>
-              <h3 class="font-extrabold text-base text-[#352116] tracking-tight" id="trendChartHeaderTitle">Weekly Spending Progress</h3>
-              <p class="text-xs text-[#6F7C6B]" id="trendChartHeaderSubtitle">Weekly income & expense pace this month</p>
+              <h3 class="font-extrabold text-base text-[#352116] tracking-tight" id="trendChartHeaderTitle">Cashflow</h3>
+              <p class="hidden" id="trendChartHeaderSubtitle"></p>
             </div>
             
             <!-- Segmented Tab Switcher -->
@@ -664,11 +661,11 @@
         <div class="mt-3 border-t border-[#BABDB2]/60 pt-2.5 text-xs text-[#6F7C6B] flex items-center justify-between">
           <div class="flex items-center gap-3">
             <div class="flex items-center gap-1.5">
-              <span class="w-2.5 h-2.5 rounded-full bg-[#D05D0A] inline-block"></span>
+              <span class="w-2.5 h-2.5 rounded-full bg-[#C25E3A] inline-block"></span>
               <span>Expense</span>
             </div>
             <div class="flex items-center gap-1.5">
-              <span class="w-2.5 h-2.5 rounded-full bg-[#6F7C6B] inline-block"></span>
+              <span class="w-2.5 h-2.5 rounded-full bg-[#526F5D] inline-block"></span>
               <span>Income</span>
             </div>
           </div>
@@ -682,35 +679,34 @@
     <div id="monthlyBudgetsCard" class="bg-[#FFF9F6] p-5 rounded-2xl border border-[#BABDB2] shadow-2xs space-y-3">
       <div class="flex flex-wrap items-center justify-between gap-2 border-b border-[#BABDB2]/70 pb-3">
         <div class="flex items-center gap-2.5">
-          <div class="w-8 h-8 rounded-xl bg-[#FCF0E3] text-[#D05D0A] flex items-center justify-center border border-[#E7A366]/60">
+          <div class="w-8 h-8 rounded-full pastel-amber flex items-center justify-center">
             <i data-lucide="gauge" class="w-4 h-4"></i>
           </div>
           <div>
-            <h3 class="font-extrabold text-sm sm:text-base text-[#352116] tracking-tight">Monthly Budgets</h3>
-            <p class="text-[11px] text-[#6F7C6B]" id="budgetsSubtitle">Tap any category to set monthly limit</p>
+            <h3 class="font-extrabold text-sm sm:text-base text-[#352116] tracking-tight">Budgets</h3>
           </div>
         </div>
         <span id="budgetsMonthBadge" class="hidden text-[11px] px-2.5 py-0.5 rounded-full bg-[#F2E4DC] text-[#6F7C6B] font-semibold border border-[#BABDB2]">This month</span>
       </div>
       <div id="monthlyBudgetsGrid" class="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-3">
-        <div class="text-xs text-[#6F7C6B] py-2">Loading budgets...</div>
+        <div class="text-xs text-[#6F7C6B] py-2">Loading...</div>
       </div>
     </div>
 
     <!-- Debts & Split Tracker Card -->
     <div id="debtsCard" class="bg-[#FFF9F6] border border-[#BABDB2] rounded-3xl p-5 shadow-xs space-y-3">
       <div class="flex flex-wrap items-center justify-between gap-2">
-        <div>
-          <h3 class="text-sm font-extrabold text-[#352116] flex items-center gap-2">
-            <i data-lucide="hand-coins" class="w-4 h-4 text-[#8A5A44]"></i> Debts &amp; Split Tracker
-          </h3>
-          <p class="text-[11px] text-[#6F7C6B]">Track money owed to you or by you, with due-date reminders</p>
+        <div class="flex items-center gap-2.5">
+          <div class="w-8 h-8 rounded-full pastel-rose flex items-center justify-center">
+            <i data-lucide="hand-coins" class="w-4 h-4"></i>
+          </div>
+          <h3 class="text-sm font-extrabold text-[#352116]">Debts</h3>
         </div>
         <button onclick="openAddDebtPrompt()" class="px-3 py-1.5 rounded-xl bg-[#352116] text-[#FFF9F6] text-xs font-bold hover:opacity-90 transition cursor-pointer">+ Add Debt</button>
       </div>
       <div id="debtsSummaryRow" class="flex flex-wrap gap-3 text-xs font-bold"></div>
       <div id="debtsList" class="grid grid-cols-1 sm:grid-cols-2 gap-3">
-        <div class="text-xs text-[#6F7C6B] py-2 sm:col-span-2">Loading debts...</div>
+        <div class="text-xs text-[#6F7C6B] py-2 sm:col-span-2">Loading...</div>
       </div>
     </div>
 
@@ -721,12 +717,12 @@
       <div id="financeCalendarCard" class="lg:col-span-4 lg:sticky lg:top-[4.75rem] bg-[#FFF9F6] rounded-2xl border border-[#BABDB2] shadow-2xs p-4 sm:p-5 space-y-3.5">
         <div class="flex items-center justify-between border-b border-[#BABDB2]/70 pb-3">
           <div class="flex items-center gap-2">
-            <div class="w-8 h-8 rounded-xl bg-[#EEF1ED] text-[#3E5247] flex items-center justify-center border border-[#CFD5CE]">
+            <div class="w-8 h-8 rounded-full pastel-blue flex items-center justify-center">
               <i data-lucide="calendar-days" class="w-4 h-4"></i>
             </div>
             <div>
-              <h3 class="font-extrabold text-sm text-[#352116] tracking-tight">Transaction Calendar</h3>
-              <p id="calendarMonthLabel" class="text-[11px] font-semibold text-[#6F7C6B]">Current month</p>
+              <h3 class="font-extrabold text-sm text-[#352116] tracking-tight">Calendar</h3>
+              <p id="calendarMonthLabel" class="text-[11px] font-semibold text-[#6F7C6B]">--</p>
             </div>
           </div>
         </div>
@@ -760,7 +756,7 @@
         <div class="p-4 border-b border-[#BABDB2] flex flex-col gap-3">
           <div class="flex flex-wrap items-center justify-between gap-2">
             <div class="flex items-center gap-2 flex-wrap">
-              <h3 class="font-extrabold text-base sm:text-lg text-[#352116] tracking-tight">Transaction Details</h3>
+              <h3 class="font-extrabold text-base sm:text-lg text-[#352116] tracking-tight">Transactions</h3>
               <span id="selectedDateBadge" class="text-xs px-2.5 py-0.5 rounded-full bg-[#EEF1ED] text-[#3E5247] font-bold border border-[#CFD5CE]">Whole month</span>
               <span id="tableCountBadge" class="text-xs px-2 py-0.5 rounded-full bg-[#F2E4DC] text-[#352116] font-bold border border-[#BABDB2]">0 items</span>
             </div>
@@ -878,18 +874,18 @@
         <!-- Today Completion -->
         <div class="bg-[#FFF9F6] p-5 sm:p-6 rounded-2xl border border-[#BABDB2] shadow-2xs card-hover flex flex-col justify-between">
           <div class="flex items-center justify-between mb-3">
-            <span class="text-xs font-bold text-[#6F7C6B] uppercase tracking-wider">Today's Completion</span>
-            <div class="w-10 h-10 rounded-xl bg-[#EEF1ED] border border-[#CFD5CE] text-[#6F7C6B] flex items-center justify-center">
+            <span class="text-xs font-bold text-[#6F7C6B] uppercase tracking-wider">Completion</span>
+            <div class="w-10 h-10 rounded-full pastel-mint flex items-center justify-center">
               <i data-lucide="check-circle-2" class="w-5 h-5"></i>
             </div>
           </div>
-          <div class="text-2xl sm:text-[28px] font-extrabold text-[#6F7C6B] tabular-nums tracking-tight my-1" id="todoKpiTodayRate">0%</div>
+          <div class="text-2xl sm:text-[28px] font-extrabold text-[#352116] tabular-nums tracking-tight my-1" id="todoKpiTodayRate">0%</div>
           <div class="mt-3 space-y-1.5">
             <div class="flex items-center justify-between text-xs text-[#6F7C6B] font-semibold">
-              <span id="todoKpiTodayCount">0 / 0 tasks today</span>
+              <span id="todoKpiTodayCount">0 / 0 today</span>
             </div>
             <div class="w-full bg-[#F2E4DC] rounded-full h-1.5 overflow-hidden">
-              <div id="todoKpiProgressBar" class="bg-[#6F7C6B] h-1.5 rounded-full transition-all duration-500" style="width: 0%"></div>
+              <div id="todoKpiProgressBar" class="bg-[#526F5D] h-1.5 rounded-full transition-all duration-500" style="width: 0%"></div>
             </div>
           </div>
         </div>
@@ -897,24 +893,24 @@
         <!-- Urgent Tasks -->
         <div class="bg-[#FFF9F6] p-5 sm:p-6 rounded-2xl border border-[#BABDB2] shadow-2xs card-hover flex flex-col justify-between">
           <div class="flex items-center justify-between mb-3">
-            <span class="text-xs font-bold text-[#6F7C6B] uppercase tracking-wider">Urgent Tasks</span>
-            <div class="w-10 h-10 rounded-xl bg-[#FCEEED] border border-[#BABDB2] text-[#D05D0A] flex items-center justify-center">
+            <span class="text-xs font-bold text-[#6F7C6B] uppercase tracking-wider">Urgent</span>
+            <div class="w-10 h-10 rounded-full pastel-coral flex items-center justify-center">
               <i data-lucide="alert-circle" class="w-5 h-5"></i>
             </div>
           </div>
-          <div class="text-2xl sm:text-[28px] font-extrabold text-[#D05D0A] tabular-nums tracking-tight my-1" id="todoKpiUrgentCount">0</div>
+          <div class="text-2xl sm:text-[28px] font-extrabold text-[#C25E3A] tabular-nums tracking-tight my-1" id="todoKpiUrgentCount">0</div>
           
         </div>
 
         <!-- Week Completed Velocity -->
         <div class="bg-[#FFF9F6] p-5 sm:p-6 rounded-2xl border border-[#BABDB2] shadow-2xs card-hover flex flex-col justify-between">
           <div class="flex items-center justify-between mb-3">
-            <span class="text-xs font-bold text-[#6F7C6B] uppercase tracking-wider">7-Day Productivity</span>
-            <div class="w-10 h-10 rounded-xl bg-[#FCF0E3] border border-[#BABDB2] text-[#E7A366] flex items-center justify-center">
+            <span class="text-xs font-bold text-[#6F7C6B] uppercase tracking-wider">7d Done</span>
+            <div class="w-10 h-10 rounded-full pastel-amber flex items-center justify-center">
               <i data-lucide="trending-up" class="w-5 h-5"></i>
             </div>
           </div>
-          <div class="text-2xl sm:text-[28px] font-extrabold text-[#352116] tabular-nums tracking-tight my-1" id="todoKpiWeekDone">0 tasks</div>
+          <div class="text-2xl sm:text-[28px] font-extrabold text-[#352116] tabular-nums tracking-tight my-1" id="todoKpiWeekDone">0</div>
           
         </div>
       </div>
@@ -925,8 +921,8 @@
         <div class="lg:col-span-8 bg-[#FFF9F6] p-5 rounded-2xl border border-[#BABDB2] shadow-2xs flex flex-col justify-between">
           <div class="flex items-center justify-between mb-2 flex-wrap gap-2">
             <div class="flex items-center gap-2">
-              <h3 class="font-extrabold text-base text-[#352116] tracking-tight">Daily Completion Progress</h3>
-              <span class="text-[10px] font-bold text-[#6F7C6B] bg-[#F2E4DC] px-2 py-0.5 rounded-lg border border-[#BABDB2]">Last 7 days</span>
+              <h3 class="font-extrabold text-base text-[#352116] tracking-tight">Progress</h3>
+              <span class="text-[10px] font-bold text-[#6F7C6B] bg-[#F2E4DC] px-2 py-0.5 rounded-lg border border-[#BABDB2]">7 days</span>
             </div>
           </div>
           <div class="relative h-64 mt-2">
@@ -937,7 +933,7 @@
         <!-- Donut: Category breakdown -->
         <div class="lg:col-span-4 bg-[#FFF9F6] p-5 rounded-2xl border border-[#BABDB2] shadow-2xs flex flex-col justify-between">
           <div class="mb-2">
-            <h3 class="font-extrabold text-base text-[#352116] tracking-tight">Category Distribution</h3>
+            <h3 class="font-extrabold text-base text-[#352116] tracking-tight">Categories</h3>
             
           </div>
           <div class="relative h-64 flex items-center justify-center">
@@ -997,8 +993,8 @@
       <div class="grid grid-cols-1 md:grid-cols-3 gap-4 sm:gap-5">
         <div class="bg-[#FFF9F6] p-5 sm:p-6 rounded-2xl border border-[#BABDB2] shadow-2xs card-hover flex flex-col justify-between">
           <div class="flex items-center justify-between mb-3">
-            <span class="text-xs font-bold text-[#6F7C6B] uppercase tracking-wider">Longest Streak</span>
-            <div class="w-10 h-10 rounded-xl bg-[#F2E4DC] border border-[#BABDB2] text-[#352116] flex items-center justify-center">
+            <span class="text-xs font-bold text-[#6F7C6B] uppercase tracking-wider">Best Streak</span>
+            <div class="w-10 h-10 rounded-full pastel-amber flex items-center justify-center">
               <i data-lucide="flame" class="w-5 h-5"></i>
             </div>
           </div>
@@ -1008,19 +1004,19 @@
 
         <div class="bg-[#FFF9F6] p-5 sm:p-6 rounded-2xl border border-[#BABDB2] shadow-2xs card-hover flex flex-col justify-between">
           <div class="flex items-center justify-between mb-3">
-            <span class="text-xs font-bold text-[#6F7C6B] uppercase tracking-wider">Today's Check-ins</span>
-            <div class="w-10 h-10 rounded-xl bg-[#EEF1ED] border border-[#CFD5CE] text-[#6F7C6B] flex items-center justify-center">
+            <span class="text-xs font-bold text-[#6F7C6B] uppercase tracking-wider">Today</span>
+            <div class="w-10 h-10 rounded-full pastel-mint flex items-center justify-center">
               <i data-lucide="calendar-check" class="w-5 h-5"></i>
             </div>
           </div>
-          <div class="text-2xl sm:text-[28px] font-extrabold text-[#6F7C6B] tabular-nums tracking-tight my-1" id="habitKpiTodayDone">0 / 0</div>
+          <div class="text-2xl sm:text-[28px] font-extrabold text-[#352116] tabular-nums tracking-tight my-1" id="habitKpiTodayDone">0 / 0</div>
           
         </div>
 
         <div class="bg-[#FFF9F6] p-5 sm:p-6 rounded-2xl border border-[#BABDB2] shadow-2xs card-hover flex flex-col justify-between">
           <div class="flex items-center justify-between mb-3">
-            <span class="text-xs font-bold text-[#6F7C6B] uppercase tracking-wider">7-Day Consistency</span>
-            <div class="w-10 h-10 rounded-xl bg-[#F2E4DC] border border-[#BABDB2] text-[#3E5247] flex items-center justify-center">
+            <span class="text-xs font-bold text-[#6F7C6B] uppercase tracking-wider">7d Rate</span>
+            <div class="w-10 h-10 rounded-full pastel-olive flex items-center justify-center">
               <i data-lucide="activity" class="w-5 h-5"></i>
             </div>
           </div>
@@ -1034,16 +1030,16 @@
         <div class="flex flex-col sm:flex-row sm:items-center justify-between gap-2 border-b border-[#BABDB2]/50 pb-3">
           <div>
             <div class="flex items-center gap-2">
-              <div class="w-8 h-8 rounded-xl bg-[#EEF1ED] text-[#6F7C6B] flex items-center justify-center border border-[#CFD5CE]">
+              <div class="w-8 h-8 rounded-full pastel-olive flex items-center justify-center">
                 <i data-lucide="activity" class="w-4 h-4"></i>
               </div>
-              <h3 class="font-extrabold text-base text-[#352116] tracking-tight" id="habitAreaChartTitle">Habit Completion Trend</h3>
+              <h3 class="font-extrabold text-base text-[#352116] tracking-tight" id="habitAreaChartTitle">Habit Trend</h3>
             </div>
-            <p class="text-xs text-[#6F7C6B] mt-1" id="habitAreaChartSubtitle">Daily habit check-ins throughout the month</p>
+            <p class="hidden" id="habitAreaChartSubtitle"></p>
           </div>
           <div class="flex items-center gap-2">
-            <span class="text-[11px] font-bold text-[#6F7C6B] bg-[#EEF1ED] px-3 py-1 rounded-full border border-[#CFD5CE] flex items-center gap-1.5" id="habitAreaChartBadge">
-              <i data-lucide="trending-up" class="w-3.5 h-3.5"></i> <span id="habitAvgBadgeText">Loading data...</span>
+            <span class="text-[11px] font-bold pastel-mint px-3 py-1 rounded-full flex items-center gap-1.5" id="habitAreaChartBadge">
+              <i data-lucide="trending-up" class="w-3.5 h-3.5"></i> <span id="habitAvgBadgeText">Loading...</span>
             </span>
           </div>
         </div>
@@ -1055,7 +1051,7 @@
       <!-- Habit Board Header -->
       <div class="flex items-center justify-between">
         <div>
-          <h3 class="font-extrabold text-lg text-[#352116] tracking-tight">Monthly Habit Grid</h3>
+          <h3 class="font-extrabold text-base text-[#352116] tracking-tight">Habits</h3>
         </div>
       </div>
 
@@ -1072,43 +1068,43 @@
         <div class="grid grid-cols-1 md:grid-cols-3 gap-4 sm:gap-5">
           <div class="bg-[#FFF9F6] p-5 rounded-2xl border border-[#BABDB2] shadow-2xs">
             <div class="flex items-center justify-between mb-2">
-              <span class="text-xs font-bold text-[#6F7C6B] uppercase tracking-wider">Quãng đường ngày</span>
-              <div class="w-9 h-9 rounded-xl bg-[#EEF1ED] border border-[#CFD5CE] text-[#3E5247] flex items-center justify-center">
+              <span class="text-xs font-bold text-[#6F7C6B] uppercase tracking-wider">Hôm nay</span>
+              <div class="w-9 h-9 rounded-full pastel-blue flex items-center justify-center">
                 <i data-lucide="route" class="w-4 h-4"></i>
               </div>
             </div>
-            <div id="routesKpiDayKm" class="text-2xl sm:text-[28px] font-extrabold text-[#3E5247] tabular-nums">0.00 km</div>
-            <div id="routesKpiDayMeta" class="text-xs text-[#6F7C6B] mt-1">0 điểm GPS</div>
+            <div id="routesKpiDayKm" class="text-2xl sm:text-[28px] font-extrabold text-[#352116] tabular-nums">0.00 km</div>
+            <div id="routesKpiDayMeta" class="text-xs text-[#6F7C6B] mt-1">0 GPS</div>
           </div>
 
           <div class="bg-[#FFF9F6] p-5 rounded-2xl border border-[#BABDB2] shadow-2xs">
             <div class="flex items-center justify-between mb-2">
-              <span class="text-xs font-bold text-[#6F7C6B] uppercase tracking-wider">Tổng tháng này</span>
-              <div class="w-9 h-9 rounded-xl bg-[#EEF1ED] border border-[#CFD5CE] text-[#3E5247] flex items-center justify-center">
+              <span class="text-xs font-bold text-[#6F7C6B] uppercase tracking-wider">Tháng này</span>
+              <div class="w-9 h-9 rounded-full pastel-mint flex items-center justify-center">
                 <i data-lucide="calendar-range" class="w-4 h-4"></i>
               </div>
             </div>
             <div id="routesKpiMonthKm" class="text-2xl sm:text-[28px] font-extrabold text-[#352116] tabular-nums">0.00 km</div>
-            <div id="routesKpiMonthMeta" class="text-xs text-[#6F7C6B] mt-1">14 ngày gần nhất</div>
+            <div id="routesKpiMonthMeta" class="text-xs text-[#6F7C6B] mt-1">14 ngày</div>
           </div>
 
           <div class="bg-[#FFF9F6] p-5 rounded-2xl border border-[#BABDB2] shadow-2xs">
             <div class="flex items-center justify-between mb-2">
-              <span class="text-xs font-bold text-[#6F7C6B] uppercase tracking-wider">Điểm dừng &amp; Pin</span>
-              <div class="w-9 h-9 rounded-xl bg-[#EEF1ED] border border-[#CFD5CE] text-[#3E5247] flex items-center justify-center">
+              <span class="text-xs font-bold text-[#6F7C6B] uppercase tracking-wider">Điểm dừng</span>
+              <div class="w-9 h-9 rounded-full pastel-teal flex items-center justify-center">
                 <i data-lucide="map-pinned" class="w-4 h-4"></i>
               </div>
             </div>
-            <div id="routesKpiStops" class="text-2xl sm:text-[28px] font-extrabold text-[#352116] tabular-nums">0 điểm</div>
-            <div id="routesKpiBattery" class="text-xs text-[#6F7C6B] mt-1">Pin lần cuối: --</div>
+            <div id="routesKpiStops" class="text-2xl sm:text-[28px] font-extrabold text-[#352116] tabular-nums">0</div>
+            <div id="routesKpiBattery" class="text-xs text-[#6F7C6B] mt-1">Pin: --</div>
           </div>
         </div>
 
         <!-- Map Card -->
         <div class="bg-[#FFF9F6] p-4 rounded-2xl border border-[#BABDB2] shadow-2xs space-y-3">
           <div class="flex items-center justify-between">
-            <h3 class="text-sm font-extrabold text-[#352116]">Bản đồ lộ trình trong ngày</h3>
-            <button type="button" onclick="deleteRoutesDay()" class="text-[11px] font-semibold text-[#A04030] hover:underline cursor-pointer">Xóa dữ liệu ngày này</button>
+            <h3 class="text-sm font-extrabold text-[#352116]">Lộ trình</h3>
+            <button type="button" onclick="deleteRoutesDay()" class="text-[11px] font-semibold text-[#C25E3A] hover:underline cursor-pointer">Xóa</button>
           </div>
           <div id="routesMapContainer" class="w-full rounded-xl border border-[#BABDB2]/70 overflow-hidden bg-[#F2E4DC]/40" style="height: 380px;"></div>
         </div>
@@ -1116,11 +1112,11 @@
         <!-- 2-Column Details: Stops | 14-day History -->
         <div class="grid grid-cols-1 lg:grid-cols-2 gap-5">
           <div class="bg-[#FFF9F6] p-5 rounded-2xl border border-[#BABDB2] shadow-2xs space-y-3">
-            <h3 class="text-sm font-extrabold text-[#352116]">Các điểm dừng chân trong ngày</h3>
-            <div id="routesStopsList" class="space-y-2 text-xs text-[#6F7C6B]">Chưa có dữ liệu điểm dừng.</div>
+            <h3 class="text-sm font-extrabold text-[#352116]">Điểm dừng</h3>
+            <div id="routesStopsList" class="space-y-2 text-xs text-[#6F7C6B]">Trống</div>
           </div>
           <div class="bg-[#FFF9F6] p-5 rounded-2xl border border-[#BABDB2] shadow-2xs space-y-3">
-            <h3 class="text-sm font-extrabold text-[#352116]">Thống kê 14 ngày gần nhất</h3>
+            <h3 class="text-sm font-extrabold text-[#352116]">14 ngày gần nhất</h3>
             <div id="routesStatsList" class="space-y-2 text-xs text-[#6F7C6B]">Đang tải...</div>
           </div>
         </div>
@@ -1128,11 +1124,11 @@
         <!-- 2-Column Details: Saved Places Manager | 7-Day Place-Time Breakdown -->
         <div class="grid grid-cols-1 lg:grid-cols-2 gap-5">
           <div class="bg-[#FFF9F6] p-5 rounded-2xl border border-[#BABDB2] shadow-2xs space-y-3">
-            <h3 class="text-sm font-extrabold text-[#352116]">Địa điểm đã lưu (Saved Places)</h3>
+            <h3 class="text-sm font-extrabold text-[#352116]">Địa điểm lưu</h3>
             <div id="routesSavedPlacesList" class="space-y-2 text-xs text-[#6F7C6B]">Đang tải...</div>
           </div>
           <div class="bg-[#FFF9F6] p-5 rounded-2xl border border-[#BABDB2] shadow-2xs space-y-3">
-            <h3 class="text-sm font-extrabold text-[#352116]">Thời gian ở từng nơi (7 ngày qua)</h3>
+            <h3 class="text-sm font-extrabold text-[#352116]">Thời gian (7 ngày)</h3>
             <div id="routesPlaceTimeList" class="space-y-2 text-xs text-[#6F7C6B]">Đang tải...</div>
           </div>
         </div>
@@ -1140,7 +1136,7 @@
         <!-- Bus & Walk Commute Tracker Card -->
         <div id="commuteTrackerCard" class="bg-[#FFF9F6] p-5 rounded-2xl border border-[#BABDB2] shadow-2xs space-y-3">
           <div class="flex flex-wrap items-center justify-between gap-2">
-            <h3 class="text-sm font-extrabold text-[#352116]">Hành trình Xe buýt & Đi bộ</h3>
+            <h3 class="text-sm font-extrabold text-[#352116]">Xe buýt &amp; Đi bộ</h3>
           </div>
           <div id="commuteActiveBanner" class="text-xs text-[#6F7C6B]">Đang kiểm tra trạng thái...</div>
           <div id="commuteStatsRow" class="grid grid-cols-2 sm:grid-cols-4 gap-2 text-xs"></div>
@@ -1154,53 +1150,52 @@
       <div class="bg-[#FFF9F6] p-5 sm:p-6 rounded-2xl border border-[#BABDB2] shadow-2xs space-y-5">
         <div class="flex flex-wrap items-center justify-between gap-3">
           <div class="flex items-center gap-3">
-            <div class="w-11 h-11 rounded-2xl bg-[#FCF0E3] border border-[#E7A366]/60 flex items-center justify-center text-[#D05D0A]">
+            <div class="w-11 h-11 rounded-full pastel-coral flex items-center justify-center">
               <i data-lucide="heart-pulse" class="w-5 h-5"></i>
             </div>
             <div>
-              <h3 class="font-extrabold text-[#352116] text-base sm:text-lg tracking-tight">Health &amp; Activity</h3>
-              <p class="text-xs text-[#6F7C6B]">Mi Band / Apple Health / Strava</p>
+              <h3 class="font-extrabold text-[#352116] text-base sm:text-lg tracking-tight">Health</h3>
             </div>
           </div>
           <div class="flex flex-wrap items-center gap-2.5">
-            <button type="button" id="healthDoctorBtn" onclick="generateDoctorReviewForSelectedDay()" class="text-xs sm:text-sm font-bold px-3.5 py-2 rounded-xl bg-[#3E5247] text-[#FFF9F6] hover:bg-[#2F4037] transition cursor-pointer inline-flex items-center gap-1.5">
+            <button type="button" id="healthDoctorBtn" onclick="generateDoctorReviewForSelectedDay()" class="soft-cta-btn text-xs sm:text-sm font-bold px-3.5 py-2 rounded-xl transition cursor-pointer inline-flex items-center gap-1.5">
               <i data-lucide="stethoscope" class="w-4 h-4"></i>
-              <span>Generate Review</span>
+              <span>AI Review</span>
             </button>
             <span id="dashHealthSyncBadge" class="hidden text-[11px] font-bold px-2.5 py-1 rounded-full bg-[#EEF1ED] text-[#3E5247]">Not synced</span>
           </div>
         </div>
 
         <!-- Daily Health Score Strip -->
-        <div class="p-4 sm:p-5 rounded-2xl bg-[#FFF0E9]/75 flex flex-col md:flex-row md:items-center justify-between gap-4">
+        <div class="p-4 sm:p-5 rounded-2xl bg-[#F4F3EF] flex flex-col md:flex-row md:items-center justify-between gap-4">
           <div class="flex items-center gap-4">
-            <div class="w-16 h-16 rounded-2xl bg-[#3E5247] text-[#FFF9F6] flex flex-col items-center justify-center shrink-0">
+            <div class="w-16 h-16 rounded-2xl hero-forest-card flex flex-col items-center justify-center shrink-0">
               <span id="healthScoreTotal" class="text-2xl font-black leading-none tabular-nums">--</span>
               <span class="text-[11px] opacity-80 mt-0.5">/ 100</span>
             </div>
             <div>
               <div class="flex items-center gap-2.5">
-                <span class="text-base sm:text-lg font-extrabold text-[#352116]">Health Score</span>
-                <span id="healthScoreLabel" class="text-xs font-bold px-3 py-1 rounded-full bg-[#EEF1ED] text-[#3E5247]">--</span>
+                <span class="text-base sm:text-lg font-extrabold text-[#352116]">Score</span>
+                <span id="healthScoreLabel" class="text-xs font-bold px-3 py-1 rounded-full pastel-mint">--</span>
               </div>
               <div id="healthScoreSub" class="hidden"></div>
             </div>
           </div>
           <div class="grid grid-cols-4 gap-2.5 sm:gap-3 shrink-0">
-            <div class="px-3.5 sm:px-4 py-2.5 rounded-xl bg-[#FFF9F6]/85 text-center">
-              <div class="text-[#6F7C6B] text-xs font-medium">Steps</div>
+            <div class="px-3.5 sm:px-4 py-2.5 rounded-xl bg-[#FFF9F6] text-center">
+              <div class="text-[#526F5D] text-xs font-bold">Steps</div>
               <div id="healthScoreSteps" class="text-base sm:text-lg font-extrabold text-[#352116] tabular-nums mt-0.5">--/35</div>
             </div>
-            <div class="px-3.5 sm:px-4 py-2.5 rounded-xl bg-[#FFF9F6]/85 text-center">
-              <div class="text-[#6F7C6B] text-xs font-medium">Sleep</div>
+            <div class="px-3.5 sm:px-4 py-2.5 rounded-xl bg-[#FFF9F6] text-center">
+              <div class="text-[#6D5BA3] text-xs font-bold">Sleep</div>
               <div id="healthScoreSleep" class="text-base sm:text-lg font-extrabold text-[#352116] tabular-nums mt-0.5">--/35</div>
             </div>
-            <div class="px-3.5 sm:px-4 py-2.5 rounded-xl bg-[#FFF9F6]/85 text-center">
-              <div class="text-[#6F7C6B] text-xs font-medium">HR</div>
+            <div class="px-3.5 sm:px-4 py-2.5 rounded-xl bg-[#FFF9F6] text-center">
+              <div class="text-[#9B536D] text-xs font-bold">HR</div>
               <div id="healthScoreHr" class="text-base sm:text-lg font-extrabold text-[#352116] tabular-nums mt-0.5">--/15</div>
             </div>
-            <div class="px-3.5 sm:px-4 py-2.5 rounded-xl bg-[#FFF9F6]/85 text-center">
-              <div class="text-[#6F7C6B] text-xs font-medium">Calories</div>
+            <div class="px-3.5 sm:px-4 py-2.5 rounded-xl bg-[#FFF9F6] text-center">
+              <div class="text-[#C25E3A] text-xs font-bold">Cal</div>
               <div id="healthScoreCal" class="text-base sm:text-lg font-extrabold text-[#352116] tabular-nums mt-0.5">--/15</div>
             </div>
           </div>
@@ -1214,8 +1209,8 @@
         <div id="healthCardSteps" class="bg-[#FFF9F6] p-5 rounded-2xl border border-[#BABDB2] shadow-2xs flex flex-col justify-between gap-3">
           <div class="flex flex-wrap items-center justify-between gap-2">
             <div class="flex items-center gap-2">
-              <div class="w-7 h-7 rounded-xl bg-[#EEF1ED] text-[#3E5247] flex items-center justify-center">
-                <i data-lucide="footprints" class="w-3.5 h-3.5"></i>
+              <div class="w-8 h-8 rounded-full pastel-mint flex items-center justify-center">
+                <i data-lucide="footprints" class="w-4 h-4"></i>
               </div>
               <h4 class="font-extrabold text-sm text-[#352116]">Steps</h4>
               <div id="healthStepsCompare" class="hidden"></div>
@@ -1233,11 +1228,11 @@
               <span id="dashHealthSteps" class="text-3xl font-extrabold text-[#352116] tabular-nums">--</span>
               <span class="text-xs font-semibold text-[#6F7C6B]">/ 10k</span>
             </div>
-            <span id="dashHealthStepsPct" class="text-xs font-bold px-2.5 py-0.5 rounded-full bg-[#EEF1ED] text-[#3E5247] tabular-nums">--</span>
+            <span id="dashHealthStepsPct" class="text-xs font-bold px-2.5 py-0.5 rounded-full pastel-mint tabular-nums">--</span>
           </div>
 
           <div class="w-full h-1.5 rounded-full bg-[#BABDB2]/35 overflow-hidden">
-            <div id="dashHealthStepsBar" class="h-full bg-[#3E5247] rounded-full transition-all duration-300" style="width: 0%"></div>
+            <div id="dashHealthStepsBar" class="h-full bg-[#526F5D] rounded-full transition-all duration-300" style="width: 0%"></div>
           </div>
 
           <div class="flex items-center justify-between text-[11px] font-bold text-[#6F7C6B]">
@@ -1271,8 +1266,8 @@
         <div id="healthCardSleep" class="bg-[#FFF9F6] p-5 rounded-2xl border border-[#BABDB2] shadow-2xs flex flex-col justify-between gap-3">
           <div class="flex flex-wrap items-center justify-between gap-2">
             <div class="flex items-center gap-2">
-              <div class="w-7 h-7 rounded-xl bg-[#EEF1ED] text-[#3E5247] flex items-center justify-center">
-                <i data-lucide="moon" class="w-3.5 h-3.5"></i>
+              <div class="w-8 h-8 rounded-full pastel-lavender flex items-center justify-center">
+                <i data-lucide="moon" class="w-4 h-4"></i>
               </div>
               <h4 class="font-extrabold text-sm text-[#352116]">Sleep</h4>
               <div id="healthSleepCompare" class="hidden"></div>
@@ -1291,14 +1286,14 @@
               <div id="dashHealthSleep" class="text-3xl font-extrabold text-[#352116] tabular-nums">--</div>
               <div id="dashHealthSleepWindow" class="text-xs font-semibold text-[#6F7C6B] mt-0.5">--</div>
             </div>
-            <span id="dashHealthSleepBadge" class="text-xs font-bold px-2.5 py-0.5 rounded-full bg-[#EEF1ED] text-[#3E5247] tabular-nums">--</span>
+            <span id="dashHealthSleepBadge" class="text-xs font-bold px-2.5 py-0.5 rounded-full pastel-lavender tabular-nums">--</span>
           </div>
 
           <div class="space-y-1">
             <div id="dashHealthSleepTrack" class="relative w-full h-1.5 rounded-full bg-[#BABDB2]/35 overflow-hidden">
-              <div id="dashHealthSleepSpan" class="absolute top-0 bottom-0 rounded-full bg-[#3E5247] transition-all duration-300" style="left: 0%; width: 0%"></div>
-              <div id="dashHealthSleepBedDot" class="hidden absolute top-1/2 -translate-y-1/2 w-2 h-2 rounded-full bg-[#D05D0A]" style="left: 0%"></div>
-              <div id="dashHealthSleepWakeDot" class="hidden absolute top-1/2 -translate-y-1/2 w-2 h-2 rounded-full bg-[#D05D0A]" style="left: 0%"></div>
+              <div id="dashHealthSleepSpan" class="absolute top-0 bottom-0 rounded-full bg-[#6D5BA3] transition-all duration-300" style="left: 0%; width: 0%"></div>
+              <div id="dashHealthSleepBedDot" class="hidden absolute top-1/2 -translate-y-1/2 w-2 h-2 rounded-full bg-[#C25E3A]" style="left: 0%"></div>
+              <div id="dashHealthSleepWakeDot" class="hidden absolute top-1/2 -translate-y-1/2 w-2 h-2 rounded-full bg-[#C25E3A]" style="left: 0%"></div>
             </div>
             <div class="flex justify-between text-[9px] font-medium text-[#9BA59D] tabular-nums">
               <span>21:00</span><span>09:00</span>
@@ -1317,10 +1312,10 @@
 
           <div id="healthSleepHypnogramWrap" class="hidden space-y-2">
             <div id="healthSleepHypnoLegend" class="flex flex-wrap items-center gap-3 text-[11px] font-semibold text-[#6F7C6B]">
-              <span class="inline-flex items-center gap-1.5"><span class="w-2.5 h-2.5 rounded-full bg-[#2A3B31]"></span>Deep</span>
-              <span class="inline-flex items-center gap-1.5"><span class="w-2.5 h-2.5 rounded-full bg-[#567061]"></span>Light</span>
-              <span class="inline-flex items-center gap-1.5"><span class="w-2.5 h-2.5 rounded-full bg-[#8FA899]"></span>REM</span>
-              <span class="inline-flex items-center gap-1.5"><span class="w-2.5 h-2.5 rounded-full bg-[#D05D0A]"></span>Awake</span>
+              <span class="inline-flex items-center gap-1.5"><span class="w-2.5 h-2.5 rounded-full bg-[#4A3F7A]"></span>Deep</span>
+              <span class="inline-flex items-center gap-1.5"><span class="w-2.5 h-2.5 rounded-full bg-[#6D5BA3]"></span>Light</span>
+              <span class="inline-flex items-center gap-1.5"><span class="w-2.5 h-2.5 rounded-full bg-[#A899DA]"></span>REM</span>
+              <span class="inline-flex items-center gap-1.5"><span class="w-2.5 h-2.5 rounded-full bg-[#C25E3A]"></span>Awake</span>
             </div>
             <div id="healthSleepHypnoBox" class="relative w-full h-40 rounded-xl border border-[#BABDB2]/50 bg-[#FFF0E9]/25 overflow-hidden select-none">
               <svg id="healthSleepHypnoSvg" class="w-full h-full block cursor-crosshair"></svg>
@@ -1353,13 +1348,13 @@
         <div id="healthCardHr" class="bg-[#FFF9F6] p-5 rounded-2xl border border-[#BABDB2] shadow-2xs flex flex-col justify-between gap-3">
           <div class="flex flex-wrap items-center justify-between gap-2">
             <div class="flex items-center gap-2">
-              <div class="w-7 h-7 rounded-xl bg-[#F2E4DC] text-[#352116] flex items-center justify-center">
-                <i data-lucide="heart-pulse" class="w-3.5 h-3.5"></i>
+              <div class="w-8 h-8 rounded-full pastel-rose flex items-center justify-center">
+                <i data-lucide="heart-pulse" class="w-4 h-4"></i>
               </div>
               <h4 class="font-extrabold text-sm text-[#352116]">Heart Rate</h4>
               <div id="dashHealthHrRangeBadge" class="hidden"></div>
             </div>
-            <span id="dashHealthHrRangePill" class="text-xs font-bold px-2.5 py-0.5 rounded-full bg-[#F2E4DC] text-[#352116] tabular-nums">--</span>
+            <span id="dashHealthHrRangePill" class="text-xs font-bold px-2.5 py-0.5 rounded-full pastel-rose tabular-nums">--</span>
           </div>
 
           <div class="grid grid-cols-3 gap-3 border-b border-[#BABDB2]/35 pb-2.5">
@@ -1391,10 +1386,10 @@
         <div id="healthCardCalories" class="bg-[#FFF9F6] p-5 rounded-2xl border border-[#BABDB2] shadow-2xs flex flex-col justify-between gap-3">
           <div class="flex flex-wrap items-center justify-between gap-2">
             <div class="flex items-center gap-2">
-              <div class="w-7 h-7 rounded-xl bg-[#F2E4DC] text-[#352116] flex items-center justify-center">
-                <i data-lucide="flame" class="w-3.5 h-3.5"></i>
+              <div class="w-8 h-8 rounded-full pastel-coral flex items-center justify-center">
+                <i data-lucide="flame" class="w-4 h-4"></i>
               </div>
-              <h4 class="font-extrabold text-sm text-[#352116]">Active Calories</h4>
+              <h4 class="font-extrabold text-sm text-[#352116]">Calories</h4>
               <div id="healthCaloriesCompare" class="hidden"></div>
             </div>
             <div class="inline-flex items-center gap-1 p-0.5 rounded-xl bg-[#FFF0E9] border border-[#BABDB2]/70 text-[11px] font-bold">
@@ -1410,11 +1405,11 @@
               <span id="dashHealthKcal" class="text-3xl font-extrabold text-[#352116] tabular-nums">--</span>
               <span class="text-xs font-semibold text-[#6F7C6B]">/ 700 kcal</span>
             </div>
-            <span id="dashHealthKcalPct" class="text-xs font-bold px-2.5 py-0.5 rounded-full bg-[#F2E4DC] text-[#352116] tabular-nums">--</span>
+            <span id="dashHealthKcalPct" class="text-xs font-bold px-2.5 py-0.5 rounded-full pastel-coral tabular-nums">--</span>
           </div>
 
           <div class="w-full h-1.5 rounded-full bg-[#BABDB2]/35 overflow-hidden">
-            <div id="dashHealthKcalBar" class="h-full bg-[#3E5247] rounded-full transition-all duration-300" style="width: 0%"></div>
+            <div id="dashHealthKcalBar" class="h-full bg-[#C25E3A] rounded-full transition-all duration-300" style="width: 0%"></div>
           </div>
 
           <div class="flex items-center justify-between text-[11px] font-bold text-[#6F7C6B]">
@@ -1450,17 +1445,17 @@
       <div id="healthCardWorkouts" class="bg-[#FFF9F6] p-5 rounded-2xl border border-[#BABDB2] shadow-2xs space-y-4">
         <div class="flex flex-wrap items-center justify-between gap-3">
           <div class="flex flex-wrap items-center gap-2.5">
-            <div class="w-7 h-7 rounded-xl bg-[#F2E4DC] text-[#352116] flex items-center justify-center">
-              <i data-lucide="dumbbell" class="w-3.5 h-3.5"></i>
+            <div class="w-8 h-8 rounded-full pastel-teal flex items-center justify-center">
+              <i data-lucide="dumbbell" class="w-4 h-4"></i>
             </div>
             <h4 class="font-extrabold text-sm text-[#352116]">Workouts</h4>
-            <span class="text-[11px] font-bold px-2.5 py-0.5 rounded-full bg-[#F2E4DC] text-[#352116]">Strava · Mi Fitness</span>
+            <span class="text-[11px] font-bold px-2.5 py-0.5 rounded-full pastel-teal">Strava · Mi Fitness</span>
             <div class="hidden sm:flex items-center gap-3 ml-2 pl-3 border-l border-[#BABDB2]/60 text-[11px]">
-              <span class="text-[#6F7C6B] font-semibold">Week: <strong id="healthWorkoutsWeekCount" class="text-[#352116] tabular-nums">--</strong> (<span id="healthWorkoutsWeekDur" class="text-[#352116] font-bold tabular-nums">--</span>)</span>
-              <span class="text-[#6F7C6B] font-semibold">Month: <strong id="healthWorkoutsMonthCount" class="text-[#352116] tabular-nums">--</strong> (<span id="healthWorkoutsMonthDur" class="text-[#352116] font-bold tabular-nums">--</span>)</span>
+              <span class="text-[#6F7C6B] font-semibold">W: <strong id="healthWorkoutsWeekCount" class="text-[#352116] tabular-nums">--</strong> (<span id="healthWorkoutsWeekDur" class="text-[#352116] font-bold tabular-nums">--</span>)</span>
+              <span class="text-[#6F7C6B] font-semibold">M: <strong id="healthWorkoutsMonthCount" class="text-[#352116] tabular-nums">--</strong> (<span id="healthWorkoutsMonthDur" class="text-[#352116] font-bold tabular-nums">--</span>)</span>
             </div>
           </div>
-          <button type="button" id="healthStravaSyncBtn" onclick="syncStravaWorkoutsNow()" class="px-3 py-1.5 rounded-xl bg-[#3E5247] hover:bg-[#314238] text-[#FFF9F6] text-xs font-bold flex items-center gap-1.5 cursor-pointer shadow-xs transition-colors">
+          <button type="button" id="healthStravaSyncBtn" onclick="syncStravaWorkoutsNow()" class="soft-cta-btn px-3 py-1.5 rounded-xl text-xs font-bold flex items-center gap-1.5 cursor-pointer shadow-xs transition-colors">
             <i data-lucide="refresh-cw" class="w-3.5 h-3.5"></i>
             <span>Sync Strava</span>
           </button>
@@ -1492,13 +1487,13 @@
                 <div class="py-1">Wed</div>
                 <div class="py-1">Thu</div>
                 <div class="py-1">Fri</div>
-                <div class="py-1 text-[#D05D0A]">Sat</div>
-                <div class="py-1 text-[#D05D0A]">Sun</div>
+                <div class="py-1 text-[#6F7C6B]">Sat</div>
+                <div class="py-1 text-[#6F7C6B]">Sun</div>
               </div>
               <div id="healthWorkoutsCalGrid" class="grid grid-cols-7 gap-1"></div>
               <div id="healthWorkoutsCalFooter" class="pt-2.5 border-t border-[#BABDB2]/60 flex items-center justify-between text-[11px] text-[#6F7C6B]">
-                <span>0 active days this month</span>
-                <span class="font-bold text-[#3E5247]">Click a day to view</span>
+                <span>0 active days</span>
+                <span class="font-bold text-[#3E5247]">Select day</span>
               </div>
             </div>
 
@@ -1654,8 +1649,7 @@
           <div class="lg:col-span-8 bg-[#FFF9F6] rounded-2xl border border-[#BABDB2] p-5 shadow-2xs space-y-4">
             <div class="flex flex-wrap items-center justify-between gap-2">
               <div>
-                <h3 class="font-extrabold text-base text-[#352116]">Score Progression</h3>
-                <p class="text-xs text-[#6F7C6B]">Track 4 speaking pillars over time</p>
+                <h3 class="font-extrabold text-base text-[#352116]">Score Trend</h3>
               </div>
               <div id="engSeriesToggles" class="flex flex-wrap items-center gap-1.5"></div>
             </div>
@@ -2067,19 +2061,19 @@
             </div>
 
             <!-- Gratitude Prompt -->
-            <div class="bg-[#F2E4DC]/40 p-3.5 rounded-xl border border-[#BABDB2]/80 space-y-1">
-              <label class="block text-xs font-extrabold text-[#352116] flex items-center gap-1.5">
-                <i data-lucide="heart" class="w-3.5 h-3.5 text-[#6F7C6B]"></i> Gratitude
+            <div class="pastel-rose p-3.5 rounded-2xl space-y-1">
+              <label class="block text-xs font-extrabold flex items-center gap-1.5">
+                <i data-lucide="heart" class="w-3.5 h-3.5"></i> Gratitude
               </label>
-              <textarea id="journalGratitudeInput" rows="2" placeholder="What are you grateful for today..." class="w-full bg-transparent border-none text-xs text-[#352116] outline-none resize-none placeholder-[#9BA59D] font-medium leading-relaxed"></textarea>
+              <textarea id="journalGratitudeInput" rows="2" placeholder="Grateful for..." class="w-full bg-transparent border-none text-xs text-[#352116] outline-none resize-none placeholder-[#9BA59D] font-medium leading-relaxed"></textarea>
             </div>
 
             <!-- Improvement Prompt -->
-            <div class="bg-[#EEF1ED] p-3.5 rounded-xl border border-[#CFD5CE] space-y-1">
-              <label class="block text-xs font-extrabold text-[#3E5247] flex items-center gap-1.5">
-                <i data-lucide="sparkles" class="w-3.5 h-3.5 text-[#6F7C6B]"></i> Lessons & Improvements
+            <div class="pastel-mint p-3.5 rounded-2xl space-y-1">
+              <label class="block text-xs font-extrabold flex items-center gap-1.5">
+                <i data-lucide="sparkles" class="w-3.5 h-3.5"></i> Lessons
               </label>
-              <textarea id="journalImprovementInput" rows="2" placeholder="Key lessons or things to improve..." class="w-full bg-transparent border-none text-xs text-[#352116] outline-none resize-none placeholder-[#9BA59D] font-medium leading-relaxed"></textarea>
+              <textarea id="journalImprovementInput" rows="2" placeholder="Key takeaways..." class="w-full bg-transparent border-none text-xs text-[#352116] outline-none resize-none placeholder-[#9BA59D] font-medium leading-relaxed"></textarea>
             </div>
 
             <!-- Freeform Content -->
@@ -2717,7 +2711,7 @@
       <form onsubmit="submitPinLogin(event)" class="space-y-4">
         <input type="password" inputmode="numeric" id="pinLoginInput" autocomplete="current-password" placeholder="••••" class="w-full text-center tracking-[0.4em] text-lg font-extrabold bg-[#FFF0E9] border border-[#BABDB2] rounded-xl px-4 py-3 text-[#352116] outline-none transition">
         <p id="pinLoginError" class="hidden text-xs font-bold text-[#D05D0A]"></p>
-        <button type="submit" id="pinLoginSubmitBtn" class="w-full py-2.5 rounded-xl bg-[#2563EB] hover:bg-[#1D4ED8] text-white font-bold text-sm shadow-sm transition cursor-pointer tap-spring" style="background-color: #2563EB !important; color: #FFFFFF !important;">
+        <button type="submit" id="pinLoginSubmitBtn" class="soft-cta-btn w-full py-2.5 rounded-xl font-bold text-sm shadow-sm transition cursor-pointer tap-spring">
           Sign in
         </button>
       </form>
@@ -2847,16 +2841,16 @@
   <div id="toastContainer" class="fixed top-4 right-4 z-50 flex flex-col gap-2 pointer-events-none max-w-sm"></div>
 
   <!-- Application Logic -->
-  <script src="/static/js/app.js?v=3.9.3"></script>
-  <script src="/static/js/life_hub.js?v=3.10.8"></script>
+  <script src="/static/js/app.js?v=3.9.4"></script>
+  <script src="/static/js/life_hub.js?v=3.10.9"></script>
   <script src="/static/js/realtime_sync.js?v=1.0.0"></script>
-  <script src="/static/js/calendar_budgets.js?v=3.8.4"></script>
+  <script src="/static/js/calendar_budgets.js?v=3.8.5"></script>
   <script src="/static/js/hust_academic.js?v=3.9.2"></script>
-  <script src="/static/js/location_tracker.js?v=1.0.4"></script>
+  <script src="/static/js/location_tracker.js?v=1.0.5"></script>
   <script src="/static/js/journal_timeline.js?v=1.0.0"></script>
   <script src="/static/js/exam_countdown.js?v=1.0.0"></script>
-  <script src="/static/js/health_sync.js?v=2.5.3"></script>
-  <script src="/static/js/english_tracker.js?v=3.6.2"></script>
+  <script src="/static/js/health_sync.js?v=2.5.4"></script>
+  <script src="/static/js/english_tracker.js?v=3.6.3"></script>
   <script src="/static/js/system_health.js"></script>
   <script src="/static/js/overview_bootstrap.js"></script>
   <script>

@@ -133,9 +133,9 @@
       const latlngs = pts.map((p) => [p.lat, p.lon]);
       if (latlngs.length >= 2) {
         L.polyline(latlngs, {
-          color: '#2563EB',
+          color: '#526F5D',
           weight: 4,
-          opacity: 0.85,
+          opacity: 0.9,
         }).addTo(routeLayerGroup);
       }
 

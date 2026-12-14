@@ -734,7 +734,7 @@ async function deleteAiMemory(id) {
 // ================= STUDIO DARK MODE WITH RADIAL REVEAL =================
 function _syncThemeColorMeta(isDark) {
   const meta = document.querySelector('meta[name="theme-color"]');
-  if (meta) meta.setAttribute('content', isDark ? '#080C14' : '#E7ECF1');
+  if (meta) meta.setAttribute('content', isDark ? '#0F1110' : '#ECEAE4');
 }
 
 function _applyThemeToggleDom() {

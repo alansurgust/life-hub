@@ -38,11 +38,11 @@ const engState = {
 };
 
 const ENG_SERIES_META = [
-  { key: 'average', label: 'Average', color: '#0F172A' },
-  { key: 'pronunciation', label: 'Pronunciation', color: '#2563EB' },
-  { key: 'vocabulary', label: 'Vocabulary', color: '#475569' },
-  { key: 'grammar', label: 'Grammar', color: '#D97706' },
-  { key: 'fluency', label: 'Fluency', color: '#059669' },
+  { key: 'average', label: 'Average', color: '#111312' },
+  { key: 'pronunciation', label: 'Pronunciation', color: '#C25E3A' },
+  { key: 'vocabulary', label: 'Vocabulary', color: '#3B6B9B' },
+  { key: 'grammar', label: 'Grammar', color: '#B07D35' },
+  { key: 'fluency', label: 'Fluency', color: '#526F5D' },
 ];
 
 function _engEsc(str) {

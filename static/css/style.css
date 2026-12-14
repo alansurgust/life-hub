@@ -1,48 +1,66 @@
 /* ==========================================================================
-   SOFT UI STUDIO DESIGN SYSTEM (Option 2: Porcelain & Cool Slate + Cobalt CTA)
-   Preserves 100% layout/grid/card sizing while upgrading visual polish & motion
+   SOFT UI STUDIO DESIGN SYSTEM (Minimalist Floating Cards & Warm Stone + Forest Palette)
+   Preserves left capsule dock & card grid while removing outer wrapper & clutter
    ========================================================================== */
 
 :root {
-  /* Option 2: Porcelain & Cool Slate (Light Mode) */
-  --soft-bg: #E7ECF1;                  /* Outer Porcelain Canvas */
-  --soft-panel-bg: #F4F7FA;            /* Unified Right Main Rounded Panel */
-  --soft-sidebar: #E2E7ED;             /* Recessed Cool Slate Rail */
-  --soft-surface: #FFFFFF;             /* Pure Elevated Card & Dock Capsule */
-  --soft-surface-muted: #EDF1F5;       /* Soft Inset Tile / Nested Panel */
-  --soft-surface-subtle: #E4EAF1;      /* Secondary Pill / Hover Tint */
+  /* Reference Video Palette (Light Mode — Warm Stone #ECEAE4 + Pure #FFFFFF Cards + Forest #526F5D) */
+  --soft-bg: #ECEAE4;                  /* Warm Porcelain Stone Canvas */
+  --soft-panel-bg: transparent;        /* Open Canvas — No Right Wrapper Box */
+  --soft-sidebar: #ECEAE4;             /* Seamless Rail Canvas */
+  --soft-surface: #FFFFFF;             /* Crisp Elevated Floating Card */
+  --soft-surface-muted: #F4F3EF;       /* Soft Warm Inset Tile / Pill */
+  --soft-surface-subtle: #EAE8E2;      /* Secondary Pill / Hover Tint */
 
-  /* Soft Hairline Borders & Top Specular Edge */
-  --soft-border: rgba(15, 23, 42, 0.08);
-  --soft-border-strong: rgba(15, 23, 42, 0.16);
-  --soft-border-focus: #2563EB;
+  /* Minimal Hairline Borders & Top Specular Edge */
+  --soft-border: rgba(17, 19, 18, 0.055);
+  --soft-border-strong: rgba(17, 19, 18, 0.14);
+  --soft-border-focus: #526F5D;
   --soft-inner-highlight: rgba(255, 255, 255, 0.96);
 
-  /* Typography Inks (Cool Slate) */
-  --soft-text: #0F172A;                /* Slate-900 Crisp Primary Ink */
-  --soft-text-muted: #64748B;          /* Slate-500 Secondary Ink */
-  --soft-text-subtle: #94A3B8;         /* Slate-400 Subtle Caption */
-  --soft-neutral-strong: #1E293B;      /* Slate-800 Neutral Dark Accent */
+  /* Typography Inks */
+  --soft-text: #111312;                /* Deep Obsidian Ink */
+  --soft-text-muted: #6E726E;          /* Neutral Warm Slate Secondary Ink */
+  --soft-text-subtle: #9BA09B;         /* Caption / Micro Ink */
+  --soft-neutral-strong: #1C1E1D;      /* High-Contrast Icon Ink */
 
-  /* Slate Accent & Refined Cobalt Primary CTA */
-  --soft-accent: #0F172A;
-  --soft-accent-hover: #1E293B;
+  /* Obsidian Action & Forest Sage CTA (Reference Video Signature) */
+  --soft-accent: #121413;
+  --soft-accent-hover: #242725;
   --soft-accent-text: #FFFFFF;
-  --soft-cta: #2563EB;
-  --soft-cta-hover: #1D4ED8;
+  --soft-cta: #526F5D;
+  --soft-cta-hover: #425B4C;
 
-  --soft-positive: #059669;
-  --soft-positive-bg: #ECFDF5;
-  --soft-negative: #DC2626;
-  --soft-negative-bg: #FEF2F2;
-  --soft-warn: #D97706;
-  --soft-warn-bg: #FFFBEB;
+  --soft-positive: #2D6A4F;
+  --soft-positive-bg: #E2F0E8;
+  --soft-negative: #C25E3A;
+  --soft-negative-bg: #FCEEE9;
+  --soft-warn: #B07D35;
+  --soft-warn-bg: #F6EBD8;
 
-  /* Soft Diffused Multi-Layer Elevation */
-  --soft-shadow-xs: 0 1px 2px rgba(15, 23, 42, 0.035);
-  --soft-shadow-sm: 0 1px 3px rgba(15, 23, 42, 0.045), 0 4px 12px rgba(15, 23, 42, 0.03);
-  --soft-shadow-md: 0 8px 24px rgba(15, 23, 42, 0.065), 0 2px 6px rgba(15, 23, 42, 0.03);
-  --soft-shadow-lg: 0 20px 44px -8px rgba(15, 23, 42, 0.11), 0 6px 16px -2px rgba(15, 23, 42, 0.045);
+  /* 8 Distinct Module & Category Accent Tokens */
+  --cat-mint: #526F5D;
+  --cat-mint-bg: #D8EBE4;
+  --cat-coral: #C25E3A;
+  --cat-coral-bg: #F6DDD4;
+  --cat-blue: #3B6B9B;
+  --cat-blue-bg: #D7E5F0;
+  --cat-amber: #B07D35;
+  --cat-amber-bg: #F3E6CE;
+  --cat-lavender: #6D5BA3;
+  --cat-lavender-bg: #E6E0F5;
+  --cat-olive: #5C7346;
+  --cat-olive-bg: #E2EDDB;
+  --cat-rose: #9B536D;
+  --cat-rose-bg: #F2DCE4;
+  --cat-teal: #2E7A80;
+  --cat-teal-bg: #D9E8EE;
+
+  /* Floating Card Diffused Elevation */
+  --soft-shadow-xs: 0 1px 2px rgba(17, 19, 18, 0.03);
+  --soft-shadow-sm: 0 2px 10px rgba(17, 19, 18, 0.035), 0 1px 2px rgba(17, 19, 18, 0.025);
+  --soft-shadow-md: 0 10px 28px rgba(17, 19, 18, 0.065), 0 2px 6px rgba(17, 19, 18, 0.03);
+  --soft-shadow-lg: 0 22px 48px -8px rgba(17, 19, 18, 0.12), 0 6px 16px -2px rgba(17, 19, 18, 0.045);
 
   /* Legacy alias variables for backward compatibility */
   --vintage-bg: var(--soft-bg);
@@ -64,40 +82,57 @@
 }
 
 html.warm-dark {
-  /* Option 2: Porcelain & Cool Slate (Dark Mode — Midnight Slate 3-Layer Depth) */
-  --soft-bg: #080C14;
-  --soft-panel-bg: #101622;
-  --soft-sidebar: #101622;
-  --soft-surface: #182030;
-  --soft-surface-muted: #212B3D;
-  --soft-surface-subtle: #2A364B;
+  /* Dark Mode — Organic Obsidian Charcoal + Elevated Cards + Muted Forest Sage */
+  --soft-bg: #0F1110;
+  --soft-panel-bg: transparent;
+  --soft-sidebar: #0F1110;
+  --soft-surface: #181B19;
+  --soft-surface-muted: #222624;
+  --soft-surface-subtle: #2B302D;
 
-  --soft-border: rgba(248, 250, 252, 0.09);
-  --soft-border-strong: rgba(248, 250, 252, 0.18);
-  --soft-border-focus: #3B82F6;
-  --soft-inner-highlight: rgba(248, 250, 252, 0.065);
+  --soft-border: rgba(244, 245, 243, 0.08);
+  --soft-border-strong: rgba(244, 245, 243, 0.16);
+  --soft-border-focus: #639278;
+  --soft-inner-highlight: rgba(244, 245, 243, 0.06);
 
-  --soft-text: #F8FAFC;
-  --soft-text-muted: #94A3B8;
-  --soft-text-subtle: #64748B;
-  --soft-neutral-strong: #E2E8F0;
+  --soft-text: #F4F5F3;
+  --soft-text-muted: #9CA39E;
+  --soft-text-subtle: #6E7470;
+  --soft-neutral-strong: #E4E7E4;
 
-  --soft-accent: #212B3D;
-  --soft-accent-hover: #2A364B;
-  --soft-accent-text: #F8FAFC;
-  --soft-cta: #3B82F6;
-  --soft-cta-hover: #2563EB;
+  --soft-accent: #222624;
+  --soft-accent-hover: #2E3431;
+  --soft-accent-text: #F4F5F3;
+  --soft-cta: #526F5D;
+  --soft-cta-hover: #639278;
 
-  --soft-positive: #34D399;
-  --soft-positive-bg: rgba(16, 185, 129, 0.14);
-  --soft-negative: #F87171;
-  --soft-negative-bg: rgba(239, 68, 68, 0.14);
-  --soft-warn: #FBBF24;
-  --soft-warn-bg: rgba(245, 158, 11, 0.14);
+  --soft-positive: #639278;
+  --soft-positive-bg: rgba(99, 146, 120, 0.18);
+  --soft-negative: #E07D5A;
+  --soft-negative-bg: rgba(224, 125, 90, 0.16);
+  --soft-warn: #D8A85B;
+  --soft-warn-bg: rgba(216, 168, 91, 0.16);
 
-  --soft-shadow-xs: 0 1px 2px rgba(0, 0, 0, 0.3);
-  --soft-shadow-sm: 0 2px 6px rgba(0, 0, 0, 0.35), 0 1px 2px rgba(0, 0, 0, 0.25);
-  --soft-shadow-md: 0 8px 24px rgba(0, 0, 0, 0.48), 0 2px 6px rgba(0, 0, 0, 0.3);
+  --cat-mint: #639278;
+  --cat-mint-bg: rgba(99, 146, 120, 0.18);
+  --cat-coral: #E07D5A;
+  --cat-coral-bg: rgba(224, 125, 90, 0.16);
+  --cat-blue: #6BA3D6;
+  --cat-blue-bg: rgba(107, 163, 214, 0.16);
+  --cat-amber: #D8A85B;
+  --cat-amber-bg: rgba(216, 168, 91, 0.16);
+  --cat-lavender: #9C8ED9;
+  --cat-lavender-bg: rgba(156, 142, 217, 0.16);
+  --cat-olive: #89A86C;
+  --cat-olive-bg: rgba(137, 168, 108, 0.16);
+  --cat-rose: #C97E99;
+  --cat-rose-bg: rgba(201, 126, 153, 0.16);
+  --cat-teal: #5CA8AE;
+  --cat-teal-bg: rgba(92, 168, 174, 0.16);
+
+  --soft-shadow-xs: 0 1px 2px rgba(0, 0, 0, 0.35);
+  --soft-shadow-sm: 0 2px 8px rgba(0, 0, 0, 0.38), 0 1px 2px rgba(0, 0, 0, 0.25);
+  --soft-shadow-md: 0 10px 28px rgba(0, 0, 0, 0.5), 0 2px 6px rgba(0, 0, 0, 0.3);
   --soft-shadow-lg: 0 22px 48px rgba(0, 0, 0, 0.68);
 }
 
@@ -209,16 +244,16 @@ html.warm-dark .bg-\[\#5A7264\] {
 
 /* Muted Accent & Semantic Pills */
 .bg-\[\#6F7C6B\] {
-  background-color: #1E293B !important;
+  background-color: var(--soft-cta) !important;
   color: #FFFFFF !important;
 }
 
 html.warm-dark .bg-\[\#6F7C6B\] {
-  background-color: #334155 !important;
-  color: #F8FAFC !important;
+  background-color: var(--soft-cta) !important;
+  color: #FFFFFF !important;
 }
 
-/* Cobalt CTA Button Class (Option 2 Porcelain & Cool Slate) */
+/* Forest Green Hero Card & Primary CTA Classes */
 .soft-cta-btn {
   background-color: var(--soft-cta) !important;
   color: #FFFFFF !important;
@@ -229,20 +264,40 @@ html.warm-dark .bg-\[\#6F7C6B\] {
   background-color: var(--soft-cta-hover) !important;
 }
 
+.hero-forest-card {
+  background: linear-gradient(135deg, #526F5D 0%, #3F5949 100%) !important;
+  color: #FFFFFF !important;
+  border-color: rgba(255, 255, 255, 0.12) !important;
+}
+
+.hero-forest-card * {
+  border-color: rgba(255, 255, 255, 0.18) !important;
+}
+
+/* Pastel Icon Pill Tokens (Reference Video Distinct Category Colors) */
+.pastel-mint { background-color: var(--cat-mint-bg) !important; color: var(--cat-mint) !important; border-color: transparent !important; }
+.pastel-coral { background-color: var(--cat-coral-bg) !important; color: var(--cat-coral) !important; border-color: transparent !important; }
+.pastel-blue { background-color: var(--cat-blue-bg) !important; color: var(--cat-blue) !important; border-color: transparent !important; }
+.pastel-amber { background-color: var(--cat-amber-bg) !important; color: var(--cat-amber) !important; border-color: transparent !important; }
+.pastel-lavender { background-color: var(--cat-lavender-bg) !important; color: var(--cat-lavender) !important; border-color: transparent !important; }
+.pastel-olive { background-color: var(--cat-olive-bg) !important; color: var(--cat-olive) !important; border-color: transparent !important; }
+.pastel-rose { background-color: var(--cat-rose-bg) !important; color: var(--cat-rose) !important; border-color: transparent !important; }
+.pastel-teal { background-color: var(--cat-teal-bg) !important; color: var(--cat-teal) !important; border-color: transparent !important; }
+
 .bg-\[\#D05D0A\],
 .bg-\[\#B34E06\] {
-  background-color: #DC2626 !important;
+  background-color: var(--soft-negative) !important;
   color: #FFFFFF !important;
 }
 
 html.warm-dark .bg-\[\#D05D0A\],
 html.warm-dark .bg-\[\#B34E06\] {
-  background-color: #B91C1C !important;
+  background-color: var(--soft-negative) !important;
   color: #FFFFFF !important;
 }
 
 .hover\:bg-\[\#B34E06\]:hover {
-  background-color: #B91C1C !important;
+  background-color: #A64D2D !important;
 }
 
 .bg-\[\#E7A366\] {
@@ -383,7 +438,7 @@ select:focus,
 textarea:focus {
   background-color: var(--soft-surface) !important;
   border-color: var(--soft-cta) !important;
-  box-shadow: 0 0 0 3px rgba(37, 99, 235, 0.14) !important;
+  box-shadow: 0 0 0 3px rgba(82, 111, 93, 0.16) !important;
 }
 
 html.warm-dark input:not([type="checkbox"]):not([type="radio"]).bg-transparent,
@@ -396,16 +451,18 @@ select.bg-transparent {
 input:not([type="checkbox"]):not([type="radio"]):focus,
 html.warm-dark select:focus,
 html.warm-dark textarea:focus {
-  box-shadow: 0 0 0 3px rgba(59, 130, 246, 0.18) !important;
+  box-shadow: 0 0 0 3px rgba(99, 146, 120, 0.20) !important;
 }
 
-/* Soft UI Card Elevation with Top Specular Edge */
+/* Crisp Minimalist Floating Card Surfaces directly on Canvas */
 .rounded-2xl.bg-\[\#FFF9F6\],
 .rounded-3xl.bg-\[\#FFF9F6\],
 .rounded-2xl.bg-white,
 .rounded-3xl.bg-white,
 .from-\[\#FFF9F6\].rounded-3xl,
 .card-vintage {
+  border-radius: 22px !important;
+  border-color: var(--soft-border) !important;
   box-shadow: inset 0 1px 0 var(--soft-inner-highlight), var(--soft-shadow-sm) !important;
 }
 
@@ -807,36 +864,38 @@ html, body {
 }
 
 .right-shell-overlay-svg {
-  position: absolute;
-  inset: 0;
-  width: 100%;
-  height: 100%;
-  overflow: visible;
-  z-index: 45;
+  display: none !important;
+}
+
+.app-top-header {
+  background: transparent !important;
+  border-bottom: none !important;
+  box-shadow: none !important;
+  backdrop-filter: none !important;
 }
 
 @media (min-width: 768px) {
   .right-main-card {
-    height: calc(100dvh - 20px) !important;
-    margin: 10px 12px 10px 4px;
-    background: transparent;
-    filter: drop-shadow(0 8px 24px rgba(0, 0, 0, 0.045));
+    height: 100dvh !important;
+    margin: 0 !important;
+    background: transparent !important;
+    filter: none !important;
   }
   .right-main-clip-host {
-    clip-path: url(#rightShellClip);
-    -webkit-clip-path: url(#rightShellClip);
-    background-color: var(--soft-panel-bg);
-    padding-left: 12px;
+    clip-path: none !important;
+    -webkit-clip-path: none !important;
+    background-color: transparent !important;
+    padding-left: 8px;
   }
   .right-main-clip-host .app-top-header {
-    background-color: rgba(244, 245, 244, 0.92) !important;
+    background-color: transparent !important;
     box-shadow: none !important;
   }
   html.warm-dark .right-main-card {
-    filter: drop-shadow(0 12px 32px rgba(0, 0, 0, 0.6));
+    filter: none !important;
   }
   html.warm-dark .right-main-clip-host .app-top-header {
-    background-color: rgba(20, 20, 23, 0.92) !important;
+    background-color: transparent !important;
   }
 }
 
@@ -869,9 +928,9 @@ html, body {
 }
 
 html.warm-dark .sidebar-dock-btn {
-  background: #212B3D;
-  border-color: rgba(248, 250, 252, 0.09);
-  box-shadow: 0 2px 6px rgba(0, 0, 0, 0.35), inset 0 1px 0 rgba(248, 250, 252, 0.06);
+  background: #222624;
+  border-color: rgba(244, 245, 243, 0.08);
+  box-shadow: 0 2px 6px rgba(0, 0, 0, 0.35), inset 0 1px 0 rgba(244, 245, 243, 0.06);
 }
 
 .sidebar-dock-btn.sidebar-tab-idle:hover {
@@ -882,18 +941,18 @@ html.warm-dark .sidebar-dock-btn {
 
 .sidebar-dock-btn.sidebar-tab-active {
   transform: translate3d(27px, 0, 0) scale(1.06);
-  color: var(--soft-cta) !important;
+  color: var(--soft-text) !important;
   background: var(--soft-surface);
-  border-color: rgba(37, 99, 235, 0.24);
-  box-shadow: 0 6px 16px rgba(15, 23, 42, 0.10), 0 1px 3px rgba(37, 99, 235, 0.12), inset 0 1px 0 var(--soft-inner-highlight);
+  border-color: var(--soft-border-strong);
+  box-shadow: 0 6px 16px rgba(17, 19, 18, 0.10), 0 1px 3px rgba(17, 19, 18, 0.06), inset 0 1px 0 var(--soft-inner-highlight);
   z-index: 20;
 }
 
 html.warm-dark .sidebar-dock-btn.sidebar-tab-active {
-  background: #2A364B;
-  color: #60A5FA !important;
-  border-color: rgba(96, 165, 250, 0.32);
-  box-shadow: 0 6px 16px rgba(0, 0, 0, 0.5), inset 0 1px 0 rgba(248, 250, 252, 0.1);
+  background: #2B302D;
+  color: #F4F5F3 !important;
+  border-color: rgba(244, 245, 243, 0.18);
+  box-shadow: 0 6px 16px rgba(0, 0, 0, 0.5), inset 0 1px 0 rgba(244, 245, 243, 0.1);
 }
 
 @media (display-mode: standalone) and (min-width: 768px) {
@@ -930,7 +989,7 @@ html.warm-dark .sidebar-dock-btn.sidebar-tab-active {
 .ripple-wave {
   position: absolute;
   border-radius: 50%;
-  background: radial-gradient(circle, rgba(37, 99, 235, 0.18) 0%, rgba(37, 99, 235, 0) 70%);
+  background: radial-gradient(circle, rgba(82, 111, 93, 0.18) 0%, rgba(82, 111, 93, 0) 70%);
   transform: scale(0);
   pointer-events: none;
   animation: rippleSpread 0.5s cubic-bezier(0.22, 1, 0.36, 1) forwards;
@@ -1202,12 +1261,12 @@ html.warm-dark .custom-dropdown-trigger.active {
 }
 
 html.warm-dark .custom-dropdown-menu {
-  background: rgba(24, 32, 48, 0.96);
+  background: rgba(24, 27, 25, 0.96);
 }
 
 /* Studio Dark Leaflet Map */
 html.warm-dark .leaflet-container {
-  background: #0F172A;
+  background: #0F1110;
 }
 
 html.warm-dark .leaflet-tile-pane {

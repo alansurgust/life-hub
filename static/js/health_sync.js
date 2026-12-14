@@ -345,8 +345,8 @@
     };
 
     const tokens = typeof window.getChartThemeTokens === 'function' ? window.getChartThemeTokens() : null;
-    const bedColor = tokens ? tokens.accentPrimary : '#3E5247';
-    const wakeColor = tokens ? tokens.accentWarm : '#D05D0A';
+    const bedColor = tokens ? tokens.catLavender : '#6D5BA3';
+    const wakeColor = tokens ? tokens.catAmber : '#B07D35';
 
     _sleepChartInstance = new Chart(canvas.getContext('2d'), {
       type: 'line',
@@ -459,8 +459,8 @@
 
     const tokH = typeof window.getChartThemeTokens === 'function' ? window.getChartThemeTokens() : null;
     const stColors = (tokH && tokH.isDark)
-      ? { deep: '#F8FAFC', light: '#94A3B8', rem: '#475569', awake: '#F87171' }
-      : { deep: '#0F172A', light: '#475569', rem: '#94A3B8', awake: '#DC2626' };
+      ? { deep: '#9C8ED9', light: '#7B6DB8', rem: '#574C8A', awake: '#E07D5A' }
+      : { deep: '#4A3F7A', light: '#6D5BA3', rem: '#A899DA', awake: '#C25E3A' };
 
     if (legendEl) {
       legendEl.innerHTML = `
@@ -622,12 +622,13 @@
     const p = _periods[metric] || 'week';
     const off = _offsets[metric] || 0;
     const tokens = typeof window.getChartThemeTokens === 'function' ? window.getChartThemeTokens() : null;
-    const primaryBarCol = tokens ? tokens.accentPrimary : '#0F172A';
-    const secondaryBarCol = tokens ? tokens.accentSecondary : '#475569';
+    const stepsCol = tokens ? tokens.catMint : '#526F5D';
+    const sleepCol = tokens ? tokens.catLavender : '#6D5BA3';
+    const calCol = tokens ? tokens.catCoral : '#C25E3A';
 
     if (metric === 'steps') {
       const pd = buildCalendarPeriodData('steps', p, off);
-      _stepsChartInstance = renderPeriodBarChart('healthStepsChart', _stepsChartInstance, pd, primaryBarCol, 'steps', false);
+      _stepsChartInstance = renderPeriodBarChart('healthStepsChart', _stepsChartInstance, pd, stepsCol, 'steps', false);
       const lbl = document.getElementById('healthStepsPeriodLabel');
       const tot = document.getElementById('healthStepsSummaryTotal');
       const avg = document.getElementById('healthStepsSummaryAvg');
@@ -656,7 +657,7 @@
           renderSleepScheduleChart();
         } else {
           const pd = buildCalendarPeriodData('sleep', p, off);
-          _sleepChartInstance = renderPeriodBarChart('healthSleepChart', _sleepChartInstance, pd, primaryBarCol, 'hours', true);
+          _sleepChartInstance = renderPeriodBarChart('healthSleepChart', _sleepChartInstance, pd, sleepCol, 'hours', true);
           const lbl = document.getElementById('healthSleepPeriodLabel');
           const tot = document.getElementById('healthSleepSummaryTotal');
           const avg = document.getElementById('healthSleepSummaryAvg');
@@ -669,7 +670,7 @@
       }
     } else if (metric === 'calories') {
       const pd = buildCalendarPeriodData('calories', p, off);
-      _calChartInstance = renderPeriodBarChart('healthCaloriesChart', _calChartInstance, pd, secondaryBarCol, 'kcal', false);
+      _calChartInstance = renderPeriodBarChart('healthCaloriesChart', _calChartInstance, pd, calCol, 'kcal', false);
       const lbl = document.getElementById('healthCaloriesPeriodLabel');
       const tot = document.getElementById('healthCaloriesSummaryTotal');
       const avg = document.getElementById('healthCaloriesSummaryAvg');
@@ -812,7 +813,7 @@
           {
             label: 'Heart Rate Range (bpm)',
             data: rangeData,
-            backgroundColor: tokens ? tokens.accentSecondary : '#52525B',
+            backgroundColor: tokens ? tokens.catRose : '#9B536D',
             borderRadius: 6,
             borderSkipped: false,
             minBarLength: 5,
@@ -1339,17 +1340,17 @@
       const isSelected = _workoutsSelectedDate === dateKey;
       const isToday = todayKey === dateKey;
 
-      let cellClass = 'bg-[#FFF0E9]/60 border-[#BABDB2]/50 text-[#352116] hover:bg-[#F2E4DC] font-semibold';
+      let cellClass = 'bg-[#F4F3EF] border-transparent text-[#111312] hover:bg-[#EAE8E2] font-semibold';
       if (count >= 2) {
-        cellClass = 'bg-[#3E5247] border-[#26352D] text-[#FFF9F6] font-extrabold hover:opacity-95';
+        cellClass = 'bg-[#2E7A80] border-[#246267] text-white font-extrabold hover:opacity-95';
       } else if (count === 1) {
-        cellClass = 'bg-[#5A7264] border-[#3E5247] text-[#FFF9F6] font-bold hover:opacity-95';
+        cellClass = 'bg-[#526F5D] border-[#425B4C] text-white font-bold hover:opacity-95';
       } else if (isToday) {
-        cellClass = 'bg-[#EEF1ED] border-[#3E5247] text-[#352116] font-extrabold';
+        cellClass = 'bg-[#D8EBE4] border-[#526F5D] text-[#111312] font-extrabold';
       }
 
       if (isSelected) {
-        cellClass += ' ring-2 ring-[#D05D0A] ring-offset-1 shadow-xs';
+        cellClass += ' ring-2 ring-[#C25E3A] ring-offset-1 shadow-xs';
       }
 
       html += `
@@ -1554,7 +1555,7 @@
                 <div class="grid grid-cols-12 items-center gap-2 text-[11px] tabular-nums">
                   <div class="col-span-3 font-bold text-[#352116]">${escapeHtmlStr(s.label)}</div>
                   <div class="col-span-5 h-2.5 rounded-full bg-[#BABDB2]/30 overflow-hidden">
-                    <div class="h-full rounded-full bg-[#D05D0A]" style="width: ${pct}%"></div>
+                    <div class="h-full rounded-full bg-[#2E7A80]" style="width: ${pct}%"></div>
                   </div>
                   <div class="col-span-4 text-right font-bold text-[#3E5247]">${escapeHtmlStr(s.pace_label || '--')} · ${s.avg_speed_kmh} km/h</div>
                 </div>
@@ -1567,9 +1568,9 @@
 
     container.innerHTML = cHtml;
     const wt = typeof window.getChartThemeTokens === 'function' ? window.getChartThemeTokens() : null;
-    if (spd.length) renderWorkoutAreaChart('workoutChartSpeed', labels, spd, wt ? (wt.accentCobalt || wt.accentPrimary) : '#2563EB', wt && wt.isDark ? 'rgba(59,130,246,0.16)' : 'rgba(37,99,235,0.10)', 'km/h');
-    if (alt.length) renderWorkoutAreaChart('workoutChartElev', labels, alt, wt ? wt.accentSecondary : '#52525B', wt && wt.isDark ? 'rgba(161,161,170,0.14)' : 'rgba(82,82,91,0.10)', 'm');
-    if (hr.length) renderWorkoutAreaChart('workoutChartHr', labels, hr, wt ? wt.accentWarm : '#DC2626', wt && wt.isDark ? 'rgba(248,113,113,0.16)' : 'rgba(220,38,38,0.12)', 'bpm');
+    if (spd.length) renderWorkoutAreaChart('workoutChartSpeed', labels, spd, wt ? wt.catBlue : '#3B6B9B', wt && wt.isDark ? 'rgba(107,163,214,0.16)' : 'rgba(59,107,155,0.12)', 'km/h');
+    if (alt.length) renderWorkoutAreaChart('workoutChartElev', labels, alt, wt ? wt.catMint : '#526F5D', wt && wt.isDark ? 'rgba(99,146,120,0.16)' : 'rgba(82,111,93,0.12)', 'm');
+    if (hr.length) renderWorkoutAreaChart('workoutChartHr', labels, hr, wt ? wt.catRose : '#9B536D', wt && wt.isDark ? 'rgba(201,126,153,0.16)' : 'rgba(155,83,109,0.12)', 'bpm');
   }
 
   function renderWorkoutDetail(w) {
@@ -1775,12 +1776,12 @@
         _workoutLeafletMap = map;
         L.tileLayer('https://{s}.tile.openstreetmap.org/{z}/{x}/{y}.png', { maxZoom: 19 }).addTo(map);
         if (pts.length > 1) {
-          const line = L.polyline(pts, { color: '#2563EB', weight: 4, opacity: 0.9 }).addTo(map);
-          L.circleMarker(pts[0], { radius: 5, color: '#059669', fillColor: '#059669', fillOpacity: 1 }).addTo(map);
-          L.circleMarker(pts[pts.length - 1], { radius: 5, color: '#DC2626', fillColor: '#DC2626', fillOpacity: 1 }).addTo(map);
+          const line = L.polyline(pts, { color: '#526F5D', weight: 4, opacity: 0.92 }).addTo(map);
+          L.circleMarker(pts[0], { radius: 5, color: '#2D6A4F', fillColor: '#2D6A4F', fillOpacity: 1 }).addTo(map);
+          L.circleMarker(pts[pts.length - 1], { radius: 5, color: '#C25E3A', fillColor: '#C25E3A', fillOpacity: 1 }).addTo(map);
           map.fitBounds(line.getBounds(), { padding: [18, 18] });
         } else if (startLl) {
-          L.circleMarker([Number(startLl[0]), Number(startLl[1])], { radius: 6, color: '#2563EB', fillColor: '#2563EB', fillOpacity: 1 }).addTo(map);
+          L.circleMarker([Number(startLl[0]), Number(startLl[1])], { radius: 6, color: '#526F5D', fillColor: '#526F5D', fillOpacity: 1 }).addTo(map);
         }
         setTimeout(() => { try { map.invalidateSize(); } catch (_) {} }, 120);
       }).catch((err) => {

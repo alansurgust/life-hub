@@ -100,23 +100,6 @@ function _renderSidebarWaveSvg(notchY) {
     'Z',
   ].join(' ');
   capPath.setAttribute('d', capsuleD);
-
-  // Unified Rounded Right Panel seamless SVG clip-path & continuous border
-  const rightShell = document.getElementById('rightMainShell');
-  const rSvg = document.getElementById('rightShellOverlaySvg');
-  const rClipPath = document.getElementById('rightShellClipPath');
-  const rBorderPath = document.getElementById('rightShellBorderPath');
-  if (rightShell && rSvg && rClipPath && rBorderPath) {
-    const rRect = rightShell.getBoundingClientRect();
-    if (rRect.width > 120 && rRect.height > 120) {
-      rSvg.setAttribute('viewBox', `0 0 ${rRect.width} ${rRect.height}`);
-      const cxLocal = (sbRect.left + 60) - rRect.left;
-      const cyLocal = (sbRect.top + cy) - rRect.top;
-      const shellD = _buildRoundedRightShellPath(rRect.width, rRect.height, 26, cxLocal, cyLocal, R, rf);
-      rClipPath.setAttribute('d', shellD);
-      rBorderPath.setAttribute('d', shellD);
-    }
-  }
 }
 
 function updateSlidingPills(activeTabKey, instant = false) {
@@ -253,7 +236,7 @@ function triggerDopamineCheck(element, x, y) {
     y = rect.top + rect.height / 2;
   }
 
-  const colors = ['#0F172A', '#2563EB', '#475569', '#059669', '#334155', '#64748B'];
+  const colors = ['#526F5D', '#C25E3A', '#3B6B9B', '#B07D35', '#6D5BA3', '#9B536D'];
   for (let i = 0; i < 6; i++) {
     const angle = (i / 6) * 2 * Math.PI + (Math.random() * 0.4 - 0.2);
     const dist = 24 + Math.random() * 18;
@@ -356,12 +339,12 @@ function displayTodoCategory(name) {
 }
 
 const VINTAGE_CATEGORY_PALETTE = {
-  'Công việc': { color: '#0F172A', bg: '#EDF1F5', border: '#CBD5E1', chartColor: '#0F172A', dot: 'bg-[#0F172A]' },
-  'Học tập': { color: '#1D4ED8', bg: '#EFF6FF', border: '#BFDBFE', chartColor: '#2563EB', dot: 'bg-[#2563EB]' },
-  'Sức khỏe': { color: '#059669', bg: '#ECFDF5', border: '#A7F3D0', chartColor: '#10B981', dot: 'bg-[#10B981]' },
-  'Cá nhân': { color: '#334155', bg: '#EDF1F5', border: '#CBD5E1', chartColor: '#475569', dot: 'bg-[#475569]' },
-  'Tài chính': { color: '#D97706', bg: '#FFFBEB', border: '#FDE68A', chartColor: '#F59E0B', dot: 'bg-[#F59E0B]' },
-  'Khác': { color: '#64748B', bg: '#F4F7FA', border: '#E2E8F0', chartColor: '#94A3B8', dot: 'bg-[#94A3B8]' }
+  'Công việc': { color: '#3B6B9B', bg: '#D7E5F0', border: '#B9D0E3', chartColor: '#3B6B9B', dot: 'bg-[#3B6B9B]' },
+  'Học tập': { color: '#6D5BA3', bg: '#E6E0F5', border: '#D0C6EC', chartColor: '#6D5BA3', dot: 'bg-[#6D5BA3]' },
+  'Sức khỏe': { color: '#526F5D', bg: '#D8EBE4', border: '#B8D8CC', chartColor: '#526F5D', dot: 'bg-[#526F5D]' },
+  'Cá nhân': { color: '#9B536D', bg: '#F2DCE4', border: '#E4C2CF', chartColor: '#9B536D', dot: 'bg-[#9B536D]' },
+  'Tài chính': { color: '#B07D35', bg: '#F3E6CE', border: '#E5D1AE', chartColor: '#B07D35', dot: 'bg-[#B07D35]' },
+  'Khác': { color: '#2E7A80', bg: '#D9E8EE', border: '#BAD3DD', chartColor: '#2E7A80', dot: 'bg-[#2E7A80]' }
 };
 
 function getCategoryBadgeHtml(catName) {
@@ -1642,8 +1625,8 @@ function renderTodoCharts(stats) {
             {
               label: 'Completed',
               data: completedData,
-              backgroundColor: theme ? theme.accentPrimary : '#18181B',
-              hoverBackgroundColor: theme ? theme.accentPrimary : '#27272A',
+              backgroundColor: theme ? theme.catMint : '#526F5D',
+              hoverBackgroundColor: theme ? theme.catMint : '#425B4C',
               borderRadius: { topLeft: 6, topRight: 6, bottomLeft: 0, bottomRight: 0 },
               borderSkipped: 'bottom',
               borderWidth: 0,
@@ -1656,8 +1639,8 @@ function renderTodoCharts(stats) {
             {
               label: 'Carried over',
               data: backlogData,
-              backgroundColor: '#71717A',
-              hoverBackgroundColor: '#52525B',
+              backgroundColor: theme ? theme.catCoral : '#C25E3A',
+              hoverBackgroundColor: theme ? theme.catCoral : '#A64D2D',
               borderRadius: function(ctx) {
                 const idx = ctx.dataIndex;
                 const topVal = (ctx.chart.data.datasets[2]?.data?.[idx]) || 0;
@@ -1676,8 +1659,8 @@ function renderTodoCharts(stats) {
             {
               label: 'New today',
               data: newData,
-              backgroundColor: '#D4D4D8',
-              hoverBackgroundColor: '#A1A1AA',
+              backgroundColor: theme ? theme.catAmber : '#B07D35',
+              hoverBackgroundColor: theme ? theme.catAmber : '#966A2C',
               borderRadius: { topLeft: 6, topRight: 6, bottomLeft: 0, bottomRight: 0 },
               borderSkipped: 'bottom',
               borderWidth: 0,
@@ -2635,15 +2618,15 @@ function renderHabitAreaChart(chartData) {
   const gradHeight = canvas.clientHeight || 180;
   const gradient = ctx.createLinearGradient(0, 0, 0, gradHeight);
   if (habitTheme && habitTheme.isDark) {
-    gradient.addColorStop(0, 'rgba(244, 244, 245, 0.24)');
-    gradient.addColorStop(0.65, 'rgba(244, 244, 245, 0.06)');
-    gradient.addColorStop(1, 'rgba(244, 244, 245, 0.0)');
+    gradient.addColorStop(0, 'rgba(99, 146, 120, 0.28)');
+    gradient.addColorStop(0.65, 'rgba(99, 146, 120, 0.08)');
+    gradient.addColorStop(1, 'rgba(99, 146, 120, 0.0)');
   } else {
-    gradient.addColorStop(0, 'rgba(24, 24, 27, 0.16)');
-    gradient.addColorStop(0.65, 'rgba(24, 24, 27, 0.04)');
-    gradient.addColorStop(1, 'rgba(24, 24, 27, 0.0)');
+    gradient.addColorStop(0, 'rgba(82, 111, 93, 0.22)');
+    gradient.addColorStop(0.65, 'rgba(82, 111, 93, 0.06)');
+    gradient.addColorStop(1, 'rgba(82, 111, 93, 0.0)');
   }
-  const lineCol = habitTheme ? habitTheme.accentPrimary : '#18181B';
+  const lineCol = habitTheme ? habitTheme.catMint : '#526F5D';
   habitCharts.area = new Chart(ctx, {
     type: 'line',
     data: {
