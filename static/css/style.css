@@ -897,6 +897,45 @@ html, body {
   html.warm-dark .right-main-clip-host .app-top-header {
     background-color: transparent !important;
   }
+
+  /* Locked Fixed Two-Column Calendar Layout (Zero Outer Scroll & Zero Shifting) */
+  body.calendar-locked-view #mainScrollArea {
+    overflow: hidden !important;
+    height: 100% !important;
+  }
+  body.calendar-locked-view #mainScrollArea > main {
+    height: 100% !important;
+    padding-top: 8px !important;
+    padding-bottom: 14px !important;
+    display: flex !important;
+    flex-direction: column !important;
+    overflow: hidden !important;
+  }
+  body.calendar-locked-view #section-calendar {
+    flex: 1 1 0% !important;
+    min-height: 0 !important;
+    height: 100% !important;
+    overflow: hidden !important;
+    display: flex !important;
+    flex-direction: column !important;
+  }
+  body.calendar-locked-view #calendarSplitLayout {
+    flex: 1 1 0% !important;
+    min-height: 0 !important;
+    height: 100% !important;
+    overflow: hidden !important;
+  }
+}
+
+.calendar-locked-panel {
+  transform: none !important;
+  animation: none !important;
+  transition: border-color 150ms ease, box-shadow 150ms ease !important;
+}
+
+.calendar-locked-scroll {
+  scrollbar-gutter: stable;
+  overscroll-behavior: contain;
 }
 
 .sidebar-dock-stack {

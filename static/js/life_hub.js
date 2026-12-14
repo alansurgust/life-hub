@@ -694,6 +694,7 @@ function switchLifeTab(tabName) {
   // Reset scroll to top immediately on container and window
   const scrollArea = document.getElementById('mainScrollArea');
   if (scrollArea) scrollArea.scrollTop = 0;
+  document.body.classList.toggle('calendar-locked-view', tabName === 'calendar');
   window.scrollTo(0, 0);
   document.documentElement.scrollTop = 0;
   document.body.scrollTop = 0;
@@ -821,7 +822,7 @@ function switchLifeTab(tabName) {
   const oldBoxes = getBoxChildren(oldSec);
 
   const triggerSectionStagger = (sec) => {
-    if (!sec) return;
+    if (!sec || sec.id === 'section-calendar') return;
     if (typeof window.matchMedia === 'function' && window.matchMedia('(prefers-reduced-motion: reduce)').matches) return;
     const targets = [];
     Array.from(sec.children).forEach((el) => {
@@ -857,14 +858,16 @@ function switchLifeTab(tabName) {
   const showNewSection = () => {
     if (currentTransitionId !== tabSwitchTransitionId) return;
 
-    // Reset scroll to top & lock outer scroll only on Calendar tab
+    // Reset scroll to top & lock outer scroll completely on Calendar tab
     const sa = document.getElementById('mainScrollArea');
     if (sa) {
       sa.scrollTop = 0;
       if (tabName === 'calendar') {
-        sa.classList.add('lg:overflow-y-hidden');
+        document.body.classList.add('calendar-locked-view');
+        sa.classList.add('md:overflow-y-hidden', 'lg:overflow-y-hidden');
       } else {
-        sa.classList.remove('lg:overflow-y-hidden');
+        document.body.classList.remove('calendar-locked-view');
+        sa.classList.remove('md:overflow-y-hidden', 'lg:overflow-y-hidden');
       }
     }
     window.scrollTo(0, 0);

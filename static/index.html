@@ -64,7 +64,7 @@
     }
   </script>
   <script src="/static/vendor/lucide.min.js"></script>
-  <link rel="stylesheet" href="/static/css/style.css?v=2.87.0">
+  <link rel="stylesheet" href="/static/css/style.css?v=2.87.1">
   <style>
     /* Video-Matched Dark Mode base (detailed tokens in style.css) */
     html.warm-dark body { background-color: #0F1110 !important; color: #F4F5F3 !important; }
@@ -1769,60 +1769,60 @@
     </section>
 
     <!-- ================= SECTION 3C: UNIFIED LIFE CALENDAR ================= -->
-    <section id="section-calendar" class="hidden space-y-5">
-      <div class="grid grid-cols-1 lg:grid-cols-12 gap-5 items-stretch lg:h-[calc(100dvh-7.5rem)]">
-        <!-- Left 8 cols: Month Grid -->
-        <div class="lg:col-span-8 bg-[#FFF9F6] rounded-2xl border border-[#BABDB2] p-4 sm:p-5 shadow-2xs flex flex-col gap-3 min-h-0 overflow-hidden">
-          <div class="flex flex-wrap items-center justify-between gap-3 border-b border-[#BABDB2]/70 pb-3">
-            <div class="flex items-center gap-2">
-              <button type="button" onclick="changeCalendarMonth(-1)" class="p-1.5 rounded-xl bg-[#FFF0E9] hover:bg-[#F2E4DC] border border-[#BABDB2] text-[#352116] cursor-pointer" title="Previous month">
+    <section id="section-calendar" class="hidden space-y-4">
+      <div id="calendarSplitLayout" class="grid grid-cols-1 md:grid-cols-12 gap-5 items-stretch h-full min-h-0">
+        <!-- Left 8 cols: Month Grid (Fixed Height & Position) -->
+        <div id="calendarLeftPanel" class="calendar-locked-panel md:col-span-8 bg-[#FFF9F6] rounded-2xl border border-[#BABDB2] p-4 sm:p-5 shadow-2xs flex flex-col gap-3 h-full min-h-0 overflow-hidden">
+          <div class="shrink-0 flex items-center justify-between gap-2 border-b border-[#BABDB2]/70 pb-3 flex-nowrap">
+            <div class="flex items-center gap-2 shrink-0">
+              <button type="button" onclick="changeCalendarMonth(-1)" class="p-1.5 rounded-xl bg-[#FFF0E9] hover:bg-[#F2E4DC] border border-[#BABDB2] text-[#352116] cursor-pointer shrink-0" title="Previous month">
                 <i data-lucide="chevron-left" class="w-4 h-4"></i>
               </button>
-              <h3 id="calMonthTitle" class="text-base font-extrabold text-[#352116] min-w-[140px] text-center">December 2026</h3>
-              <button type="button" onclick="changeCalendarMonth(1)" class="p-1.5 rounded-xl bg-[#FFF0E9] hover:bg-[#F2E4DC] border border-[#BABDB2] text-[#352116] cursor-pointer" title="Next month">
+              <h3 id="calMonthTitle" class="text-base font-extrabold text-[#352116] w-[148px] text-center truncate shrink-0">December 2026</h3>
+              <button type="button" onclick="changeCalendarMonth(1)" class="p-1.5 rounded-xl bg-[#FFF0E9] hover:bg-[#F2E4DC] border border-[#BABDB2] text-[#352116] cursor-pointer shrink-0" title="Next month">
                 <i data-lucide="chevron-right" class="w-4 h-4"></i>
               </button>
-              <button type="button" onclick="goCalendarToday()" class="px-3 py-1.5 rounded-xl bg-[#EEF1ED] hover:bg-[#E2E8E0] border border-[#CFD5CE] text-xs font-bold text-[#3E5247] cursor-pointer">Today</button>
+              <button type="button" onclick="goCalendarToday()" class="px-3 py-1.5 rounded-xl bg-[#EEF1ED] hover:bg-[#E2E8E0] border border-[#CFD5CE] text-xs font-bold text-[#3E5247] cursor-pointer shrink-0 whitespace-nowrap">Today</button>
             </div>
 
-            <div class="flex flex-wrap items-center gap-1.5">
-              <div class="inline-flex rounded-xl bg-[#F2E4DC] p-0.5 border border-[#BABDB2]">
-                <button id="calViewBtn_month" onclick="setCalendarViewMode('month')" class="px-2.5 py-1 rounded-lg text-[11px] font-bold bg-[#352116] text-[#FFF9F6] transition cursor-pointer">Month</button>
-                <button id="calViewBtn_week" onclick="setCalendarViewMode('week')" class="px-2.5 py-1 rounded-lg text-[11px] font-bold text-[#6F7C6B] hover:text-[#352116] transition cursor-pointer">Week</button>
+            <div class="flex items-center gap-1.5 shrink-0 min-w-0">
+              <div class="inline-flex rounded-xl bg-[#F2E4DC] p-0.5 border border-[#BABDB2] shrink-0">
+                <button id="calViewBtn_month" onclick="setCalendarViewMode('month')" class="px-2.5 py-1 rounded-lg text-[11px] font-bold bg-[#352116] text-[#FFF9F6] transition cursor-pointer whitespace-nowrap">Month</button>
+                <button id="calViewBtn_week" onclick="setCalendarViewMode('week')" class="px-2.5 py-1 rounded-lg text-[11px] font-bold text-[#6F7C6B] hover:text-[#352116] transition cursor-pointer whitespace-nowrap">Week</button>
               </div>
-              <span id="calGoogleStatusBadge" class="text-[11px] px-2.5 py-1 rounded-full bg-[#F2E4DC] text-[#6F7C6B] font-semibold border border-[#BABDB2]">Google: Checking...</span>
+              <span id="calGoogleStatusBadge" class="hidden sm:inline-block text-[11px] px-2.5 py-1 rounded-full bg-[#F2E4DC] text-[#6F7C6B] font-semibold border border-[#BABDB2] max-w-[165px] truncate shrink-0">Google: Checking...</span>
             </div>
           </div>
 
-          <div class="flex flex-wrap items-center justify-between gap-2">
-            <div class="flex flex-wrap items-center gap-1.5">
-              <button type="button" id="calFilter_all" onclick="setCalendarFilter('all')" class="px-3 py-1 rounded-xl text-xs font-bold bg-[#3E5247] text-[#FFF9F6] cursor-pointer">All</button>
-              <button type="button" id="calFilter_gcal" onclick="setCalendarFilter('gcal')" class="px-3 py-1 rounded-xl text-xs font-semibold bg-[#FFF0E9] text-[#3E5247] border border-[#BABDB2] cursor-pointer">Google Calendar</button>
-              <button type="button" id="calFilter_task" onclick="setCalendarFilter('task')" class="px-3 py-1 rounded-xl text-xs font-semibold bg-[#FFF0E9] text-[#6F7C6B] border border-[#BABDB2] cursor-pointer">Tasks</button>
-              <button type="button" id="calFilter_subscription" onclick="setCalendarFilter('subscription')" class="px-3 py-1 rounded-xl text-xs font-semibold bg-[#FFF0E9] text-[#D05D0A] border border-[#BABDB2] cursor-pointer">Subscriptions</button>
-              <button type="button" id="calFilter_birthday" onclick="setCalendarFilter('birthday')" class="px-3 py-1 rounded-xl text-xs font-semibold bg-[#FFF0E9] text-[#B34E06] border border-[#BABDB2] cursor-pointer">Birthdays</button>
+          <div class="shrink-0 flex items-center justify-between gap-2 flex-nowrap">
+            <div class="flex items-center gap-1.5 flex-nowrap overflow-x-auto min-w-0">
+              <button type="button" id="calFilter_all" onclick="setCalendarFilter('all')" class="px-3 py-1 rounded-xl text-xs font-bold bg-[#3E5247] text-[#FFF9F6] cursor-pointer shrink-0 whitespace-nowrap">All</button>
+              <button type="button" id="calFilter_gcal" onclick="setCalendarFilter('gcal')" class="px-3 py-1 rounded-xl text-xs font-semibold bg-[#FFF0E9] text-[#3E5247] border border-[#BABDB2] cursor-pointer shrink-0 whitespace-nowrap">Google</button>
+              <button type="button" id="calFilter_task" onclick="setCalendarFilter('task')" class="px-3 py-1 rounded-xl text-xs font-semibold bg-[#FFF0E9] text-[#6F7C6B] border border-[#BABDB2] cursor-pointer shrink-0 whitespace-nowrap">Tasks</button>
+              <button type="button" id="calFilter_subscription" onclick="setCalendarFilter('subscription')" class="px-3 py-1 rounded-xl text-xs font-semibold bg-[#FFF0E9] text-[#D05D0A] border border-[#BABDB2] cursor-pointer shrink-0 whitespace-nowrap">Subs</button>
+              <button type="button" id="calFilter_birthday" onclick="setCalendarFilter('birthday')" class="px-3 py-1 rounded-xl text-xs font-semibold bg-[#FFF0E9] text-[#B34E06] border border-[#BABDB2] cursor-pointer shrink-0 whitespace-nowrap">Birthdays</button>
             </div>
-            <span id="calCountsSummary" class="text-[11px] text-[#6F7C6B] font-semibold"></span>
+            <span id="calCountsSummary" class="hidden xl:inline-block text-[11px] text-[#6F7C6B] font-semibold truncate shrink-0"></span>
           </div>
 
-          <div id="calMonthHeaderRow" class="grid grid-cols-7 gap-1.5 text-center text-[11px] font-bold text-[#6F7C6B] uppercase tracking-wider pt-1">
+          <div id="calMonthHeaderRow" class="shrink-0 grid grid-cols-7 gap-1.5 text-center text-[11px] font-bold text-[#6F7C6B] uppercase tracking-wider pt-1">
             <div>Mon</div><div>Tue</div><div>Wed</div><div>Thu</div><div>Fri</div><div>Sat</div><div>Sun</div>
           </div>
-          <div id="unifiedCalendarGrid" class="grid grid-cols-7 gap-1.5 flex-1 min-h-0 overflow-y-auto"></div>
-          <div id="unifiedCalendarWeekGrid" class="hidden flex-1 min-h-0 overflow-auto"></div>
+          <div id="unifiedCalendarGrid" class="calendar-locked-scroll grid grid-cols-7 gap-1.5 flex-1 min-h-0 overflow-y-auto" style="grid-auto-rows: minmax(76px, 1fr);"></div>
+          <div id="unifiedCalendarWeekGrid" class="calendar-locked-scroll hidden flex-1 min-h-0 overflow-auto"></div>
         </div>
 
-        <!-- Right 4 cols: Selected Day -->
-        <div class="lg:col-span-4 flex flex-col min-h-0">
-          <div class="bg-[#FFF9F6] rounded-2xl border border-[#BABDB2] p-5 shadow-2xs flex flex-col gap-3 flex-1 min-h-0">
-            <div class="flex items-center justify-between border-b border-[#BABDB2]/70 pb-2.5 shrink-0">
-              <div>
+        <!-- Right 4 cols: Selected Day (Fixed Height & Position) -->
+        <div id="calendarRightPanel" class="calendar-locked-panel md:col-span-4 flex flex-col h-full min-h-0 overflow-hidden">
+          <div class="bg-[#FFF9F6] rounded-2xl border border-[#BABDB2] p-5 shadow-2xs flex flex-col gap-3 flex-1 h-full min-h-0 overflow-hidden">
+            <div class="flex items-center justify-between gap-2 border-b border-[#BABDB2]/70 pb-2.5 shrink-0">
+              <div class="min-w-0">
                 <div class="text-[11px] font-bold text-[#6F7C6B] uppercase tracking-wider">Selected Day</div>
-                <h4 id="calSelectedDateLabel" class="text-base font-extrabold text-[#352116]">Today</h4>
+                <h4 id="calSelectedDateLabel" class="text-base font-extrabold text-[#352116] truncate">Today</h4>
               </div>
-              <button type="button" onclick="openCalendarEventModal(calState.selectedDate)" class="px-3 py-1.5 rounded-xl bg-[#3E5247] hover:bg-[#2F4037] text-[#FFF9F6] text-xs font-bold cursor-pointer">+ Add</button>
+              <button type="button" onclick="openCalendarEventModal(calState.selectedDate)" class="soft-cta-btn px-3 py-1.5 rounded-xl text-xs font-bold cursor-pointer shrink-0 whitespace-nowrap">+ Add</button>
             </div>
-            <div id="calSelectedDayList" class="space-y-2 flex-1 min-h-0 overflow-y-auto pr-1"></div>
+            <div id="calSelectedDayList" class="calendar-locked-scroll space-y-2 flex-1 min-h-0 overflow-y-auto pr-1"></div>
           </div>
         </div>
       </div>
@@ -2842,9 +2842,9 @@
 
   <!-- Application Logic -->
   <script src="/static/js/app.js?v=3.9.4"></script>
-  <script src="/static/js/life_hub.js?v=3.10.9"></script>
+  <script src="/static/js/life_hub.js?v=3.10.10"></script>
   <script src="/static/js/realtime_sync.js?v=1.0.0"></script>
-  <script src="/static/js/calendar_budgets.js?v=3.8.5"></script>
+  <script src="/static/js/calendar_budgets.js?v=3.8.6"></script>
   <script src="/static/js/hust_academic.js?v=3.9.2"></script>
   <script src="/static/js/location_tracker.js?v=1.0.5"></script>
   <script src="/static/js/journal_timeline.js?v=1.0.0"></script>

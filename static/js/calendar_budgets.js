@@ -153,9 +153,9 @@ function setCalendarFilter(f) {
     const btn = document.getElementById(`calFilter_${key}`);
     if (!btn) return;
     if (key === f) {
-      btn.className = 'px-3 py-1 rounded-xl text-xs font-bold bg-[#3E5247] text-[#FFF9F6] cursor-pointer';
+      btn.className = 'px-3 py-1 rounded-xl text-xs font-bold bg-[#3E5247] text-[#FFF9F6] cursor-pointer shrink-0 whitespace-nowrap';
     } else {
-      btn.className = 'px-3 py-1 rounded-xl text-xs font-semibold bg-[#FFF0E9] text-[#6F7C6B] border border-[#BABDB2] cursor-pointer';
+      btn.className = 'px-3 py-1 rounded-xl text-xs font-semibold bg-[#FFF0E9] text-[#6F7C6B] border border-[#BABDB2] cursor-pointer shrink-0 whitespace-nowrap';
     }
   });
   renderUnifiedCalendar();
@@ -184,11 +184,11 @@ function renderUnifiedCalendar() {
   const gBadge = document.getElementById('calGoogleStatusBadge');
   if (gBadge) {
     if (calState.googleConnected) {
-      gBadge.textContent = calState.lastSync ? `Synced • ${calState.lastSync}` : 'Google Calendar: Connected';
-      gBadge.className = 'text-[11px] px-2.5 py-1 rounded-full bg-[#EEF1ED] text-[#3E5247] font-bold border border-[#CFD5CE]';
+      gBadge.textContent = calState.lastSync ? `Synced • ${calState.lastSync}` : 'Google Calendar';
+      gBadge.className = 'hidden sm:inline-block text-[11px] px-2.5 py-1 rounded-full bg-[#EEF1ED] text-[#3E5247] font-bold border border-[#CFD5CE] max-w-[165px] truncate shrink-0';
     } else {
-      gBadge.textContent = calState.lastSync ? `Saved in Turso (${calState.lastSync})` : 'Turso Local Calendar';
-      gBadge.className = 'text-[11px] px-2.5 py-1 rounded-full bg-[#FCF0E3] text-[#D05D0A] font-semibold border border-[#E7A366]';
+      gBadge.textContent = calState.lastSync ? `Local (${calState.lastSync})` : 'Local Calendar';
+      gBadge.className = 'hidden sm:inline-block text-[11px] px-2.5 py-1 rounded-full bg-[#FCF0E3] text-[#D05D0A] font-semibold border border-[#E7A366] max-w-[165px] truncate shrink-0';
     }
   }
 
@@ -263,11 +263,11 @@ function renderUnifiedCalendar() {
         const more = dayEvents.length > 3 ? `<div class="text-[10px] font-bold text-[#6F7C6B] px-1">+${dayEvents.length - 3} more</div>` : '';
 
         cells.push(`
-          <div onclick="selectCalendarDay('${dateIso}')"${holidayTitle} class="min-h-[68px] rounded-xl border p-1.5 cursor-pointer transition flex flex-col gap-1 ${borderCls}">
-            <div class="flex items-center justify-between">
+          <div onclick="selectCalendarDay('${dateIso}')"${holidayTitle} class="h-full min-h-[72px] rounded-xl border p-1.5 cursor-pointer transition flex flex-col gap-1 overflow-hidden ${borderCls}">
+            <div class="flex items-center justify-between shrink-0">
               <span class="text-xs font-extrabold ${isToday ? 'px-1.5 py-0.5 rounded-md bg-[#D05D0A] text-white' : (isHoliday ? 'text-[#203329]' : 'text-[#352116]')}">${d}</span>
             </div>
-            <div class="space-y-0.5 overflow-hidden">${chips}${more}</div>
+            <div class="space-y-0.5 overflow-hidden flex-1 min-h-0">${chips}${more}</div>
           </div>
         `);
       }
