@@ -540,9 +540,8 @@ async def check_and_send_daily_briefings() -> int:
         except Exception as cmp_err:
             logger.debug(f"[Location Compact] Daily error: {cmp_err}")
     else:
-        from app.ai.telegram_bot import synthesize_and_save_daily_journal
-        j_msg, _ = await synthesize_and_save_daily_journal(today_iso)
-        text = f"{build_evening_summary()}\n\n{j_msg}"
+        # 21:30 evening check-in summarizes today's Finance/Tasks/Habits; N-1 Journal runs separately at 20:00 after Health sync
+        text = build_evening_summary()
         # Remind user to sleep before 22:45 if sleep habit is unchecked today
         try:
             conn_sl = get_db_connection()

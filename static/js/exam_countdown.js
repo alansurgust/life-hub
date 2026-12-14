@@ -21,30 +21,48 @@
 
       if (badgeEl) {
         if (next && next.days_until !== null && next.days_until !== undefined) {
-          badgeEl.textContent = `Còn ${next.days_until} ngày tới môn đầu`;
+          badgeEl.textContent = next.days_until === 0 ? 'Thi hôm nay' : `Còn ${next.days_until} ngày`;
+        } else if (exams.length) {
+          badgeEl.textContent = `${exams.length} môn`;
         } else {
-          badgeEl.textContent = 'Không có lịch thi sắp tới';
+          badgeEl.textContent = 'Chưa có lịch thi';
         }
       }
 
       if (!exams.length) {
-        listEl.innerHTML = '<div class="text-xs text-[#9BA59D] py-2">Chưa có lịch thi nào được đồng bộ.</div>';
+        listEl.innerHTML = '<div class="text-xs text-[#9BA59D] py-2">Chưa có lịch thi.</div>';
         return;
       }
 
       listEl.innerHTML = exams
         .map((ex) => {
           const dParts = String(ex.date || '').split('-');
-          const dShort = dParts.length === 3 ? `${dParts[2]}/${dParts[1]}` : ex.date;
-          const loc = ex.location ? ` • ${escHtml(ex.location)}` : '';
-          const daysTxt = ex.days_until === 0 ? 'Hôm nay' : `Còn ${ex.days_until} ngày`;
+          const dShort = dParts.length === 3 ? `${dParts[2]}/${dParts[1]}` : (ex.date || 'Chưa chốt ngày');
+          const timeStr = ex.start_time
+            ? (ex.end_time ? ` · ${escHtml(ex.start_time)}–${escHtml(ex.end_time)}` : ` · ${escHtml(ex.start_time)}`)
+            : '';
+          const loc = ex.location ? ` · ${escHtml(ex.location)}` : '';
+          const typeTag = ex.exam_type_label ? `<span class="ml-1.5 text-[10px] font-semibold text-[#6F7C6B]">· ${escHtml(ex.exam_type_label)}</span>` : '';
+          let daysTxt = 'Sắp xếp';
+          let badgeCls = 'bg-[#F4F3EF] text-[#6E726E]';
+          if (ex.days_until === 0) {
+            daysTxt = 'Hôm nay';
+            badgeCls = 'pastel-coral';
+          } else if (ex.days_until === 1) {
+            daysTxt = 'Ngày mai';
+            badgeCls = 'pastel-coral';
+          } else if (ex.days_until !== null && ex.days_until !== undefined) {
+            daysTxt = `Còn ${ex.days_until} ngày`;
+            badgeCls = 'pastel-mint';
+          }
+          const titleClean = String(ex.title || '').replace(/^📝\s*Thi\s*CK:\s*/i, '');
           return `
-            <div class="w-full flex items-center justify-between gap-2 p-2.5 rounded-xl bg-[#F2E4DC]/40 border border-[#BABDB2]/60 text-xs">
+            <div onclick="switchLifeTab('study')" class="w-full flex items-center justify-between gap-2 p-2.5 rounded-2xl bg-[#F4F3EF] hover:bg-[#EAE8E2] text-xs cursor-pointer transition">
               <div class="flex-1 min-w-0">
-                <div class="font-bold text-[#352116] leading-snug break-words">${escHtml(ex.title.replace('📝 Thi CK: ', ''))}</div>
-                <div class="text-[11px] text-[#6F7C6B] leading-snug break-words">${escHtml(dShort)} (${escHtml(ex.start_time)}–${escHtml(ex.end_time)})${loc}</div>
+                <div class="font-bold text-[#352116] leading-snug break-words">${escHtml(titleClean)}${typeTag}</div>
+                <div class="text-[11px] text-[#6F7C6B] leading-snug break-words mt-0.5">${escHtml(dShort)}${timeStr}${loc}</div>
               </div>
-              <span class="px-2 py-0.5 rounded-full bg-[#EEF1ED] text-[#3E5247] font-bold text-[11px] shrink-0 whitespace-nowrap">${daysTxt}</span>
+              <span class="px-2.5 py-0.5 rounded-full ${badgeCls} font-bold text-[11px] shrink-0 whitespace-nowrap">${daysTxt}</span>
             </div>
           `;
         })

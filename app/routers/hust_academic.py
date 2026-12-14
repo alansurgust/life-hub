@@ -580,34 +580,34 @@ def get_hust_exam_countdown():
     today_iso = today.isoformat()
     conn = get_db_connection()
     try:
-        rows = conn.execute(
-            """
-            SELECT date, start_time, end_time, title, location, description
-            FROM calendar_events
-            WHERE date >= ? AND (title LIKE '%Thi CK%' OR title LIKE '%Lịch thi%' OR description LIKE '%Lịch thi%')
-            ORDER BY date ASC, start_time ASC
-            LIMIT 20
-            """,
-            (today_iso,),
-        ).fetchall()
+        raw_exams = _load_upcoming_hust_exams(conn)
         exams = []
-        for r in rows:
-            d_str = str(r["date"] or "")[:10]
-            try:
-                days_until = (datetime.date.fromisoformat(d_str) - today).days
-            except Exception:
-                days_until = None
+        for ex in raw_exams:
+            d_str = str(ex.get("date") or "").strip()[:10]
+            days_until = ex.get("days_until")
+            if days_until is not None and days_until < 0:
+                continue
+            course_name = str(ex.get("course_name") or "").strip()
+            course_code = str(ex.get("course_code") or "").strip()
+            display_title = f"{course_name} ({course_code})" if course_code else course_name
             exams.append({
+                "id": ex.get("id"),
                 "date": d_str,
-                "start_time": str(r["start_time"] or ""),
-                "end_time": str(r["end_time"] or ""),
-                "title": str(r["title"] or ""),
-                "location": str(r["location"] or ""),
+                "start_time": str(ex.get("start_time") or ""),
+                "end_time": str(ex.get("end_time") or ""),
+                "title": display_title or str(ex.get("title") or "Kỳ thi"),
+                "course_name": course_name,
+                "course_code": course_code,
+                "exam_type": str(ex.get("exam_type") or "midterm"),
+                "exam_type_label": str(ex.get("exam_type_label") or ""),
+                "location": str(ex.get("location") or ""),
+                "topics": str(ex.get("topics") or ""),
                 "days_until": days_until,
             })
+        next_exam = next((e for e in exams if e.get("days_until") is not None), exams[0] if exams else None)
         return {
             "today": today_iso,
-            "next_exam": exams[0] if exams else None,
+            "next_exam": next_exam,
             "exams": exams,
         }
     finally:

@@ -258,16 +258,16 @@ function renderUnifiedCalendar() {
 
         const chips = dayEvents.slice(0, 3).map(ev => {
           const st = _calBadgeStyle(ev.source);
-          return `<div class="truncate px-1.5 py-0.5 rounded-md border text-[10px] font-semibold leading-tight ${st.chip}">${_calEsc(ev.title)}</div>`;
+          return `<div class="truncate px-2 py-0.5 rounded-md border text-[11px] sm:text-xs font-semibold leading-tight ${st.chip}">${_calEsc(ev.title)}</div>`;
         }).join('');
-        const more = dayEvents.length > 3 ? `<div class="text-[10px] font-bold text-[#6F7C6B] px-1">+${dayEvents.length - 3} more</div>` : '';
+        const more = dayEvents.length > 3 ? `<div class="text-[11px] font-bold text-[#6F7C6B] px-1">+${dayEvents.length - 3} more</div>` : '';
 
         cells.push(`
-          <div onclick="selectCalendarDay('${dateIso}')"${holidayTitle} class="h-full min-h-[72px] rounded-xl border p-1.5 cursor-pointer transition flex flex-col gap-1 overflow-hidden ${borderCls}">
+          <div onclick="selectCalendarDay('${dateIso}')"${holidayTitle} class="h-full min-h-[84px] rounded-xl border p-2 cursor-pointer transition flex flex-col gap-1 overflow-hidden ${borderCls}">
             <div class="flex items-center justify-between shrink-0">
-              <span class="text-xs font-extrabold ${isToday ? 'px-1.5 py-0.5 rounded-md bg-[#D05D0A] text-white' : (isHoliday ? 'text-[#203329]' : 'text-[#352116]')}">${d}</span>
+              <span class="text-xs sm:text-sm font-extrabold ${isToday ? 'px-1.5 py-0.5 rounded-md bg-[#D05D0A] text-white' : (isHoliday ? 'text-[#203329]' : 'text-[#352116]')}">${d}</span>
             </div>
-            <div class="space-y-0.5 overflow-hidden flex-1 min-h-0">${chips}${more}</div>
+            <div class="space-y-1 overflow-hidden flex-1 min-h-0">${chips}${more}</div>
           </div>
         `);
       }
@@ -300,17 +300,17 @@ function renderUnifiedCalendar() {
           ? `<button type="button" onclick="openEditCalendarEvent('${_calEsc(ev.id)}')" class="text-[10px] text-[#6F7C6B] hover:text-[#3E5247] px-1 cursor-pointer" title="Edit">✎</button><button type="button" onclick="deleteCalendarEvent('${_calEsc(ev.id)}')" class="text-[10px] text-[#9BA59D] hover:text-[#D05D0A] px-1 cursor-pointer" title="Remove">✕</button>`
           : '';
         return `
-          <div class="p-2.5 rounded-xl border bg-[#FFF0E9]/60 border-[#BABDB2]/80 space-y-1">
+          <div class="p-3 rounded-xl border bg-[#FFF0E9]/60 border-[#BABDB2]/80 space-y-1.5">
             <div class="flex items-center justify-between gap-2">
-              <span class="px-2 py-0.5 rounded-md border text-[10px] font-bold ${st.chip}">${st.tag}</span>
+              <span class="px-2 py-0.5 rounded-md border text-[11px] font-bold ${st.chip}">${st.tag}</span>
               <div class="flex items-center gap-1">
-                <span class="text-[11px] font-semibold text-[#6F7C6B]">${_calEsc(ev.time)}</span>
+                <span class="text-xs font-semibold text-[#6F7C6B]">${_calEsc(ev.time)}</span>
                 ${delBtn}
               </div>
             </div>
-            <div class="text-xs font-extrabold text-[#352116]">${_calEsc(ev.title)}</div>
-            ${ev.subtitle ? `<div class="text-[11px] text-[#6F7C6B]">${_calEsc(ev.subtitle)}</div>` : ''}
-            ${ev.location ? `<div class="text-[11px] text-[#3E5247]">📍 ${_calEsc(ev.location)}</div>` : ''}
+            <div class="text-[13px] sm:text-sm font-extrabold text-[#352116] leading-snug">${_calEsc(ev.title)}</div>
+            ${ev.subtitle ? `<div class="text-xs text-[#6F7C6B]">${_calEsc(ev.subtitle)}</div>` : ''}
+            ${ev.location ? `<div class="text-xs text-[#3E5247]">📍 ${_calEsc(ev.location)}</div>` : ''}
           </div>
         `;
       }).join('');

@@ -150,7 +150,40 @@ function updateSlidingPills(activeTabKey, instant = false) {
   _sidebarWaveRafId = requestAnimationFrame(step);
 }
 
+function initSidebarHoverTooltips() {
+  if (window._sidebarHoverTooltipInit) return;
+  window._sidebarHoverTooltipInit = true;
+  let tip = document.getElementById('sidebarHoverTooltip');
+  if (!tip) {
+    tip = document.createElement('div');
+    tip.id = 'sidebarHoverTooltip';
+    tip.className = 'sidebar-hover-pill-tooltip hidden';
+    document.body.appendChild(tip);
+  }
+  const hideTip = () => {
+    tip.classList.remove('visible');
+    tip.classList.add('hidden');
+  };
+  document.querySelectorAll('#appSidebar .sidebar-dock-btn[data-tooltip]').forEach((btn) => {
+    btn.addEventListener('mouseenter', () => {
+      if (window.innerWidth < 768) return;
+      const text = btn.getAttribute('data-tooltip');
+      if (!text) return;
+      const rect = btn.getBoundingClientRect();
+      tip.textContent = text;
+      tip.style.left = `${Math.round(rect.right + 12)}px`;
+      tip.style.top = `${Math.round(rect.top + rect.height / 2)}px`;
+      tip.classList.remove('hidden');
+      requestAnimationFrame(() => tip.classList.add('visible'));
+    });
+    btn.addEventListener('mouseleave', hideTip);
+    btn.addEventListener('click', hideTip);
+  });
+  window.addEventListener('scroll', hideTip, { passive: true });
+}
+
 document.addEventListener('DOMContentLoaded', () => {
+  initSidebarHoverTooltips();
   const syncInstant = () => updateSlidingPills(lifeState.currentTab || 'dashboard', true);
   requestAnimationFrame(syncInstant);
   setTimeout(syncInstant, 80);
@@ -3783,6 +3816,7 @@ async function handleHeaderBackupUpload(event) {
 // =========================================================================
 function enhanceSelectElement(selectEl) {
   if (!selectEl || selectEl.dataset.customEnhanced === 'true') return;
+  if (selectEl.classList.contains('hidden') || selectEl.hasAttribute('hidden') || selectEl.dataset.noEnhance === 'true') return;
   if (!selectEl.parentNode) return;
 
   const isFullWidth = selectEl.classList.contains('w-full') || 
@@ -3958,6 +3992,7 @@ function closeAllCustomDropdowns() {
 function syncCustomDropdown(selectIdOrEl) {
   const el = typeof selectIdOrEl === 'string' ? document.getElementById(selectIdOrEl) : selectIdOrEl;
   if (!el) return;
+  if (el.classList.contains('hidden') || el.hasAttribute('hidden') || el.dataset.noEnhance === 'true') return;
   const wrapper = el.closest('.custom-dropdown-container');
   if (!wrapper) {
     enhanceSelectElement(el);
@@ -3970,6 +4005,7 @@ function syncCustomDropdown(selectIdOrEl) {
 
 function syncAllCustomSelects() {
   document.querySelectorAll('select').forEach(s => {
+    if (s.classList.contains('hidden') || s.hasAttribute('hidden') || s.dataset.noEnhance === 'true') return;
     if (s.dataset.customEnhanced === 'true') {
       syncCustomDropdown(s);
     } else {

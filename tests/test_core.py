@@ -2270,6 +2270,146 @@ class TestLifeHubCore(unittest.TestCase):
         finally:
             conn.close()
 
+    def test_hust_exam_countdown_reads_hust_exams_table(self):
+        import datetime
+        import tempfile
+        from unittest.mock import patch
+        from app.routers import hust_academic
+
+        vn_tz = datetime.timezone(datetime.timedelta(hours=7))
+        future_date = (datetime.datetime.now(vn_tz).date() + datetime.timedelta(days=5)).isoformat()
+
+        with tempfile.TemporaryDirectory() as tmpdir:
+            db_path = os.path.join(tmpdir, "test_countdown.db")
+
+            def _make_conn():
+                c = sqlite3.connect(db_path)
+                c.row_factory = sqlite3.Row
+                return c
+
+            c_init = _make_conn()
+            c_init.executescript(
+                """
+                CREATE TABLE hust_exams (
+                    id INTEGER PRIMARY KEY AUTOINCREMENT,
+                    course_code TEXT DEFAULT '',
+                    course_name TEXT NOT NULL,
+                    exam_type TEXT DEFAULT 'midterm',
+                    date TEXT DEFAULT '',
+                    start_time TEXT DEFAULT '',
+                    end_time TEXT DEFAULT '',
+                    location TEXT DEFAULT '',
+                    topics TEXT DEFAULT '',
+                    notes TEXT DEFAULT '',
+                    source TEXT DEFAULT 'manual',
+                    created_at DATETIME DEFAULT CURRENT_TIMESTAMP,
+                    updated_at DATETIME DEFAULT CURRENT_TIMESTAMP
+                );
+                CREATE TABLE calendar_events (
+                    id INTEGER PRIMARY KEY AUTOINCREMENT,
+                    title TEXT NOT NULL,
+                    description TEXT DEFAULT '',
+                    date TEXT NOT NULL,
+                    start_time TEXT DEFAULT '',
+                    end_time TEXT DEFAULT '',
+                    location TEXT DEFAULT ''
+                );
+                """
+            )
+            c_init.execute(
+                "INSERT INTO hust_exams (course_code, course_name, exam_type, date, start_time, location) VALUES (?, ?, ?, ?, ?, ?)",
+                ("ME2011", "Đồ họa kỹ thuật II", "final", future_date, "09:30", "D3-201"),
+            )
+            c_init.commit()
+            c_init.close()
+
+            with patch.object(hust_academic, "get_db_connection", side_effect=_make_conn):
+                res = hust_academic.get_hust_exam_countdown()
+            self.assertEqual(len(res["exams"]), 1)
+            self.assertEqual(res["exams"][0]["course_code"], "ME2011")
+            self.assertEqual(res["exams"][0]["days_until"], 5)
+            self.assertIsNotNone(res["next_exam"])
+            self.assertEqual(res["next_exam"]["exam_type_label"], "Cuối kì")
+
+    def test_auto_journal_runs_at_20h_for_yesterday(self):
+        import asyncio
+        import datetime
+        import tempfile
+        from unittest.mock import patch
+        from app.ai import daily_journal
+
+        vn_tz = datetime.timezone(datetime.timedelta(hours=7))
+
+        with tempfile.TemporaryDirectory() as tmpdir:
+            db_path = os.path.join(tmpdir, "test_journal_20h.db")
+
+            def _make_conn():
+                c = sqlite3.connect(db_path)
+                c.row_factory = sqlite3.Row
+                return c
+
+            c_init = _make_conn()
+            c_init.executescript(
+                """
+                CREATE TABLE settings (key TEXT PRIMARY KEY, value TEXT);
+                CREATE TABLE journal_entries (
+                    id INTEGER PRIMARY KEY AUTOINCREMENT,
+                    date TEXT UNIQUE NOT NULL,
+                    title TEXT DEFAULT '',
+                    mood TEXT DEFAULT 'good',
+                    gratitude TEXT DEFAULT '',
+                    improvement TEXT DEFAULT '',
+                    content TEXT DEFAULT '',
+                    updated_at DATETIME DEFAULT CURRENT_TIMESTAMP
+                );
+                CREATE TABLE health_metrics (date TEXT PRIMARY KEY, steps INTEGER DEFAULT 0, sleep_minutes INTEGER DEFAULT 0);
+                """
+            )
+            c_init.execute("INSERT INTO health_metrics (date, steps, sleep_minutes) VALUES ('2026-12-13', 9800, 450)")
+            c_init.commit()
+            c_init.close()
+
+            class _DtMidday(datetime.datetime):
+                @classmethod
+                def now(cls, tz=None):
+                    return datetime.datetime(2026, 12, 14, 12, 5, tzinfo=vn_tz)
+
+            class _DtEvening(datetime.datetime):
+                @classmethod
+                def now(cls, tz=None):
+                    return datetime.datetime(2026, 12, 14, 20, 5, tzinfo=vn_tz)
+
+            captured_dates = []
+
+            async def _fake_synth(target_date=None, skip_if_exists=False, override_mood=None):
+                captured_dates.append(target_date)
+                return f"ok:{target_date}", {"date": target_date}
+
+            def _fake_get_setting(k, env_key="", default=None):
+                c = _make_conn()
+                try:
+                    r = c.execute("SELECT value FROM settings WHERE key = ?", (k,)).fetchone()
+                    return r["value"] if r else default
+                finally:
+                    c.close()
+
+            with (
+                patch.object(daily_journal, "get_db_connection", side_effect=_make_conn),
+                patch.object(daily_journal, "get_setting", side_effect=_fake_get_setting),
+                patch.object(daily_journal, "synthesize_and_save_daily_journal", side_effect=_fake_synth),
+            ):
+                with patch.object(daily_journal.datetime, "datetime", _DtMidday):
+                    self.assertIsNone(asyncio.run(daily_journal.check_and_run_midday_journal()))
+                self.assertEqual(captured_dates, [])
+
+                with (
+                    patch.object(daily_journal.datetime, "datetime", _DtEvening),
+                    patch("app.ai.telegram_bot._get_bot_token", return_value=""),
+                ):
+                    out_date = asyncio.run(daily_journal.check_and_run_midday_journal())
+                self.assertEqual(out_date, "2026-12-13")
+                self.assertEqual(captured_dates, ["2026-12-13"])
+
 
 if __name__ == "__main__":
     unittest.main()

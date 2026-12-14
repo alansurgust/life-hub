@@ -339,9 +339,9 @@ def auto_tick_diary_habit(conn, target_date: str) -> List[str]:
 
 
 async def check_and_run_midday_journal() -> Optional[str]:
-    """Run automated previous-day journal synthesis around 12:00 VN time (accounts for 1-day Health sync delay)."""
+    """Run automated previous-day (N-1) journal synthesis at >= 20:00 VN time once Health sync for N-1 is uploaded."""
     now_vn = datetime.datetime.now(VN_TZ)
-    if now_vn.hour != 12:
+    if now_vn.hour < 20:
         return None
     yesterday_iso = (now_vn.date() - datetime.timedelta(days=1)).isoformat()
     last_done = (get_setting("last_auto_journal_date", "last_auto_journal_date") or "").strip()
@@ -389,4 +389,17 @@ async def check_and_run_midday_journal() -> Optional[str]:
         conn.commit()
     finally:
         conn.close()
+
+    if tg_msg:
+        try:
+            from app.ai.telegram_bot import _get_allowed_chat_ids, _get_bot_token, send_telegram_message
+            if _get_bot_token():
+                for cid in _get_allowed_chat_ids():
+                    await send_telegram_message(cid, tg_msg)
+        except Exception as tg_err:
+            logger.debug(f"[20h Journal Telegram Notify] Skipped: {tg_err}")
+
     return yesterday_iso if tg_msg else None
+
+
+check_and_run_evening_yesterday_journal = check_and_run_midday_journal

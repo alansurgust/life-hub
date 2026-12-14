@@ -64,7 +64,7 @@
     }
   </script>
   <script src="/static/vendor/lucide.min.js"></script>
-  <link rel="stylesheet" href="/static/css/style.css?v=2.87.1">
+  <link rel="stylesheet" href="/static/css/style.css?v=2.88.0">
   <style>
     /* Video-Matched Dark Mode base (detailed tokens in style.css) */
     html.warm-dark body { background-color: #0F1110 !important; color: #F4F5F3 !important; }
@@ -103,53 +103,53 @@
       <div id="sidebarCapsuleInner" class="sidebar-dock-stack relative z-10 flex flex-col items-center">
         <nav class="sidebar-nav-list flex flex-col items-center relative select-none">
           <div id="sidebarNavPill" class="hidden" aria-hidden="true"></div>
-          <button onclick="switchLifeTab('dashboard')" id="navTabDashboard" title="Overview" class="sidebar-dock-btn sidebar-tab-active tap-spring">
+          <button onclick="switchLifeTab('dashboard')" id="navTabDashboard" data-tooltip="Overview" aria-label="Overview" class="sidebar-dock-btn sidebar-tab-active tap-spring">
             <i data-lucide="layout-dashboard" class="w-4 h-4"></i>
             <span class="hidden" id="sidebarDashBadge">Live</span>
           </button>
 
-          <button onclick="switchLifeTab('finance')" id="navTabFinance" title="Finance" class="sidebar-dock-btn sidebar-tab-idle tap-spring">
+          <button onclick="switchLifeTab('finance')" id="navTabFinance" data-tooltip="Finance" aria-label="Finance" class="sidebar-dock-btn sidebar-tab-idle tap-spring">
             <i data-lucide="wallet" class="w-4 h-4"></i>
           </button>
 
-          <button onclick="switchLifeTab('subscriptions')" id="navTabSubscriptions" title="Subscriptions" class="sidebar-dock-btn sidebar-tab-idle tap-spring">
+          <button onclick="switchLifeTab('subscriptions')" id="navTabSubscriptions" data-tooltip="Subscriptions" aria-label="Subscriptions" class="sidebar-dock-btn sidebar-tab-idle tap-spring">
             <i data-lucide="repeat" class="w-4 h-4"></i>
           </button>
 
-          <button onclick="switchLifeTab('calendar')" id="navTabCalendar" title="Calendar" class="sidebar-dock-btn sidebar-tab-idle tap-spring">
+          <button onclick="switchLifeTab('calendar')" id="navTabCalendar" data-tooltip="Calendar" aria-label="Calendar" class="sidebar-dock-btn sidebar-tab-idle tap-spring">
             <i data-lucide="calendar-days" class="w-4 h-4"></i>
           </button>
 
-          <button onclick="switchLifeTab('todos')" id="navTabTodos" title="Planner" class="sidebar-dock-btn sidebar-tab-idle tap-spring">
+          <button onclick="switchLifeTab('todos')" id="navTabTodos" data-tooltip="Planner" aria-label="Planner" class="sidebar-dock-btn sidebar-tab-idle tap-spring">
             <i data-lucide="check-square" class="w-4 h-4"></i>
             <span class="hidden" id="sidebarTodosBadge">0</span>
           </button>
 
-          <button onclick="switchLifeTab('routes')" id="navTabRoutes" title="Routes" class="sidebar-dock-btn sidebar-tab-idle tap-spring">
+          <button onclick="switchLifeTab('routes')" id="navTabRoutes" data-tooltip="Routes" aria-label="Routes" class="sidebar-dock-btn sidebar-tab-idle tap-spring">
             <i data-lucide="map-pin" class="w-4 h-4"></i>
           </button>
 
-          <button onclick="switchLifeTab('health')" id="navTabHealth" title="Health" class="sidebar-dock-btn sidebar-tab-idle tap-spring">
+          <button onclick="switchLifeTab('health')" id="navTabHealth" data-tooltip="Health" aria-label="Health" class="sidebar-dock-btn sidebar-tab-idle tap-spring">
             <i data-lucide="heart-pulse" class="w-4 h-4"></i>
           </button>
 
-          <button onclick="switchLifeTab('study')" id="navTabStudy" title="HUST" class="sidebar-dock-btn sidebar-tab-idle tap-spring">
+          <button onclick="switchLifeTab('study')" id="navTabStudy" data-tooltip="HUST" aria-label="HUST" class="sidebar-dock-btn sidebar-tab-idle tap-spring">
             <i data-lucide="graduation-cap" class="w-4 h-4"></i>
           </button>
 
-          <button onclick="switchLifeTab('english')" id="navTabEnglish" title="English" class="sidebar-dock-btn sidebar-tab-idle tap-spring">
+          <button onclick="switchLifeTab('english')" id="navTabEnglish" data-tooltip="English" aria-label="English" class="sidebar-dock-btn sidebar-tab-idle tap-spring">
             <i data-lucide="mic" class="w-4 h-4"></i>
           </button>
 
-          <button onclick="switchLifeTab('journal')" id="navTabJournal" title="Journal" class="sidebar-dock-btn sidebar-tab-idle tap-spring">
+          <button onclick="switchLifeTab('journal')" id="navTabJournal" data-tooltip="Journal" aria-label="Journal" class="sidebar-dock-btn sidebar-tab-idle tap-spring">
             <i data-lucide="book-open" class="w-4 h-4"></i>
           </button>
 
-          <button onclick="openSettingsModal()" id="sidebarSettingsBtn" title="Settings & SePay" class="sidebar-dock-btn sidebar-tab-idle tap-spring">
+          <button onclick="openSettingsModal()" id="sidebarSettingsBtn" data-tooltip="Settings" aria-label="Settings" class="sidebar-dock-btn sidebar-tab-idle tap-spring">
             <i data-lucide="settings" class="w-4 h-4"></i>
           </button>
 
-          <button id="sidebarLockBtn" onclick="lockAppNow()" title="Lock App (PIN)" class="hidden sidebar-dock-btn sidebar-tab-idle tap-spring">
+          <button id="sidebarLockBtn" onclick="lockAppNow()" data-tooltip="Lock App" aria-label="Lock App" class="hidden sidebar-dock-btn sidebar-tab-idle tap-spring">
             <i data-lucide="lock" class="w-4 h-4"></i>
           </button>
         </nav>
@@ -288,7 +288,7 @@
                 </button>
                 <div id="healthDateDropdownMenu" class="hidden absolute left-1/2 -translate-x-1/2 mt-2 w-48 bg-[#FFF9F6] rounded-2xl shadow-xl border border-[#BABDB2] p-1.5 z-50 text-xs max-h-64 overflow-y-auto dropdown-enter"></div>
               </div>
-              <select id="dashHealthDateSelect" onchange="renderSelectedHealthDay()" class="hidden"></select>
+              <select id="dashHealthDateSelect" data-no-enhance="true" onchange="renderSelectedHealthDay()" class="hidden"></select>
               <button type="button" onclick="shiftSelectedHealthDay(1)" title="Next day" class="w-8 h-8 flex items-center justify-center rounded-xl bg-[#FFF9F6] hover:bg-[#F2E4DC] border border-[#BABDB2] text-[#352116] shadow-2xs transition cursor-pointer">
                 <i data-lucide="chevron-right" class="w-4 h-4"></i>
               </button>
@@ -1805,24 +1805,24 @@
             <span id="calCountsSummary" class="hidden xl:inline-block text-[11px] text-[#6F7C6B] font-semibold truncate shrink-0"></span>
           </div>
 
-          <div id="calMonthHeaderRow" class="shrink-0 grid grid-cols-7 gap-1.5 text-center text-[11px] font-bold text-[#6F7C6B] uppercase tracking-wider pt-1">
+          <div id="calMonthHeaderRow" class="shrink-0 grid grid-cols-7 gap-2 text-center text-xs font-extrabold text-[#6F7C6B] uppercase tracking-wider pt-1">
             <div>Mon</div><div>Tue</div><div>Wed</div><div>Thu</div><div>Fri</div><div>Sat</div><div>Sun</div>
           </div>
-          <div id="unifiedCalendarGrid" class="calendar-locked-scroll grid grid-cols-7 gap-1.5 flex-1 min-h-0 overflow-y-auto" style="grid-auto-rows: minmax(76px, 1fr);"></div>
+          <div id="unifiedCalendarGrid" class="calendar-locked-scroll grid grid-cols-7 gap-2 flex-1 min-h-0 overflow-y-auto" style="grid-auto-rows: minmax(88px, 1fr);"></div>
           <div id="unifiedCalendarWeekGrid" class="calendar-locked-scroll hidden flex-1 min-h-0 overflow-auto"></div>
         </div>
 
         <!-- Right 4 cols: Selected Day (Fixed Height & Position) -->
         <div id="calendarRightPanel" class="calendar-locked-panel md:col-span-4 flex flex-col h-full min-h-0 overflow-hidden">
           <div class="bg-[#FFF9F6] rounded-2xl border border-[#BABDB2] p-5 shadow-2xs flex flex-col gap-3 flex-1 h-full min-h-0 overflow-hidden">
-            <div class="flex items-center justify-between gap-2 border-b border-[#BABDB2]/70 pb-2.5 shrink-0">
+            <div class="flex items-center justify-between gap-2 border-b border-[#BABDB2]/70 pb-3 shrink-0">
               <div class="min-w-0">
-                <div class="text-[11px] font-bold text-[#6F7C6B] uppercase tracking-wider">Selected Day</div>
-                <h4 id="calSelectedDateLabel" class="text-base font-extrabold text-[#352116] truncate">Today</h4>
+                <div class="text-xs font-bold text-[#6F7C6B] uppercase tracking-wider">Selected Day</div>
+                <h4 id="calSelectedDateLabel" class="text-lg font-extrabold text-[#352116] truncate">Today</h4>
               </div>
-              <button type="button" onclick="openCalendarEventModal(calState.selectedDate)" class="soft-cta-btn px-3 py-1.5 rounded-xl text-xs font-bold cursor-pointer shrink-0 whitespace-nowrap">+ Add</button>
+              <button type="button" onclick="openCalendarEventModal(calState.selectedDate)" class="soft-cta-btn px-3.5 py-2 rounded-xl text-xs sm:text-sm font-bold cursor-pointer shrink-0 whitespace-nowrap">+ Add</button>
             </div>
-            <div id="calSelectedDayList" class="calendar-locked-scroll space-y-2 flex-1 min-h-0 overflow-y-auto pr-1"></div>
+            <div id="calSelectedDayList" class="calendar-locked-scroll space-y-2.5 flex-1 min-h-0 overflow-y-auto pr-1"></div>
           </div>
         </div>
       </div>
@@ -2842,13 +2842,13 @@
 
   <!-- Application Logic -->
   <script src="/static/js/app.js?v=3.9.4"></script>
-  <script src="/static/js/life_hub.js?v=3.10.10"></script>
+  <script src="/static/js/life_hub.js?v=3.11.0"></script>
   <script src="/static/js/realtime_sync.js?v=1.0.0"></script>
-  <script src="/static/js/calendar_budgets.js?v=3.8.6"></script>
+  <script src="/static/js/calendar_budgets.js?v=3.8.7"></script>
   <script src="/static/js/hust_academic.js?v=3.9.2"></script>
   <script src="/static/js/location_tracker.js?v=1.0.5"></script>
   <script src="/static/js/journal_timeline.js?v=1.0.0"></script>
-  <script src="/static/js/exam_countdown.js?v=1.0.0"></script>
+  <script src="/static/js/exam_countdown.js?v=1.0.1"></script>
   <script src="/static/js/health_sync.js?v=2.5.4"></script>
   <script src="/static/js/english_tracker.js?v=3.6.3"></script>
   <script src="/static/js/system_health.js"></script>
