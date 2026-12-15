@@ -64,7 +64,7 @@
     }
   </script>
   <script src="/static/vendor/lucide.min.js"></script>
-  <link rel="stylesheet" href="/static/css/style.css?v=2.94.0">
+  <link rel="stylesheet" href="/static/css/style.css?v=2.95.0">
   <style>
     /* Video-Matched Dark Mode base & Zero-Flash PIN Prelock */
     html.warm-dark body { background-color: #0F1110 !important; color: #F4F5F3 !important; }
@@ -576,60 +576,77 @@
         <!-- ================= SECTION 1: FINANCE ================= -->
         <section id="section-finance" class="hidden space-y-6">
 
-    <!-- KPI Metric Summary Cards (3 Cards) -->
+    <!-- KPI Metric Summary Cards (BoardUI Footer Variant - 3 Cards) -->
     <div class="grid grid-cols-1 md:grid-cols-3 gap-4 sm:gap-5">
-      
-      <!-- Total Expense -->
-      <div class="bg-[#FFF9F6] p-5 sm:p-6 rounded-2xl border border-[#BABDB2] shadow-2xs card-hover relative overflow-hidden flex flex-col justify-between">
-        <div class="flex items-center justify-between mb-3">
-          <span class="text-xs font-bold text-[#6F7C6B] uppercase tracking-wider">Expenses</span>
-          <div class="w-10 h-10 rounded-full pastel-coral flex items-center justify-center">
+
+      <!-- 1. Total Expense -->
+      <section class="bui-stat-card">
+        <div class="flex w-full items-start justify-between gap-2.5 p-2">
+          <span class="bui-stat-tile bui-stat-tile-orange">
             <i data-lucide="arrow-up-right" class="w-5 h-5"></i>
+          </span>
+          <div class="bui-stat-hint-wrap">
+            <button type="button" onclick="this.parentElement.classList.toggle('is-open')" aria-label="About Expenses" class="w-5 h-5 rounded-full text-[#9BA09B] hover:text-[#352116] flex items-center justify-center transition cursor-pointer">
+              <i data-lucide="info" class="w-4 h-4"></i>
+            </button>
+            <div class="bui-stat-hint-tip" role="tooltip">Net spending this period after subtracting excluded refunds.</div>
           </div>
         </div>
-        <div class="text-2xl sm:text-[28px] font-extrabold text-[#352116] tabular-nums tracking-tight my-1" id="cardTotalExpense">0 ₫</div>
-        <div class="mt-3 flex items-center gap-2 text-xs text-[#6F7C6B] font-semibold">
-          <span class="w-2 h-2 rounded-full bg-[#C25E3A] shrink-0"></span>
-          <span id="cardExpenseCount">0 items</span>
+        <div class="flex flex-col gap-0.5 px-2 pt-2.5 pb-3.5">
+          <p class="truncate text-xs font-semibold text-[#6F7C6B]">Total expenses</p>
+          <p id="cardTotalExpense" class="text-2xl sm:text-[26px] font-bold text-[#352116] tabular-nums tracking-tight whitespace-nowrap leading-tight">0 ₫</p>
         </div>
-        <div id="cardExpenseForecast" class="mt-1 text-[11px] font-semibold text-[#6F7C6B] hidden"></div>
-      </div>
+        <div class="bui-stat-band">
+          <p id="cardExpenseForecast" class="truncate text-xs text-[#6F7C6B] font-medium">From last month</p>
+          <span id="cardExpenseDeltaPill" class="bui-stat-delta bui-delta-neutral">0%</span>
+        </div>
+      </section>
 
-      <!-- Total Income -->
-      <div class="bg-[#FFF9F6] p-5 sm:p-6 rounded-2xl border border-[#BABDB2] shadow-2xs card-hover relative overflow-hidden flex flex-col justify-between">
-        <div class="flex items-center justify-between mb-3">
-          <span class="text-xs font-bold text-[#6F7C6B] uppercase tracking-wider">Income</span>
-          <div class="w-10 h-10 rounded-full pastel-mint flex items-center justify-center">
+      <!-- 2. Total Income -->
+      <section class="bui-stat-card">
+        <div class="flex w-full items-start justify-between gap-2.5 p-2">
+          <span class="bui-stat-tile bui-stat-tile-emerald">
             <i data-lucide="arrow-down-left" class="w-5 h-5"></i>
+          </span>
+          <div class="bui-stat-hint-wrap">
+            <button type="button" onclick="this.parentElement.classList.toggle('is-open')" aria-label="About Income" class="w-5 h-5 rounded-full text-[#9BA09B] hover:text-[#352116] flex items-center justify-center transition cursor-pointer">
+              <i data-lucide="info" class="w-4 h-4"></i>
+            </button>
+            <div class="bui-stat-hint-tip" role="tooltip">Total incoming funds received this period (excluding internal transfers).</div>
           </div>
         </div>
-        <div class="text-2xl sm:text-[28px] font-extrabold text-[#352116] tabular-nums tracking-tight my-1" id="cardTotalIncome">0 ₫</div>
-        <div class="mt-3 flex items-center gap-2 text-xs text-[#6F7C6B] font-semibold">
-          <span class="w-2 h-2 rounded-full bg-[#526F5D] shrink-0"></span>
-          <span id="cardIncomeCount">Inflow</span>
+        <div class="flex flex-col gap-0.5 px-2 pt-2.5 pb-3.5">
+          <p class="truncate text-xs font-semibold text-[#6F7C6B]">Total income</p>
+          <p id="cardTotalIncome" class="text-2xl sm:text-[26px] font-bold text-[#352116] tabular-nums tracking-tight whitespace-nowrap leading-tight">0 ₫</p>
         </div>
-      </div>
+        <div class="bui-stat-band">
+          <p id="cardIncomeCount" class="truncate text-xs text-[#6F7C6B] font-medium">From last month</p>
+          <span id="cardIncomeDeltaPill" class="bui-stat-delta bui-delta-neutral">0%</span>
+        </div>
+      </section>
 
-      <!-- Net Balance & Savings Progress -->
-      <div class="bg-[#FFF9F6] p-5 sm:p-6 rounded-2xl border border-[#BABDB2] shadow-2xs card-hover relative overflow-hidden flex flex-col justify-between">
-        <div class="flex items-center justify-between mb-3">
-          <span class="text-xs font-bold text-[#6F7C6B] uppercase tracking-wider">Balance</span>
-          <div class="w-10 h-10 rounded-full pastel-blue flex items-center justify-center">
+      <!-- 3. Net Balance -->
+      <section class="bui-stat-card">
+        <div class="flex w-full items-start justify-between gap-2.5 p-2">
+          <span class="bui-stat-tile bui-stat-tile-blue">
             <i data-lucide="wallet" class="w-5 h-5"></i>
+          </span>
+          <div class="bui-stat-hint-wrap">
+            <button type="button" onclick="this.parentElement.classList.toggle('is-open')" aria-label="About Balance" class="w-5 h-5 rounded-full text-[#9BA09B] hover:text-[#352116] flex items-center justify-center transition cursor-pointer">
+              <i data-lucide="info" class="w-4 h-4"></i>
+            </button>
+            <div class="bui-stat-hint-tip" role="tooltip">Net cashflow balance remaining after subtracting expenses from income.</div>
           </div>
         </div>
-        <div class="text-2xl sm:text-[28px] font-extrabold text-[#352116] tabular-nums tracking-tight my-1" id="cardNetBalance">0 ₫</div>
-        <div class="mt-3 space-y-1.5">
-          <div class="flex items-center justify-between text-xs text-[#6F7C6B] font-medium">
-            <span>Savings</span>
-            <span id="cardSavingsRate" class="font-bold text-[#352116]">0%</span>
-          </div>
-          <!-- Visual Mini Bar -->
-          <div class="w-full bg-[#F2E4DC] rounded-full h-1.5 overflow-hidden">
-            <div id="savingsProgressBar" class="bg-[#526F5D] h-1.5 rounded-full transition-all duration-500" style="width: 0%"></div>
-          </div>
+        <div class="flex flex-col gap-0.5 px-2 pt-2.5 pb-3.5">
+          <p class="truncate text-xs font-semibold text-[#6F7C6B]">Net balance</p>
+          <p id="cardNetBalance" class="text-2xl sm:text-[26px] font-bold text-[#352116] tabular-nums tracking-tight whitespace-nowrap leading-tight">0 ₫</p>
         </div>
-      </div>
+        <div class="bui-stat-band">
+          <p id="cardBalanceCaption" class="truncate text-xs text-[#6F7C6B] font-medium">Savings rate</p>
+          <span id="cardSavingsDeltaPill" class="bui-stat-delta bui-delta-lime"><span id="cardSavingsRate">0%</span></span>
+        </div>
+      </section>
 
     </div>
 
@@ -2970,7 +2987,7 @@
   <!-- Application Logic -->
   <script src="/static/js/context_meter.js?v=1.0.0"></script>
   <script src="/static/js/bencho_otp.js?v=1.0.2"></script>
-  <script src="/static/js/app.js?v=3.9.7"></script>
+  <script src="/static/js/app.js?v=3.9.8"></script>
   <script src="/static/js/life_hub.js?v=3.11.1"></script>
   <script src="/static/js/realtime_sync.js?v=1.0.0"></script>
   <script src="/static/js/calendar_budgets.js?v=3.9.0"></script>

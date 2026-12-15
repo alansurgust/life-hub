@@ -1043,6 +1043,7 @@ def get_stats_overview(month: Optional[str] = Query(None)):
                 stmts.append(("SELECT COALESCE(SUM(amount), 0) FROM transactions WHERE month = ? AND type = 'expense'", (prev_month_iso,)))
                 stmts.append(("SELECT COALESCE(SUM(amount), 0) FROM transactions WHERE month = ? AND type = 'income' AND category = 'Refund / Excluded'", (prev_month_iso,)))
                 stmts.append(("SELECT amount, end_date FROM subscriptions WHERE status = 'active' AND end_date LIKE ?", (f"{selected_month}-%",)))
+                stmts.append(("SELECT COALESCE(SUM(amount), 0) FROM transactions WHERE month = ? AND type = 'income' AND category != 'Refund / Excluded'", (prev_month_iso,)))
             except Exception:
                 prev_month_iso = None
 
@@ -1066,6 +1067,9 @@ def get_stats_overview(month: Optional[str] = Query(None)):
 
         prev_month_expense = None
         expense_mom_pct = None
+        prev_month_income = None
+        income_mom_pct = None
+        balance_mom_pct = None
         forecast_expense = None
         if prev_month_iso and len(res_list) >= 8:
             prev_raw = float(res_list[5][0][0] or 0) if res_list[5] else 0.0
@@ -1073,6 +1077,15 @@ def get_stats_overview(month: Optional[str] = Query(None)):
             prev_month_expense = max(0.0, prev_raw - prev_ref)
             if prev_month_expense > 0:
                 expense_mom_pct = round(((total_expense - prev_month_expense) / prev_month_expense) * 100.0, 1)
+
+            if len(res_list) >= 9:
+                prev_month_income = float(res_list[8][0][0] or 0) if res_list[8] else 0.0
+                if prev_month_income > 0:
+                    income_mom_pct = round(((total_income - prev_month_income) / prev_month_income) * 100.0, 1)
+                prev_net = prev_month_income + prev_ref - prev_raw
+                curr_net = total_income + total_refund - raw_expense
+                if abs(prev_net) > 0:
+                    balance_mom_pct = round(((curr_net - prev_net) / abs(prev_net)) * 100.0, 1)
 
             today_vn = get_vn_today()
             if selected_month == today_vn.strftime("%Y-%m"):
@@ -1103,6 +1116,9 @@ def get_stats_overview(month: Optional[str] = Query(None)):
             "top_category": top_category,
             "prev_month_expense": prev_month_expense,
             "expense_mom_pct": expense_mom_pct,
+            "prev_month_income": prev_month_income,
+            "income_mom_pct": income_mom_pct,
+            "balance_mom_pct": balance_mom_pct,
             "forecast_expense": forecast_expense,
         }
         cache_set(cache_key, result, ttl_sec=5.0)

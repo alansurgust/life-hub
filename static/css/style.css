@@ -1138,6 +1138,117 @@ html.warm-dark .bui-cal-dropdown {
   background-color: #1A1D1B;
 }
 
+/* ==========================================================================
+   BOARDUI FOOTER STAT CARDS (Finance 3 KPI Cards)
+   ========================================================================== */
+.bui-stat-card {
+  display: flex;
+  flex-direction: column;
+  min-width: 0;
+  border-radius: 20px;
+  padding: 8px;
+  background-color: var(--soft-surface-muted);
+  border: 1px solid var(--soft-border);
+  box-shadow: var(--soft-shadow-xs);
+  transition: transform 200ms cubic-bezier(0.22, 1, 0.36, 1), box-shadow 200ms ease;
+}
+
+.bui-stat-card:hover {
+  box-shadow: var(--soft-shadow-sm);
+}
+
+html.warm-dark .bui-stat-card {
+  background-color: #181B19;
+  border-color: rgba(244, 245, 243, 0.08);
+}
+
+.bui-stat-tile {
+  width: 40px;
+  height: 40px;
+  border-radius: 12px;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  color: #FFFFFF;
+  flex-shrink: 0;
+  box-shadow: 0 2px 6px rgba(0, 0, 0, 0.12), inset 0 1px 0 rgba(255, 255, 255, 0.25);
+}
+
+.bui-stat-tile-orange { background: linear-gradient(180deg, #FB923C 0%, #EA580C 100%); }
+.bui-stat-tile-emerald { background: linear-gradient(180deg, #34D399 0%, #059669 100%); }
+.bui-stat-tile-blue { background: linear-gradient(180deg, #3B82F6 0%, #2563EB 100%); }
+
+.bui-stat-band {
+  margin-top: auto;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  border-radius: 12px;
+  background-color: var(--soft-surface);
+  padding: 7px 7px 7px 11px;
+  box-shadow: 0 1px 2px rgba(17, 19, 18, 0.05), 0 0 0 1px rgba(17, 19, 18, 0.035);
+}
+
+html.warm-dark .bui-stat-band {
+  background-color: #222624;
+  box-shadow: 0 0 0 1px rgba(244, 245, 243, 0.06);
+}
+
+.bui-stat-delta {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  flex-shrink: 0;
+  border-radius: 9999px;
+  padding: 2px 8px 2px 4px;
+  font-size: 12px;
+  line-height: 16px;
+  font-weight: 600;
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+}
+
+.bui-delta-lime { background-color: #ECFCCB; color: #3F6212; }
+.bui-delta-rose { background-color: #FFE4E6; color: #BE123C; }
+.bui-delta-neutral { background-color: var(--soft-surface-subtle); color: var(--soft-text-muted); }
+
+html.warm-dark .bui-delta-lime { background-color: rgba(132, 204, 22, 0.16); color: #BEF264; }
+html.warm-dark .bui-delta-rose { background-color: rgba(244, 63, 94, 0.18); color: #FDA4AF; }
+html.warm-dark .bui-delta-neutral { background-color: #2B302D; color: #9CA39E; }
+
+.bui-stat-hint-wrap {
+  position: relative;
+}
+
+.bui-stat-hint-tip {
+  position: absolute;
+  top: calc(100% + 6px);
+  right: 0;
+  z-index: 40;
+  width: 220px;
+  padding: 8px 10px;
+  border-radius: 12px;
+  font-size: 11px;
+  line-height: 1.45;
+  font-weight: 500;
+  color: #FFFFFF;
+  background-color: #1C1E1D;
+  box-shadow: var(--soft-shadow-md);
+  opacity: 0;
+  pointer-events: none;
+  transform: translateY(-4px);
+  transition: opacity 150ms ease, transform 150ms ease;
+}
+
+.bui-stat-hint-wrap:hover .bui-stat-hint-tip,
+.bui-stat-hint-wrap:focus-within .bui-stat-hint-tip,
+.bui-stat-hint-wrap.is-open .bui-stat-hint-tip {
+  opacity: 1;
+  pointer-events: auto;
+  transform: translateY(0);
+}
+
 /* Soft Pill Sidebar Hover Tooltip (Aligned Straight Right of Icon) */
 .sidebar-hover-pill-tooltip {
   position: fixed;

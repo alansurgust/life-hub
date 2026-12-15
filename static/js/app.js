@@ -1402,6 +1402,40 @@ async function loadOverview() {
     // Update Soft Month Dropdown UI
     updateMonthDropdownUI();
 
+    // BoardUI DeltaPill renderer (arrow direction + semantic lime/rose/neutral color)
+    const renderBuiDeltaPill = (el, pct, opts = {}) => {
+      if (!el) return;
+      const invertGood = Boolean(opts.invertGood);
+      const val = pct === null || pct === undefined || Number.isNaN(Number(pct)) ? null : Number(pct);
+      let colorCls = 'bui-delta-neutral';
+      let dir = 'flat';
+      let text = opts.fallbackText || '—';
+
+      if (val !== null) {
+        const absStr = `${Math.abs(val).toFixed(1).replace(/\.0$/, '')}%`;
+        text = absStr;
+        if (val > 0) {
+          dir = 'up';
+          colorCls = invertGood ? 'bui-delta-rose' : 'bui-delta-lime';
+        } else if (val < 0) {
+          dir = 'down';
+          colorCls = invertGood ? 'bui-delta-lime' : 'bui-delta-rose';
+        } else {
+          dir = 'flat';
+          colorCls = 'bui-delta-neutral';
+        }
+      }
+
+      const glyph = dir === 'up'
+        ? '<svg class="w-4 h-4 shrink-0" viewBox="0 0 24 24" fill="currentColor" aria-hidden="true"><path d="M12 2C17.52 2 22 6.48 22 12C22 17.52 17.52 22 12 22C6.48 22 2 17.52 2 12C2 6.48 6.48 2 12 2ZM13 12H16L12 8L8 12H11V16H13V12Z"></path></svg>'
+        : (dir === 'down'
+          ? '<svg class="w-4 h-4 shrink-0" viewBox="0 0 24 24" fill="currentColor" aria-hidden="true"><path d="M12 2C17.52 2 22 6.48 22 12C22 17.52 17.52 22 12 22C6.48 22 2 17.52 2 12C2 6.48 6.48 2 12 2ZM13 12V8H11V12H8L12 16L16 12H13Z"></path></svg>'
+          : '<svg class="w-4 h-4 shrink-0" viewBox="0 0 24 24" fill="currentColor" aria-hidden="true"><path d="M12 2C17.52 2 22 6.48 22 12C22 17.52 17.52 22 12 22C6.48 22 2 17.52 2 12C2 6.48 6.48 2 12 2ZM7 11V13H17V11H7Z"></path></svg>');
+
+      el.className = `bui-stat-delta ${colorCls}`;
+      el.innerHTML = `${glyph}<span>${text}</span>`;
+    };
+
     // Update KPI Card Numbers with Animate-UI Rolling Numbers
     const expEl = document.getElementById('cardTotalExpense');
     if (expEl) {
@@ -1410,58 +1444,54 @@ async function loadOverview() {
     }
     const forecastEl = document.getElementById('cardExpenseForecast');
     if (forecastEl) {
-      const parts = [];
       if (data.expense_mom_pct !== null && data.expense_mom_pct !== undefined) {
-        const sign = data.expense_mom_pct > 0 ? '+' : '';
-        parts.push(`vs last mo: ${sign}${data.expense_mom_pct}%`);
-      }
-      if (data.forecast_expense !== null && data.forecast_expense !== undefined) {
-        parts.push(`Est. month-end: ${formatCurrency(data.forecast_expense)}`);
-      }
-      if (parts.length) {
-        forecastEl.textContent = parts.join(' • ');
-        forecastEl.classList.remove('hidden');
+        forecastEl.textContent = data.forecast_expense ? `Est. ${formatCurrency(data.forecast_expense)}` : 'From last month';
       } else {
-        forecastEl.classList.add('hidden');
+        forecastEl.textContent = `${data.total_transactions || 0} transactions`;
       }
     }
+    renderBuiDeltaPill(document.getElementById('cardExpenseDeltaPill'), data.expense_mom_pct, { invertGood: true, fallbackText: '0%' });
+
     const incEl = document.getElementById('cardTotalIncome');
     if (incEl) {
       if (typeof animateNumberValue === 'function') animateNumberValue(incEl, data.total_income, 650, v => formatCurrency(v));
       else incEl.textContent = formatCurrency(data.total_income);
     }
+    const incCaptionEl = document.getElementById('cardIncomeCount');
+    if (incCaptionEl) {
+      incCaptionEl.textContent = (data.income_mom_pct !== null && data.income_mom_pct !== undefined) ? 'From last month' : 'Monthly inflow';
+    }
+    renderBuiDeltaPill(document.getElementById('cardIncomeDeltaPill'), data.income_mom_pct, { invertGood: false, fallbackText: '0%' });
 
     const netElem = document.getElementById('cardNetBalance');
     if (netElem) {
       if (typeof animateNumberValue === 'function') animateNumberValue(netElem, data.net_balance, 650, v => formatCurrency(v));
       else netElem.textContent = formatCurrency(data.net_balance);
       if (data.net_balance >= 0) {
-        netElem.className = 'text-2xl sm:text-[28px] font-extrabold text-[#352116] tabular-nums tracking-tight my-1';
+        netElem.className = 'text-2xl sm:text-[26px] font-bold text-[#352116] tabular-nums tracking-tight whitespace-nowrap leading-tight';
       } else {
-        netElem.className = 'text-2xl sm:text-[28px] font-extrabold text-[#D05D0A] tabular-nums tracking-tight my-1';
+        netElem.className = 'text-2xl sm:text-[26px] font-bold text-[#D05D0A] tabular-nums tracking-tight whitespace-nowrap leading-tight';
       }
     }
 
-    const rate = Math.max(0, Math.min(100, Math.round(data.savings_rate || 0)));
-    const rateEl = document.getElementById('cardSavingsRate');
-    if (rateEl) {
-      if (typeof animateNumberValue === 'function') animateNumberValue(rateEl, rate, 650, v => `${Math.round(v)}%`);
-      else rateEl.textContent = `${rate}%`;
+    const rate = Math.max(-999, Math.min(100, Math.round(data.savings_rate || 0)));
+    const balCaptionEl = document.getElementById('cardBalanceCaption');
+    const balDeltaPill = document.getElementById('cardSavingsDeltaPill');
+    if (data.balance_mom_pct !== null && data.balance_mom_pct !== undefined) {
+      if (balCaptionEl) balCaptionEl.textContent = `Savings ${rate}% • Last mo`;
+      renderBuiDeltaPill(balDeltaPill, data.balance_mom_pct, { invertGood: false, fallbackText: `${rate}%` });
+    } else {
+      if (balCaptionEl) balCaptionEl.textContent = 'Savings rate';
+      renderBuiDeltaPill(balDeltaPill, rate, { invertGood: false, fallbackText: `${rate}%` });
     }
-    const pBar = document.getElementById('savingsProgressBar');
-    if (pBar) {
-      pBar.style.width = `${rate}%`;
-      if (rate >= 30) {
-        pBar.className = 'bg-[#3E5247] h-1.5 rounded-full transition-all duration-500';
-      } else if (rate >= 10) {
-        pBar.className = 'bg-[#6F7C6B] h-1.5 rounded-full transition-all duration-500';
-      } else {
-        pBar.className = 'bg-[#D05D0A] h-1.5 rounded-full transition-all duration-500';
-      }
+    if (!window._buiHintOutsideBound) {
+      window._buiHintOutsideBound = true;
+      document.addEventListener('pointerdown', (ev) => {
+        document.querySelectorAll('.bui-stat-hint-wrap.is-open').forEach((w) => {
+          if (!w.contains(ev.target)) w.classList.remove('is-open');
+        });
+      });
     }
-
-    const expCountEl = document.getElementById('cardExpenseCount');
-    if (expCountEl) expCountEl.textContent = `${data.total_transactions} expense transactions`;
 
     const pieLabel = document.getElementById('pieChartMonthLabel');
     if (pieLabel) {
