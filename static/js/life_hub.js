@@ -515,6 +515,28 @@ function toggleHabitMonthView(habitId) {
   if (window.lucide) lucide.createIcons({ root: document.getElementById(`section-${lifeState.currentTab || 'dashboard'}`) || document.body });
 }
 
+/*
+ * From Uiverse.io by SelfMadeSystem - https://uiverse.io/SelfMadeSystem/green-bobcat-29
+ * MIT License, Copyright (c) SelfMadeSystem (SelfMadeSystem)
+ */
+function renderUiverseCheckboxHtml({ checked = false, onchange = '', title = '', size = '1.25em', extraClass = '', labelText = '', wrapClass = '' } = {}) {
+  const safeTitle = escapeHtml(title);
+  const svgHtml = `<svg viewBox="0 0 64 64" height="${size}" width="${size}" aria-hidden="true">
+      <path d="M 0 16 V 56 A 8 8 90 0 0 8 64 H 56 A 8 8 90 0 0 64 56 V 8 A 8 8 90 0 0 56 0 H 8 A 8 8 90 0 0 0 8 V 16 L 32 48 L 64 16 V 8 A 8 8 90 0 0 56 0 H 8 A 8 8 90 0 0 0 8 V 56 A 8 8 90 0 0 8 64 H 56 A 8 8 90 0 0 64 56 V 16" pathLength="575.0541381835938" class="uiverse-cbx-path"></path>
+    </svg>`;
+  const inputTag = `<input type="checkbox"${checked ? ' checked' : ''}${onchange ? ` onchange="${onchange}"` : ''}>`;
+  if (labelText) {
+    return `<label class="uiverse-cbx-wrap inline-flex items-center gap-2 ${wrapClass} select-none"${safeTitle ? ` title="${safeTitle}"` : ''} onclick="event.stopPropagation()">
+      <span class="uiverse-cbx ${extraClass}">${inputTag}${svgHtml}</span>
+      <span>${escapeHtml(labelText)}</span>
+    </label>`;
+  }
+  return `<label class="uiverse-cbx ${extraClass}"${safeTitle ? ` title="${safeTitle}"` : ''} onclick="event.stopPropagation()">
+    ${inputTag}
+    ${svgHtml}
+  </label>`;
+}
+
 const habitToggleLock = new Set();
 const todoToggleLock = new Set();
 
@@ -527,25 +549,16 @@ async function toggleHabitLogWithFeedback(event, habitId, date) {
   triggerHaptic([20, 30, 40]);
   playTickSound();
 
-  // Optimistic UI feedback: Flip state on screen immediately (< 10ms)
-  let prevClass = '';
   if (btn) {
     triggerDopamineCheck(btn, event?.clientX, event?.clientY);
-    prevClass = btn.className;
-    const isDone = btn.classList.contains('bg-[#6F7C6B]');
-    if (isDone) {
-      btn.classList.remove('bg-[#6F7C6B]', 'text-white');
-      btn.classList.add('border', 'border-[#6F7C6B]', 'bg-[#FFF9F6]', 'text-[#6F7C6B]');
-    } else {
-      btn.classList.remove('border', 'border-[#6F7C6B]', 'bg-[#FFF9F6]', 'text-[#6F7C6B]');
-      btn.classList.add('bg-[#6F7C6B]', 'text-white');
-    }
   }
 
   try {
-    await toggleHabitLog(habitId, date);
+    await Promise.all([
+      toggleHabitLog(habitId, date),
+      new Promise((r) => setTimeout(r, 380)),
+    ]);
   } catch (err) {
-    if (btn && prevClass) btn.className = prevClass;
     showToast(err.message, 'error');
   } finally {
     setTimeout(() => {
@@ -565,6 +578,7 @@ async function toggleTodoWithFeedback(event, id) {
   playTickSound();
 
   try {
+    await new Promise((r) => setTimeout(r, 360));
     await toggleTodo(id);
   } catch (err) {
     showToast(err.message, 'error');
@@ -1345,9 +1359,7 @@ function renderDashboard(data) {
         return `
           <div class="p-3 rounded-xl bg-[#FFF0E9]/60 hover:bg-[#FFF0E9] border border-[#BABDB2]/70 transition shadow-2xs group flex items-start justify-between gap-2.5">
             <div class="flex items-start gap-2.5 min-w-0 flex-1">
-              <button onclick="toggleTodoFromDash(${t.id})" title="Mark complete" class="mt-0.5 w-5 h-5 rounded-full border-2 border-[#6F7C6B] hover:bg-[#6F7C6B] text-white flex items-center justify-center shrink-0 transition cursor-pointer hover:scale-105 active:scale-95">
-                <i data-lucide="check" class="w-3 h-3 opacity-0 group-hover:opacity-100 transition"></i>
-              </button>
+              ${renderUiverseCheckboxHtml({ checked: false, onchange: `toggleTodoFromDash(${t.id})`, title: 'Mark complete', size: '1.2em', extraClass: 'mt-0.5' })}
               <div class="min-w-0 flex-1 space-y-1">
                 <p class="text-xs sm:text-[13px] font-bold text-[#352116] leading-snug break-words">${escapeHtml(t.title)}</p>
                 <div class="flex items-center gap-1.5 text-[11px] text-[#6F7C6B]">
@@ -1396,10 +1408,7 @@ function renderDashboard(data) {
         return `
           <div class="flex items-center justify-between p-3 rounded-xl border ${isDone ? 'bg-[#EEF1ED] border-[#CFD5CE]' : 'bg-[#FFF0E9]/60 border-[#BABDB2]/60 hover:bg-[#FFF0E9]'} transition">
             <div class="flex items-center gap-2.5 min-w-0">
-              <button onclick="toggleHabitLogFromDash(${h.id}, '${data.today_str}')" title="${isDone ? 'Uncheck' : 'Check in'}" 
-                      class="w-7 h-7 rounded-full flex items-center justify-center shrink-0 transition cursor-pointer ${isDone ? 'bg-[#6F7C6B] text-[#FFF9F6] shadow-xs' : 'border-2 border-[#BABDB2] bg-white hover:border-[#6F7C6B] text-transparent hover:text-[#6F7C6B]'}">
-                <i data-lucide="check" class="w-4 h-4 stroke-[2.5]"></i>
-              </button>
+              ${renderUiverseCheckboxHtml({ checked: isDone, onchange: `toggleHabitLogFromDash(${h.id}, '${data.today_str}')`, title: isDone ? 'Uncheck' : 'Check in', size: '1.25em' })}
               <div class="min-w-0">
                 <span class="text-xs font-bold text-[#352116] truncate block ${isDone ? 'line-through text-[#6F7C6B]' : ''}">${escapeHtml(h.name)}</span>
                 <span class="inline-flex items-center gap-1 text-[10px] text-[#D05D0A] font-bold mt-0.5">
@@ -1542,7 +1551,10 @@ async function quickAddTodoFromDash() {
 async function toggleTodoFromDash(id) {
   try {
     playTickSound();
-    const res = await fetch(`/api/todos/${id}/toggle`, { method: 'PATCH' });
+    const [res] = await Promise.all([
+      fetch(`/api/todos/${id}/toggle`, { method: 'PATCH' }),
+      new Promise((r) => setTimeout(r, 380)),
+    ]);
     if (!res.ok) throw new Error('Failed to update task');
     showToast('Task status updated!', 'success');
     loadDashboard();
@@ -1556,7 +1568,10 @@ async function toggleTodoFromDash(id) {
 async function toggleHabitLogFromDash(habitId, date) {
   try {
     playTickSound();
-    const res = await fetch(`/api/habits/${habitId}/toggle?date=${date}`, { method: 'POST' });
+    const [res] = await Promise.all([
+      fetch(`/api/habits/${habitId}/toggle?date=${date}`, { method: 'POST' }),
+      new Promise((r) => setTimeout(r, 380)),
+    ]);
     if (!res.ok) throw new Error('Failed to update habit');
     showToast('Habit updated!', 'success');
     loadDashboard();
@@ -1865,11 +1880,9 @@ function renderTodoList() {
         <!-- Top Row: Checkbox, Title (full width), Edit & Delete Actions -->
         <div class="flex items-start justify-between gap-2.5">
           <div class="flex items-start gap-2.5 min-w-0 flex-1">
-            <button onclick="toggleTodoWithFeedback(event, ${t.id})" class="min-w-[36px] min-h-[36px] -ml-1 -mt-1 flex items-center justify-center transition shrink-0 cursor-pointer" title="${isDone ? 'Mark incomplete' : 'Mark complete'}">
-              <span class="w-5 h-5 sm:w-6 sm:h-6 rounded-full border-2 ${isDone ? 'bg-[#6F7C6B] border-[#6F7C6B] text-white' : 'border-[#BABDB2] hover:border-[#6F7C6B] bg-transparent'} flex items-center justify-center transition shrink-0 hover:scale-105 active:scale-95">
-                ${isDone ? '<i data-lucide="check" class="w-3.5 h-3.5 stroke-[3]"></i>' : ''}
-              </span>
-            </button>
+            <div class="min-w-[32px] min-h-[32px] flex items-center justify-center shrink-0">
+              ${renderUiverseCheckboxHtml({ checked: isDone, onchange: `toggleTodoWithFeedback(event, ${t.id})`, title: isDone ? 'Mark incomplete' : 'Mark complete', size: '1.25em' })}
+            </div>
             <div class="min-w-0 flex-1">
               <h4 class="font-bold text-xs sm:text-sm leading-snug ${isDone ? 'line-through text-[#6F7C6B] opacity-80' : 'text-[#352116]'} break-words">${escapeHtml(t.title)}</h4>
               ${t.description ? `<p class="text-[11px] sm:text-xs text-[#6F7C6B] mt-0.5 line-clamp-2 leading-relaxed break-words">${escapeHtml(t.description)}</p>` : ''}
@@ -2532,17 +2545,15 @@ function renderHabits(data) {
               </div>
             </div>
 
-            <!-- Quick Today Check-in Button -->
-            <div class="pt-0.5">
-              ${h.completed_today ? `
-                <button onclick="toggleHabitLogWithFeedback(event, ${h.id}, '${todayStr}')" class="inline-flex items-center gap-1.5 text-[11px] font-bold text-[#6F7C6B] bg-[#EEF1ED] px-2.5 py-1 rounded-xl border border-[#CFD5CE] transition cursor-pointer">
-                  <i data-lucide="check-circle-2" class="w-3.5 h-3.5"></i> Done ✓
-                </button>
-              ` : `
-                <button onclick="toggleHabitLogWithFeedback(event, ${h.id}, '${todayStr}')" class="inline-flex items-center gap-1.5 text-[11px] font-bold text-[#6F7C6B] hover:text-[#352116] bg-[#FFF0E9] hover:bg-[#F2E4DC] px-2.5 py-1 rounded-xl border border-[#BABDB2] transition cursor-pointer">
-                  <i data-lucide="circle" class="w-3.5 h-3.5"></i> Check-in
-                </button>
-              `}
+            <!-- Quick Today Check-in Checkbox -->
+            <div class="pt-0.5 flex items-center gap-2">
+              ${renderUiverseCheckboxHtml({
+                checked: Boolean(h.completed_today),
+                onchange: `toggleHabitLogWithFeedback(event, ${h.id}, '${todayStr}')`,
+                size: '1.2em',
+                labelText: h.completed_today ? 'Done today' : 'Check in',
+                wrapClass: `text-xs font-bold ${h.completed_today ? 'text-[#3E5247]' : 'text-[#6F7C6B]'}`
+              })}
             </div>
           </div>
         </div>

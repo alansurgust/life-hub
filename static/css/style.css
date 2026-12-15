@@ -1418,6 +1418,58 @@ html.warm-dark .bui-contrib-tooltip {
   box-shadow: 0 2px 10px rgba(0, 0, 0, 0.35);
 }
 
+/*
+ * From Uiverse.io by SelfMadeSystem - https://uiverse.io/SelfMadeSystem/green-bobcat-29
+ * MIT License, Copyright (c) SelfMadeSystem (SelfMadeSystem)
+ */
+.uiverse-cbx {
+  cursor: pointer;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  flex-shrink: 0;
+  line-height: 0;
+  -webkit-tap-highlight-color: transparent;
+}
+
+.uiverse-cbx input {
+  display: none;
+}
+
+.uiverse-cbx svg {
+  overflow: visible;
+}
+
+.uiverse-cbx-path {
+  fill: none;
+  stroke: var(--soft-text-muted);
+  stroke-width: 6;
+  stroke-linecap: round;
+  stroke-linejoin: round;
+  transition: stroke-dasharray 0.5s ease, stroke-dashoffset 0.5s ease, stroke 0.25s ease;
+  stroke-dasharray: 241 9999999;
+  stroke-dashoffset: 0;
+}
+
+.uiverse-cbx:hover .uiverse-cbx-path {
+  stroke: var(--soft-text);
+}
+
+.uiverse-cbx input:checked ~ svg .uiverse-cbx-path {
+  stroke: var(--soft-cta);
+  stroke-dasharray: 70.5096664428711 9999999;
+  stroke-dashoffset: -262.2723388671875;
+}
+
+.uiverse-cbx-wrap {
+  cursor: pointer;
+  -webkit-tap-highlight-color: transparent;
+}
+
+.uiverse-cbx-wrap:hover .uiverse-cbx-path {
+  stroke: var(--soft-text);
+}
+
 /* Soft Pill Sidebar Hover Tooltip (Aligned Straight Right of Icon) */
 .sidebar-hover-pill-tooltip {
   position: fixed;
