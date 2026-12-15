@@ -38,7 +38,6 @@
           <div class="otp-row" style="width:${ROW_W}px;height:${H}px;">
             <div class="otp-goo" aria-hidden="true"></div>
             <div class="otp-slots" aria-hidden="true"></div>
-            <i class="otp-caret" data-on="false"></i>
             <span class="otp-ok" style="opacity:0;" aria-hidden="true">
               <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round"><polyline points="20 6 9 17 4 12"></polyline></svg>
             </span>
@@ -72,7 +71,6 @@
     const otpEl = host.querySelector('.otp');
     const gooEl = host.querySelector('.otp-goo');
     const slotsEl = host.querySelector('.otp-slots');
-    const caretEl = host.querySelector('.otp-caret');
     const okEl = host.querySelector('.otp-ok');
     const inputEl = host.querySelector('#pinLoginInput');
 
@@ -112,13 +110,11 @@
       capEl,
       slotEls,
       digitEls,
-      caretEl,
       okEl,
       inputEl,
       code: '',
       phase: 'type',
       focus: false,
-      caret: { x: W / 2, v: 0 },
       merge: { m: 0, v: 0, to: 0 },
       popAt: [],
       shookAt: 0,
@@ -217,10 +213,6 @@
         state.capEl.style.display = 'none';
       }
 
-      const showCaret = state.phase === 'type' && state.focus && state.code.length < N && m < 0.08;
-      state.caretEl.setAttribute('data-on', showCaret ? 'true' : 'false');
-      state.caretEl.style.transform = `translateX(${(state.caret.x - 1).toFixed(2)}px) scaleX(${(1 + Math.min(5, Math.abs(state.caret.v) * 0.9)).toFixed(3)})`;
-
       const okAlpha = smooth(0.72, 1, m);
       state.okEl.style.opacity = String(okAlpha);
       state.okEl.style.scale = String(mix(0.92, 1, okAlpha));
@@ -234,23 +226,6 @@
         prev = t;
         const still = isReducedMotion();
         let busy = false;
-
-        const targetX = Math.min(state.code.length, N - 1) * (W + G) + W / 2;
-        const k = state.caret;
-        if (still) {
-          k.x = targetX;
-          k.v = 0;
-        } else {
-          k.v += (targetX - k.x) * 0.2 * dt;
-          k.v *= Math.pow(0.62, dt);
-          k.x += k.v * dt;
-          if (Math.abs(targetX - k.x) < 0.05 && Math.abs(k.v) < 0.05) {
-            k.x = targetX;
-            k.v = 0;
-          } else {
-            busy = true;
-          }
-        }
 
         const mg = state.merge;
         if (mg.m !== mg.to || mg.v !== 0) {
@@ -377,7 +352,6 @@
       s.inputEl.value = '';
       s.popAt = [];
       s.merge = { m: 0, v: 0, to: 0 };
-      s.caret = { x: W / 2, v: 0 };
       s.setPhase('type');
       s.syncDigits();
       s.wake();

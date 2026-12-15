@@ -1739,25 +1739,6 @@ html.warm-dark .otp {
   color: #e5484d;
 }
 
-.otp-caret {
-  position: absolute;
-  left: 0;
-  top: 50%;
-  width: 2px;
-  height: 18px;
-  margin-top: -9px;
-  border-radius: 2px;
-  background: var(--otp-ink);
-  opacity: 0;
-  pointer-events: none;
-  transition: opacity 160ms ease;
-}
-
-.otp-caret[data-on="true"] {
-  opacity: 1;
-  animation: otp-breathe 1.1s ease-in-out infinite alternate;
-}
-
 .otp-ok {
   position: absolute;
   inset: 0;
@@ -1774,12 +1755,13 @@ html.warm-dark .otp {
   width: 100%;
   height: 100%;
   opacity: 0;
+  color: transparent;
   background: transparent !important;
   border: 0 !important;
   padding: 0;
   font-size: 16px;
   caret-color: transparent;
-  cursor: text;
+  cursor: pointer;
   outline: none;
 }
 
@@ -1794,11 +1776,6 @@ html.warm-dark .otp {
     opacity: 1;
     filter: none;
   }
-}
-
-@keyframes otp-breathe {
-  from { opacity: 1; }
-  to { opacity: 0.25; }
 }
 
 /* Reduced Motion Accessibility (WCAG 2.1) */
