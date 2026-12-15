@@ -186,7 +186,10 @@ window.applyThemeToChart = function (chart, opts = {}) {
 };
 
 window.addEventListener('lh:themechange', () => {
-  if (charts.pie) window.applyThemeToChart(charts.pie);
+  if (typeof renderCategoryPieChart === 'function') {
+    const sec = document.getElementById('section-finance');
+    if (!sec || !sec.classList.contains('hidden')) renderCategoryPieChart();
+  }
   if (charts.weekly) window.applyThemeToChart(charts.weekly);
   if (charts.monthly) window.applyThemeToChart(charts.monthly);
 });
@@ -1366,6 +1369,8 @@ async function loadOverview() {
     const data = await res.json();
 
     state.availableMonths = data.available_months || [];
+    state.overviewTotalIncome = Number(data.total_income) || 0;
+    state.overviewTotalExpense = Number(data.total_expense) || 0;
 
     // If selectedMonth not set yet, default to the latest month of the uploaded statement
     if (!state.selectedMonth) {
@@ -1460,19 +1465,18 @@ async function loadOverview() {
 
 // ----------------- CHARTS -----------------
 
-// 1. Donut Chart: Phân bổ danh mục
+// 1. Bencho Context Meter: Category Expense Breakdown
 async function renderCategoryPieChart() {
   const sec = document.getElementById('section-finance');
   if (sec && sec.classList.contains('hidden')) {
     state.financeChartsPending = true;
     return;
   }
-  const canvas = document.getElementById('categoryPieChart');
-  if (!canvas) return;
-  const ctx = canvas.getContext('2d');
+  const meterEl = document.getElementById('financeCategoryMeter');
+  if (!meterEl) return;
   const noDataEl = document.getElementById('pieNoData');
   const legendEl = document.getElementById('categoryLegendList');
-  legendEl.innerHTML = '';
+  if (legendEl) legendEl.innerHTML = '';
 
   try {
     const monthVal = state.selectedMonth || 'all';
@@ -1481,97 +1485,81 @@ async function renderCategoryPieChart() {
     const breakdown = Array.isArray(data) ? data : (data.breakdown || []);
 
     if (!breakdown || breakdown.length === 0) {
-      noDataEl.classList.remove('hidden');
+      if (noDataEl) noDataEl.classList.remove('hidden');
+      meterEl.innerHTML = '';
       if (charts.pie) { charts.pie.destroy(); charts.pie = null; }
       return;
     }
 
-    noDataEl.classList.add('hidden');
+    if (noDataEl) noDataEl.classList.add('hidden');
+    if (charts.pie) { charts.pie.destroy(); charts.pie = null; }
 
-    if (charts.pie) charts.pie.destroy();
-    const theme = window.getChartThemeTokens();
+    const filterByCat = (catKey) => {
+      const catFilter = document.getElementById('categoryFilter');
+      if (catFilter) catFilter.value = catKey;
+      state.selectedCategory = catKey;
+      state.currentPage = 1;
+      loadTransactions();
+    };
 
-    const labels = breakdown.map(b => displayCategoryName(b.category));
-    const amounts = breakdown.map(b => b.amount);
-    const colors = breakdown.map((b, i) => window.getCategorySoftColor(b.category, i));
+    const sortedBreakdown = [...breakdown].sort((a, b) => (Number(b.amount) || 0) - (Number(a.amount) || 0));
+    const totalSpent = sortedBreakdown.reduce((s, it) => s + (Number(it.amount) || 0), 0);
+    const totalCount = sortedBreakdown.reduce((s, it) => s + (Number(it.count) || 0), 0);
 
-    // Populate Legend List
-    breakdown.forEach((item, idx) => {
-      const dotColor = colors[idx];
-      const row = document.createElement('div');
-      row.className = 'flex items-center justify-between text-xs py-1.5 px-2 rounded-xl hover:bg-[#FFF0E9] cursor-pointer transition border border-transparent hover:border-[#BABDB2]';
-      row.onclick = () => {
-        const catFilter = document.getElementById('categoryFilter');
-        if (catFilter) catFilter.value = item.category;
-        state.selectedCategory = item.category;
-        state.currentPage = 1;
-        loadTransactions();
-      };
-      row.innerHTML = `
-        <div class="flex items-center gap-2 truncate">
-          <span class="w-2.5 h-2.5 rounded-full shrink-0" style="background-color: ${dotColor}"></span>
-          <span class="font-semibold text-[#352116] truncate">${item.category}</span>
-          <span class="text-[10px] text-[#6F7C6B]">(${item.count})</span>
-        </div>
-        <div class="flex items-center gap-2 shrink-0">
-          <span class="font-bold text-[#352116] tabular-nums">${formatCurrency(item.amount)}</span>
-          <span class="text-[10px] font-bold px-1.5 py-0.5 rounded-md bg-[#F2E4DC] text-[#6F7C6B] border border-[#BABDB2]/60">${item.percentage}%</span>
-        </div>
-      `;
-      legendEl.appendChild(row);
-    });
+    const meterItems = sortedBreakdown.map((item, idx) => {
+      const dotColor = window.getCategorySoftColor(item.category, idx);
+      const dispName = displayCategoryName(item.category);
 
-    charts.pie = new Chart(ctx, {
-      type: 'doughnut',
-      data: {
-        labels: labels,
-        datasets: [{
-          data: amounts,
-          backgroundColor: colors,
-          borderWidth: 2,
-          borderColor: theme.doughnutBorder,
-          hoverOffset: 6
-        }]
-      },
-      options: {
-        responsive: true,
-        maintainAspectRatio: false,
-        rotation: 0, // Starts at 12 o'clock
-        circumference: 360,
-        cutout: '70%',
-        animation: {
-          animateRotate: true,
-          animateScale: false,
-          duration: 600,
-          easing: 'easeOutQuart'
-        },
-        interaction: {
-          mode: 'nearest',
-          intersect: false
-        },
-        plugins: {
-          legend: { display: false },
-          tooltip: {
-            backgroundColor: theme.tooltipBg,
-            titleColor: theme.tooltipTitle,
-            bodyColor: theme.tooltipBody,
-            borderColor: theme.tooltipBorder,
-            borderWidth: 1,
-            padding: 10,
-            cornerRadius: 8,
-            usePointStyle: true,
-            boxWidth: 8,
-            boxHeight: 8,
-            callbacks: {
-              label: (ctx) => ` ${ctx.label}: ${formatCurrency(ctx.raw)}`
-            }
-          }
-        }
+      if (legendEl) {
+        const row = document.createElement('div');
+        row.className = 'flex items-center justify-between text-xs py-1.5 px-2 rounded-xl hover:bg-[#FFF0E9] cursor-pointer transition border border-transparent hover:border-[#BABDB2]';
+        row.onclick = () => filterByCat(item.category);
+        row.onpointerenter = () => {
+          if (window.ContextMeterUI) window.ContextMeterUI.highlight(meterEl, item.category);
+        };
+        row.onpointerleave = () => {
+          if (window.ContextMeterUI) window.ContextMeterUI.highlight(meterEl, null);
+        };
+        row.innerHTML = `
+          <div class="flex items-center gap-2 truncate">
+            <span class="w-2.5 h-2.5 rounded-[3px] shrink-0" style="background-color: ${dotColor}"></span>
+            <span class="font-semibold text-[#352116] truncate">${dispName}</span>
+            <span class="text-[10px] text-[#6F7C6B]">(${item.count})</span>
+          </div>
+          <div class="flex items-center gap-2 shrink-0">
+            <span class="font-bold text-[#352116] tabular-nums">${formatCurrency(item.amount)}</span>
+            <span class="text-[10px] font-bold px-1.5 py-0.5 rounded-md bg-[#F2E4DC] text-[#6F7C6B] border border-[#BABDB2]/60">${item.percentage}%</span>
+          </div>
+        `;
+        legendEl.appendChild(row);
       }
+
+      return {
+        id: item.category,
+        label: dispName,
+        value: Number(item.amount) || 0,
+        color: dotColor,
+        subLabel: `${item.percentage}%`,
+      };
     });
 
+    if (window.ContextMeterUI) {
+      const incomeWindow = Number(state.overviewTotalIncome) || 0;
+      const showIncomeRoom = monthVal !== 'all' && incomeWindow > totalSpent && totalSpent > 0;
+      const fmtMoney = window.ContextMeterUI.formatCompactCurrency;
+      window.ContextMeterUI.render(meterEl, {
+        items: meterItems,
+        windowTotal: showIncomeRoom ? incomeWindow : totalSpent,
+        restSubtitle: showIncomeRoom ? `of ${fmtMoney(incomeWindow)} income` : `total · ${totalCount} items`,
+        formatValue: fmtMoney,
+        toggleButtonId: 'financeCtxModeBtn',
+        storageKey: 'lh_ctx_mode_finance',
+        emptyText: 'No expense data',
+        onItemClick: filterByCat,
+      });
+    }
   } catch (err) {
-    console.error('Failed to render pie chart', err);
+    console.error('Failed to render breakdown context meter', err);
   }
 }
 

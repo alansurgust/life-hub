@@ -64,7 +64,7 @@
     }
   </script>
   <script src="/static/vendor/lucide.min.js"></script>
-  <link rel="stylesheet" href="/static/css/style.css?v=2.89.0">
+  <link rel="stylesheet" href="/static/css/style.css?v=2.90.0">
   <style>
     /* Video-Matched Dark Mode base (detailed tokens in style.css) */
     html.warm-dark body { background-color: #0F1110 !important; color: #F4F5F3 !important; }
@@ -597,21 +597,22 @@
     <!-- ================= CHARTS SECTION ================= -->
     <div class="grid grid-cols-1 lg:grid-cols-12 gap-4">
 
-      <!-- Left: Donut Chart - Category Breakdown (5 Cols) -->
+      <!-- Left: Context Meter - Category Breakdown (5 Cols) -->
       <div class="lg:col-span-5 bg-[#FFF9F6] p-5 rounded-2xl border border-[#BABDB2] shadow-2xs flex flex-col justify-between">
         <div>
-          <div class="flex items-center justify-between mb-1">
-            <div>
+          <div class="flex items-center justify-between gap-2 mb-1">
+            <div class="flex items-center gap-2 min-w-0">
               <h3 class="font-extrabold text-base text-[#352116] tracking-tight">Breakdown</h3>
+              <span class="hidden text-[11px] px-2.5 py-0.5 rounded-full bg-[#F2E4DC] text-[#6F7C6B] font-semibold border border-[#BABDB2]" id="pieChartMonthLabel">This month</span>
             </div>
-            <span class="hidden text-[11px] px-2.5 py-0.5 rounded-full bg-[#F2E4DC] text-[#6F7C6B] font-semibold border border-[#BABDB2]" id="pieChartMonthLabel">This month</span>
+            <button type="button" id="financeCtxModeBtn" class="ctx-act shrink-0">Field</button>
           </div>
 
-          <!-- Chart Canvas Container -->
-          <div class="relative h-56 flex items-center justify-center my-2">
-            <canvas id="categoryPieChart"></canvas>
-            <div id="pieNoData" class="hidden absolute inset-0 flex flex-col items-center justify-center text-[#9BA59D]">
-              <i data-lucide="pie-chart" class="w-8 h-8 mb-1.5 opacity-40"></i>
+          <!-- Bencho Context Meter Container -->
+          <div class="relative my-2">
+            <div id="financeCategoryMeter" class="ctx-meter"></div>
+            <div id="pieNoData" class="hidden py-10 flex flex-col items-center justify-center text-[#9BA59D]">
+              <i data-lucide="bar-chart-2" class="w-8 h-8 mb-1.5 opacity-40"></i>
               <span class="text-xs">No data</span>
             </div>
           </div>
@@ -935,15 +936,13 @@
           </div>
         </div>
 
-        <!-- Donut: Category breakdown -->
+        <!-- Context Meter: Category breakdown -->
         <div class="lg:col-span-4 bg-[#FFF9F6] p-5 rounded-2xl border border-[#BABDB2] shadow-2xs flex flex-col justify-between">
-          <div class="mb-2">
+          <div class="flex items-center justify-between gap-2 mb-1">
             <h3 class="font-extrabold text-base text-[#352116] tracking-tight">Categories</h3>
-            
+            <button type="button" id="todoCtxModeBtn" class="ctx-act shrink-0">Field</button>
           </div>
-          <div class="relative h-64 flex items-center justify-center">
-            <canvas id="todoCategoryChart"></canvas>
-          </div>
+          <div id="todoCategoryMeter" class="ctx-meter flex-1 flex flex-col justify-center"></div>
         </div>
       </div>
 
@@ -2880,8 +2879,9 @@
   <div id="toastContainer" class="fixed top-4 right-4 z-50 flex flex-col gap-2 pointer-events-none max-w-sm"></div>
 
   <!-- Application Logic -->
-  <script src="/static/js/app.js?v=3.9.4"></script>
-  <script src="/static/js/life_hub.js?v=3.11.0"></script>
+  <script src="/static/js/context_meter.js?v=1.0.0"></script>
+  <script src="/static/js/app.js?v=3.9.5"></script>
+  <script src="/static/js/life_hub.js?v=3.11.1"></script>
   <script src="/static/js/realtime_sync.js?v=1.0.0"></script>
   <script src="/static/js/calendar_budgets.js?v=3.8.7"></script>
   <script src="/static/js/hust_academic.js?v=3.9.2"></script>

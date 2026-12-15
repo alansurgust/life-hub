@@ -925,7 +925,6 @@ function switchLifeTab(tabName) {
         habitCharts.area.resize();
       } else if (todoCharts) {
         if (todoCharts.velocity) todoCharts.velocity.resize();
-        if (todoCharts.category) todoCharts.category.resize();
       }
     } else if (tabName === 'finance') {
       if (typeof state !== 'undefined') {
@@ -954,7 +953,6 @@ function switchLifeTab(tabName) {
       }
       // Resize existing charts smoothly without re-animating / lagging
       if (typeof charts !== 'undefined') {
-        if (charts.pie) charts.pie.resize();
         if (charts.monthly) charts.monthly.resize();
         if (charts.weekly) charts.weekly.resize();
       }
@@ -1785,68 +1783,37 @@ function renderTodoCharts(stats) {
     }
   }
 
-  // 2. Category breakdown Donut Chart (Distinct Vintage Palette mapping)
-  const ctxCat = document.getElementById('todoCategoryChart');
-  if (ctxCat && stats.categories && stats.categories.length > 0) {
-    const catColors = stats.categories.map(c => {
+  // 2. Bencho Context Meter: Task Category Breakdown
+  const todoMeterEl = document.getElementById('todoCategoryMeter');
+  if (todoMeterEl) {
+    if (todoCharts.category) {
+      todoCharts.category.destroy();
+      todoCharts.category = null;
+    }
+    const cats = Array.isArray(stats.categories) ? stats.categories.filter(c => Number(c.count) > 0) : [];
+    const totalTasks = cats.reduce((s, c) => s + (Number(c.count) || 0), 0);
+    const items = cats.map((c) => {
       const meta = VINTAGE_CATEGORY_PALETTE[c.category] || VINTAGE_CATEGORY_PALETTE['Khác'];
-      return meta.chartColor;
+      const pct = totalTasks > 0 ? ((Number(c.count) / totalTasks) * 100).toFixed(1).replace(/\.0$/, '') : '0';
+      return {
+        id: c.category,
+        label: displayTodoCategory(c.category),
+        value: Number(c.count) || 0,
+        color: meta.chartColor,
+        subLabel: `${pct}%`,
+      };
     });
 
-    if (todoCharts.category) {
-      todoCharts.category.data.labels = stats.categories.map(c => displayTodoCategory(c.category));
-      todoCharts.category.data.datasets[0].data = stats.categories.map(c => c.count);
-      todoCharts.category.data.datasets[0].backgroundColor = catColors;
-      todoCharts.category.update('none');
-    } else {
-      const catTheme = typeof window.getChartThemeTokens === 'function' ? window.getChartThemeTokens() : null;
-      todoCharts.category = new Chart(ctxCat.getContext('2d'), {
-      type: 'doughnut',
-      data: {
-        labels: stats.categories.map(c => displayTodoCategory(c.category)),
-        datasets: [{
-          data: stats.categories.map(c => c.count),
-          backgroundColor: catColors,
-          borderWidth: 2,
-          borderColor: catTheme ? catTheme.doughnutBorder : '#FFF9F6'
-        }]
-      },
-      options: {
-        responsive: true,
-        maintainAspectRatio: false,
-        rotation: 0, // 0 deg = exactly 12 o'clock
-        circumference: 360,
-        cutout: '68%',
-        animation: {
-          animateRotate: true,
-          animateScale: false,
-          duration: 900,
-          easing: 'easeOutQuart'
-        },
-        plugins: {
-          legend: {
-            position: 'bottom',
-            labels: {
-              font: { family: APP_FONT_FAMILY, size: 10, weight: '600' },
-              color: catTheme ? catTheme.muted : '#6F7C6B',
-              boxWidth: 10,
-              usePointStyle: true,
-              pointStyle: 'circle'
-            }
-          },
-          tooltip: {
-            backgroundColor: catTheme ? catTheme.tooltipBg : '#352116',
-            titleColor: catTheme ? catTheme.tooltipTitle : '#FFF9F6',
-            bodyColor: catTheme ? catTheme.tooltipBody : '#FFF0E9',
-            borderColor: catTheme ? catTheme.tooltipBorder : '#BABDB2',
-            borderWidth: 1,
-            usePointStyle: true,
-            boxWidth: 8,
-            boxHeight: 8
-          }
-        }
-      }
-    });
+    if (window.ContextMeterUI) {
+      window.ContextMeterUI.render(todoMeterEl, {
+        items,
+        windowTotal: totalTasks,
+        restSubtitle: cats.length > 0 ? `tasks · ${cats.length} categories` : 'tasks total',
+        formatValue: window.ContextMeterUI.formatCompactCount,
+        toggleButtonId: 'todoCtxModeBtn',
+        storageKey: 'lh_ctx_mode_todos',
+        emptyText: 'No tasks yet',
+      });
     }
   }
 }
@@ -3618,7 +3585,6 @@ window.addEventListener('lh:themechange', () => {
   if (typeof window.applyThemeToChart !== 'function') return;
   if (typeof todoCharts !== 'undefined') {
     if (todoCharts.velocity) window.applyThemeToChart(todoCharts.velocity, { alphaGrid: true, subtleY: true });
-    if (todoCharts.category) window.applyThemeToChart(todoCharts.category, { legendMuted: true });
   }
   if (typeof habitCharts !== 'undefined' && habitCharts.area) {
     window.applyThemeToChart(habitCharts.area, { alphaGrid: true, pointSurface: true });
