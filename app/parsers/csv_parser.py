@@ -68,9 +68,9 @@ def parse_csv_statement(content_bytes: bytes, default_month: Optional[str] = Non
             best_col_map = col_map
 
     if best_header_idx != -1 and max_matched_cols >= 2:
-        txs = extract_with_col_map(all_rows[best_header_idx + 1:], best_col_map)
+        txs = extract_with_col_map(all_rows[best_header_idx + 1:], best_col_map, default_month=default_month)
         if txs:
             return txs
 
     # Fallback pattern scanner
-    return extract_with_pattern_scanner(all_rows)
+    return extract_with_pattern_scanner(all_rows, default_month=default_month)

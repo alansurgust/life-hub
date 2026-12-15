@@ -704,12 +704,13 @@ function openEnglishSessionModal(sessionId = null) {
   document.getElementById('engSessionHighlightsInput').value = existing ? (existing.highlights || '') : '';
   document.getElementById('engSessionImprovementsInput').value = existing ? (existing.improvements || '') : '';
   if (title) title.textContent = existing ? 'Edit Speaking Session' : 'Log Speaking Session';
-  if (modal) modal.classList.remove('hidden');
+  if (typeof window.openAppModal === 'function') window.openAppModal('englishSessionModal');
+  else if (modal) modal.classList.remove('hidden');
 }
 
 function closeEnglishSessionModal() {
-  const modal = document.getElementById('englishSessionModal');
-  if (modal) modal.classList.add('hidden');
+  if (typeof window.closeAppModal === 'function') window.closeAppModal('englishSessionModal');
+  else document.getElementById('englishSessionModal')?.classList.add('hidden');
 }
 
 async function submitEnglishSession(e) {
@@ -770,12 +771,13 @@ function openEnglishVocabModal(vocabId = null) {
   document.getElementById('engVocabExampleInput').value = existing ? (existing.example || '') : '';
   document.getElementById('engVocabContextInput').value = existing ? (existing.context || '') : '';
   if (title) title.textContent = existing ? 'Edit Vocabulary' : 'Add Vocabulary';
-  if (modal) modal.classList.remove('hidden');
+  if (typeof window.openAppModal === 'function') window.openAppModal('englishVocabModal');
+  else if (modal) modal.classList.remove('hidden');
 }
 
 function closeEnglishVocabModal() {
-  const modal = document.getElementById('englishVocabModal');
-  if (modal) modal.classList.add('hidden');
+  if (typeof window.closeAppModal === 'function') window.closeAppModal('englishVocabModal');
+  else document.getElementById('englishVocabModal')?.classList.add('hidden');
 }
 
 async function submitEnglishVocab(e) {
@@ -1376,7 +1378,9 @@ async function saveUnclearWordByIndex(idx) {
     });
     engState.vocabulary = res.data?.vocabulary || engState.vocabulary;
     renderEnglishVocabulary();
-    renderEnglishFlashcard();
+    _rebuildEnglishFlashcardOrder();
+    renderEnglishFlashcards();
+    renderEnglishOverview();
     _engToast(`Saved "${u.word}" to Flashcards!`);
   } catch (err) {
     _engToast(err.message, 'error');
@@ -1409,6 +1413,8 @@ async function saveAllUnclearWordsToFlashcards() {
     } catch (_) {}
   }
   renderEnglishVocabulary();
-  renderEnglishFlashcard();
+  _rebuildEnglishFlashcardOrder();
+  renderEnglishFlashcards();
+  renderEnglishOverview();
   _engToast(saved > 0 ? `Saved ${saved} word(s) to Flashcards!` : 'All unclear words are already in Flashcards!');
 }

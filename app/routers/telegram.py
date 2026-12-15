@@ -9,19 +9,15 @@ router = APIRouter()
 
 @router.post("/api/webhook/telegram")
 async def telegram_webhook(request: Request) -> Dict[str, Any]:
-    from app.ai.telegram_bot import get_webhook_secret
+    from app.ai.telegram_bot import get_webhook_secret, handle_telegram_update
+    from app.main import sync_manager
+
     secret = get_webhook_secret()
     if not secret:
-        from app.main import is_cloud_instance
-        if is_cloud_instance():
-            raise HTTPException(status_code=503, detail="Telegram webhook secret is not configured")
-    if secret:
-        provided = (request.headers.get("X-Telegram-Bot-Api-Secret-Token") or "").strip()
-        if not provided or not hmac.compare_digest(provided, secret):
-            raise HTTPException(status_code=401, detail="Invalid Telegram webhook secret")
-
-    from app.ai.telegram_bot import handle_telegram_update
-    from app.main import sync_manager
+        raise HTTPException(status_code=503, detail="Telegram webhook secret is not configured")
+    provided = (request.headers.get("X-Telegram-Bot-Api-Secret-Token") or "").strip()
+    if not provided or not hmac.compare_digest(provided, secret):
+        raise HTTPException(status_code=401, detail="Invalid Telegram webhook secret")
 
     try:
         update = await request.json()

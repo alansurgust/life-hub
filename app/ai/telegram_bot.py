@@ -54,6 +54,9 @@ def get_webhook_secret() -> str:
             ).fetchone()
             if row and str(row["value"] or "").strip():
                 return str(row["value"]).strip()
+            # Never silently invent an unregistered secret on Cloud when env/DB is unconfigured
+            if (os.environ.get("RENDER", "").strip().lower() == "true") or bool(os.environ.get("RENDER_EXTERNAL_URL", "").strip()):
+                return ""
             import secrets as _secrets
             new_secret = _secrets.token_urlsafe(32)
             conn.execute(
@@ -2652,8 +2655,10 @@ async def _extract_document_text(doc_obj: Dict[str, Any]) -> Tuple[str, str]:
             if ext == ".pdf":
                 import fitz  # PyMuPDF
                 doc = fitz.open(stream=f_res.content, filetype="pdf")
-                parts = [page.get_text() for page in doc[:15]]
-                doc.close()
+                try:
+                    parts = [doc[i].get_text() for i in range(min(15, len(doc)))]
+                finally:
+                    doc.close()
                 txt = "\n".join(parts).strip()
             else:
                 txt = f_res.content.decode("utf-8", errors="ignore").strip()
@@ -3330,6 +3335,7 @@ async def handle_telegram_update(update: Dict[str, Any]) -> bool:
         reply_ctx_prefix += f"[Tin nhắn được chuyển tiếp từ: {fwd_name}]\n"
 
     if not text:
+        voice_obj = None
         photos = msg.get("photo")
         if isinstance(photos, list) and photos:
             await send_chat_action(chat_id, "typing")
@@ -3450,7 +3456,7 @@ async def handle_telegram_update(update: Dict[str, Any]) -> bool:
                 return False
             text = transcript
             voice_prefix = f'🎙️ Nghe được: "{transcript}"\n\n'
-        else:
+        elif not text:
             return False
 
     cmd = text.split()[0].lower()

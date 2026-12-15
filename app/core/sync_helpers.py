@@ -30,21 +30,36 @@ def exec_chunked_batch(
     statements: Sequence[Tuple[str, Iterable[Any]]],
     chunk_size: int = 75,
 ) -> int:
-    """Execute write statements in bounded chunks using Turso execute_batch when available."""
+    """Execute write statements atomically in bounded chunks using execute_transaction when available."""
     if not statements:
         return 0
     total = 0
+    if hasattr(conn, "execute_transaction"):
+        for i in range(0, len(statements), chunk_size):
+            chunk = statements[i:i + chunk_size]
+            conn.execute_transaction(chunk)
+            total += len(chunk)
+        return total
     if hasattr(conn, "execute_batch"):
         for i in range(0, len(statements), chunk_size):
             chunk = statements[i:i + chunk_size]
-            conn.execute_batch(chunk)
+            conn.execute_batch(chunk, atomic=True)
             total += len(chunk)
         return total
 
     c = conn.cursor()
-    for sql, params in statements:
-        c.execute(sql, tuple(params))
-        total += 1
+    c.execute("BEGIN")
+    try:
+        for sql, params in statements:
+            c.execute(sql, tuple(params))
+            total += 1
+        c.execute("COMMIT")
+    except Exception:
+        try:
+            conn.rollback()
+        except Exception:
+            pass
+        raise
     return total
 
 

@@ -1112,7 +1112,8 @@ class TestLifeHubCore(unittest.TestCase):
 
                 client = TestClient(app)
                 resp = client.post(
-                    "/api/webhook/location?secret=testsec",
+                    "/api/webhook/location",
+                    headers={"X-OwnTracks-Secret": "testsec"},
                     json={"_type": "location", "lat": 21.001, "lon": 105.89, "tst": 1796810300, "vel": 25, "acc": 8},
                 )
                 self.assertEqual(resp.status_code, 200)

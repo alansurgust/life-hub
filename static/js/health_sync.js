@@ -11,6 +11,9 @@
   let _stepsChartInstance = null;
   let _sleepChartInstance = null;
   let _calChartInstance = null;
+  let _hypnoHoverX = null;
+  let _allDaysSeriesLoaded = false;
+  let _allDaysSeriesPromise = null;
 
   const _periods = {
     steps: 'week',
@@ -78,6 +81,9 @@
     _allDaysLite.forEach((d) => {
       if (d && d.date) byDate[d.date] = d;
     });
+    _healthHistory.forEach((d) => {
+      if (d && d.date) byDate[d.date] = { ...(byDate[d.date] || {}), ...d };
+    });
 
     const anchorIso = _selectedDate || _todayDate || (_healthHistory[0] && _healthHistory[0].date) || toIsoDate(new Date());
     const anchor = parseIsoDate(anchorIso);
@@ -97,6 +103,9 @@
       const rawSeries = metricKey === 'calories'
         ? (rec.calories_series || rec.calories_points || [])
         : (rec.steps_series || rec.steps_points || []);
+      if (!rawSeries.length && !_allDaysSeriesLoaded && typeof ensureHealthSeriesLoaded === 'function') {
+        ensureHealthSeriesLoaded().then((ok) => { if (ok) renderPeriodChart(metricKey); });
+      }
       const hourMap = {};
       if (Array.isArray(rawSeries)) {
         rawSeries.forEach((pt) => {
@@ -436,9 +445,12 @@
     if (barWrap) barWrap.classList.add('hidden');
     if (hypnoWrap) hypnoWrap.classList.remove('hidden');
 
-    const rec = _allDaysLite.find((d) => d.date === targetDateIso)
-      || _healthHistory.find((d) => d.date === targetDateIso)
+    const rec = _healthHistory.find((d) => d.date === targetDateIso)
+      || _allDaysLite.find((d) => d.date === targetDateIso)
       || null;
+    if (rec && !(rec.sleep_stages_obj && Array.isArray(rec.sleep_stages_obj.segments) && rec.sleep_stages_obj.segments.length) && !_allDaysSeriesLoaded && typeof ensureHealthSeriesLoaded === 'function') {
+      ensureHealthSeriesLoaded().then((ok) => { if (ok) renderSleepHypnogram(targetDateIso); });
+    }
     const dtObj = parseIsoDate(targetDateIso);
     if (lbl) lbl.textContent = `${dtObj.getDate()} ${MONTHS_SHORT[dtObj.getMonth()]} ${dtObj.getFullYear()}`;
     if (tot) tot.textContent = rec ? formatSleepHoursShort(rec.sleep_minutes || 0) : '0h';
@@ -1073,6 +1085,79 @@
     }
   };
 
+  async function ensureHealthSeriesLoaded() {
+    if (_allDaysSeriesLoaded) return true;
+    if (_allDaysSeriesPromise) return _allDaysSeriesPromise;
+    _allDaysSeriesPromise = (async () => {
+      try {
+        const res = await fetch('/api/health-metrics/summary?days=365&include_series=true');
+        if (!res.ok) return false;
+        const data = await res.json();
+        if (Array.isArray(data.all_days_lite)) _allDaysLite = data.all_days_lite;
+        _allDaysSeriesLoaded = true;
+        return true;
+      } catch (_) {
+        return false;
+      } finally {
+        _allDaysSeriesPromise = null;
+      }
+    })();
+    return _allDaysSeriesPromise;
+  }
+
+  function renderHealthHistoryTable() {
+    const tbody = document.getElementById('healthHistoryTableBody');
+    const expandBtn = document.getElementById('healthHistoryExpandBtn');
+    if (!tbody) return;
+    if (!_healthHistory.length) {
+      tbody.innerHTML = '<tr><td colspan="6" class="py-3 text-[#9BA59D]">No health data yet.</td></tr>';
+      if (expandBtn) expandBtn.classList.add('hidden');
+      return;
+    }
+    const expanded = Boolean(window._healthHistoryExpanded);
+    const visibleRows = expanded ? _healthHistory : _healthHistory.slice(0, 7);
+    if (expandBtn) {
+      if (_healthHistory.length > 7) {
+        expandBtn.classList.remove('hidden');
+        expandBtn.textContent = expanded ? 'Show less' : `Show all (${_healthHistory.length})`;
+      } else {
+        expandBtn.classList.add('hidden');
+      }
+    }
+    tbody.innerHTML = visibleRows
+      .map((h) => {
+        const s = Number(h.steps || 0) > 0 ? Number(h.steps).toLocaleString('en-US') : '--';
+        const win = (h.bed_time || h.wake_time) ? `${h.bed_time || '--'} -> ${h.wake_time || '--'}` : '';
+        const slLabel = resolveEnglishSleepLabel(h);
+        const sl = (slLabel && slLabel !== '--') ? slLabel : '--';
+        const hrMain = Number(h.resting_hr || h.avg_hr || 0);
+        const hrRange = (h.min_hr && h.max_hr) ? `${h.min_hr}-${h.max_hr} bpm` : '';
+        const hrTxt = hrMain > 0 ? `${hrMain} bpm` : '--';
+        const cal = Math.round(Number(h.active_calories || 0));
+        const calTxt = cal > 0 ? `${cal.toLocaleString('en-US')} kcal` : '--';
+        const scVal = h.daily_score ? Number(h.daily_score.total || 0) : null;
+        const scHtml = scVal !== null
+          ? `<span class="inline-flex items-center px-2 py-0.5 rounded-full text-[11px] font-bold bg-[#EEF1ED] text-[#3E5247]">${scVal}</span>`
+          : '<span class="text-[#9BA59D]">--</span>';
+        return `
+          <tr class="hover:bg-[#F2E4DC]/50 cursor-pointer transition-colors" onclick="const sel=document.getElementById('dashHealthDateSelect'); if(sel){sel.value='${h.date}'; renderSelectedHealthDay();}">
+            <td class="py-2.5 pr-3 font-semibold text-[#111312] whitespace-nowrap">${h.date || '--'}</td>
+            <td class="py-2.5 pr-3">${scHtml}</td>
+            <td class="py-2.5 pr-3 text-[#352116]">${s}</td>
+            <td class="py-2.5 pr-3 text-[#352116]" title="${win}">${sl}</td>
+            <td class="py-2.5 pr-3 text-[#352116]" title="${hrRange}">${hrTxt}</td>
+            <td class="py-2.5 text-right text-[#6F7C6B]">${calTxt}</td>
+          </tr>
+        `;
+      })
+      .join('');
+  }
+
+  window.toggleHealthHistoryExpand = function () {
+    window._healthHistoryExpanded = !window._healthHistoryExpanded;
+    renderHealthHistoryTable();
+  };
+
   window.loadHealthSummary = async function () {
     const stepsEl = document.getElementById('dashHealthSteps');
     if (!stepsEl) return;
@@ -1098,6 +1183,8 @@
 
       _healthHistory = Array.isArray(data.history) ? data.history : [];
       _allDaysLite = Array.isArray(data.all_days_lite) ? data.all_days_lite : _healthHistory;
+      _allDaysSeriesLoaded = false;
+      _allDaysSeriesPromise = null;
       _analytics = data.analytics || null;
       _todayDate = data.today_date || '';
       _caloriesGoal = Number(data.calories_goal || 700);
@@ -1120,59 +1207,6 @@
         window.loadHealthWorkouts();
       }
       renderHealthHistoryTable();
-
-function renderHealthHistoryTable() {
-  const tbody = document.getElementById('healthHistoryTableBody');
-  const expandBtn = document.getElementById('healthHistoryExpandBtn');
-  if (!tbody) return;
-  if (!_healthHistory.length) {
-    tbody.innerHTML = '<tr><td colspan="6" class="py-3 text-[#9BA59D]">No health data yet.</td></tr>';
-    if (expandBtn) expandBtn.classList.add('hidden');
-    return;
-  }
-  const expanded = Boolean(window._healthHistoryExpanded);
-  const visibleRows = expanded ? _healthHistory : _healthHistory.slice(0, 7);
-  if (expandBtn) {
-    if (_healthHistory.length > 7) {
-      expandBtn.classList.remove('hidden');
-      expandBtn.textContent = expanded ? 'Show less' : `Show all (${_healthHistory.length})`;
-    } else {
-      expandBtn.classList.add('hidden');
-    }
-  }
-  tbody.innerHTML = visibleRows
-    .map((h) => {
-      const s = Number(h.steps || 0) > 0 ? Number(h.steps).toLocaleString('en-US') : '--';
-      const win = (h.bed_time || h.wake_time) ? `${h.bed_time || '--'} -> ${h.wake_time || '--'}` : '';
-      const slLabel = resolveEnglishSleepLabel(h);
-      const sl = (slLabel && slLabel !== '--') ? slLabel : '--';
-      const hrMain = Number(h.resting_hr || h.avg_hr || 0);
-      const hrRange = (h.min_hr && h.max_hr) ? `${h.min_hr}-${h.max_hr} bpm` : '';
-      const hrTxt = hrMain > 0 ? `${hrMain} bpm` : '--';
-      const cal = Math.round(Number(h.active_calories || 0));
-      const calTxt = cal > 0 ? `${cal.toLocaleString('en-US')} kcal` : '--';
-      const scVal = h.daily_score ? Number(h.daily_score.total || 0) : null;
-      const scHtml = scVal !== null
-        ? `<span class="inline-flex items-center px-2 py-0.5 rounded-full text-[11px] font-bold bg-[#EEF1ED] text-[#3E5247]">${scVal}</span>`
-        : '<span class="text-[#9BA59D]">--</span>';
-      return `
-        <tr class="hover:bg-[#F2E4DC]/50 cursor-pointer transition-colors" onclick="const sel=document.getElementById('dashHealthDateSelect'); if(sel){sel.value='${h.date}'; renderSelectedHealthDay();}">
-          <td class="py-2.5 pr-3 font-semibold text-[#111312] whitespace-nowrap">${h.date || '--'}</td>
-          <td class="py-2.5 pr-3">${scHtml}</td>
-          <td class="py-2.5 pr-3 text-[#352116]">${s}</td>
-          <td class="py-2.5 pr-3 text-[#352116]" title="${win}">${sl}</td>
-          <td class="py-2.5 pr-3 text-[#352116]" title="${hrRange}">${hrTxt}</td>
-          <td class="py-2.5 text-right text-[#6F7C6B]">${calTxt}</td>
-        </tr>
-      `;
-    })
-    .join('');
-}
-
-window.toggleHealthHistoryExpand = function () {
-  window._healthHistoryExpanded = !window._healthHistoryExpanded;
-  renderHealthHistoryTable();
-};
     } catch (e) {
       console.error('loadHealthSummary error:', e);
       kpiIds.forEach((id) => {

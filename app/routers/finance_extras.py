@@ -126,7 +126,14 @@ def toggle_settle_debt(debt_id: int):
 def delete_debt(debt_id: int):
     conn = get_db_connection()
     try:
+        row = conn.execute("SELECT person, amount, direction, created_at FROM debts WHERE id = ?", (debt_id,)).fetchone()
         conn.execute("DELETE FROM debts WHERE id = ?", (debt_id,))
+        if row and row["person"]:
+            d_uid = f"{str(row['person'] or '').strip()}||{float(row['amount'] or 0)}||{str(row['direction'] or 'owed_to_me')}||{str(row['created_at'] or '')}"
+            conn.execute(
+                "INSERT OR REPLACE INTO deleted_records (table_name, record_uid, deleted_at) VALUES ('debts', ?, CURRENT_TIMESTAMP)",
+                (d_uid,),
+            )
         conn.commit()
     finally:
         conn.close()

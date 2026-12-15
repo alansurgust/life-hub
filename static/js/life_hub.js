@@ -342,7 +342,11 @@ function closeAnimatedModal(modalId) {
 // Global click outside modal dialog closes modal smoothly
 document.addEventListener('click', (e) => {
   if (e.target.classList.contains('modal-overlay-animate') && e.target.classList.contains('modal-visible')) {
-    closeAnimatedModal(e.target);
+    if (typeof window.closeAppModal === 'function' && e.target.id) {
+      window.closeAppModal(e.target.id);
+    } else {
+      closeAnimatedModal(e.target);
+    }
   }
 });
 
@@ -4555,13 +4559,16 @@ function openSubscriptionModal(id = null) {
     autoCalcSubEndDate();
   }
 
-  modal.classList.remove('hidden');
-  if (window.lucide) lucide.createIcons({ root: modal });
+  if (typeof window.openAppModal === 'function') window.openAppModal('subscriptionModal');
+  else {
+    modal.classList.remove('hidden');
+    if (window.lucide) lucide.createIcons({ root: modal });
+  }
 }
 
 function closeSubscriptionModal() {
-  const modal = document.getElementById('subscriptionModal');
-  if (modal) modal.classList.add('hidden');
+  if (typeof window.closeAppModal === 'function') window.closeAppModal('subscriptionModal');
+  else document.getElementById('subscriptionModal')?.classList.add('hidden');
 }
 
 async function saveSubscription(event) {
@@ -4605,12 +4612,16 @@ function openRenewSubscriptionModal(id) {
   document.getElementById('subRenewDateInput').value = s.end_date || new Date().toISOString().slice(0, 10);
   document.getElementById('subRenewAmountInput').value = s.amount || 0;
   document.getElementById('subRenewNoteInput').value = '';
-  modal.classList.remove('hidden');
-  if (window.lucide) lucide.createIcons({ root: modal });
+  if (typeof window.openAppModal === 'function') window.openAppModal('subRenewModal');
+  else {
+    modal.classList.remove('hidden');
+    if (window.lucide) lucide.createIcons({ root: modal });
+  }
 }
 
 function closeRenewSubscriptionModal() {
-  document.getElementById('subRenewModal')?.classList.add('hidden');
+  if (typeof window.closeAppModal === 'function') window.closeAppModal('subRenewModal');
+  else document.getElementById('subRenewModal')?.classList.add('hidden');
 }
 
 async function submitRenewSubscription(event) {

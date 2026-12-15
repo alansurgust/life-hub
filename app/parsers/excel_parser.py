@@ -48,7 +48,7 @@ def match_header_columns(row: List[Any]) -> Dict[str, int]:
 
     return col_map
 
-def extract_with_col_map(data_rows: List[List[Any]], col_map: Dict[str, int]) -> List[Dict[str, Any]]:
+def extract_with_col_map(data_rows: List[List[Any]], col_map: Dict[str, int], default_month: Optional[str] = None) -> List[Dict[str, Any]]:
     """Extracts transactions using detected column indices."""
     col_date = col_map.get("date")
     col_desc = col_map.get("desc")
@@ -68,7 +68,7 @@ def extract_with_col_map(data_rows: List[List[Any]], col_map: Dict[str, int]) ->
         if not is_valid_date_cell(raw_date_cell):
             continue
 
-        date_iso, month_iso, week_iso = parse_vietnamese_date(raw_date_cell)
+        date_iso, month_iso, week_iso = parse_vietnamese_date(raw_date_cell, default_month=default_month)
 
         raw_desc = row[col_desc] if (col_desc is not None and col_desc < len(row) and row[col_desc] is not None) else "Chi tiêu"
         clean_desc = extract_merchant_summary(raw_desc)
@@ -120,7 +120,7 @@ def extract_with_col_map(data_rows: List[List[Any]], col_map: Dict[str, int]) ->
 
     return transactions
 
-def extract_with_pattern_scanner(rows: List[List[Any]]) -> List[Dict[str, Any]]:
+def extract_with_pattern_scanner(rows: List[List[Any]], default_month: Optional[str] = None) -> List[Dict[str, Any]]:
     """
     Pattern-based scanner that doesn't depend on headers:
     Finds rows that contain a Date cell and at least one Currency Amount cell.
@@ -152,7 +152,7 @@ def extract_with_pattern_scanner(rows: List[List[Any]]) -> List[Dict[str, Any]]:
 
         if date_col is not None and amounts_found:
             raw_date = row[date_col]
-            date_iso, month_iso, week_iso = parse_vietnamese_date(raw_date)
+            date_iso, month_iso, week_iso = parse_vietnamese_date(raw_date, default_month=default_month)
 
             primary_amt = amounts_found[0][1]
             desc = texts_found[0][1] if texts_found else "Giao dịch ngân hàng"
@@ -181,7 +181,7 @@ def extract_with_pattern_scanner(rows: List[List[Any]]) -> List[Dict[str, Any]]:
 
     return candidates
 
-def parse_sheet_rows(rows: List[List[Any]]) -> List[Dict[str, Any]]:
+def parse_sheet_rows(rows: List[List[Any]], default_month: Optional[str] = None) -> List[Dict[str, Any]]:
     """Parses a 2D matrix of row cells into structured transactions."""
     if not rows or len(rows) < 2:
         return []
@@ -204,12 +204,12 @@ def parse_sheet_rows(rows: List[List[Any]]) -> List[Dict[str, Any]]:
             best_col_map = col_map
 
     if best_header_idx != -1 and max_matched_cols >= 2:
-        txs = extract_with_col_map(rows[best_header_idx + 1:], best_col_map)
+        txs = extract_with_col_map(rows[best_header_idx + 1:], best_col_map, default_month=default_month)
         if txs:
             return txs
 
     # Strategy B: Pattern-Based Smart Fallback
-    return extract_with_pattern_scanner(rows)
+    return extract_with_pattern_scanner(rows, default_month=default_month)
 
 def parse_excel_statement(content_bytes: bytes, default_month: Optional[str] = None) -> List[Dict[str, Any]]:
     """
@@ -286,7 +286,7 @@ def parse_excel_statement(content_bytes: bytes, default_month: Optional[str] = N
     # Process all sheets and collect transactions
     all_transactions = []
     for sheet_name, rows in raw_sheets_data:
-        txs = parse_sheet_rows(rows)
+        txs = parse_sheet_rows(rows, default_month=default_month)
         if txs:
             all_transactions.extend(txs)
 

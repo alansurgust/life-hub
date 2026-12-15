@@ -60,11 +60,7 @@ def get_or_create_health_secret() -> str:
 def _verify_health_request(request: Request) -> bool:
     expected = get_or_create_health_secret()
     if not expected:
-        return True
-
-    q_sec = (request.query_params.get("secret") or "").strip()
-    if q_sec and hmac.compare_digest(q_sec, expected):
-        return True
+        return False
 
     h_sec = (request.headers.get("X-Health-Secret") or "").strip()
     if h_sec and hmac.compare_digest(h_sec, expected):
@@ -1287,9 +1283,10 @@ def get_health_setup(request: Request):
         public_base = "https://surgust.io.vn"
     else:
         public_base = base
-    webhook_url = f"{public_base}/api/webhook/health?secret={secret}"
+    webhook_url = f"{public_base}/api/webhook/health"
     return {
         "webhook_url": webhook_url,
+        "auth_header": "X-Health-Secret",
         "secret": secret,
         "sample_payload": {
             "date": _get_vn_today().isoformat(),

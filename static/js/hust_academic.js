@@ -549,11 +549,13 @@ function openEditHustCourse(courseId) {
   document.getElementById('hustEditExam').value = c.exam_score !== null && c.exam_score !== undefined ? c.exam_score : '';
   document.getElementById('hustEditLetter').value = c.letter_grade || '';
   document.getElementById('hustEditSchedule').value = c.schedule_info || '';
-  modal.classList.remove('hidden');
+  if (typeof window.openAppModal === 'function') window.openAppModal('hustCourseModal');
+  else modal.classList.remove('hidden');
 }
 
 function closeEditHustCourseModal() {
-  document.getElementById('hustCourseModal')?.classList.add('hidden');
+  if (typeof window.closeAppModal === 'function') window.closeAppModal('hustCourseModal');
+  else document.getElementById('hustCourseModal')?.classList.add('hidden');
 }
 
 async function submitEditHustCourse(e) {

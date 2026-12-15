@@ -249,19 +249,7 @@ class TursoConnection:
         if not reqs:
             return []
         if atomic:
-            pipeline_reqs = (
-                [{"type": "execute", "stmt": {"sql": "BEGIN"}}]
-                + reqs
-                + [{"type": "execute", "stmt": {"sql": "COMMIT"}}]
-            )
-            results = self._send_pipeline(pipeline_reqs, allow_retry=False)
-            for item in results:
-                if item.get("type") == "error":
-                    _raise_for_turso_error(item.get("error", {}))
-            # Strip BEGIN (first) and COMMIT (last, before close) wrappers so callers get per-statement results
-            if len(results) >= len(reqs) + 2:
-                return results[1:1 + len(reqs)]
-            return results
+            return self.execute_transaction(statements)
         results = self._send_pipeline(reqs)
         for item in results:
             if item.get("type") == "error":

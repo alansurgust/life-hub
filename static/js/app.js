@@ -297,7 +297,8 @@ document.addEventListener('DOMContentLoaded', async () => {
 
   // Unified Modal Accessibility, Escape & Backdrop Manager (all 11 modals)
   const ALL_APP_MODAL_IDS = [
-    'todoModal', 'habitModal', 'settingsModal', 'addTransactionModal',
+    'todoModal', 'habitModal', 'noteModal', 'mobileConnectModal', 'uploadModal',
+    'settingsModal', 'addTransactionModal',
     'englishSessionModal', 'englishVocabModal', 'subscriptionModal',
     'subRenewModal', 'calendarEventModal', 'aiMemoryModal', 'hustCourseModal'
   ];
@@ -315,12 +316,14 @@ document.addEventListener('DOMContentLoaded', async () => {
       el.classList.remove('hidden');
       el.classList.add('modal-visible');
     }
+    if (typeof window.syncAllCustomSelects === 'function') window.syncAllCustomSelects();
     if (window.lucide) lucide.createIcons({ root: el });
   };
 
   window.closeAppModal = function (id) {
     const el = document.getElementById(id);
-    if (!el || el.classList.contains('hidden')) return;
+    if (!el) return;
+    if (el.classList.contains('hidden') && !el.classList.contains('modal-visible')) return;
     if (typeof closeAnimatedModal === 'function') {
       closeAnimatedModal(id);
     } else {
@@ -1325,7 +1328,7 @@ function openCardCategoryPicker(event, transId, columnType) {
     const isSelected = (c.name === currentCategory && columnType !== 'unclassified');
     const dotColor = window.getCategorySoftColor ? window.getCategorySoftColor(c.name, idx) : '#18181B';
     return `
-      <button type="button" onclick="onSelectCardCategory(${transId}, '${escapeHtml(c.name)}', '${columnType}')" class="w-full flex items-center justify-between gap-2 px-3 py-2 rounded-xl text-left transition font-medium ${isSelected ? 'bg-[#F2E4DC] text-[#352116] font-bold' : 'text-[#352116] hover:bg-[#F2E4DC]'}">
+      <button type="button" data-cat-pick="${escapeHtml(c.name)}" data-col-type="${escapeHtml(columnType)}" class="w-full flex items-center justify-between gap-2 px-3 py-2 rounded-xl text-left transition font-medium ${isSelected ? 'bg-[#F2E4DC] text-[#352116] font-bold' : 'text-[#352116] hover:bg-[#F2E4DC]'}">
         <div class="flex items-center gap-2.5 truncate">
           <span class="w-2.5 h-2.5 rounded-full shrink-0" style="background-color: ${dotColor}"></span>
           <span class="truncate">${escapeHtml(c.name)}</span>
@@ -1334,6 +1337,10 @@ function openCardCategoryPicker(event, transId, columnType) {
       </button>
     `;
   }).join('');
+  picker.querySelectorAll('button[data-cat-pick]').forEach((btn, idx) => {
+    const pickedCat = filteredCats[idx] ? filteredCats[idx].name : btn.dataset.catPick;
+    btn.addEventListener('click', () => onSelectCardCategory(transId, pickedCat, columnType));
+  });
 
   picker.classList.remove('hidden');
   lucide.createIcons({ root: picker });

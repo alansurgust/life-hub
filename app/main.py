@@ -28,6 +28,7 @@ from fastapi.staticfiles import StaticFiles
 from fastapi.responses import FileResponse, StreamingResponse, JSONResponse, HTMLResponse
 
 from app.core.sync_helpers import (
+    exec_chunked_batch,
     export_extra_sync_tables,
     import_extra_sync_tables,
     is_secret_setting_key,
@@ -53,6 +54,38 @@ from app.ai.categorizer import batch_categorize_transactions, learn_user_rule
 
 logging.basicConfig(level=logging.INFO)
 logger = logging.getLogger(__name__)
+
+
+def _row_get(row: Any, key: str, default: Any = None) -> Any:
+    """Safe column lookup compatible with both sqlite3.Row and TursoRow."""
+    if row is None:
+        return default
+    if isinstance(row, dict):
+        val = row.get(key, default)
+        return default if val is None else val
+    try:
+        if key in row.keys():
+            val = row[key]
+            return default if val is None else val
+    except Exception:
+        pass
+    return default
+
+
+def _norm_sync_ts(ts: Any) -> str:
+    """Normalize SQLite CURRENT_TIMESTAMP (' ') and ISO-8601 ('T', +07:00/Z) to sortable UTC '%Y-%m-%d %H:%M:%S'."""
+    s = str(ts or "").strip()
+    if not s:
+        return ""
+    try:
+        iso_in = s[:-1] + "+00:00" if s.endswith("Z") else s
+        dt = datetime.datetime.fromisoformat(iso_in)
+        if dt.tzinfo is not None:
+            dt = dt.astimezone(datetime.timezone.utc).replace(tzinfo=None)
+        return dt.strftime("%Y-%m-%d %H:%M:%S")
+    except Exception:
+        cleaned = s.replace("T", " ").split(".", 1)[0].split("+", 1)[0].strip()
+        return cleaned[:19]
 access_logger = logging.getLogger("life_hub.access")
 
 
@@ -207,6 +240,10 @@ async def no_stale_cache_middleware(request: Request, call_next):
 # ================= PIN LOCK SECURITY & HEALTHCHECK =================
 PIN_COOKIE_NAME = "lh_auth"
 _PIN_FAIL_LOG: Dict[str, List[float]] = {}
+_PIN_GLOBAL_CACHE: Tuple[int, float] = (0, 0.0)
+_MAX_PIN_TRACKED_IPS = 2048
+_GLOBAL_PIN_FAIL_WINDOW = 300.0
+_GLOBAL_PIN_COOLDOWN_AFTER = 20
 
 
 def _get_configured_pin() -> Tuple[str, str]:
@@ -271,16 +308,19 @@ def _is_cookie_valid(cookie_val: Optional[str], pin: str) -> bool:
 
 
 def _get_client_ip(request: Request) -> str:
+    # Behind trusted reverse proxy (Render/Cloudflare), the proxy appends the real client hop at the end;
+    # never trust caller-controlled leftmost hops[0] or X-Real-IP when client host exists.
     xff = (request.headers.get("X-Forwarded-For") or "").strip()
     if xff:
-        # Take the rightmost non-empty client/edge hop safely, or first client IP behind single reverse proxy
         hops = [h.strip() for h in xff.split(",") if h.strip()]
         if hops:
-            return hops[0]
+            return hops[-1]
+    if request.client and request.client.host:
+        return request.client.host
     x_real = (request.headers.get("X-Real-IP") or "").strip()
     if x_real:
         return x_real
-    return (request.client.host if request.client else "unknown") or "unknown"
+    return "unknown"
 
 
 @app.middleware("http")
@@ -321,23 +361,87 @@ def auth_status(request: Request):
         "pin_source": source
     }
 
+def _load_persisted_pin_lock_state() -> Tuple[int, float]:
+    try:
+        conn = get_db_connection()
+        try:
+            row = conn.execute("SELECT value FROM settings WHERE key = 'pin_global_lockout'").fetchone()
+            if row and row["value"]:
+                obj = json.loads(row["value"])
+                return int(obj.get("count") or 0), float(obj.get("until") or 0.0)
+        finally:
+            conn.close()
+    except Exception:
+        pass
+    return 0, 0.0
+
+
+def _save_persisted_pin_lock_state(fail_count: int, until_epoch: float) -> None:
+    try:
+        conn = get_db_connection()
+        try:
+            payload = json.dumps({"count": int(fail_count), "until": float(until_epoch)})
+            conn.execute(
+                "INSERT INTO settings (key, value) VALUES ('pin_global_lockout', ?) ON CONFLICT(key) DO UPDATE SET value = excluded.value",
+                (payload,),
+            )
+            conn.commit()
+        finally:
+            conn.close()
+    except Exception:
+        pass
+
+
+def _evict_pin_fail_log(now_ts: float, window_sec: float) -> None:
+    for ip_k in list(_PIN_FAIL_LOG.keys()):
+        fresh = [t for t in _PIN_FAIL_LOG[ip_k] if now_ts - t < window_sec]
+        if fresh:
+            _PIN_FAIL_LOG[ip_k] = fresh
+        else:
+            _PIN_FAIL_LOG.pop(ip_k, None)
+    while len(_PIN_FAIL_LOG) > _MAX_PIN_TRACKED_IPS:
+        oldest_ip = min(_PIN_FAIL_LOG.keys(), key=lambda k: (_PIN_FAIL_LOG[k][-1] if _PIN_FAIL_LOG[k] else 0.0))
+        _PIN_FAIL_LOG.pop(oldest_ip, None)
+
+
 def _check_pin_rate_limit(client_ip: str, window_sec: float = 300.0, max_attempts: int = 5) -> None:
+    global _PIN_GLOBAL_CACHE
     now_ts = time.monotonic()
-    fails = [t for t in _PIN_FAIL_LOG.get(client_ip, []) if now_ts - t < window_sec]
-    _PIN_FAIL_LOG[client_ip] = fails
+    _evict_pin_fail_log(now_ts, window_sec)
+    fails = _PIN_FAIL_LOG.get(client_ip, [])
     if len(fails) >= max_attempts:
         raise HTTPException(status_code=429, detail="Quá nhiều lần nhập sai PIN. Vui lòng thử lại sau 5 phút.")
+    g_count, g_until = _PIN_GLOBAL_CACHE
+    if g_count == 0 and g_until == 0.0 and len(fails) > 0:
+        g_count, g_until = _load_persisted_pin_lock_state()
+        _PIN_GLOBAL_CACHE = (g_count, g_until)
+    if g_until > time.time() and g_count >= _GLOBAL_PIN_COOLDOWN_AFTER:
+        raise HTTPException(status_code=429, detail="Hệ thống tạm khóa xác thực do quá nhiều lần thử sai. Vui lòng thử lại sau.")
 
 
 def _record_pin_failure(client_ip: str, window_sec: float = 300.0) -> None:
+    global _PIN_GLOBAL_CACHE
     now_ts = time.monotonic()
+    _evict_pin_fail_log(now_ts, window_sec)
     fails = [t for t in _PIN_FAIL_LOG.get(client_ip, []) if now_ts - t < window_sec]
     fails.append(now_ts)
     _PIN_FAIL_LOG[client_ip] = fails
+    g_count, _ = _PIN_GLOBAL_CACHE
+    new_count = g_count + 1
+    cooldown_sec = min(900.0, 60.0 * (2 ** max(0, new_count - _GLOBAL_PIN_COOLDOWN_AFTER))) if new_count >= _GLOBAL_PIN_COOLDOWN_AFTER else 0.0
+    until_ep = (time.time() + cooldown_sec) if cooldown_sec else 0.0
+    _PIN_GLOBAL_CACHE = (new_count, until_ep)
+    if new_count >= 5:
+        _save_persisted_pin_lock_state(new_count, until_ep)
 
 
 def _clear_pin_failures(client_ip: str) -> None:
+    global _PIN_GLOBAL_CACHE
     _PIN_FAIL_LOG.pop(client_ip, None)
+    was_persisted = _PIN_GLOBAL_CACHE[0] >= 5 or _PIN_GLOBAL_CACHE[1] > 0.0
+    _PIN_GLOBAL_CACHE = (0, 0.0)
+    if was_persisted:
+        _save_persisted_pin_lock_state(0, 0.0)
 
 
 @app.post("/api/auth/login")
@@ -1747,6 +1851,7 @@ async def upload_statement(
 
     def _persist_statement():
         conn = get_db_connection()
+        stmt_id = None
         try:
             c = conn.cursor()
             c.execute("""
@@ -1755,20 +1860,44 @@ async def upload_statement(
             """, (file.filename, bank_name, statement_range, total_in, total_out, len(categorized)))
             stmt_id = c.lastrowid
 
-            for t in categorized:
-                c.execute("""
+            tx_stmts = [
+                (
+                    """
                     INSERT INTO transactions (
                         statement_id, date, month, week, type, amount, category, 
                         description, raw_description, ref_no, balance, ai_confidence, is_manual_category
                     ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
-                """, (
-                    stmt_id, t["date"], t["month"], t["week"], t["type"], t["amount"], t["category"],
-                    t["description"], t.get("raw_description", ""), t.get("ref_no", ""),
-                    t.get("balance"), t.get("ai_confidence", 0.8), t.get("is_manual_category", 0)
-                ))
-
+                    """,
+                    (
+                        stmt_id, t["date"], t["month"], t["week"], t["type"], t["amount"], t["category"],
+                        t["description"], t.get("raw_description", ""), t.get("ref_no", ""),
+                        t.get("balance"), t.get("ai_confidence", 0.8), t.get("is_manual_category", 0)
+                    ),
+                )
+                for t in categorized
+            ]
+            exec_chunked_batch(conn, tx_stmts)
             conn.commit()
             return stmt_id
+        except Exception:
+            try:
+                conn.rollback()
+            except Exception:
+                pass
+            if stmt_id:
+                try:
+                    if hasattr(conn, "execute_transaction"):
+                        conn.execute_transaction([
+                            ("DELETE FROM transactions WHERE statement_id = ?", (stmt_id,)),
+                            ("DELETE FROM statements WHERE id = ?", (stmt_id,)),
+                        ])
+                    else:
+                        conn.execute("DELETE FROM transactions WHERE statement_id = ?", (stmt_id,))
+                        conn.execute("DELETE FROM statements WHERE id = ?", (stmt_id,))
+                        conn.commit()
+                except Exception:
+                    pass
+            raise
         finally:
             conn.close()
 
@@ -1853,6 +1982,7 @@ async def upload_raw_text(payload: RawTextUpload):
 
     def _persist_raw_statement():
         conn = get_db_connection()
+        stmt_id = None
         try:
             c = conn.cursor()
             c.execute("""
@@ -1861,25 +1991,50 @@ async def upload_raw_text(payload: RawTextUpload):
             """, ("Văn bản dán trực tiếp", payload.bank_name or "Ngân hàng", stmt_month, total_in, total_out, len(categorized)))
             stmt_id = c.lastrowid
 
-            for t in categorized:
-                c.execute("""
+            tx_stmts = [
+                (
+                    """
                     INSERT INTO transactions (
                         statement_id, date, month, week, type, amount, category, 
                         description, raw_description, ref_no, balance, ai_confidence, is_manual_category
                     ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
-                """, (
-                    stmt_id, t["date"], t["month"], t["week"], t["type"], t["amount"], t["category"],
-                    t["description"], t.get("raw_description", ""), t.get("ref_no", ""),
-                    t.get("balance"), t.get("ai_confidence", 0.8), 0
-                ))
-
+                    """,
+                    (
+                        stmt_id, t["date"], t["month"], t["week"], t["type"], t["amount"], t["category"],
+                        t["description"], t.get("raw_description", ""), t.get("ref_no", ""),
+                        t.get("balance"), t.get("ai_confidence", 0.8), 0
+                    ),
+                )
+                for t in categorized
+            ]
+            exec_chunked_batch(conn, tx_stmts)
             conn.commit()
             return stmt_id
+        except Exception:
+            try:
+                conn.rollback()
+            except Exception:
+                pass
+            if stmt_id:
+                try:
+                    if hasattr(conn, "execute_transaction"):
+                        conn.execute_transaction([
+                            ("DELETE FROM transactions WHERE statement_id = ?", (stmt_id,)),
+                            ("DELETE FROM statements WHERE id = ?", (stmt_id,)),
+                        ])
+                    else:
+                        conn.execute("DELETE FROM transactions WHERE statement_id = ?", (stmt_id,))
+                        conn.execute("DELETE FROM statements WHERE id = ?", (stmt_id,))
+                        conn.commit()
+                except Exception:
+                    pass
+            raise
         finally:
             conn.close()
 
     statement_id = await asyncio.to_thread(_persist_raw_statement)
 
+    sync_manager.broadcast({"event": "data_changed", "tab": "finance", "action": "upload_raw_text", "count": len(categorized), "timestamp": datetime.datetime.now().isoformat()})
     return {
         "status": "success",
         "statement_id": statement_id,
@@ -1896,11 +2051,27 @@ async def upload_raw_text(payload: RawTextUpload):
 def reset_all_data():
     """Resets all transactions and uploaded statements cleanly."""
     conn = get_db_connection()
-    c = conn.cursor()
-    c.execute("DELETE FROM transactions")
-    c.execute("DELETE FROM statements")
-    conn.commit()
-    conn.close()
+    try:
+        stmts = [
+            ("DELETE FROM transactions", ()),
+            ("DELETE FROM statements", ()),
+        ]
+        if hasattr(conn, "execute_transaction"):
+            conn.execute_transaction(stmts)
+        else:
+            c = conn.cursor()
+            c.execute("BEGIN")
+            c.execute("DELETE FROM transactions")
+            c.execute("DELETE FROM statements")
+            conn.commit()
+    except Exception:
+        try:
+            conn.rollback()
+        except Exception:
+            pass
+        raise
+    finally:
+        conn.close()
     sync_manager.broadcast({"event": "data_changed", "tab": "finance", "action": "reset_all", "timestamp": datetime.datetime.now().isoformat()})
     return {"status": "success", "message": "All transactions and statements have been cleared."}
 
@@ -2583,13 +2754,27 @@ def get_statements():
 def delete_statement(statement_id: int):
     conn = get_db_connection()
     try:
-        c = conn.cursor()
-        # Delete transactions associated with statement
-        c.execute("DELETE FROM transactions WHERE statement_id = ?", (statement_id,))
-        c.execute("DELETE FROM statements WHERE id = ?", (statement_id,))
-        conn.commit()
+        stmts = [
+            ("DELETE FROM transactions WHERE statement_id = ?", (statement_id,)),
+            ("DELETE FROM statements WHERE id = ?", (statement_id,)),
+        ]
+        if hasattr(conn, "execute_transaction"):
+            conn.execute_transaction(stmts)
+        else:
+            c = conn.cursor()
+            c.execute("BEGIN")
+            c.execute("DELETE FROM transactions WHERE statement_id = ?", (statement_id,))
+            c.execute("DELETE FROM statements WHERE id = ?", (statement_id,))
+            conn.commit()
+    except Exception:
+        try:
+            conn.rollback()
+        except Exception:
+            pass
+        raise
     finally:
         conn.close()
+    sync_manager.broadcast({"event": "data_changed", "tab": "finance", "action": "delete_statement", "statement_id": statement_id, "timestamp": datetime.datetime.now().isoformat()})
     return {"status": "success"}
 
 # ----------------- SEED SAMPLE DEMO DATA -----------------
@@ -3103,7 +3288,7 @@ def get_todos(
 def _spawn_next_recurring_todo(conn, todo_row) -> None:
     if not todo_row:
         return
-    rec = str(todo_row["recurrence"] if "recurrence" in todo_row else "none").strip().lower()
+    rec = str(_row_get(todo_row, "recurrence", "none") or "none").strip().lower()
     if rec not in ("daily", "weekly", "monthly"):
         return
     try:
@@ -3797,7 +3982,7 @@ def _format_eng_session(row) -> dict:
         "feedback": row["feedback"] or "",
         "highlights": row["highlights"] or "",
         "improvements": row["improvements"] or "",
-        "audio_url": row["audio_url"] if "audio_url" in row else "",
+        "audio_url": _row_get(row, "audio_url", ""),
         "createdAt": row["created_at"] or "",
     }
 
@@ -3910,7 +4095,7 @@ def update_english_session(session_id: str, payload: EnglishSessionUpdate):
         feedback = payload.feedback.strip() if payload.feedback is not None else existing["feedback"]
         highlights = payload.highlights.strip() if payload.highlights is not None else existing["highlights"]
         improvements = payload.improvements.strip() if payload.improvements is not None else existing["improvements"]
-        audio_url = payload.audio_url.strip() if payload.audio_url is not None else (existing["audio_url"] if "audio_url" in existing else "")
+        audio_url = payload.audio_url.strip() if payload.audio_url is not None else _row_get(existing, "audio_url", "")
         now_iso = get_vn_now().isoformat()
 
         c.execute("""
@@ -4424,12 +4609,12 @@ def import_sync_data(payload: dict):
             # If this is a todo tombstone but incoming todo was updated after deletion, skip tombstone
             if t_name == "todos":
                 inc_up = incoming_todos_map.get(uid)
-                if inc_up and str(inc_up) >= str(deleted_at):
+                if inc_up and _norm_sync_ts(inc_up) >= _norm_sync_ts(deleted_at):
                     c.execute("DELETE FROM deleted_records WHERE table_name = 'todos' AND record_uid = ?", (uid,))
                     continue
 
             c.execute("INSERT OR REPLACE INTO deleted_records (table_name, record_uid, deleted_at) VALUES (?, ?, ?)",
-                      (t_name, uid, deleted_at))
+                      (t_name, uid, _norm_sync_ts(deleted_at) or deleted_at))
             if t_name == "todos":
                 parts = uid.split("||", 1)
                 if len(parts) == 2:
@@ -4446,14 +4631,22 @@ def import_sync_data(payload: dict):
                 c.execute("DELETE FROM habits WHERE name = ?", (uid,))
                 if c.rowcount > 0:
                     changes_count += 1
-            elif t_name == "habit_logs":
-                parts = uid.split("||", 1)
-                if len(parts) == 2:
-                    h_id = local_habit_name_to_id.get(parts[0])
-                    if h_id:
-                        c.execute("DELETE FROM habit_logs WHERE habit_id = ? AND date = ?", (h_id, parts[1]))
+            elif t_name == "journal_entries":
+                c.execute("DELETE FROM journal_entries WHERE date = ?", (uid,))
+                if c.rowcount > 0:
+                    changes_count += 1
+            elif t_name == "debts":
+                parts = uid.split("||", 3)
+                if len(parts) == 4:
+                    try:
+                        c.execute(
+                            "DELETE FROM debts WHERE person = ? AND amount = ? AND direction = ? AND COALESCE(created_at, '') = ?",
+                            (parts[0], float(parts[1]), parts[2], parts[3]),
+                        )
                         if c.rowcount > 0:
                             changes_count += 1
+                    except Exception:
+                        pass
             elif t_name == "transactions":
                 parts = uid.split("||", 3)
                 if len(parts) == 4:
@@ -4469,17 +4662,25 @@ def import_sync_data(payload: dict):
         c.execute("SELECT table_name, record_uid FROM deleted_records")
         del_records = {(row["table_name"], row["record_uid"]) for row in c.fetchall()}
 
-        # 1. Transactions merge (with Last-Write-Wins updated_at check and created_at preservation)
+        # 1. Transactions merge (with ref_no lookup first + normalized UTC LWW updated_at check)
         for t in payload.get("transactions", []):
             t_ref = str(t.get("ref_no") or "").strip()
             trans_uid = f"{t.get('date')}||{t.get('amount')}||{t.get('type')}||{t.get('description')}"
             if ("transactions", trans_uid) in del_records or (t_ref and ("transactions", f"{trans_uid}||{t_ref}") in del_records):
                 continue
-            c.execute("""
-                SELECT id, category, is_manual_category, updated_at, created_at FROM transactions 
-                WHERE date = ? AND amount = ? AND type = ? AND description = ? AND COALESCE(ref_no, '') = ?
-            """, (t.get("date"), t.get("amount"), t.get("type"), t.get("description"), t_ref))
-            row = c.fetchone()
+            row = None
+            if t_ref:
+                c.execute(
+                    "SELECT id, date, month, week, type, amount, category, description, raw_description, balance, is_manual_category, updated_at, created_at FROM transactions WHERE ref_no = ? LIMIT 1",
+                    (t_ref,),
+                )
+                row = c.fetchone()
+            if not row:
+                c.execute("""
+                    SELECT id, date, month, week, type, amount, category, description, raw_description, balance, is_manual_category, updated_at, created_at FROM transactions 
+                    WHERE date = ? AND amount = ? AND type = ? AND description = ? AND COALESCE(ref_no, '') = ?
+                """, (t.get("date"), t.get("amount"), t.get("type"), t.get("description"), t_ref))
+                row = c.fetchone()
             if not row:
                 c.execute("""
                     INSERT INTO transactions (date, month, week, type, amount, category, description, raw_description, ref_no, balance, is_manual_category, ai_confidence, updated_at, created_at)
@@ -4488,22 +4689,45 @@ def import_sync_data(payload: dict):
                     t.get("date"), t.get("month"), t.get("week"), t.get("type"), t.get("amount"),
                     t.get("category"), t.get("description"), t.get("raw_description"), t.get("ref_no"),
                     t.get("balance"), t.get("is_manual_category", 1), t.get("ai_confidence", 1.0),
-                    t.get("updated_at") or t.get("created_at") or datetime.datetime.now().isoformat(),
-                    t.get("created_at") or datetime.datetime.now().isoformat()
+                    _norm_sync_ts(t.get("updated_at") or t.get("created_at")) or datetime.datetime.now(datetime.timezone.utc).strftime("%Y-%m-%d %H:%M:%S"),
+                    t.get("created_at") or datetime.datetime.now(datetime.timezone.utc).strftime("%Y-%m-%d %H:%M:%S")
                 ))
                 changes_count += 1
             else:
-                rem_up = str(t.get("updated_at") or "")
-                loc_up = str(row["updated_at"] or "")
+                rem_up = _norm_sync_ts(t.get("updated_at"))
+                loc_up = _norm_sync_ts(row["updated_at"])
                 if rem_up and loc_up and rem_up < loc_up:
                     continue
                 inc_created = t.get("created_at")
-                if rem_up and loc_up and rem_up > loc_up and inc_created and inc_created != row["created_at"]:
-                    c.execute("UPDATE transactions SET created_at = ?, updated_at = ? WHERE id = ?", (inc_created, rem_up, row["id"]))
-                    changes_count += 1
-                if t.get("is_manual_category") == 1 and (row["category"] != t.get("category") or row["is_manual_category"] == 0):
+                if rem_up and loc_up and rem_up > loc_up:
+                    new_cat = t.get("category") if (t.get("category") is not None) else row["category"]
+                    new_manual = t.get("is_manual_category", row["is_manual_category"])
+                    if row["is_manual_category"] == 1 and t.get("is_manual_category") == 0:
+                        new_cat = row["category"]
+                        new_manual = 1
+                    new_desc = t.get("description") if t.get("description") is not None else row["description"]
+                    new_raw = t.get("raw_description") if t.get("raw_description") is not None else row["raw_description"]
+                    new_type = t.get("type") or row["type"]
+                    new_date = t.get("date") or row["date"]
+                    new_month = t.get("month") or row["month"]
+                    new_week = t.get("week") or row["week"]
+                    new_bal = t.get("balance") if t.get("balance") is not None else row["balance"]
+                    new_created = inc_created or row["created_at"]
+                    if (new_cat != row["category"] or new_manual != row["is_manual_category"] or
+                        new_desc != row["description"] or new_raw != row["raw_description"] or
+                        new_type != row["type"] or new_date != row["date"] or new_created != row["created_at"]):
+                        c.execute(
+                            """
+                            UPDATE transactions
+                            SET date = ?, month = ?, week = ?, type = ?, category = ?, description = ?, raw_description = ?, balance = ?, is_manual_category = ?, created_at = ?, updated_at = ?
+                            WHERE id = ?
+                            """,
+                            (new_date, new_month, new_week, new_type, new_cat, new_desc, new_raw, new_bal, new_manual, new_created, rem_up, row["id"]),
+                        )
+                        changes_count += 1
+                elif t.get("is_manual_category") == 1 and (row["category"] != t.get("category") or row["is_manual_category"] == 0):
                     c.execute("UPDATE transactions SET category = ?, is_manual_category = 1, updated_at = ? WHERE id = ?",
-                              (t.get("category"), rem_up or datetime.datetime.now().isoformat(), row["id"]))
+                              (t.get("category"), rem_up or datetime.datetime.now(datetime.timezone.utc).strftime("%Y-%m-%d %H:%M:%S"), row["id"]))
                     changes_count += 1
 
         # 2. Todos merge (with Last-Write-Wins updated_at check and created_at preservation)
@@ -4534,8 +4758,8 @@ def import_sync_data(payload: dict):
                     c.execute("UPDATE todos SET created_at = ? WHERE id = ?", (inc_created, row["id"]))
                     changes_count += 1
 
-                rem_up = str(item.get("updated_at") or item.get("completed_at") or "")
-                loc_up = str(row["updated_at"] or "")
+                rem_up = _norm_sync_ts(item.get("updated_at") or item.get("completed_at"))
+                loc_up = _norm_sync_ts(row["updated_at"])
                 if rem_up and loc_up and rem_up < loc_up:
                     # Local was modified more recently on this device; do NOT overwrite!
                     continue
@@ -4577,8 +4801,8 @@ def import_sync_data(payload: dict):
                            h.get("updated_at") or datetime.datetime.now().isoformat()))
                 changes_count += 1
             else:
-                rem_up = str(h.get("updated_at") or "")
-                loc_up = str(row["updated_at"] or "")
+                rem_up = _norm_sync_ts(h.get("updated_at"))
+                loc_up = _norm_sync_ts(row["updated_at"])
                 if rem_up and loc_up and rem_up < loc_up:
                     continue
                 new_streak = max(row["streak"], h.get("streak", 0))
@@ -4610,18 +4834,21 @@ def import_sync_data(payload: dict):
                 if c.rowcount > 0:
                     changes_count += 1
 
-        # 5. Journal entries merge (with Last-Write-Wins updated_at check)
+        # 5. Journal entries merge (with tombstone check + normalized LWW updated_at check)
         for j in payload.get("journal_entries", []):
-            c.execute("SELECT id, title, mood, gratitude, improvement, content, updated_at FROM journal_entries WHERE date = ?", (j.get("date"),))
+            j_date = str(j.get("date") or "").strip()
+            if not j_date or ("journal_entries", j_date) in del_records:
+                continue
+            c.execute("SELECT id, title, mood, gratitude, improvement, content, updated_at FROM journal_entries WHERE date = ?", (j_date,))
             row = c.fetchone()
             if not row:
                 c.execute("INSERT INTO journal_entries (date, title, mood, gratitude, improvement, content, updated_at) VALUES (?, ?, ?, ?, ?, ?, ?)",
-                          (j.get("date"), j.get("title"), j.get("mood"), j.get("gratitude"), j.get("improvement"), j.get("content"),
-                           j.get("updated_at") or datetime.datetime.now().isoformat()))
+                          (j_date, j.get("title"), j.get("mood"), j.get("gratitude"), j.get("improvement"), j.get("content"),
+                           _norm_sync_ts(j.get("updated_at")) or datetime.datetime.now(datetime.timezone.utc).strftime("%Y-%m-%d %H:%M:%S")))
                 changes_count += 1
             else:
-                rem_up = str(j.get("updated_at") or "")
-                loc_up = str(row["updated_at"] or "")
+                rem_up = _norm_sync_ts(j.get("updated_at"))
+                loc_up = _norm_sync_ts(row["updated_at"])
                 if rem_up and loc_up and rem_up < loc_up:
                     continue
                 if (j.get("title") != row["title"] or j.get("mood") != row["mood"] or
@@ -4648,8 +4875,8 @@ def import_sync_data(payload: dict):
                            n.get("updated_at") or datetime.datetime.now().isoformat()))
                 changes_count += 1
             else:
-                rem_up = str(n.get("updated_at") or "")
-                loc_up = str(row["updated_at"] or "")
+                rem_up = _norm_sync_ts(n.get("updated_at"))
+                loc_up = _norm_sync_ts(row["updated_at"])
                 if rem_up and loc_up and rem_up < loc_up:
                     continue
                 if (n.get("content") != row["content"] or n.get("category") != row["category"] or
@@ -4666,7 +4893,7 @@ def import_sync_data(payload: dict):
                 continue
             c.execute("SELECT id, updated_at FROM english_sessions WHERE id = ?", (es_id,))
             row = c.fetchone()
-            rem_up = str(es.get("updated_at") or es.get("created_at") or "")
+            rem_up = _norm_sync_ts(es.get("updated_at") or es.get("created_at"))
             if not row:
                 c.execute("""
                     INSERT INTO english_sessions (
@@ -4678,12 +4905,12 @@ def import_sync_data(payload: dict):
                     es.get("pronunciation", 0), es.get("vocabulary", 0), es.get("grammar", 0), es.get("fluency", 0),
                     es.get("feedback", ""), es.get("highlights", ""), es.get("improvements", ""),
                     es.get("audio_url", ""),
-                    es.get("created_at") or datetime.datetime.now().isoformat(),
-                    rem_up or datetime.datetime.now().isoformat()
+                    es.get("created_at") or datetime.datetime.now(datetime.timezone.utc).strftime("%Y-%m-%d %H:%M:%S"),
+                    rem_up or datetime.datetime.now(datetime.timezone.utc).strftime("%Y-%m-%d %H:%M:%S")
                 ))
                 changes_count += 1
             else:
-                loc_up = str(row["updated_at"] or "")
+                loc_up = _norm_sync_ts(row["updated_at"])
                 if rem_up and loc_up and rem_up > loc_up:
                     c.execute("""
                         UPDATE english_sessions SET
@@ -4706,7 +4933,7 @@ def import_sync_data(payload: dict):
                 continue
             c.execute("SELECT id, updated_at FROM english_vocab WHERE id = ?", (ev_id,))
             row = c.fetchone()
-            rem_up = str(ev.get("updated_at") or ev.get("created_at") or "")
+            rem_up = _norm_sync_ts(ev.get("updated_at") or ev.get("created_at"))
             if not row:
                 c.execute("""
                     INSERT INTO english_vocab (
@@ -4718,12 +4945,12 @@ def import_sync_data(payload: dict):
                     ev.get("example", ""), ev.get("context", ""), ev.get("session_id"),
                     ev.get("date_added"), ev.get("status", "new"),
                     ev.get("next_review_date") or "", int(ev.get("review_interval") or 1),
-                    ev.get("created_at") or datetime.datetime.now().isoformat(),
-                    rem_up or datetime.datetime.now().isoformat()
+                    ev.get("created_at") or datetime.datetime.now(datetime.timezone.utc).strftime("%Y-%m-%d %H:%M:%S"),
+                    rem_up or datetime.datetime.now(datetime.timezone.utc).strftime("%Y-%m-%d %H:%M:%S")
                 ))
                 changes_count += 1
             else:
-                loc_up = str(row["updated_at"] or "")
+                loc_up = _norm_sync_ts(row["updated_at"])
                 if rem_up and loc_up and rem_up > loc_up:
                     c.execute("""
                         UPDATE english_vocab SET
@@ -4750,7 +4977,7 @@ def import_sync_data(payload: dict):
                 continue
             c.execute("SELECT id, updated_at FROM subscriptions WHERE name = ? AND start_date = ?", (s_name, s_start))
             row = c.fetchone()
-            rem_up = str(sub.get("updated_at") or sub.get("created_at") or "")
+            rem_up = _norm_sync_ts(sub.get("updated_at") or sub.get("created_at"))
             if not row:
                 c.execute(
                     """
@@ -4761,13 +4988,13 @@ def import_sync_data(payload: dict):
                         s_name, float(sub.get("amount") or 0), sub.get("billing_cycle", "monthly"),
                         s_start, sub.get("end_date") or s_start, sub.get("category", "Bills & Utilities"),
                         sub.get("status", "active"), sub.get("notes", ""),
-                        sub.get("created_at") or datetime.datetime.now().isoformat(),
-                        rem_up or datetime.datetime.now().isoformat(),
+                        sub.get("created_at") or datetime.datetime.now(datetime.timezone.utc).strftime("%Y-%m-%d %H:%M:%S"),
+                        rem_up or datetime.datetime.now(datetime.timezone.utc).strftime("%Y-%m-%d %H:%M:%S"),
                     ),
                 )
                 changes_count += 1
             else:
-                loc_up = str(row["updated_at"] or "")
+                loc_up = _norm_sync_ts(row["updated_at"])
                 if rem_up and loc_up and rem_up > loc_up:
                     c.execute(
                         """
@@ -5147,7 +5374,7 @@ def import_sync_data(payload: dict):
                     "SELECT id, updated_at FROM debts WHERE person = ? AND amount = ? AND direction = ? AND COALESCE(note, '') = ?",
                     (d_person, d_amount, d_dir, d_note),
                 ).fetchone()
-            rem_up = str(db_item.get("updated_at") or d_created or "")
+            rem_up = _norm_sync_ts(db_item.get("updated_at") or d_created)
             d_status = str(db_item.get("status") or "open")
             if d_status not in ("open", "settled"):
                 d_status = "open"
@@ -5160,13 +5387,13 @@ def import_sync_data(payload: dict):
                     (
                         d_person, d_amount, d_dir, d_note, d_due, d_status,
                         db_item.get("settled_at"),
-                        d_created or datetime.datetime.now().isoformat(),
-                        rem_up or datetime.datetime.now().isoformat(),
+                        d_created or datetime.datetime.now(datetime.timezone.utc).strftime("%Y-%m-%d %H:%M:%S"),
+                        rem_up or datetime.datetime.now(datetime.timezone.utc).strftime("%Y-%m-%d %H:%M:%S"),
                     ),
                 )
                 changes_count += 1
             else:
-                loc_up = str(existing_d["updated_at"] or "")
+                loc_up = _norm_sync_ts(existing_d["updated_at"])
                 if rem_up and loc_up and rem_up > loc_up:
                     c.execute(
                         """

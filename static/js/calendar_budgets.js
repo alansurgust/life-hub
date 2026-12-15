@@ -42,11 +42,10 @@ function renderMonthlyBudgets(items) {
         : (b.status === 'warning'
           ? `<span class="text-[10px] font-extrabold text-[#6F7C6B]">${b.pct}%</span>`
           : `<span class="text-[10px] font-bold text-[#3E5247]">${b.pct}%</span>`));
-    const safeCat = String(b.category || '').replace(/'/g, "\\'");
     return `
-      <div onclick="editCategoryBudget('${safeCat}', ${b.monthly_limit})" class="bg-[#FFF0E9]/70 hover:bg-[#F2E4DC]/70 rounded-xl border border-[#BABDB2]/80 p-3 cursor-pointer transition space-y-1.5">
+      <div role="button" tabindex="0" data-budget-cat="${_calEsc(b.category)}" data-budget-limit="${Number(b.monthly_limit) || 0}" class="bg-[#FFF0E9]/70 hover:bg-[#F2E4DC]/70 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#3E5247] rounded-xl border border-[#BABDB2]/80 p-3 cursor-pointer transition space-y-1.5">
         <div class="flex items-center justify-between gap-2">
-          <span class="text-xs font-bold text-[#352116] truncate">${b.category}</span>
+          <span class="text-xs font-bold text-[#352116] truncate">${_calEsc(b.category)}</span>
           ${badgeHtml}
         </div>
         <div class="flex items-center justify-between text-[11px] tabular-nums text-[#6F7C6B]">
@@ -59,6 +58,21 @@ function renderMonthlyBudgets(items) {
       </div>
     `;
   }).join('');
+  if (!grid.dataset.budgetCardBound) {
+    grid.dataset.budgetCardBound = '1';
+    const activate = (ev) => {
+      const card = ev.target.closest('[data-budget-cat]');
+      if (!card || !grid.contains(card)) return;
+      editCategoryBudget(card.dataset.budgetCat, Number(card.dataset.budgetLimit || 0));
+    };
+    grid.addEventListener('click', activate);
+    grid.addEventListener('keydown', (ev) => {
+      if (ev.key === 'Enter' || ev.key === ' ') {
+        ev.preventDefault();
+        activate(ev);
+      }
+    });
+  }
 }
 
 async function editCategoryBudget(category, currentLimit) {
@@ -603,7 +617,8 @@ function openCalendarEventModal(dateOverride) {
   document.getElementById('calEvEnd').value = '10:00';
   document.getElementById('calEvLocation').value = '';
   document.getElementById('calEvDesc').value = '';
-  modal.classList.remove('hidden');
+  if (typeof window.openAppModal === 'function') window.openAppModal('calendarEventModal');
+  else modal.classList.remove('hidden');
 }
 
 function openEditCalendarEvent(eventId) {
@@ -622,12 +637,13 @@ function openEditCalendarEvent(eventId) {
   document.getElementById('calEvEnd').value = (parts[1] && parts[1].includes(':')) ? parts[1].slice(0, 5) : '10:00';
   document.getElementById('calEvLocation').value = ev.location || '';
   document.getElementById('calEvDesc').value = ev.subtitle || '';
-  modal.classList.remove('hidden');
+  if (typeof window.openAppModal === 'function') window.openAppModal('calendarEventModal');
+  else modal.classList.remove('hidden');
 }
 
 function closeCalendarEventModal() {
-  const modal = document.getElementById('calendarEventModal');
-  if (modal) modal.classList.add('hidden');
+  if (typeof window.closeAppModal === 'function') window.closeAppModal('calendarEventModal');
+  else document.getElementById('calendarEventModal')?.classList.add('hidden');
 }
 
 async function submitCalendarEvent(e) {
@@ -897,14 +913,15 @@ async function deleteDebt(id) {
 function openAiMemoryModal() {
   const modal = document.getElementById('aiMemoryModal');
   if (modal) {
-    modal.classList.remove('hidden');
+    if (typeof window.openAppModal === 'function') window.openAppModal('aiMemoryModal');
+    else modal.classList.remove('hidden');
     loadAiMemories();
   }
 }
 
 function closeAiMemoryModal() {
-  const modal = document.getElementById('aiMemoryModal');
-  if (modal) modal.classList.add('hidden');
+  if (typeof window.closeAppModal === 'function') window.closeAppModal('aiMemoryModal');
+  else document.getElementById('aiMemoryModal')?.classList.add('hidden');
 }
 
 async function loadAiMemories() {

@@ -80,7 +80,13 @@ def save_journal(entry: JournalEntryCreate):
 def delete_journal(entry_id: int):
     conn = get_db_connection()
     try:
+        row = conn.execute("SELECT date FROM journal_entries WHERE id = ?", (entry_id,)).fetchone()
         conn.execute("DELETE FROM journal_entries WHERE id = ?", (entry_id,))
+        if row and row["date"]:
+            conn.execute(
+                "INSERT OR REPLACE INTO deleted_records (table_name, record_uid, deleted_at) VALUES ('journal_entries', ?, CURRENT_TIMESTAMP)",
+                (str(row["date"]),),
+            )
         conn.commit()
     finally:
         conn.close()

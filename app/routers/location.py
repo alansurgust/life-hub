@@ -69,11 +69,7 @@ def get_or_create_owntracks_secret() -> str:
 def _verify_owntracks_request(request: Request) -> bool:
     expected = get_or_create_owntracks_secret()
     if not expected:
-        return True
-
-    q_sec = (request.query_params.get("secret") or "").strip()
-    if q_sec and hmac.compare_digest(q_sec, expected):
-        return True
+        return False
 
     h_sec = (request.headers.get("X-OwnTracks-Secret") or "").strip()
     if h_sec and hmac.compare_digest(h_sec, expected):
@@ -88,6 +84,10 @@ def _verify_owntracks_request(request: Request) -> bool:
                 return True
         except Exception:
             pass
+    if auth.lower().startswith("bearer "):
+        tok = auth[7:].strip()
+        if tok and hmac.compare_digest(tok, expected):
+            return True
     return False
 
 
@@ -529,7 +529,9 @@ def get_location_setup():
     finally:
         conn.close()
     return {
-        "webhook_url": f"{base_url}/api/webhook/location?secret={secret}",
+        "webhook_url": f"{base_url}/api/webhook/location",
+        "auth_header": "X-OwnTracks-Secret",
+        "secret": secret,
         "places": places,
     }
 

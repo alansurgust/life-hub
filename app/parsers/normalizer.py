@@ -1,6 +1,9 @@
 import re
-from datetime import datetime, date
+from datetime import datetime, date, timezone, timedelta
 from typing import Tuple, Optional, Any, Dict, List
+
+_VN_TZ = timezone(timedelta(hours=7))
+
 
 def clean_vietnamese_text(text: Any) -> str:
     """Removes excessive whitespace and standardizes text."""
@@ -10,15 +13,23 @@ def clean_vietnamese_text(text: Any) -> str:
     text_str = str(text).replace('\xa0', ' ').replace('\u202f', ' ').replace('\u200b', '')
     return re.sub(r'\s+', ' ', text_str).strip()
 
-def parse_vietnamese_date(raw_date: Any) -> Tuple[str, str, str]:
+
+def parse_vietnamese_date(raw_date: Any, default_month: Optional[str] = None) -> Tuple[str, str, str]:
     """
     Parses various date formats and returns (date_iso, month, week)
     Accepts datetime, date, excel serial number, or strings.
     """
-    today = datetime.now()
-    default_iso = today.strftime("%Y-%m-%d")
-    default_m = today.strftime("%Y-%m")
-    default_w = f"{today.year}-W{today.isocalendar()[1]:02d}"
+    today = datetime.now(_VN_TZ)
+    if default_month and re.match(r'^\d{4}-\d{2}$', str(default_month).strip()):
+        dm = str(default_month).strip()
+        dm_dt = datetime.strptime(f"{dm}-01", "%Y-%m-%d")
+        default_iso = dm_dt.strftime("%Y-%m-%d")
+        default_m = dm
+        default_w = f"{dm_dt.year}-W{dm_dt.isocalendar()[1]:02d}"
+    else:
+        default_iso = today.strftime("%Y-%m-%d")
+        default_m = today.strftime("%Y-%m")
+        default_w = f"{today.year}-W{today.isocalendar()[1]:02d}"
 
     if raw_date is None or raw_date == "":
         return default_iso, default_m, default_w
@@ -120,10 +131,10 @@ def parse_vietnamese_amount(amount_val: Any) -> float:
     if not raw:
         return 0.0
 
-    is_negative = '-' in raw or ('(' in raw and ')' in raw) or 'CR' in raw
+    is_negative = '-' in raw or ('(' in raw and ')' in raw) or bool(re.search(r'\bDR\b', raw))
 
-    # Remove currency words and symbols
-    raw = re.sub(r'[VND|USD|đ|Đ|\$|\s|\(|\)|DR|CR]', '', raw)
+    # Remove currency words, debit/credit tags, and whitespace symbols
+    raw = re.sub(r'\b(?:VND|USD|DR|CR)\b|[đĐ\$\s\(\)]', '', raw)
 
     # Check dots and commas
     if '.' in raw and ',' in raw:
@@ -208,10 +219,12 @@ def is_duplicate_transaction(candidate: Dict[str, Any], existing_rows: List[Dict
         if cand_bal is not None and ex_bal is not None and abs(float(cand_bal) - float(ex_bal)) < 0.5:
             return True
 
-        # 3. Description text match (exact or substring)
+        # 3. Description text match (exact, or substring only when normalized length >= 12)
         ex_desc = normalize_text_for_comparison(ex.get("raw_description") or ex.get("description"))
         if cand_desc and ex_desc:
-            if cand_desc == ex_desc or cand_desc in ex_desc or ex_desc in cand_desc:
+            if cand_desc == ex_desc:
+                return True
+            if min(len(cand_desc), len(ex_desc)) >= 12 and (cand_desc in ex_desc or ex_desc in cand_desc):
                 return True
 
         # 4. If amounts match and no special desc difference on the same date
