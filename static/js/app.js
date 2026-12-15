@@ -675,9 +675,15 @@ async function checkPinAuth() {
       window.__appPinLocked = true;
       const overlay = document.getElementById('pinLockOverlay');
       if (overlay) {
+        if (window.PinOtpUI) {
+          window.PinOtpUI.init((code) => submitPinLogin(null, code));
+          window.PinOtpUI.reset();
+        }
         overlay.classList.remove('hidden');
-        if (window.lucide) lucide.createIcons({ root: overlay });
-        setTimeout(() => document.getElementById('pinLoginInput')?.focus(), 80);
+        setTimeout(() => {
+          if (window.PinOtpUI) window.PinOtpUI.focus();
+          else document.getElementById('pinLoginInput')?.focus();
+        }, 80);
       }
       return false;
     }
@@ -689,16 +695,17 @@ async function checkPinAuth() {
   }
 }
 
-async function submitPinLogin(e) {
+async function submitPinLogin(e, explicitPin) {
   if (e) e.preventDefault();
   const input = document.getElementById('pinLoginInput');
-  const errEl = document.getElementById('pinLoginError');
-  const btn = document.getElementById('pinLoginSubmitBtn');
-  const pin = input ? input.value.trim() : '';
+  const pin = String(
+    explicitPin !== undefined && explicitPin !== null
+      ? explicitPin
+      : (window.PinOtpUI ? window.PinOtpUI.getValue() : (input ? input.value : ''))
+  ).trim();
   if (!pin) return;
 
-  if (btn) btn.disabled = true;
-  if (errEl) errEl.classList.add('hidden');
+  if (window.PinOtpUI) window.PinOtpUI.markChecking();
 
   try {
     const res = await fetch('/api/auth/login', {
@@ -710,43 +717,48 @@ async function submitPinLogin(e) {
       const data = await res.json().catch(() => ({}));
       throw new Error(data.detail || 'Incorrect PIN');
     }
-    window.__appPinLocked = false;
-    window.__appPinUnlocked = true;
-    const overlay = document.getElementById('pinLockOverlay');
-    if (overlay) {
-      const reduced = typeof window.matchMedia === 'function' && window.matchMedia('(prefers-reduced-motion: reduce)').matches;
-      if (!reduced) {
-        overlay.classList.add('pin-unlock-morph');
-        setTimeout(() => {
+
+    const finalizeUnlock = async () => {
+      window.__appPinLocked = false;
+      window.__appPinUnlocked = true;
+      const overlay = document.getElementById('pinLockOverlay');
+      if (overlay) {
+        const reduced = typeof window.matchMedia === 'function' && window.matchMedia('(prefers-reduced-motion: reduce)').matches;
+        if (!reduced) {
+          overlay.classList.add('pin-unlock-morph');
+          setTimeout(() => {
+            overlay.classList.add('hidden');
+            overlay.classList.remove('pin-unlock-morph');
+          }, 420);
+        } else {
           overlay.classList.add('hidden');
-          overlay.classList.remove('pin-unlock-morph');
-        }, 420);
-      } else {
-        overlay.classList.add('hidden');
+        }
       }
-    }
-    if (input) input.value = '';
+      if (input) input.value = '';
 
-    const activeSec = document.getElementById(`section-${_getInitialActiveTab()}`);
-    if (activeSec && typeof window.triggerSectionStagger === 'function') {
-      setTimeout(() => window.triggerSectionStagger(activeSec), 60);
-    }
+      const activeSec = document.getElementById(`section-${_getInitialActiveTab()}`);
+      if (activeSec && typeof window.triggerSectionStagger === 'function') {
+        setTimeout(() => window.triggerSectionStagger(activeSec), 60);
+      }
 
-    window.dispatchEvent(new Event('app:unlocked'));
-    if (_getInitialActiveTab() === 'finance') {
-      await window.ensureFinanceLoaded(true);
+      window.dispatchEvent(new Event('app:unlocked'));
+      if (_getInitialActiveTab() === 'finance') {
+        await window.ensureFinanceLoaded(true);
+      }
+    };
+
+    if (window.PinOtpUI) {
+      window.PinOtpUI.markAccepted(finalizeUnlock);
+    } else {
+      await finalizeUnlock();
     }
   } catch (err) {
-    if (errEl) {
-      errEl.textContent = err.message;
-      errEl.classList.remove('hidden');
-    }
-    if (input) {
+    if (window.PinOtpUI) {
+      window.PinOtpUI.markRejected();
+    } else if (input) {
       input.value = '';
       input.focus();
     }
-  } finally {
-    if (btn) btn.disabled = false;
   }
 }
 

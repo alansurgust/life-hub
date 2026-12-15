@@ -64,7 +64,7 @@
     }
   </script>
   <script src="/static/vendor/lucide.min.js"></script>
-  <link rel="stylesheet" href="/static/css/style.css?v=2.90.0">
+  <link rel="stylesheet" href="/static/css/style.css?v=2.91.0">
   <style>
     /* Video-Matched Dark Mode base (detailed tokens in style.css) */
     html.warm-dark body { background-color: #0F1110 !important; color: #F4F5F3 !important; }
@@ -2735,26 +2735,9 @@
     </div>
   </nav>
 
-  <!-- ================= PIN LOCK OVERLAY (Soft UI Sign In Card) ================= -->
-  <div id="pinLockOverlay" class="hidden fixed inset-0 z-[999] bg-[#FFF0E9] flex items-center justify-center p-4 overflow-y-auto select-none">
-    <div class="w-full max-w-xs bg-[#FFF9F6] border border-[#BABDB2] rounded-3xl p-6 sm:p-7 shadow-2xl text-center space-y-5 my-auto" style="box-shadow: var(--soft-shadow-lg), inset 0 1px 0 var(--soft-inner-highlight);">
-      <div class="w-11 h-11 rounded-2xl bg-[#F2E4DC] border border-[#BABDB2] text-[#352116] flex items-center justify-center mx-auto">
-        <i data-lucide="lock" class="w-5 h-5"></i>
-      </div>
-      <div>
-        <h2 class="text-lg font-extrabold text-[#352116] tracking-tight">Sign in</h2>
-        <p class="text-xs text-[#6F7C6B] mt-1">Enter your PIN to access Life Hub OS</p>
-      </div>
-
-      <form onsubmit="submitPinLogin(event)" class="space-y-4">
-        <input type="password" inputmode="numeric" id="pinLoginInput" autocomplete="current-password" placeholder="••••" class="w-full text-center tracking-[0.4em] text-lg font-extrabold bg-[#FFF0E9] border border-[#BABDB2] rounded-xl px-4 py-3 text-[#352116] outline-none transition">
-        <p id="pinLoginError" class="hidden text-xs font-bold text-[#D05D0A]"></p>
-        <button type="submit" id="pinLoginSubmitBtn" class="soft-cta-btn w-full py-2.5 rounded-xl font-bold text-sm shadow-sm transition cursor-pointer tap-spring">
-          Sign in
-        </button>
-      </form>
-      <p class="text-[10px] text-[#6F7C6B]">Remembered for 30 days on this device</p>
-    </div>
+  <!-- ================= PIN LOCK OVERLAY (Bencho 6-Box Minimal Lock Screen) ================= -->
+  <div id="pinLockOverlay" class="hidden fixed inset-0 z-[999] bg-[#FFF0E9] flex items-center justify-center p-4 overflow-hidden select-none">
+    <div id="pinOtpRoot"></div>
   </div>
 
   <!-- Calendar Event Modal -->
@@ -2880,7 +2863,8 @@
 
   <!-- Application Logic -->
   <script src="/static/js/context_meter.js?v=1.0.0"></script>
-  <script src="/static/js/app.js?v=3.9.5"></script>
+  <script src="/static/js/bencho_otp.js?v=1.0.0"></script>
+  <script src="/static/js/app.js?v=3.9.6"></script>
   <script src="/static/js/life_hub.js?v=3.11.1"></script>
   <script src="/static/js/realtime_sync.js?v=1.0.0"></script>
   <script src="/static/js/calendar_budgets.js?v=3.8.7"></script>
