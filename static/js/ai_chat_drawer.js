@@ -221,7 +221,144 @@
     }
   };
 
+  function _initAiEyeTracker() {
+    const btn = document.getElementById('aiChatToggleBtn');
+    const gL = document.getElementById('aiEyeLeft');
+    const gR = document.getElementById('aiEyeRight');
+    if (!btn || !gL || !gR) return;
+
+    const rL = gL.firstElementChild;
+    const rR = gR.firstElementChild;
+    if (!rL || !rR) return;
+
+    const R = 50;
+    const EYE = { w: 13.5, h: 22.5, r: 6.75 };
+    const GAP = 0.23;
+    const TILT = 64;
+    const clamp = (v, a, b) => Math.min(b, Math.max(a, v));
+    const reduced = () =>
+      typeof window.matchMedia === 'function' &&
+      window.matchMedia('(prefers-reduced-motion: reduce)').matches;
+
+    const t = { x: 0, y: 0, vx: 0, vy: 0, tx: 0, ty: 0 };
+    let raf = 0;
+    let prev = 0;
+    let blink = 0;
+    let nextBlink = performance.now() + 2200;
+    let seen = true;
+
+    const draw = (now) => {
+      let lid = 1;
+      if (!reduced()) {
+        if (now > nextBlink) {
+          blink = now;
+          nextBlink = now + 2600 + Math.random() * 3200;
+        }
+        const since = now - blink;
+        if (since < 160) lid = 1 - 0.9 * Math.sin((since / 160) * Math.PI);
+      }
+
+      const yaw = Math.asin(clamp(t.x, -0.92, 0.92));
+      const pitch = -Math.asin(clamp(t.y, -0.92, 0.92));
+      const cy = Math.cos(yaw);
+      const sy = Math.sin(yaw);
+      const cp = Math.cos(pitch);
+      const sp = Math.sin(pitch);
+      const tilt = TILT * t.x * t.y;
+
+      [
+        { g: gL, rect: rL, x0: -GAP },
+        { g: gR, rect: rR, x0: GAP },
+      ].forEach(({ g, rect, x0 }) => {
+        const z0 = Math.sqrt(1 - x0 * x0);
+        const x1 = x0 * cy + z0 * sy;
+        const z1 = -x0 * sy + z0 * cy;
+        const y2 = -z1 * sp;
+        const z2 = z1 * cp;
+
+        const near = clamp(z2, 0, 1);
+        const k = 0.45 + 0.55 * near;
+        const sx = k * (0.7 + 0.3 * near);
+
+        const w = EYE.w * sx;
+        const h = Math.max(0.8, EYE.h * k * lid);
+        rect.setAttribute('x', (-w / 2).toFixed(2));
+        rect.setAttribute('y', (-h / 2).toFixed(2));
+        rect.setAttribute('width', w.toFixed(2));
+        rect.setAttribute('height', h.toFixed(2));
+        rect.setAttribute('rx', Math.min(EYE.r, w / 2, h / 2).toFixed(2));
+        g.setAttribute(
+          'transform',
+          `translate(${(50 + x1 * R).toFixed(2)} ${(50 + y2 * R).toFixed(2)}) rotate(${tilt.toFixed(2)})`
+        );
+        g.style.opacity = z2 < 0.05 ? '0' : '1';
+      });
+    };
+
+    const tick = (now) => {
+      if (!seen || document.hidden) {
+        raf = 0;
+        prev = 0;
+        return;
+      }
+      const dt = prev ? Math.min(2.5, (now - prev) / 16.67) : 1;
+      prev = now;
+      if (reduced()) {
+        t.x = t.tx;
+        t.y = t.ty;
+      } else {
+        const k = 0.06;
+        const d = 0.274; // Bounce = 30
+        t.vx += ((t.tx - t.x) * k - t.vx * d) * dt;
+        t.vy += ((t.ty - t.y) * k - t.vy * d) * dt;
+        t.x += t.vx * dt;
+        t.y += t.vy * dt;
+      }
+      draw(now);
+      raf = requestAnimationFrame(tick);
+    };
+
+    const resume = () => {
+      if (!raf && seen && !document.hidden) raf = requestAnimationFrame(tick);
+    };
+
+    if (typeof IntersectionObserver !== 'undefined') {
+      const io = new IntersectionObserver(([entry]) => {
+        seen = Boolean(entry && entry.isIntersecting);
+        resume();
+      });
+      io.observe(btn);
+    }
+    document.addEventListener('visibilitychange', resume);
+
+    window.addEventListener(
+      'pointermove',
+      (e) => {
+        const rect = btn.getBoundingClientRect();
+        if (!rect.width || !rect.height) return;
+        const dx = e.clientX - (rect.left + rect.width / 2);
+        const dy = e.clientY - (rect.top + rect.height / 2);
+        const d = Math.hypot(dx, dy) || 1;
+        const reach = Math.max(120, Math.min(window.innerWidth, window.innerHeight) * 0.28);
+        const far = Math.min(0.85, Math.tanh(d / reach) * 0.9);
+        t.tx = (dx / d) * far;
+        t.ty = (dy / d) * far;
+      },
+      { passive: true }
+    );
+
+    const rest = () => {
+      t.tx = 0;
+      t.ty = 0;
+    };
+    document.documentElement.addEventListener('pointerleave', rest);
+    window.addEventListener('blur', rest);
+
+    raf = requestAnimationFrame(tick);
+  }
+
   document.addEventListener('DOMContentLoaded', () => {
+    _initAiEyeTracker();
     const inp = document.getElementById('aiChatInput');
     if (inp) {
       inp.addEventListener('input', () => {

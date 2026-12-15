@@ -64,7 +64,7 @@
     }
   </script>
   <script src="/static/vendor/lucide.min.js"></script>
-  <link rel="stylesheet" href="/static/css/style.css?v=2.91.2">
+  <link rel="stylesheet" href="/static/css/style.css?v=2.92.0">
   <style>
     /* Video-Matched Dark Mode base & Zero-Flash PIN Prelock */
     html.warm-dark body { background-color: #0F1110 !important; color: #F4F5F3 !important; }
@@ -336,9 +336,24 @@
               🌙
             </button>
 
-            <!-- Right-Side AI Chat Drawer Toggle -->
-            <button id="aiChatToggleBtn" onclick="toggleAiChatDrawer()" title="AI Assistant" aria-label="AI Assistant" class="w-9 h-9 rounded-xl bg-[#FFF9F6] hover:bg-[#F2E4DC] border border-[#BABDB2] flex items-center justify-center text-[#526F5D] transition cursor-pointer shadow-2xs tap-spring shrink-0">
-              <i data-lucide="sparkles" class="w-4 h-4"></i>
+            <!-- Right-Side AI Chat Drawer Toggle (Bencho Eye Tracker) -->
+            <button id="aiChatToggleBtn" onclick="toggleAiChatDrawer()" title="AI Assistant" aria-label="AI Assistant" class="eyt-btn w-9 h-9 rounded-xl border border-[#BABDB2] flex items-center justify-center transition cursor-pointer shadow-2xs tap-spring shrink-0 overflow-hidden">
+              <svg class="eyt-ball w-full h-full" viewBox="0 0 100 100" aria-hidden="true">
+                <defs>
+                  <clipPath id="aiEyeCubeClip">
+                    <rect x="0" y="0" width="100" height="100" rx="26" ry="26" />
+                  </clipPath>
+                </defs>
+                <rect class="eyt-body" x="0" y="0" width="100" height="100" rx="26" ry="26" />
+                <g clip-path="url(#aiEyeCubeClip)">
+                  <g id="aiEyeLeft" transform="translate(38.50 50.00)">
+                    <rect class="eyt-eye" x="-6.75" y="-11.25" width="13.5" height="22.5" rx="6.75" />
+                  </g>
+                  <g id="aiEyeRight" transform="translate(61.50 50.00)">
+                    <rect class="eyt-eye" x="-6.75" y="-11.25" width="13.5" height="22.5" rx="6.75" />
+                  </g>
+                </g>
+              </svg>
             </button>
 
           </div>
@@ -2915,7 +2930,7 @@
   <script src="/static/js/english_tracker.js?v=3.6.3"></script>
   <script src="/static/js/system_health.js"></script>
   <script src="/static/js/overview_bootstrap.js"></script>
-  <script src="/static/js/ai_chat_drawer.js?v=1.0.0"></script>
+  <script src="/static/js/ai_chat_drawer.js?v=1.0.1"></script>
   <script>
     if ('serviceWorker' in navigator) {
       window.addEventListener('load', () => {
