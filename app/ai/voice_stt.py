@@ -16,6 +16,17 @@ from app.database import get_db_connection
 logger = logging.getLogger("life_hub.voice_stt")
 
 _VOICE_CTX_CACHE: Dict[str, Any] = {"ts": 0.0, "whisper_prompt": "", "domain_terms": [], "correction_pairs": []}
+_STT_ASYNC_CLIENT: Optional[httpx.AsyncClient] = None
+
+
+def _get_stt_client() -> httpx.AsyncClient:
+    global _STT_ASYNC_CLIENT
+    if _STT_ASYNC_CLIENT is None or _STT_ASYNC_CLIENT.is_closed:
+        _STT_ASYNC_CLIENT = httpx.AsyncClient(
+            timeout=httpx.Timeout(30.0, connect=10.0),
+            limits=httpx.Limits(max_connections=10, max_keepalive_connections=5),
+        )
+    return _STT_ASYNC_CLIENT
 
 _WHISPER_HALLUCINATIONS = (
     "hãy subscribe cho kênh",
@@ -202,7 +213,7 @@ async def refine_voice_transcript(raw_text: str, recent_history: Optional[List[T
         return cleaned
 
     try:
-        from app.ai.speaking_assessor import _call_openrouter_json
+        from app.ai.llm_client import call_openrouter_json_async
 
         _, domain_terms = build_voice_context_bundle()
         hist = (recent_history or [])[-3:]
@@ -224,7 +235,7 @@ async def refine_voice_transcript(raw_text: str, recent_history: Optional[List[T
             f"Hội thoại gần nhất:\n{hist_str}\n\n"
             f"Bản ghi thô từ Whisper: \"{cleaned}\""
         )
-        res = await asyncio.to_thread(_call_openrouter_json, sp, up, openrouter_key)
+        res = await call_openrouter_json_async(sp, up, api_key=openrouter_key, feature="voice_stt")
         refined = str((res or {}).get("text") or "").strip().strip('"')
         if not refined:
             return cleaned
@@ -252,7 +263,8 @@ async def transcribe_telegram_voice(
         return "", "Chưa cấu hình GROQ_API_KEY để nhận dạng tin nhắn thoại."
 
     try:
-        async with httpx.AsyncClient(timeout=30.0) as client:
+        client = _get_stt_client()
+        if True:
             meta_res = await client.get(f"https://api.telegram.org/bot{bot_token}/getFile", params={"file_id": file_id})
             if meta_res.status_code != 200:
                 return "", f"Không tải được metadata file thoại (HTTP {meta_res.status_code})."

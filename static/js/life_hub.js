@@ -1299,18 +1299,21 @@ function _applyBootstrapToOverview(boot) {
 async function loadDashboard(forceRefresh = false) {
   let bootFlags = { healthHydrated: false, examsHydrated: false };
   try {
+    let boot = null;
     if (typeof window.fetchBootstrapData === 'function') {
-      const boot = await window.fetchBootstrapData(forceRefresh);
+      boot = await window.fetchBootstrapData(forceRefresh);
       if (boot) {
         bootFlags = _applyBootstrapToOverview(boot);
       }
     }
 
-    const res = await fetch('/api/dashboard');
-    if (!res.ok) throw new Error('Failed to load Dashboard data');
-    const data = await res.json();
-    lifeState.dashboardData = data;
-    renderDashboard(data);
+    if (forceRefresh || !boot || !lifeState.dashboardData) {
+      const res = await fetch('/api/dashboard', { credentials: 'same-origin' });
+      if (!res.ok) throw new Error('Failed to load Dashboard data');
+      const data = await res.json();
+      lifeState.dashboardData = data;
+      renderDashboard(data);
+    }
     if (!bootFlags.healthHydrated) {
       loadDashboardHealthOverview();
     }
@@ -2196,6 +2199,7 @@ async function toggleTodo(id) {
     if (!res.ok) throw new Error('Failed to update task');
     const updated = await res.json();
 
+    window.invalidateBootstrapCache?.();
     loadTodos();
     loadTodoStats();
     loadDashboard();
@@ -2239,6 +2243,7 @@ async function deleteTodo(id) {
     const res = await fetch(`/api/todos/${id}`, { method: 'DELETE' });
     if (!res.ok) throw new Error('Failed to delete task');
     showToast('Task deleted', 'success');
+    window.invalidateBootstrapCache?.();
     loadTodos();
     loadTodoStats();
     loadDashboard();
@@ -2982,6 +2987,7 @@ async function toggleHabitLog(habitId, date, opts = {}) {
     const resData = await res.json();
 
     if (!opts.skipReload) {
+      window.invalidateBootstrapCache?.();
       loadHabits();
       loadDashboard();
     }
@@ -3670,8 +3676,11 @@ function updatePomoUI() {
   }
 
   if (icon) {
-    icon.setAttribute('data-lucide', lifeState.pomoIsRunning ? 'pause' : 'play');
-    if (window.lucide) lucide.createIcons({ root: document.getElementById(`section-${lifeState.currentTab || 'dashboard'}`) || document.body });
+    const targetIcon = lifeState.pomoIsRunning ? 'pause' : 'play';
+    if (icon.getAttribute('data-lucide') !== targetIcon) {
+      icon.setAttribute('data-lucide', targetIcon);
+      if (window.lucide && icon.parentElement) lucide.createIcons({ root: icon.parentElement });
+    }
   }
 
   if (sessions) {
@@ -4368,19 +4377,25 @@ function _addCycleToDate(startIso, cycle) {
   else if (cycle === 'quarterly') d.setMonth(d.getMonth() + 3);
   else if (cycle === 'weekly') d.setDate(d.getDate() + 7);
   else d.setMonth(d.getMonth() + 1);
-  return d.toISOString().slice(0, 10);
+  return typeof window.formatLocalDateIso === 'function'
+    ? window.formatLocalDateIso(d)
+    : `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`;
 }
 
 async function loadSubscriptions() {
   try {
-    const res = await fetch('/api/subscriptions');
-    if (!res.ok) return;
+    const res = typeof window.apiFetch === 'function' ? await window.apiFetch('/api/subscriptions') : await fetch('/api/subscriptions');
+    if (!res.ok) throw new Error(`HTTP ${res.status}`);
     const data = await res.json();
     subState.items = data.items || [];
     subState.summary = data.summary || { active_count: 0, monthly_cost: 0, yearly_cost: 0, expiring_soon: 0 };
     renderSubscriptions();
   } catch (err) {
     console.error('Failed to load subscriptions', err);
+    const listEl = document.getElementById('subListContainer');
+    if (listEl && typeof window.renderErrorRetry === 'function') {
+      window.renderErrorRetry(listEl, 'Could not load subscriptions.', loadSubscriptions);
+    }
   }
 }
 
@@ -4551,7 +4566,7 @@ function openSubscriptionModal(id = null) {
   document.getElementById('subStatusInput').value = existing ? existing.status : 'active';
   document.getElementById('subNotesInput').value = existing ? (existing.notes || '') : '';
 
-  const todayIso = new Date().toISOString().slice(0, 10);
+  const todayIso = getLocalTodayIso();
   document.getElementById('subStartInput').value = existing ? existing.start_date : todayIso;
   if (existing) {
     document.getElementById('subEndInput').value = existing.end_date;
@@ -4609,7 +4624,7 @@ function openRenewSubscriptionModal(id) {
   }
   document.getElementById('subRenewIdInput').value = s.id;
   document.getElementById('subRenewTitle').textContent = `Renew: ${s.name}`;
-  document.getElementById('subRenewDateInput').value = s.end_date || new Date().toISOString().slice(0, 10);
+  document.getElementById('subRenewDateInput').value = s.end_date || getLocalTodayIso();
   document.getElementById('subRenewAmountInput').value = s.amount || 0;
   document.getElementById('subRenewNoteInput').value = '';
   if (typeof window.openAppModal === 'function') window.openAppModal('subRenewModal');

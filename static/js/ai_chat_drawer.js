@@ -58,7 +58,14 @@
     if (window.lucide) window.lucide.createIcons({ root: box });
   }
 
-  function _appendBubble(role, text, mutated = false) {
+  function _renderRichText(raw) {
+    const escaped = _esc(raw);
+    return escaped.replace(/(https?:\/\/[^\s&lt;]+)/g, (m) => {
+      return `<a href="${m}" target="_blank" rel="noopener noreferrer" class="underline text-[#3E5247] hover:text-[#2F4037] break-all">${m}</a>`;
+    });
+  }
+
+  function _appendBubble(role, text, mutated = false, canUndo = false) {
     const box = document.getElementById('aiChatMessages');
     if (!box) return;
     const placeholder = box.querySelector('[data-ai-welcome="true"]');
@@ -73,17 +80,40 @@
     const bubble = document.createElement('div');
     if (role === 'user') {
       bubble.className = 'max-w-[85%] px-3.5 py-2.5 rounded-2xl rounded-tr-sm text-xs font-medium leading-relaxed whitespace-pre-wrap break-words soft-cta-btn shadow-2xs';
+      bubble.textContent = String(text || '');
     } else {
       bubble.className = 'max-w-[90%] px-3.5 py-2.5 rounded-2xl rounded-tl-sm bg-[#F4F3EF] text-[#352116] text-xs font-medium leading-relaxed whitespace-pre-wrap break-words';
+      bubble.innerHTML = _renderRichText(text || '');
     }
-    bubble.textContent = String(text || '');
     row.appendChild(bubble);
 
     if (role === 'assistant' && mutated) {
+      const metaRow = document.createElement('div');
+      metaRow.className = 'flex items-center gap-1.5 flex-wrap';
       const badge = document.createElement('span');
       badge.className = 'inline-flex items-center gap-1 text-[10px] font-bold px-2 py-0.5 rounded-full pastel-mint';
       badge.textContent = '✓ Đã cập nhật dữ liệu';
-      row.appendChild(badge);
+      metaRow.appendChild(badge);
+      if (canUndo) {
+        const undoBtn = document.createElement('button');
+        undoBtn.type = 'button';
+        undoBtn.className = 'inline-flex items-center gap-1 text-[10px] font-bold px-2 py-0.5 rounded-full bg-[#FFF0E9] text-[#D05D0A] border border-[#E7A366] hover:bg-[#FDE2D2] transition cursor-pointer';
+        undoBtn.textContent = '↩️ Hoàn tác';
+        undoBtn.onclick = async () => {
+          undoBtn.disabled = true;
+          try {
+            const uRes = await fetch('/api/ai/undo', { method: 'POST' });
+            const uData = await uRes.json().catch(() => ({}));
+            _appendBubble('assistant', uData.reply || 'Đã hoàn tác.', Boolean(uData.ok), false);
+            if (uData.ok && typeof reloadActiveTabData === 'function') reloadActiveTabData(true);
+            undoBtn.remove();
+          } catch (e) {
+            undoBtn.disabled = false;
+          }
+        };
+        metaRow.appendChild(undoBtn);
+      }
+      row.appendChild(metaRow);
     }
 
     box.appendChild(row);
@@ -318,7 +348,7 @@
       if (!res.ok) {
         throw new Error(data.detail || `HTTP ${res.status}`);
       }
-      _appendBubble('assistant', data.reply || 'Đã xử lý.', Boolean(data.mutated));
+      _appendBubble('assistant', data.reply || 'Đã xử lý.', Boolean(data.mutated), Boolean(data.can_undo));
       if (data.mutated && typeof reloadActiveTabData === 'function') {
         reloadActiveTabData(true);
       }

@@ -1,8 +1,10 @@
+import json
+import os
 import re
 import logging
 from typing import List, Dict, Any, Tuple
 from app.database import get_db_connection
-from app.ai.llm_client import call_gemini_categorizer, call_openai_categorizer
+from app.ai.llm_client import call_gemini_categorizer, call_openai_categorizer, call_openrouter_json_async
 
 logger = logging.getLogger(__name__)
 
@@ -156,30 +158,55 @@ async def batch_categorize_transactions(
         
         categorized.append(t_copy)
 
-    # Layer 3: Call LLM if enabled and we have pending items
+    # Layer 3: Call LLM if enabled and we have pending items (chunked <= 25 per batch)
     if use_ai and needs_ai:
-        ai_provider = settings.get("ai_provider", "gemini")
-        gemini_key = settings.get("gemini_api_key", "").strip()
-        openai_key = settings.get("openai_api_key", "").strip()
+        ai_provider = (settings.get("ai_provider") or "gemini").strip().lower()
+        gemini_key = (settings.get("gemini_api_key") or os.environ.get("GEMINI_API_KEY") or "").strip()
+        openai_key = (settings.get("openai_api_key") or os.environ.get("OPENAI_API_KEY") or "").strip()
+        openrouter_key = (settings.get("openrouter_api_key") or os.environ.get("OPENROUTER_API_KEY") or "").strip()
 
-        ai_results = []
-        if ai_provider == "gemini" and gemini_key:
-            model = settings.get("gemini_model", "gemini-2.5-flash")
-            ai_results = await call_gemini_categorizer(needs_ai, valid_categories, gemini_key, model)
-        elif ai_provider in ["openai", "ollama"] and (openai_key or ai_provider == "ollama"):
-            base_url = settings.get("ollama_endpoint", "http://localhost:11434/v1") if ai_provider == "ollama" else "https://api.openai.com/v1"
-            model = settings.get("openai_model", "gpt-4o-mini")
-            ai_results = await call_openai_categorizer(needs_ai, valid_categories, openai_key, base_url, model)
+        ai_results: List[Dict[str, Any]] = []
+        chunk_size = 25
+        for i in range(0, len(needs_ai), chunk_size):
+            chunk = needs_ai[i:i + chunk_size]
+            chunk_res: List[Dict[str, Any]] = []
+            if ai_provider == "gemini" and gemini_key:
+                model = settings.get("gemini_model", "gemini-2.5-flash")
+                chunk_res = await call_gemini_categorizer(chunk, valid_categories, gemini_key, model)
+            elif ai_provider in ["openai", "ollama"] and (openai_key or ai_provider == "ollama"):
+                base_url = settings.get("ollama_endpoint", "http://localhost:11434/v1") if ai_provider == "ollama" else "https://api.openai.com/v1"
+                model = settings.get("openai_model", "gpt-4o-mini")
+                chunk_res = await call_openai_categorizer(chunk, valid_categories, openai_key, base_url, model)
+            elif openrouter_key:
+                items_payload = [
+                    {"id": t.get("id", idx), "description": t.get("description", ""), "amount": t.get("amount", 0), "type": t.get("type", "expense")}
+                    for idx, t in enumerate(chunk)
+                ]
+                sp = "You categorize Vietnamese bank transactions into valid categories. Return pure JSON: {\"items\": [{\"id\": ..., \"category\": \"...\", \"confidence\": 0.9}]}."
+                up = f"Valid categories: {json.dumps(valid_categories, ensure_ascii=False)}\nTransactions:\n{json.dumps(items_payload, ensure_ascii=False)}"
+                try:
+                    or_res = await call_openrouter_json_async(sp, up, api_key=openrouter_key, feature="tx_categorizer", temperature=0.1)
+                    raw_items = or_res.get("items") or or_res.get("data") or []
+                    if isinstance(raw_items, list):
+                        chunk_res = raw_items
+                except Exception as exc:
+                    logger.warning(f"[Categorizer] OpenRouter fallback error: {exc}")
+            if chunk_res:
+                ai_results.extend(chunk_res)
 
-        # Merge AI results back
+        # Merge AI results back with case-insensitive category matching
         if ai_results:
-            ai_map = {res.get("id"): res for res in ai_results if "id" in res}
+            valid_map = {str(cat).strip().lower(): str(cat).strip() for cat in valid_categories}
+            ai_map = {res.get("id"): res for res in ai_results if isinstance(res, dict) and "id" in res}
             for item in categorized:
                 item_id = item.get("id")
                 if item_id in ai_map:
-                    ai_cat = ai_map[item_id].get("category")
+                    ai_cat_raw = str(ai_map[item_id].get("category") or "").strip()
+                    ai_cat = valid_map.get(ai_cat_raw.lower())
+                    if ai_cat in ("Khác", "Chưa phân loại", "Uncategorized"):
+                        ai_cat = "Other" if "Other" in valid_categories else ai_cat
                     ai_conf = ai_map[item_id].get("confidence", 0.9)
-                    if ai_cat in valid_categories:
+                    if ai_cat:
                         item["category"] = ai_cat
                         item["ai_confidence"] = float(ai_conf)
 

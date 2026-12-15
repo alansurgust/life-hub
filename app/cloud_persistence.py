@@ -29,7 +29,7 @@ def _load_env_fallback():
 _load_env_fallback()
 
 GITHUB_TOKEN = os.environ.get("GITHUB_TOKEN", "").strip()
-GITHUB_GIST_ID = os.environ.get("GITHUB_GIST_ID", "a8045f8ff3498cbf7fe7356493f6f632").strip()
+GITHUB_GIST_ID = os.environ.get("GITHUB_GIST_ID", "").strip()
 
 _push_timer = None
 _timer_lock = threading.Lock()
@@ -73,21 +73,13 @@ def get_token() -> str:
         p_cred = ctypes.POINTER(CREDENTIAL)()
         res = Advapi32.CredReadW('git:https://alansurgust@github.com', 1, 0, ctypes.byref(p_cred))
         if res:
-            raw = ctypes.string_at(p_cred.contents.CredentialBlob, p_cred.contents.CredentialBlobSize)
-            tok = raw.decode('utf-16le', errors='ignore').strip() or raw.decode('utf-8', errors='ignore').strip()
-            if tok:
-                return tok
-    except Exception:
-        pass
-
-    # Fallback to local token file if present (kept outside git repository)
-    try:
-        token_file = os.path.join(os.path.dirname(os.path.dirname(__file__)), ".github_token")
-        if os.path.exists(token_file):
-            with open(token_file, "r", encoding="utf-8") as f:
-                tok = f.read().strip()
+            try:
+                raw = ctypes.string_at(p_cred.contents.CredentialBlob, p_cred.contents.CredentialBlobSize)
+                tok = raw.decode('utf-16le', errors='ignore').strip() or raw.decode('utf-8', errors='ignore').strip()
                 if tok:
                     return tok
+            finally:
+                Advapi32.CredFree(p_cred)
     except Exception:
         pass
 
@@ -159,41 +151,52 @@ def load_data_from_gist() -> Optional[dict]:
         logger.error(f"[Gist-Storage] Error loading from Gist: {e}")
     return None
 
-def save_data_to_gist_sync(data_dict: dict) -> bool:
-    global _last_gist_save_ok, _last_gist_error
-    token = get_token()
-    if not token or not GITHUB_GIST_ID:
-        _last_gist_save_ok = False
-        _last_gist_error = "missing_token" if not token else "missing_gist_id"
-        return False
+_gist_write_lock = threading.Lock()
 
-    try:
-        url = f"https://api.github.com/gists/{GITHUB_GIST_ID}"
-        headers = _get_github_headers(token)
-        headers["Content-Type"] = "application/json"
-        payload = {
-            "files": {
-                "life_hub_data.json": {
-                    "content": json.dumps(data_dict, ensure_ascii=False, separators=(",", ":"))
+
+def save_data_to_gist_sync(data_dict: dict) -> bool:
+    global _last_gist_save_ok, _last_gist_error, _push_timer
+    with _timer_lock:
+        if _push_timer is not None:
+            try:
+                _push_timer.cancel()
+            except Exception:
+                pass
+            _push_timer = None
+    with _gist_write_lock:
+        token = get_token()
+        if not token or not GITHUB_GIST_ID:
+            _last_gist_save_ok = False
+            _last_gist_error = "missing_token" if not token else "missing_gist_id"
+            return False
+
+        try:
+            url = f"https://api.github.com/gists/{GITHUB_GIST_ID}"
+            headers = _get_github_headers(token)
+            headers["Content-Type"] = "application/json"
+            payload = {
+                "files": {
+                    "life_hub_data.json": {
+                        "content": json.dumps(data_dict, ensure_ascii=False, separators=(",", ":"))
+                    }
                 }
             }
-        }
-        res = _http_request_with_retry("PATCH", url, headers=headers, json_payload=payload, timeout=25.0)
-        if res is not None and res.status_code == 200:
-            _last_gist_save_ok = True
-            _last_gist_error = ""
-            logger.info("[Gist-Storage] Successfully backed up state to GitHub Gist!")
-            return True
-        else:
-            code = res.status_code if res is not None else 0
+            res = _http_request_with_retry("PATCH", url, headers=headers, json_payload=payload, timeout=25.0)
+            if res is not None and res.status_code == 200:
+                _last_gist_save_ok = True
+                _last_gist_error = ""
+                logger.info("[Gist-Storage] Successfully backed up state to GitHub Gist!")
+                return True
+            else:
+                code = res.status_code if res is not None else 0
+                _last_gist_save_ok = False
+                _last_gist_error = f"HTTP {code}"
+                logger.warning(f"[Gist-Storage] Gist patch failed HTTP {code}: {(res.text[:300] if res is not None else '')}")
+        except Exception as e:
             _last_gist_save_ok = False
-            _last_gist_error = f"HTTP {code}"
-            logger.warning(f"[Gist-Storage] Gist patch failed HTTP {code}: {(res.text[:300] if res is not None else '')}")
-    except Exception as e:
-        _last_gist_save_ok = False
-        _last_gist_error = str(e)[:120]
-        logger.error(f"[Gist-Storage] Error saving to Gist: {e}")
-    return False
+            _last_gist_error = str(e)[:120]
+            logger.error(f"[Gist-Storage] Error saving to Gist: {e}")
+        return False
 
 def schedule_gist_backup(export_fn, delay_sec: float = 2.0):
     """Debounced background backup to Gist that works from ANY thread (sync FastAPI threadpool, async loop, or background task)."""

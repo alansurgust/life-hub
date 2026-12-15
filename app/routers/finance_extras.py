@@ -1,5 +1,6 @@
 import datetime
 import io
+import re
 from typing import Optional
 
 import openpyxl
@@ -170,6 +171,8 @@ def _style_sheet_headers(ws):
 def export_excel_report(month: Optional[str] = Query(None)):
     month_iso = (month or "").strip() or _get_vn_today().strftime("%Y-%m")
     all_months = month_iso == "all"
+    if not all_months and not re.match(r"^\d{4}-(0[1-9]|1[0-2])$", month_iso):
+        raise HTTPException(status_code=400, detail="Invalid month format, expected YYYY-MM or 'all'")
 
     conn = get_db_connection()
     try:
@@ -241,7 +244,8 @@ def export_excel_report(month: Optional[str] = Query(None)):
     buf = io.BytesIO()
     wb.save(buf)
     buf.seek(0)
-    filename = f"lifehub_finance_{month_iso}.xlsx"
+    safe_month = re.sub(r"[^0-9A-Za-z_-]", "", month_iso) or "export"
+    filename = f"lifehub_finance_{safe_month}.xlsx"
     return StreamingResponse(
         buf,
         media_type="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",

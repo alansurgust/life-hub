@@ -6,6 +6,7 @@ import time
 import uuid
 import hmac
 import hashlib
+import secrets
 import threading
 import io
 import csv
@@ -184,8 +185,8 @@ app.add_middleware(
     CORSMiddleware,
     allow_origins=_cors_origins,
     allow_credentials=True,
-    allow_methods=["*"],
-    allow_headers=["*"],
+    allow_methods=["GET", "POST", "PUT", "PATCH", "DELETE", "OPTIONS"],
+    allow_headers=["Content-Type", "Authorization", "X-API-Key", "X-Request-ID"],
 )
 app.add_middleware(GZipMiddleware, minimum_size=500)
 
@@ -269,13 +270,41 @@ def _get_configured_pin() -> Tuple[str, str]:
 
 
 _PIN_SESSION_TTL_SEC = 30 * 86400
+_RUNTIME_SESSION_SECRET_CACHE: Optional[str] = None
+_RUNTIME_SESSION_SECRET_LOCK = threading.Lock()
+
+
+def _get_or_create_db_session_secret() -> str:
+    global _RUNTIME_SESSION_SECRET_CACHE
+    if _RUNTIME_SESSION_SECRET_CACHE:
+        return _RUNTIME_SESSION_SECRET_CACHE
+    with _RUNTIME_SESSION_SECRET_LOCK:
+        if _RUNTIME_SESSION_SECRET_CACHE:
+            return _RUNTIME_SESSION_SECRET_CACHE
+        conn = get_db_connection()
+        try:
+            row = conn.execute("SELECT value FROM settings WHERE key = 'app_session_secret'").fetchone()
+            val = str(row[0] or "").strip() if row else ""
+            if not val:
+                val = secrets.token_hex(32)
+                conn.execute(
+                    "INSERT INTO settings (key, value) VALUES ('app_session_secret', ?) "
+                    "ON CONFLICT(key) DO UPDATE SET value = excluded.value",
+                    (val,),
+                )
+                conn.commit()
+            _RUNTIME_SESSION_SECRET_CACHE = val
+            return val
+        finally:
+            conn.close()
 
 
 def _get_session_secret(pin: str) -> bytes:
     env_secret = os.environ.get("APP_SESSION_SECRET", "").strip()
     if env_secret:
         return f"{env_secret}:{pin}".encode("utf-8")
-    return f"lifehub-pin-v2:{pin}".encode("utf-8")
+    db_secret = _get_or_create_db_session_secret()
+    return f"{db_secret}:{pin}".encode("utf-8")
 
 
 def _make_pin_token(pin: str, issued_at: Optional[int] = None) -> str:
@@ -287,23 +316,16 @@ def _make_pin_token(pin: str, issued_at: Optional[int] = None) -> str:
 def _is_cookie_valid(cookie_val: Optional[str], pin: str) -> bool:
     if not pin:
         return True
-    if not cookie_val:
+    if not cookie_val or "." not in cookie_val:
         return False
-    # New v2 sliding-TTL token: "<unix_ts>.<hmac_hex>"
-    if "." in cookie_val:
-        parts = cookie_val.split(".", 1)
-        if len(parts) == 2 and parts[0].isdigit():
-            ts = int(parts[0])
-            now_s = int(time.time())
-            if now_s - ts > _PIN_SESSION_TTL_SEC or ts > now_s + 300:
-                return False
-            expected = _make_pin_token(pin, issued_at=ts)
-            return hmac.compare_digest(cookie_val, expected)
-        return False
-    # Legacy v1 fallback when APP_SESSION_SECRET is not explicitly rotated
-    if not os.environ.get("APP_SESSION_SECRET", "").strip():
-        legacy_expected = hmac.new(pin.encode("utf-8"), b"lifehub-pin-v1", hashlib.sha256).hexdigest()
-        return hmac.compare_digest(cookie_val, legacy_expected)
+    parts = cookie_val.split(".", 1)
+    if len(parts) == 2 and parts[0].isdigit():
+        ts = int(parts[0])
+        now_s = int(time.time())
+        if now_s - ts > _PIN_SESSION_TTL_SEC or ts > now_s + 300:
+            return False
+        expected = _make_pin_token(pin, issued_at=ts)
+        return hmac.compare_digest(cookie_val, expected)
     return False
 
 
@@ -471,7 +493,13 @@ def auth_login(payload: PinLoginRequest, request: Request):
 @app.post("/api/auth/logout")
 def auth_logout():
     resp = JSONResponse({"status": "ok", "authenticated": False})
-    resp.delete_cookie(key=PIN_COOKIE_NAME, path="/")
+    resp.delete_cookie(
+        key=PIN_COOKIE_NAME,
+        path="/",
+        httponly=True,
+        samesite="lax",
+        secure=is_cloud_instance(),
+    )
     return resp
 
 # ================= REALTIME WEBSOCKET SYNC MANAGER =================
@@ -1015,7 +1043,7 @@ def get_bootstrap_overview() -> Dict[str, Any]:
                 SELECT * FROM todos
                 WHERE due_date = ?
                    OR (due_date < ? AND status != 'completed')
-                   OR (status = 'completed' AND (date(completed_at) = ? OR (completed_at IS NULL AND due_date = ?)))
+                   OR (status = 'completed' AND (date(completed_at, '+7 hours') = ? OR (completed_at IS NULL AND due_date = ?)))
                 ORDER BY
                     CASE status WHEN 'completed' THEN 1 ELSE 0 END ASC,
                     CASE priority WHEN 'urgent' THEN 0 WHEN 'high' THEN 1 WHEN 'normal' THEN 2 ELSE 3 END ASC,
@@ -1674,9 +1702,9 @@ def get_transaction_columns(
         s_pat = f"%{search}%"
         base_params.extend([s_pat, s_pat, s_pat])
 
-    filter_sql = (" AND " + " AND ".join(base_filters)) if base_filters else ""
+    filter_sql = (" WHERE " + " AND ".join(base_filters)) if base_filters else ""
 
-    select_clause = """
+    select_clause = f"""
         SELECT 
             t.id, t.statement_id, t.date, t.month, t.week, t.type,
             t.amount, t.category, t.description, t.raw_description,
@@ -1685,24 +1713,29 @@ def get_transaction_columns(
             COALESCE(c.icon, 'tag') as icon
         FROM transactions t
         LEFT JOIN categories c ON t.category = c.name
+        {filter_sql}
+        ORDER BY t.date DESC, t.id DESC
     """
 
-    # 1. Categorized
-    q_cat = f"{select_clause} WHERE (t.category NOT IN ('Other', 'Uncategorized', 'Khác', 'Chưa phân loại') AND (t.is_manual_category = 1 OR t.ai_confidence >= 0.65)) {filter_sql} ORDER BY t.date DESC, t.id DESC"
-    c.execute(q_cat, base_params)
-    categorized_items = [dict(r) for r in c.fetchall()]
+    try:
+        c.execute(select_clause, base_params)
+        all_rows = [dict(r) for r in c.fetchall()]
+    finally:
+        conn.close()
 
-    # 2. Unclassified (< 65% confidence or unassigned)
-    q_unclass = f"{select_clause} WHERE (t.is_manual_category = 0 AND (t.ai_confidence < 0.65 OR t.category IN ('Uncategorized', 'Chưa phân loại'))) {filter_sql} ORDER BY t.date DESC, t.id DESC"
-    c.execute(q_unclass, base_params)
-    unclassified_items = [dict(r) for r in c.fetchall()]
-
-    # 3. Other ('Other' that user confirmed or AI high confidence)
-    q_other = f"{select_clause} WHERE (t.category IN ('Other', 'Khác') AND (t.is_manual_category = 1 OR t.ai_confidence >= 0.65)) {filter_sql} ORDER BY t.date DESC, t.id DESC"
-    c.execute(q_other, base_params)
-    other_items = [dict(r) for r in c.fetchall()]
-
-    conn.close()
+    categorized_items = []
+    unclassified_items = []
+    other_items = []
+    for row in all_rows:
+        cat = row.get("category") or ""
+        is_manual = int(row.get("is_manual_category") or 0) == 1
+        conf = float(row.get("ai_confidence") or 0)
+        if not is_manual and (conf < 0.65 or cat in ("Uncategorized", "Chưa phân loại")):
+            unclassified_items.append(row)
+        elif cat in ("Other", "Khác") and (is_manual or conf >= 0.65):
+            other_items.append(row)
+        elif cat not in ("Other", "Uncategorized", "Khác", "Chưa phân loại") and (is_manual or conf >= 0.65):
+            categorized_items.append(row)
 
     cat_total = sum(x["amount"] for x in categorized_items if x["type"] == "expense")
     unclass_total = sum(x["amount"] for x in unclassified_items if x["type"] == "expense")
@@ -2099,24 +2132,26 @@ async def categorize_pending():
     updated = await batch_categorize_transactions(rows, use_ai=True)
 
     def _apply_updates():
+        stmts = [
+            (
+                "UPDATE transactions SET category = ?, ai_confidence = ?, updated_at = CURRENT_TIMESTAMP WHERE id = ?",
+                (item["category"], item.get("ai_confidence", 0.9), item["id"]),
+            )
+            for item in updated
+            if item.get("category") not in ("Khác", "Other", "Uncategorized", "Chưa phân loại", None, "")
+        ]
+        if not stmts:
+            return 0
         conn = get_db_connection()
         try:
-            c = conn.cursor()
-            cnt = 0
-            for item in updated:
-                if item["category"] != "Khác":
-                    c.execute("""
-                        UPDATE transactions 
-                        SET category = ?, ai_confidence = ?
-                        WHERE id = ?
-                    """, (item["category"], item.get("ai_confidence", 0.9), item["id"]))
-                    cnt += 1
-            conn.commit()
-            return cnt
+            return exec_chunked_batch(conn, stmts, chunk_size=75)
         finally:
             conn.close()
 
     count = await asyncio.to_thread(_apply_updates)
+    if count > 0:
+        cache_invalidate("stats:")
+        sync_manager.broadcast({"event": "data_changed", "tab": "finance", "action": "categorize_pending", "timestamp": datetime.datetime.now().isoformat()})
     return {"status": "success", "updated_count": count}
 
 
@@ -2169,12 +2204,12 @@ async def post_web_ai_chat(payload: WebAiChatRequest):
         raise HTTPException(status_code=400, detail="Message is too long")
 
     from app.ai.places_search import is_place_search_query, search_and_format_places_for_telegram
-    from app.ai.telegram_bot import _handle_ai_message, _append_chat_history
+    from app.ai.telegram_bot import _handle_ai_message, _append_chat_history, _LAST_UNDO_BY_CHAT
 
     if is_place_search_query(text):
         reply = await search_and_format_places_for_telegram(text)
         await asyncio.to_thread(_append_chat_history, WEB_AI_CHAT_ID, text, reply)
-        return {"reply": reply, "mutated": False, "created_expenses": [], "created_todos": []}
+        return {"reply": reply, "mutated": False, "can_undo": False, "created_expenses": [], "created_todos": []}
 
     reply, mutated, created_expenses, created_todos = await _handle_ai_message(WEB_AI_CHAT_ID, text)
     if mutated:
@@ -2187,9 +2222,34 @@ async def post_web_ai_chat(payload: WebAiChatRequest):
     return {
         "reply": reply,
         "mutated": bool(mutated),
+        "can_undo": bool(_LAST_UNDO_BY_CHAT.get(WEB_AI_CHAT_ID)),
         "created_expenses": created_expenses or [],
         "created_todos": created_todos or [],
     }
+
+
+@app.post("/api/ai/undo")
+async def post_web_ai_undo():
+    from app.ai.telegram_bot import _LAST_UNDO_BY_CHAT, _PENDING_UNDO, _pop_pending_action_db
+    from app.ai.telegram_actions import execute_undo_ops
+
+    tok = _LAST_UNDO_BY_CHAT.pop(WEB_AI_CHAT_ID, None)
+    if not tok:
+        return {"ok": False, "reply": "Không có thao tác gần đây để hoàn tác."}
+    ops = _PENDING_UNDO.pop(tok, None)
+    if ops is None:
+        db_p = await asyncio.to_thread(_pop_pending_action_db, tok, "undo_ops")
+        ops = (db_p or {}).get("ops") if isinstance(db_p, dict) else None
+    if not ops:
+        return {"ok": False, "reply": "Phiên hoàn tác đã hết hạn."}
+    msg = await asyncio.to_thread(execute_undo_ops, ops)
+    sync_manager.broadcast({
+        "event": "data_changed",
+        "tab": "all",
+        "action": "ai_undo",
+        "timestamp": datetime.datetime.now().isoformat(),
+    })
+    return {"ok": True, "reply": msg}
 
 
 # ----------------- SETTINGS & CATEGORIES & RULES APIS -----------------
@@ -2235,6 +2295,8 @@ def delete_rule(rule_id: int):
         conn.commit()
     finally:
         conn.close()
+    cache_invalidate("stats:")
+    sync_manager.broadcast({"event": "data_changed", "tab": "finance", "action": "delete_rule", "timestamp": datetime.datetime.now().isoformat()})
     return {"status": "success"}
 
 def _get_sepay_config() -> dict:
@@ -2315,80 +2377,138 @@ async def ingest_sepay_transactions(items: list[dict], source: str = "sepay") ->
 
     def _prepare_candidates():
         start_date = _get_sepay_config().get("start_date", "2026-12-04")
+        parsed_items = []
+        sk = 0
+        for item in items:
+            if not isinstance(item, dict):
+                continue
+            t_amt = _parse_amount(item.get("transferAmount"))
+            amt_in = _parse_amount(item.get("amount_in"))
+            amt_out = _parse_amount(item.get("amount_out"))
+            t_type_raw = str(item.get("transferType") or "").strip().lower()
+
+            if t_amt > 0:
+                amount = t_amt
+                tx_type = "income" if t_type_raw == "in" else "expense"
+            elif amt_in > 0:
+                amount = amt_in
+                tx_type = "income"
+            elif amt_out > 0:
+                amount = amt_out
+                tx_type = "expense"
+            else:
+                sk += 1
+                continue
+
+            raw_date = str(item.get("transactionDate") or item.get("transaction_date") or "").strip()
+            date_iso, month_iso, week_iso, tx_datetime, has_explicit_time = _parse_sepay_datetime(raw_date)
+            if start_date and date_iso < start_date:
+                sk += 1
+                continue
+
+            raw_desc = str(item.get("content") or item.get("description") or item.get("transaction_content") or "Giao dịch SePay").strip() or "Giao dịch SePay"
+            ref_no = str(item.get("referenceCode") or item.get("reference_number") or "").strip()
+            if not ref_no and item.get("id"):
+                ref_no = f"sepay_{item.get('id')}"
+
+            balance = None
+            if item.get("accumulated") not in (None, ""):
+                try:
+                    balance = _parse_amount(item.get("accumulated"))
+                except Exception:
+                    balance = None
+
+            parsed_items.append({
+                "date_iso": date_iso,
+                "month_iso": month_iso,
+                "week_iso": week_iso,
+                "tx_datetime": tx_datetime,
+                "has_explicit_time": has_explicit_time,
+                "tx_type": tx_type,
+                "amount": amount,
+                "raw_desc": raw_desc,
+                "ref_no": ref_no,
+                "balance": balance,
+            })
+
+        if not parsed_items:
+            return [], sk, 0
+
         conn = get_db_connection()
         try:
             c = conn.cursor()
             cands = []
-            sk = 0
-            upd_t = 0
+            upd_stmts = []
 
-            for item in items:
-                if not isinstance(item, dict):
-                    continue
-                t_amt = _parse_amount(item.get("transferAmount"))
-                amt_in = _parse_amount(item.get("amount_in"))
-                amt_out = _parse_amount(item.get("amount_out"))
-                t_type_raw = str(item.get("transferType") or "").strip().lower()
+            dates = sorted({p["date_iso"] for p in parsed_items})
+            min_d, max_d = dates[0], dates[-1]
+            c.execute(
+                "SELECT id, date, type, amount, description, raw_description, ref_no, balance, created_at "
+                "FROM transactions WHERE date >= ? AND date <= ?",
+                (min_d, max_d),
+            )
+            by_date: dict[str, list[dict]] = {}
+            by_ref: dict[str, list[dict]] = {}
+            for r in c.fetchall():
+                d = dict(r)
+                by_date.setdefault(str(d.get("date") or ""), []).append(d)
+                rn = str(d.get("ref_no") or "").strip()
+                if rn:
+                    by_ref.setdefault(rn, []).append(d)
 
-                if t_amt > 0:
-                    amount = t_amt
-                    tx_type = "income" if t_type_raw == "in" else "expense"
-                elif amt_in > 0:
-                    amount = amt_in
-                    tx_type = "income"
-                elif amt_out > 0:
-                    amount = amt_out
-                    tx_type = "expense"
-                else:
-                    sk += 1
-                    continue
-
-                raw_date = str(item.get("transactionDate") or item.get("transaction_date") or "").strip()
-                date_iso, month_iso, week_iso, tx_datetime, has_explicit_time = _parse_sepay_datetime(raw_date)
-
-                # Skip any old transactions before sepay_start_date (default 2026-12-04)
-                if start_date and date_iso < start_date:
-                    sk += 1
-                    continue
-
-                raw_desc = str(item.get("content") or item.get("description") or item.get("transaction_content") or "Giao dịch SePay").strip()
-                if not raw_desc:
-                    raw_desc = "Giao dịch SePay"
-
-                ref_no = str(item.get("referenceCode") or item.get("reference_number") or "").strip()
-                if not ref_no and item.get("id"):
-                    ref_no = f"sepay_{item.get('id')}"
-
-                balance = None
-                if item.get("accumulated") not in (None, ""):
-                    try:
-                        balance = _parse_amount(item.get("accumulated"))
-                    except Exception:
-                        balance = None
-
-                # 1. Duplicate check by ref_no + amount + compatible type (also auto-repair wrong sync timestamps)
-                if ref_no:
+            refs = sorted({p["ref_no"] for p in parsed_items if p["ref_no"] and p["ref_no"] not in by_ref})
+            if refs:
+                for i in range(0, len(refs), 80):
+                    chunk_refs = refs[i:i + 80]
+                    ph = ",".join("?" for _ in chunk_refs)
                     c.execute(
-                        "SELECT id, created_at FROM transactions WHERE ref_no = ? AND ABS(amount - ?) < 1 AND type IN (?, 'transfer')",
-                        (ref_no, amount, tx_type)
+                        f"SELECT id, date, type, amount, description, raw_description, ref_no, balance, created_at "
+                        f"FROM transactions WHERE ref_no IN ({ph})",
+                        chunk_refs,
                     )
-                    existing_ref = c.fetchone()
+                    for r in c.fetchall():
+                        d = dict(r)
+                        rn = str(d.get("ref_no") or "").strip()
+                        if rn:
+                            by_ref.setdefault(rn, []).append(d)
+
+            c.execute("SELECT record_uid FROM deleted_records WHERE table_name = 'transactions'")
+            deleted_uids = {str(r[0] or "") for r in c.fetchall()}
+
+            for p in parsed_items:
+                date_iso = p["date_iso"]
+                tx_type = p["tx_type"]
+                amount = p["amount"]
+                raw_desc = p["raw_desc"]
+                ref_no = p["ref_no"]
+                tx_datetime = p["tx_datetime"]
+                has_explicit_time = p["has_explicit_time"]
+
+                # 1. Duplicate check by ref_no + amount + compatible type
+                if ref_no:
+                    existing_ref = next(
+                        (
+                            ex for ex in by_ref.get(ref_no, [])
+                            if abs(float(ex.get("amount") or 0) - amount) < 1
+                            and ex.get("type") in (tx_type, "transfer")
+                        ),
+                        None,
+                    )
                     if existing_ref:
-                        if has_explicit_time and existing_ref["created_at"] != tx_datetime:
-                            c.execute(
+                        if has_explicit_time and existing_ref.get("created_at") != tx_datetime:
+                            upd_stmts.append((
                                 "UPDATE transactions SET created_at = ?, updated_at = CURRENT_TIMESTAMP WHERE id = ?",
-                                (tx_datetime, existing_ref["id"])
-                            )
-                            upd_t += 1
+                                (tx_datetime, existing_ref["id"]),
+                            ))
+                            existing_ref["created_at"] = tx_datetime
                         sk += 1
                         continue
 
-                # 2. Duplicate check by date + type + amount + description (also auto-repair wrong sync timestamps)
-                c.execute(
-                    "SELECT id, date, type, amount, description, raw_description, ref_no, balance, created_at FROM transactions WHERE date = ? AND ABS(amount - ?) < 1",
-                    (date_iso, amount)
-                )
-                existing_same_day = [dict(r) for r in c.fetchall()]
+                # 2. Duplicate check by date + type + amount + description
+                existing_same_day = [
+                    ex for ex in by_date.get(date_iso, [])
+                    if abs(float(ex.get("amount") or 0) - amount) < 1
+                ]
                 cand_dup = {
                     "date": date_iso,
                     "type": tx_type,
@@ -2396,44 +2516,42 @@ async def ingest_sepay_transactions(items: list[dict], source: str = "sepay") ->
                     "description": raw_desc,
                     "raw_description": raw_desc,
                     "ref_no": ref_no,
-                    "balance": balance,
+                    "balance": p["balance"],
                 }
                 if is_duplicate_transaction(cand_dup, existing_same_day):
                     if has_explicit_time:
                         for ex in existing_same_day:
                             if is_duplicate_transaction(cand_dup, [ex]):
                                 if ex.get("created_at") != tx_datetime:
-                                    c.execute(
+                                    upd_stmts.append((
                                         "UPDATE transactions SET created_at = ?, updated_at = CURRENT_TIMESTAMP WHERE id = ?",
-                                        (tx_datetime, ex["id"])
-                                    )
-                                    upd_t += 1
+                                        (tx_datetime, ex["id"]),
+                                    ))
+                                    ex["created_at"] = tx_datetime
                                 break
                     sk += 1
                     continue
 
                 # 3. Check deletion tombstone
                 trans_uid = f"{date_iso}||{amount}||{tx_type}||{raw_desc}"
-                c.execute("SELECT 1 FROM deleted_records WHERE table_name = 'transactions' AND record_uid = ?", (trans_uid,))
-                if c.fetchone():
+                if trans_uid in deleted_uids:
                     sk += 1
                     continue
 
                 cands.append({
                     "date": date_iso,
-                    "month": month_iso,
-                    "week": week_iso,
+                    "month": p["month_iso"],
+                    "week": p["week_iso"],
                     "type": tx_type,
                     "amount": amount,
                     "description": raw_desc,
                     "raw_description": raw_desc,
                     "ref_no": ref_no,
-                    "balance": balance,
+                    "balance": p["balance"],
                     "created_at": tx_datetime,
                 })
 
-            if upd_t > 0:
-                conn.commit()
+            upd_t = exec_chunked_batch(conn, upd_stmts, chunk_size=75) if upd_stmts else 0
             return cands, sk, upd_t
         finally:
             conn.close()
@@ -2516,6 +2634,8 @@ async def ingest_sepay_transactions(items: list[dict], source: str = "sepay") ->
             logger.debug(f"[SePay -> SubNotify] Error: {tg_sub_ex}")
 
     if inserted > 0:
+        cache_invalidate("stats:")
+        sync_manager.broadcast({"event": "data_changed", "tab": "finance", "action": "sepay_ingest", "timestamp": datetime.datetime.now().isoformat()})
         if inserted_expenses:
             try:
                 from app.ai.telegram_bot import notify_new_transaction_to_telegram
@@ -2712,19 +2832,23 @@ def get_settings():
 @app.post("/api/settings")
 def update_settings(payload: SettingsUpdate):
     conn = get_db_connection()
-    c = conn.cursor()
     updates = payload.dict(exclude_unset=True)
     secret_fields = {"gemini_api_key", "openai_api_key", "sepay_api_token", "sepay_webhook_api_key", "app_pin"}
-    for k, v in updates.items():
-        if v is None:
-            continue
-        if k in secret_fields and str(v).strip() == "":
-            continue
-        val_to_store = _hash_pin(str(v).strip()) if k == "app_pin" else str(v).strip()
-        c.execute("INSERT INTO settings (key, value) VALUES (?, ?) ON CONFLICT(key) DO UPDATE SET value = excluded.value", (k, val_to_store))
-    conn.commit()
-    conn.close()
+    try:
+        c = conn.cursor()
+        for k, v in updates.items():
+            if v is None:
+                continue
+            if k in secret_fields and str(v).strip() == "":
+                continue
+            val_to_store = _hash_pin(str(v).strip()) if k == "app_pin" else str(v).strip()
+            c.execute("INSERT INTO settings (key, value) VALUES (?, ?) ON CONFLICT(key) DO UPDATE SET value = excluded.value", (k, val_to_store))
+        conn.commit()
+    finally:
+        conn.close()
     cache_invalidate("auth:")
+    from app.config import invalidate_setting_cache
+    invalidate_setting_cache()
     new_pin = str(updates.get("app_pin") or "").strip()
     if new_pin:
         stored_pin, _ = _get_configured_pin()
@@ -2974,7 +3098,7 @@ def get_dashboard_summary():
             (
                 """
                 SELECT
-                    SUM(CASE WHEN status = 'completed' AND (date(completed_at) = ? OR (completed_at IS NULL AND due_date = ?)) THEN 1 ELSE 0 END) AS completed_cnt,
+                    SUM(CASE WHEN status = 'completed' AND (date(completed_at, '+7 hours') = ? OR (completed_at IS NULL AND due_date = ?)) THEN 1 ELSE 0 END) AS completed_cnt,
                     SUM(CASE WHEN due_date <= ? AND status != 'completed' THEN 1 ELSE 0 END) AS pending_cnt,
                     SUM(CASE WHEN due_date < ? AND status != 'completed' THEN 1 ELSE 0 END) AS rollover_cnt
                 FROM todos
@@ -3122,48 +3246,68 @@ def get_dashboard_summary():
 def generate_weekly_ai_review():
     """Generates a 1-tap 7-day summary across Finance, Habits/Tasks, and English Speaking."""
     conn = get_db_connection()
-    c = conn.cursor()
-    today = get_vn_today()
-    today_str = today.isoformat()
-    start_7d = (today - datetime.timedelta(days=6)).isoformat()
-    prev_7d_start = (today - datetime.timedelta(days=13)).isoformat()
-    prev_7d_end = (today - datetime.timedelta(days=7)).isoformat()
+    try:
+        c = conn.cursor()
+        today = get_vn_today()
+        today_str = today.isoformat()
+        start_7d = (today - datetime.timedelta(days=6)).isoformat()
+        prev_7d_start = (today - datetime.timedelta(days=13)).isoformat()
+        prev_7d_end = (today - datetime.timedelta(days=7)).isoformat()
 
-    c.execute("SELECT COALESCE(SUM(amount), 0) FROM transactions WHERE date >= ? AND date <= ? AND type = 'expense'", (start_7d, today_str))
-    raw_expense_7d = float(c.fetchone()[0] or 0)
-    c.execute("SELECT COALESCE(SUM(amount), 0) FROM transactions WHERE date >= ? AND date <= ? AND type = 'income' AND category != 'Refund / Excluded'", (start_7d, today_str))
-    income_7d = float(c.fetchone()[0] or 0)
-    c.execute("SELECT COALESCE(SUM(amount), 0) FROM transactions WHERE date >= ? AND date <= ? AND type = 'income' AND category = 'Refund / Excluded'", (start_7d, today_str))
-    refund_7d = float(c.fetchone()[0] or 0)
-    expense_7d = max(0.0, raw_expense_7d - refund_7d)
-    c.execute("""
-        SELECT category, COALESCE(SUM(amount), 0) AS total
-        FROM transactions
-        WHERE date >= ? AND date <= ? AND type = 'expense'
-        GROUP BY category ORDER BY total DESC LIMIT 3
-    """, (start_7d, today_str))
-    top_cats = [{"category": r["category"], "total": float(r["total"] or 0)} for r in c.fetchall()]
+        stmts = [
+            (
+                "SELECT "
+                "COALESCE(SUM(CASE WHEN type = 'expense' THEN amount ELSE 0 END), 0), "
+                "COALESCE(SUM(CASE WHEN type = 'income' AND category != 'Refund / Excluded' THEN amount ELSE 0 END), 0), "
+                "COALESCE(SUM(CASE WHEN type = 'income' AND category = 'Refund / Excluded' THEN amount ELSE 0 END), 0) "
+                "FROM transactions WHERE date >= ? AND date <= ?",
+                (start_7d, today_str),
+            ),
+            (
+                "SELECT category, COALESCE(SUM(amount), 0) AS total "
+                "FROM transactions WHERE date >= ? AND date <= ? AND type = 'expense' "
+                "GROUP BY category ORDER BY total DESC LIMIT 3",
+                (start_7d, today_str),
+            ),
+            ("SELECT COUNT(*) FROM habits", ()),
+            ("SELECT COUNT(*) FROM habit_logs WHERE date >= ? AND date <= ? AND status = 1", (start_7d, today_str)),
+            (
+                "SELECT "
+                "SUM(CASE WHEN status = 'completed' AND (CASE WHEN completed_at IS NOT NULL THEN date(completed_at, '+7 hours') ELSE due_date END) BETWEEN ? AND ? THEN 1 ELSE 0 END), "
+                "SUM(CASE WHEN status != 'completed' THEN 1 ELSE 0 END) "
+                "FROM todos",
+                (start_7d, today_str),
+            ),
+            ("SELECT date, pronunciation, vocabulary, grammar, fluency FROM english_sessions WHERE date >= ? AND date <= ?", (prev_7d_start, today_str)),
+        ]
 
-    c.execute("SELECT COUNT(*) FROM habits")
-    total_habits = int(c.fetchone()[0] or 0)
-    c.execute("SELECT COUNT(*) FROM habit_logs WHERE date >= ? AND date <= ? AND status = 1", (start_7d, today_str))
-    habit_checkins_7d = int(c.fetchone()[0] or 0)
-    habit_rate_7d = round((habit_checkins_7d / (total_habits * 7)) * 100) if total_habits > 0 else 0
+        if hasattr(conn, "execute_batch"):
+            res_sets = conn.execute_batch(stmts)
+        else:
+            res_sets = [c.execute(sql, p).fetchall() for sql, p in stmts]
 
-    c.execute("SELECT COUNT(*) FROM todos WHERE status = 'completed' AND date(COALESCE(completed_at, due_date)) >= ? AND date(COALESCE(completed_at, due_date)) <= ?", (start_7d, today_str))
-    tasks_done_7d = int(c.fetchone()[0] or 0)
-    c.execute("SELECT COUNT(*) FROM todos WHERE status != 'completed'")
-    tasks_pending = int(c.fetchone()[0] or 0)
+        tx_row = res_sets[0][0] if res_sets[0] else (0, 0, 0)
+        raw_expense_7d = float(tx_row[0] or 0)
+        income_7d = float(tx_row[1] or 0)
+        refund_7d = float(tx_row[2] or 0)
+        expense_7d = max(0.0, raw_expense_7d - refund_7d)
+        top_cats = [{"category": r["category"], "total": float(r["total"] or 0)} for r in res_sets[1]]
 
-    c.execute("SELECT pronunciation, vocabulary, grammar, fluency FROM english_sessions WHERE date >= ? AND date <= ?", (start_7d, today_str))
-    sp_rows = c.fetchall()
-    speaking_sessions_7d = len(sp_rows)
-    speaking_avg_7d = round(sum((float(r["pronunciation"] or 0) + float(r["vocabulary"] or 0) + float(r["grammar"] or 0) + float(r["fluency"] or 0)) / 4.0 for r in sp_rows) / speaking_sessions_7d, 1) if speaking_sessions_7d else 0.0
+        total_habits = int(res_sets[2][0][0] or 0) if res_sets[2] else 0
+        habit_checkins_7d = int(res_sets[3][0][0] or 0) if res_sets[3] else 0
+        habit_rate_7d = round((habit_checkins_7d / (total_habits * 7)) * 100) if total_habits > 0 else 0
 
-    c.execute("SELECT pronunciation, vocabulary, grammar, fluency FROM english_sessions WHERE date >= ? AND date <= ?", (prev_7d_start, prev_7d_end))
-    sp_prev = c.fetchall()
-    speaking_avg_prev_7d = round(sum((float(r["pronunciation"] or 0) + float(r["vocabulary"] or 0) + float(r["grammar"] or 0) + float(r["fluency"] or 0)) / 4.0 for r in sp_prev) / len(sp_prev), 1) if sp_prev else 0.0
-    conn.close()
+        todo_row = res_sets[4][0] if res_sets[4] else (0, 0)
+        tasks_done_7d = int(todo_row[0] or 0)
+        tasks_pending = int(todo_row[1] or 0)
+
+        sp_rows = [r for r in res_sets[5] if str(r["date"] or "") >= start_7d]
+        sp_prev = [r for r in res_sets[5] if str(r["date"] or "") <= prev_7d_end]
+        speaking_sessions_7d = len(sp_rows)
+        speaking_avg_7d = round(sum((float(r["pronunciation"] or 0) + float(r["vocabulary"] or 0) + float(r["grammar"] or 0) + float(r["fluency"] or 0)) / 4.0 for r in sp_rows) / speaking_sessions_7d, 1) if speaking_sessions_7d else 0.0
+        speaking_avg_prev_7d = round(sum((float(r["pronunciation"] or 0) + float(r["vocabulary"] or 0) + float(r["grammar"] or 0) + float(r["fluency"] or 0)) / 4.0 for r in sp_prev) / len(sp_prev), 1) if sp_prev else 0.0
+    finally:
+        conn.close()
 
     top_cat_str = ", ".join(f"{x['category']} ({int(x['total']):,} VND)" for x in top_cats) if top_cats else "None"
     metrics = {
@@ -3248,7 +3392,7 @@ def get_todos(
         query += """ AND (
             due_date = ?
             OR (due_date < ? AND status != 'completed')
-            OR (status = 'completed' AND (date(completed_at) = ? OR (completed_at IS NULL AND due_date = ?)))
+            OR (status = 'completed' AND (date(completed_at, '+7 hours') = ? OR (completed_at IS NULL AND due_date = ?)))
         )"""
         params.extend([today_str, today_str, today_str, today_str])
     elif filter_by == "week":
@@ -3256,7 +3400,7 @@ def get_todos(
         query += """ AND (
             (due_date >= ? AND due_date <= ?)
             OR (due_date < ? AND status != 'completed')
-            OR (status = 'completed' AND (date(completed_at) >= ? OR (completed_at IS NULL AND due_date >= ?)))
+            OR (status = 'completed' AND (date(completed_at, '+7 hours') >= ? OR (completed_at IS NULL AND due_date >= ?)))
         )"""
         params.extend([week_start, week_end, week_start, week_start, week_start])
     elif filter_by == "urgent":
@@ -3352,41 +3496,59 @@ def create_todo(item: TodoCreate):
 
 @app.put("/api/todos/{todo_id}")
 def update_todo(todo_id: int, item: TodoUpdate):
+    payload = item.dict(exclude_unset=True)
+    if "title" in payload and not str(payload["title"] or "").strip():
+        raise HTTPException(status_code=400, detail="Tiêu đề không được để trống")
+    if "priority" in payload and payload["priority"] not in ("urgent", "high", "normal", "low"):
+        raise HTTPException(status_code=400, detail="Priority không hợp lệ")
+    if "status" in payload and payload["status"] not in ("pending", "completed"):
+        raise HTTPException(status_code=400, detail="Status không hợp lệ")
+    if "recurrence" in payload and payload["recurrence"] not in ("none", "daily", "weekly", "monthly"):
+        raise HTTPException(status_code=400, detail="Recurrence không hợp lệ")
+
     conn = get_db_connection()
-    c = conn.cursor()
-    c.execute("SELECT * FROM todos WHERE id = ?", (todo_id,))
-    existing = c.fetchone()
-    if not existing:
+    try:
+        c = conn.cursor()
+        c.execute("SELECT * FROM todos WHERE id = ?", (todo_id,))
+        existing = c.fetchone()
+        if not existing:
+            raise HTTPException(status_code=404, detail="Không tìm thấy việc cần làm")
+
+        old_uid = f"{existing['title']}||{existing['due_date']}"
+        new_title = str(payload.get("title") if "title" in payload else existing["title"]).strip()
+        new_due = payload.get("due_date") if payload.get("due_date") is not None else existing["due_date"]
+        new_uid = f"{new_title}||{new_due}"
+        if old_uid != new_uid:
+            c.execute("INSERT OR REPLACE INTO deleted_records (table_name, record_uid) VALUES ('todos', ?)", (old_uid,))
+            c.execute("DELETE FROM deleted_records WHERE table_name = 'todos' AND record_uid = ?", (new_uid,))
+
+        updates = []
+        params = []
+        transitioned_completed = False
+        for field, val in payload.items():
+            if val is None and field in ("title", "due_date", "priority", "status", "category", "recurrence", "pomodoro_est", "pomodoro_done"):
+                continue
+            updates.append(f"{field} = ?")
+            params.append(new_title if field == "title" else val)
+            if field == "status" and val == "completed":
+                updates.append("completed_at = CURRENT_TIMESTAMP")
+                if existing["status"] != "completed":
+                    transitioned_completed = True
+            elif field == "status" and val != "completed":
+                updates.append("completed_at = NULL")
+
+        if updates:
+            updates.append("updated_at = CURRENT_TIMESTAMP")
+            params.append(todo_id)
+            c.execute(f"UPDATE todos SET {', '.join(updates)} WHERE id = ?", params)
+            if transitioned_completed:
+                _spawn_next_recurring_todo(conn, existing)
+            conn.commit()
+
+        c.execute("SELECT * FROM todos WHERE id = ?", (todo_id,))
+        updated = dict(c.fetchone())
+    finally:
         conn.close()
-        raise HTTPException(status_code=404, detail="Không tìm thấy việc cần làm")
-
-    old_uid = f"{existing['title']}||{existing['due_date']}"
-    new_title = item.title if item.title is not None else existing["title"]
-    new_due = item.due_date if item.due_date is not None else existing["due_date"]
-    new_uid = f"{new_title}||{new_due}"
-    if old_uid != new_uid:
-        c.execute("INSERT OR REPLACE INTO deleted_records (table_name, record_uid) VALUES ('todos', ?)", (old_uid,))
-        c.execute("DELETE FROM deleted_records WHERE table_name = 'todos' AND record_uid = ?", (new_uid,))
-
-    updates = []
-    params = []
-    for field, val in item.dict(exclude_unset=True).items():
-        updates.append(f"{field} = ?")
-        params.append(val)
-        if field == "status" and val == "completed":
-            updates.append("completed_at = CURRENT_TIMESTAMP")
-        elif field == "status" and val != "completed":
-            updates.append("completed_at = NULL")
-
-    if updates:
-        updates.append("updated_at = CURRENT_TIMESTAMP")
-        params.append(todo_id)
-        c.execute(f"UPDATE todos SET {', '.join(updates)} WHERE id = ?", params)
-        conn.commit()
-
-    c.execute("SELECT * FROM todos WHERE id = ?", (todo_id,))
-    updated = dict(c.fetchone())
-    conn.close()
     sync_manager.broadcast({"event": "data_changed", "tab": "todos", "action": "update", "todo_id": todo_id, "timestamp": datetime.datetime.now().isoformat()})
     return updated
 
@@ -4678,8 +4840,8 @@ def import_sync_data(payload: dict):
             if not row:
                 c.execute("""
                     SELECT id, date, month, week, type, amount, category, description, raw_description, balance, is_manual_category, updated_at, created_at FROM transactions 
-                    WHERE date = ? AND amount = ? AND type = ? AND description = ? AND COALESCE(ref_no, '') = ?
-                """, (t.get("date"), t.get("amount"), t.get("type"), t.get("description"), t_ref))
+                    WHERE date = ? AND amount = ? AND type = ? AND description = ? AND (ref_no = ? OR (? = '' AND (ref_no IS NULL OR ref_no = '')))
+                """, (t.get("date"), t.get("amount"), t.get("type"), t.get("description"), t_ref, t_ref))
                 row = c.fetchone()
             if not row:
                 c.execute("""
@@ -4966,12 +5128,22 @@ def import_sync_data(payload: dict):
                     ))
                     changes_count += 1
 
-        # 9. Subscriptions merge
+        # 9. Subscriptions merge (resolve subscription_renewals via natural (name, start_date) key)
+        sub_key_by_src_id = {}
+        target_sub_id_by_key = {}
+        for sr_row in c.execute("SELECT id, name, start_date FROM subscriptions").fetchall():
+            target_sub_id_by_key[(str(sr_row["name"] or ""), str(sr_row["start_date"] or ""))] = int(sr_row["id"])
+
         for sub in payload.get("subscriptions", []):
             s_name = str(sub.get("name") or "").strip()
             s_start = str(sub.get("start_date") or "").strip()
             if not s_name or not s_start:
                 continue
+            if sub.get("id") is not None:
+                try:
+                    sub_key_by_src_id[int(sub.get("id"))] = (s_name, s_start)
+                except (TypeError, ValueError):
+                    pass
             sub_uid = f"{s_name}||{s_start}"
             if ("subscriptions", sub_uid) in del_records:
                 continue
@@ -4992,8 +5164,11 @@ def import_sync_data(payload: dict):
                         rem_up or datetime.datetime.now(datetime.timezone.utc).strftime("%Y-%m-%d %H:%M:%S"),
                     ),
                 )
+                if c.lastrowid:
+                    target_sub_id_by_key[(s_name, s_start)] = int(c.lastrowid)
                 changes_count += 1
             else:
+                target_sub_id_by_key[(s_name, s_start)] = int(row["id"])
                 loc_up = _norm_sync_ts(row["updated_at"])
                 if rem_up and loc_up and rem_up > loc_up:
                     c.execute(
@@ -5016,9 +5191,17 @@ def import_sync_data(payload: dict):
             sr_amt = float(sr.get("amount") or 0)
             if not sr_sub_id or not sr_date or sr_amt <= 0:
                 continue
+            try:
+                src_sub_id = int(sr_sub_id)
+            except (TypeError, ValueError):
+                continue
+            parent_key = sub_key_by_src_id.get(src_sub_id)
+            target_sub_id = target_sub_id_by_key.get(parent_key) if parent_key else src_sub_id
+            if not target_sub_id:
+                continue
             existing_sr = c.execute(
                 "SELECT id FROM subscription_renewals WHERE subscription_id = ? AND renewed_date = ? AND ABS(amount - ?) < 1.0",
-                (int(sr_sub_id), sr_date, sr_amt),
+                (int(target_sub_id), sr_date, sr_amt),
             ).fetchone()
             if existing_sr:
                 continue
@@ -5028,7 +5211,7 @@ def import_sync_data(payload: dict):
                 VALUES (?, ?, ?, ?, ?, ?)
                 """,
                 (
-                    int(sr_sub_id),
+                    int(target_sub_id),
                     sr_date,
                     sr_amt,
                     sr.get("tx_id"),
@@ -5047,6 +5230,7 @@ def import_sync_data(payload: dict):
                     "ON CONFLICT(category) DO NOTHING",
                     (cat_name, limit_val, cb.get("updated_at") or datetime.datetime.now().isoformat()),
                 )
+                changes_count += int(c.rowcount or 0)
 
         # 10. Saved Places & Location Points
         for sp in payload.get("saved_places", []):
@@ -5057,6 +5241,7 @@ def import_sync_data(payload: dict):
                     "ON CONFLICT(name) DO UPDATE SET lat = excluded.lat, lon = excluded.lon, radius_m = excluded.radius_m",
                     (sp_name, float(sp["lat"]), float(sp["lon"]), int(sp.get("radius_m") or 150)),
                 )
+                changes_count += int(c.rowcount or 0)
 
         for lp in payload.get("location_points", []):
             if lp.get("tst") is not None and lp.get("lat") is not None and lp.get("lon") is not None:
@@ -5075,6 +5260,7 @@ def import_sync_data(payload: dict):
                         str(lp.get("trigger") or ""), str(lp.get("place_name") or ""),
                     ),
                 )
+                changes_count += int(c.rowcount or 0)
 
         # 11. Daily Activity Logs
         for al in payload.get("daily_activity_logs", []):
@@ -5091,6 +5277,7 @@ def import_sync_data(payload: dict):
                         "INSERT INTO daily_activity_logs (date, time, content, source) VALUES (?, ?, ?, ?)",
                         (al_d, al_t, al_c, str(al.get("source") or "sync")),
                     )
+                    changes_count += 1
 
         # 11b. Health Metrics (merge safely by updated_at and preserve non-empty series/raw_json)
         for hm in payload.get("health_metrics", []):

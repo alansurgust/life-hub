@@ -8,7 +8,7 @@ import time
 from typing import Any, Dict, List, Optional, Tuple
 
 
-CURRENT_SCHEMA_VERSION = "2026-12-12-v6"
+CURRENT_SCHEMA_VERSION = "2026-12-15-v7"
 
 _TTL_CACHE_MAXSIZE = 256
 _TTL_CACHE: "collections.OrderedDict[str, Tuple[float, Any]]" = collections.OrderedDict()
@@ -326,15 +326,15 @@ def _migrate_transfer_type(conn):
     if not needs_tx and not needs_cat:
         return
 
-    cursor.execute("PRAGMA foreign_keys = OFF")
-    try:
-        if needs_tx:
-            # Ensure updated_at column exists before explicit column copy
-            try:
-                cursor.execute("ALTER TABLE transactions ADD COLUMN updated_at DATETIME")
-            except Exception:
-                pass
-            cursor.execute("""
+    stmts: List[Tuple[str, Tuple[Any, ...]]] = []
+    if needs_tx:
+        # Ensure updated_at column exists before explicit column copy
+        try:
+            cursor.execute("ALTER TABLE transactions ADD COLUMN updated_at DATETIME")
+        except Exception:
+            pass
+        stmts.extend([
+            ("""
             CREATE TABLE transactions_new (
                 id INTEGER PRIMARY KEY AUTOINCREMENT,
                 statement_id INTEGER REFERENCES statements(id) ON DELETE CASCADE,
@@ -353,8 +353,8 @@ def _migrate_transfer_type(conn):
                 created_at DATETIME DEFAULT CURRENT_TIMESTAMP,
                 updated_at DATETIME DEFAULT CURRENT_TIMESTAMP
             )
-            """)
-            cursor.execute("""
+            """, ()),
+            ("""
             INSERT INTO transactions_new (
                 id, statement_id, date, month, week, type, amount, category,
                 description, raw_description, ref_no, balance, ai_confidence,
@@ -365,18 +365,22 @@ def _migrate_transfer_type(conn):
                 description, raw_description, ref_no, balance, ai_confidence,
                 is_manual_category, created_at, COALESCE(updated_at, created_at, CURRENT_TIMESTAMP)
             FROM transactions
-            """)
-            cursor.execute("DROP TABLE transactions")
-            cursor.execute("ALTER TABLE transactions_new RENAME TO transactions")
-            cursor.execute("CREATE INDEX IF NOT EXISTS idx_trans_month ON transactions(month)")
-            cursor.execute("CREATE INDEX IF NOT EXISTS idx_trans_date ON transactions(date)")
-            cursor.execute("CREATE INDEX IF NOT EXISTS idx_trans_category ON transactions(category)")
-            cursor.execute("CREATE INDEX IF NOT EXISTS idx_trans_type ON transactions(type)")
-            cursor.execute("CREATE INDEX IF NOT EXISTS idx_trans_manual_conf ON transactions(is_manual_category, ai_confidence)")
-            cursor.execute("CREATE INDEX IF NOT EXISTS idx_trans_month_type ON transactions(month, type)")
+            """, ()),
+            ("DROP TABLE transactions", ()),
+            ("ALTER TABLE transactions_new RENAME TO transactions", ()),
+            ("CREATE INDEX IF NOT EXISTS idx_trans_month ON transactions(month)", ()),
+            ("CREATE INDEX IF NOT EXISTS idx_trans_date ON transactions(date)", ()),
+            ("CREATE INDEX IF NOT EXISTS idx_trans_category ON transactions(category)", ()),
+            ("CREATE INDEX IF NOT EXISTS idx_trans_type ON transactions(type)", ()),
+            ("CREATE INDEX IF NOT EXISTS idx_trans_manual_conf ON transactions(is_manual_category, ai_confidence)", ()),
+            ("CREATE INDEX IF NOT EXISTS idx_trans_month_type ON transactions(month, type)", ()),
+            ("CREATE INDEX IF NOT EXISTS idx_trans_month_date_id ON transactions(month, date DESC, created_at DESC, id DESC)", ()),
+            ("CREATE INDEX IF NOT EXISTS idx_trans_date_id ON transactions(date DESC, created_at DESC, id DESC)", ()),
+        ])
 
-        if needs_cat:
-            cursor.execute("""
+    if needs_cat:
+        stmts.extend([
+            ("""
             CREATE TABLE categories_new (
                 id INTEGER PRIMARY KEY AUTOINCREMENT,
                 name TEXT UNIQUE NOT NULL,
@@ -384,15 +388,23 @@ def _migrate_transfer_type(conn):
                 color TEXT DEFAULT '#3E5247',
                 icon TEXT DEFAULT 'tag'
             )
-            """)
-            cursor.execute("""
+            """, ()),
+            ("""
             INSERT INTO categories_new (id, name, type, color, icon)
             SELECT id, name, type, color, icon FROM categories
-            """)
-            cursor.execute("DROP TABLE categories")
-            cursor.execute("ALTER TABLE categories_new RENAME TO categories")
+            """, ()),
+            ("DROP TABLE categories", ()),
+            ("ALTER TABLE categories_new RENAME TO categories", ()),
+        ])
 
-        conn.commit()
+    cursor.execute("PRAGMA foreign_keys = OFF")
+    try:
+        if hasattr(conn, "execute_transaction"):
+            conn.execute_transaction(stmts)
+        else:
+            for sql, params in stmts:
+                cursor.execute(sql, params)
+            conn.commit()
     finally:
         cursor.execute("PRAGMA foreign_keys = ON")
 
@@ -531,6 +543,8 @@ def init_db():
         ("CREATE INDEX IF NOT EXISTS idx_trans_type ON transactions(type)", ()),
         ("CREATE INDEX IF NOT EXISTS idx_trans_manual_conf ON transactions(is_manual_category, ai_confidence)", ()),
         ("CREATE INDEX IF NOT EXISTS idx_trans_month_type ON transactions(month, type)", ()),
+        ("CREATE INDEX IF NOT EXISTS idx_trans_month_date_id ON transactions(month, date DESC, created_at DESC, id DESC)", ()),
+        ("CREATE INDEX IF NOT EXISTS idx_trans_date_id ON transactions(date DESC, created_at DESC, id DESC)", ()),
         ("""
         CREATE TABLE IF NOT EXISTS todos (
             id INTEGER PRIMARY KEY AUTOINCREMENT,
@@ -1019,55 +1033,82 @@ def init_db():
         except Exception:
             pass
 
+    table_cols_map: Dict[str, List[str]] = {}
+    _check_tables = (
+        "english_sessions", "todos", "english_vocab",
+        "hust_profile", "health_metrics", "health_workouts",
+    )
     try:
-        cols = [r[1] for r in cursor.execute("PRAGMA table_info(english_sessions)").fetchall()]
-        if "audio_url" not in cols:
+        rows = cursor.execute(
+            "SELECT m.name, p.name FROM sqlite_master m "
+            "JOIN pragma_table_info(m.name) p "
+            "WHERE m.type = 'table' AND m.name IN ("
+            "'english_sessions','todos','english_vocab','hust_profile','health_metrics','health_workouts'"
+            ")"
+        ).fetchall()
+        for r in rows:
+            table_cols_map.setdefault(str(r[0]), []).append(str(r[1]))
+    except Exception:
+        for t_name in _check_tables:
+            try:
+                table_cols_map[t_name] = [
+                    str(r[1]) for r in cursor.execute(f"PRAGMA table_info({t_name})").fetchall()
+                ]
+            except Exception:
+                table_cols_map[t_name] = []
+
+    def _get_cols(t_name: str) -> List[str]:
+        if t_name in table_cols_map:
+            return table_cols_map[t_name]
+        try:
+            return [str(r[1]) for r in cursor.execute(f"PRAGMA table_info({t_name})").fetchall()]
+        except Exception:
+            return []
+
+    try:
+        cols = _get_cols("english_sessions")
+        if cols and "audio_url" not in cols:
             cursor.execute("ALTER TABLE english_sessions ADD COLUMN audio_url TEXT DEFAULT ''")
     except Exception:
         pass
 
     try:
-        t_cols = [r[1] for r in cursor.execute("PRAGMA table_info(todos)").fetchall()]
-        if "recurrence" not in t_cols:
+        t_cols = _get_cols("todos")
+        if t_cols and "recurrence" not in t_cols:
             cursor.execute("ALTER TABLE todos ADD COLUMN recurrence TEXT DEFAULT 'none'")
     except Exception:
         pass
 
     try:
-        v_cols = [r[1] for r in cursor.execute("PRAGMA table_info(english_vocab)").fetchall()]
-        if "next_review_date" not in v_cols:
+        v_cols = _get_cols("english_vocab")
+        if v_cols and "next_review_date" not in v_cols:
             cursor.execute("ALTER TABLE english_vocab ADD COLUMN next_review_date TEXT DEFAULT ''")
-        if "review_interval" not in v_cols:
+        if v_cols and "review_interval" not in v_cols:
             cursor.execute("ALTER TABLE english_vocab ADD COLUMN review_interval INTEGER DEFAULT 1")
     except Exception:
         pass
 
     try:
-        hp_cols = [r[1] for r in cursor.execute("PRAGMA table_info(hust_profile)").fetchall()]
-        for col_name in ("student_name", "student_id", "class_name", "school_name", "student_email", "admission_year", "high_school", "hometown"):
-            if col_name not in hp_cols:
-                cursor.execute(f"ALTER TABLE hust_profile ADD COLUMN {col_name} TEXT DEFAULT ''")
+        hp_cols = _get_cols("hust_profile")
+        if hp_cols:
+            for col_name in ("student_name", "student_id", "class_name", "school_name", "student_email", "admission_year", "high_school", "hometown"):
+                if col_name not in hp_cols:
+                    cursor.execute(f"ALTER TABLE hust_profile ADD COLUMN {col_name} TEXT DEFAULT ''")
     except Exception:
         pass
 
     try:
-        hm_cols = [r[1] for r in cursor.execute("PRAGMA table_info(health_metrics)").fetchall()]
-        if "hr_series" not in hm_cols:
-            cursor.execute("ALTER TABLE health_metrics ADD COLUMN hr_series TEXT DEFAULT ''")
-        if "steps_series" not in hm_cols:
-            cursor.execute("ALTER TABLE health_metrics ADD COLUMN steps_series TEXT DEFAULT ''")
-        if "calories_series" not in hm_cols:
-            cursor.execute("ALTER TABLE health_metrics ADD COLUMN calories_series TEXT DEFAULT ''")
-        if "sleep_stages" not in hm_cols:
-            cursor.execute("ALTER TABLE health_metrics ADD COLUMN sleep_stages TEXT DEFAULT ''")
-        if "ai_review" not in hm_cols:
-            cursor.execute("ALTER TABLE health_metrics ADD COLUMN ai_review TEXT DEFAULT ''")
+        hm_cols = _get_cols("health_metrics")
+        if hm_cols:
+            for col_name in ("hr_series", "steps_series", "calories_series", "sleep_stages", "ai_review"):
+                if col_name not in hm_cols:
+                    cursor.execute(f"ALTER TABLE health_metrics ADD COLUMN {col_name} TEXT DEFAULT ''")
     except Exception:
         pass
 
     try:
-        hw_cols = [r[1] for r in cursor.execute("PRAGMA table_info(health_workouts)").fetchall()]
-        if "streams_json" not in hw_cols:
+        hw_cols = _get_cols("health_workouts")
+        if hw_cols and "streams_json" not in hw_cols:
             cursor.execute("ALTER TABLE health_workouts ADD COLUMN streams_json TEXT DEFAULT ''")
     except Exception:
         pass

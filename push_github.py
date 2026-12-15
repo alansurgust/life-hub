@@ -50,6 +50,7 @@ if not res:
 
 raw = ctypes.string_at(p_cred.contents.CredentialBlob, p_cred.contents.CredentialBlobSize)
 token = raw.decode('utf-16le', errors='ignore').strip() or raw.decode('utf-8', errors='ignore').strip()
+Advapi32.CredFree(p_cred)
 remote_url = "https://github.com/alansurgust/life-hub.git"
 
 # Pass PAT via git environment http.extraheader (never embed PAT in CLI args or .git/config)
@@ -67,6 +68,11 @@ def _is_sensitive_or_excluded(filename: str, rel_root: str) -> bool:
         return True
     return (
         fl.startswith(".env")
+        or fl == ".github_token"
+        or fl.endswith(".key")
+        or fl.endswith(".pem")
+        or fl.endswith(".p12")
+        or fl.endswith(".pfx")
         or fl.endswith(".db")
         or fl.endswith(".db-wal")
         or fl.endswith(".db-shm")
@@ -86,7 +92,11 @@ subprocess.run([git_exe, "-C", repo_dir, "config", "user.name", "alansurgust"], 
 subprocess.run([git_exe, "-C", repo_dir, "config", "user.email", "nguyentuan23062306@gmail.com"], check=True, env=git_env)
 
 # Pull latest remote changes first
-subprocess.run([git_exe, "-C", repo_dir, "pull", "--rebase", remote_url, "main"], env=git_env)
+pull_res = subprocess.run([git_exe, "-C", repo_dir, "pull", "--rebase", remote_url, "main"], env=git_env)
+if pull_res.returncode != 0:
+    subprocess.run([git_exe, "-C", repo_dir, "rebase", "--abort"], check=False, env=git_env)
+    print("[ERROR] git pull --rebase failed; aborted rebase cleanly.")
+    sys.exit(pull_res.returncode)
 
 # Mirror files and deletions from D:\app\finance\update into scratch repo
 for root, dirs, files in os.walk(repo_dir):
@@ -137,7 +147,11 @@ if push_res.returncode == 0:
     print("[OK] Da tu dong dong bo va push len GitHub thanh cong!")
 else:
     # Try one pull rebase and push again
-    subprocess.run([git_exe, "-C", repo_dir, "pull", "--rebase", remote_url, "main"], env=git_env)
+    re_pull = subprocess.run([git_exe, "-C", repo_dir, "pull", "--rebase", remote_url, "main"], env=git_env)
+    if re_pull.returncode != 0:
+        subprocess.run([git_exe, "-C", repo_dir, "rebase", "--abort"], check=False, env=git_env)
+        print("[ERROR] Retry pull --rebase failed; aborted rebase cleanly.")
+        sys.exit(re_pull.returncode)
     subprocess.run([git_exe, "-C", repo_dir, "push", remote_url, "main"], check=True, env=git_env)
     print("[OK] Da rebase va push len GitHub thanh cong!")
 

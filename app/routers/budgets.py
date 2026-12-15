@@ -4,6 +4,7 @@ import calendar
 import datetime
 import json
 import logging
+import re
 from typing import Any, Dict, List, Optional, Tuple
 
 from fastapi import APIRouter, HTTPException, Query
@@ -70,15 +71,18 @@ def compute_budgets_for_month(conn, month_iso: str) -> List[Dict[str, Any]]:
     return items
 
 
-def _compute_month_spend_totals(conn, month_iso: str, items: List[Dict[str, Any]]) -> Dict[str, int]:
+def _compute_month_spend_totals(conn, month_iso: str, items: List[Dict[str, Any]], spent_map: Optional[Dict[str, float]] = None) -> Dict[str, int]:
     c = conn.cursor()
-    gross_spent = float(
-        c.execute(
-            "SELECT COALESCE(SUM(amount), 0) FROM transactions WHERE month = ? AND type = 'expense'",
-            (month_iso,),
-        ).fetchone()[0]
-        or 0
-    )
+    if spent_map is not None:
+        gross_spent = float(sum(spent_map.values()))
+    else:
+        gross_spent = float(
+            c.execute(
+                "SELECT COALESCE(SUM(amount), 0) FROM transactions WHERE month = ? AND type = 'expense'",
+                (month_iso,),
+            ).fetchone()[0]
+            or 0
+        )
     refund_amount = float(
         c.execute(
             "SELECT COALESCE(SUM(amount), 0) FROM transactions WHERE month = ? AND type = 'income' AND category = 'Refund / Excluded'",
@@ -245,6 +249,8 @@ def compute_monthly_forecast(conn, month_iso: Optional[str] = None) -> Dict[str,
     """Compute daily burn-rate, end-of-month projected expense, and >=80% budget warnings."""
     today = _get_vn_today()
     target_month = (month_iso or "").strip() or today.strftime("%Y-%m")
+    if not re.match(r"^\d{4}-(0[1-9]|1[0-2])$", target_month):
+        raise HTTPException(status_code=400, detail="Invalid month format; expected YYYY-MM")
     yr, mo = map(int, target_month.split("-"))
     days_in_month = calendar.monthrange(yr, mo)[1]
     if target_month == today.strftime("%Y-%m"):

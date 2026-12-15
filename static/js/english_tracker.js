@@ -78,8 +78,9 @@ function _engComputeStreak(sessions) {
   const dates = Array.from(new Set(sessions.map(s => s.date).filter(Boolean))).sort().reverse();
   if (!dates.length) return 0;
 
-  const today = new Date().toISOString().slice(0, 10);
-  const yest = new Date(Date.now() - 86400000).toISOString().slice(0, 10);
+  const today = typeof window.getLocalTodayIso === 'function' ? window.getLocalTodayIso() : new Date().toLocaleDateString('en-CA');
+  const yestD = new Date(Date.now() - 86400000);
+  const yest = typeof window.formatLocalDateIso === 'function' ? window.formatLocalDateIso(yestD) : yestD.toLocaleDateString('en-CA');
   if (dates[0] !== today && dates[0] !== yest) return 0;
 
   let streak = 1;
@@ -693,7 +694,7 @@ function openEnglishSessionModal(sessionId = null) {
   const existing = sessionId ? engState.sessions.find(s => s.id === sessionId) : null;
 
   document.getElementById('engSessionIdInput').value = existing ? existing.id : '';
-  document.getElementById('engSessionDateInput').value = existing ? existing.date : new Date().toISOString().slice(0, 10);
+  document.getElementById('engSessionDateInput').value = existing ? existing.date : (typeof window.getLocalTodayIso === 'function' ? window.getLocalTodayIso() : new Date().toLocaleDateString('en-CA'));
   document.getElementById('engSessionDurationInput').value = existing ? (existing.duration || '') : '';
   document.getElementById('engSessionTopicInput').value = existing ? (existing.topic || '') : '';
   document.getElementById('engScorePronInput').value = existing ? existing.scores?.pronunciation ?? 6 : 6;
@@ -747,7 +748,13 @@ async function submitEnglishSession(e) {
 }
 
 async function deleteEnglishSession(id) {
-  if (!confirm('Delete this speaking session?')) return;
+  const ok = await window.openConfirmDialog({
+    title: 'Delete Speaking Session',
+    message: 'Delete this speaking session?',
+    confirmText: 'Delete',
+    danger: true
+  });
+  if (!ok) return;
   try {
     const res = await _engApi(`/api/english/sessions/${encodeURIComponent(id)}`, { method: 'DELETE' });
     engState.sessions = res.data.sessions || [];
@@ -825,7 +832,13 @@ async function updateEnglishVocabStatus(id, status, skipRender = false) {
 }
 
 async function deleteEnglishVocab(id) {
-  if (!confirm('Delete this vocabulary item?')) return;
+  const ok = await window.openConfirmDialog({
+    title: 'Delete Vocabulary Item',
+    message: 'Delete this vocabulary item?',
+    confirmText: 'Delete',
+    danger: true
+  });
+  if (!ok) return;
   try {
     const res = await _engApi(`/api/english/vocab/${encodeURIComponent(id)}`, { method: 'DELETE' });
     engState.vocabulary = res.data.vocabulary || [];
@@ -841,7 +854,8 @@ function exportEnglishBackup() {
   const blob = new Blob([JSON.stringify({ sessions: engState.sessions, vocabulary: engState.vocabulary }, null, 2)], { type: 'application/json' });
   const a = document.createElement('a');
   a.href = URL.createObjectURL(blob);
-  a.download = `speakup-backup-${new Date().toISOString().slice(0, 10)}.json`;
+  const todayStr = typeof window.getLocalTodayIso === 'function' ? window.getLocalTodayIso() : new Date().toLocaleDateString('en-CA');
+  a.download = `speakup-backup-${todayStr}.json`;
   a.click();
   URL.revokeObjectURL(a.href);
 }
@@ -1066,7 +1080,9 @@ function downloadLastEnglishRecording() {
   if (!engState.lastRecordedBlob) return;
   const mime = engState.lastRecordedMime || 'audio/webm';
   const ext = mime.includes('wav') ? 'wav' : (mime.includes('ogg') ? 'ogg' : (mime.includes('mp4') || mime.includes('m4a') ? 'm4a' : (mime.includes('mpeg') || mime.includes('mp3') ? 'mp3' : 'webm')));
-  const fname = engState.lastRecordedName || `SpeakUp_${new Date().toISOString().slice(0, 16).replace('T', '_').replace(':', '-')}.${ext}`;
+  const nowD = new Date();
+  const stamp = `${nowD.getFullYear()}-${String(nowD.getMonth() + 1).padStart(2, '0')}-${String(nowD.getDate()).padStart(2, '0')}_${String(nowD.getHours()).padStart(2, '0')}-${String(nowD.getMinutes()).padStart(2, '0')}`;
+  const fname = engState.lastRecordedName || `SpeakUp_${stamp}.${ext}`;
   const url = URL.createObjectURL(engState.lastRecordedBlob);
   const a = document.createElement('a');
   a.href = url;
@@ -1328,7 +1344,7 @@ async function saveAssessmentAsSession() {
   const durStr = durSec > 0 ? `${Math.floor(durSec / 60)}m ${durSec % 60}s` : '';
   const correctionsText = (r.corrections || []).slice(0, 3).map((c, idx) => `${idx + 1}) Say '${c.fixed}' instead of '${c.original}'.`).join(' ');
   const payload = {
-    date: new Date().toISOString().slice(0, 10),
+    date: typeof window.getLocalTodayIso === 'function' ? window.getLocalTodayIso() : new Date().toLocaleDateString('en-CA'),
     topic: r._topic || 'Daily Speaking Practice',
     duration: durStr,
     scores: {

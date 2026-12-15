@@ -189,11 +189,22 @@ def compute_system_health(conn: Any = None) -> Dict[str, Any]:
             "webhook_secret_configured": tg_secret_configured,
         }
 
-        # Row counts
-        row_counts: Dict[str, int] = {}
-        for tbl in _COUNT_TABLES:
-            cnt_row = _safe_fetchone(conn, f"SELECT COUNT(*) FROM {tbl}")
-            row_counts[tbl] = int(cnt_row[0] or 0) if cnt_row is not None else 0
+        # Row counts (single UNION ALL query to avoid N+1 Turso HTTP round-trips)
+        row_counts: Dict[str, int] = {tbl: 0 for tbl in _COUNT_TABLES}
+        union_sql = " UNION ALL ".join(
+            f"SELECT '{tbl}' AS tbl, COUNT(*) AS cnt FROM {tbl}" for tbl in _COUNT_TABLES
+        )
+        cnt_rows = _safe_fetchall(conn, union_sql)
+        if cnt_rows:
+            for r in cnt_rows:
+                try:
+                    row_counts[str(r[0])] = int(r[1] or 0)
+                except Exception:
+                    pass
+        else:
+            for tbl in _COUNT_TABLES:
+                cnt_row = _safe_fetchone(conn, f"SELECT COUNT(*) FROM {tbl}")
+                row_counts[tbl] = int(cnt_row[0] or 0) if cnt_row is not None else 0
 
         return {
             "status": "ok",

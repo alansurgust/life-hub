@@ -95,9 +95,12 @@ async function editCategoryBudget(category, currentLimit) {
     if (res.ok) {
       await loadMonthlyBudgets();
       if (typeof showToast === 'function') showToast(`Updated budget for ${category}`, 'success');
+    } else if (typeof showToast === 'function') {
+      showToast('Failed to update budget', 'error');
     }
   } catch (e) {
     console.warn('[Budgets] Update error:', e);
+    if (typeof showToast === 'function') showToast('Failed to update budget', 'error');
   }
 }
 
@@ -893,8 +896,13 @@ async function openAddDebtPrompt() {
 }
 
 async function toggleSettleDebt(id) {
-  const res = await fetch(`/api/debts/${id}/settle`, { method: 'POST' });
-  if (res.ok) await loadDebts();
+  try {
+    const res = await fetch(`/api/debts/${id}/settle`, { method: 'POST' });
+    if (!res.ok) throw new Error(`HTTP ${res.status}`);
+    await loadDebts();
+  } catch (e) {
+    if (typeof showToast === 'function') showToast('Failed to update debt status', 'error');
+  }
 }
 
 async function deleteDebt(id) {
@@ -905,8 +913,13 @@ async function deleteDebt(id) {
     danger: true
   });
   if (!ok) return;
-  const res = await fetch(`/api/debts/${id}`, { method: 'DELETE' });
-  if (res.ok) await loadDebts();
+  try {
+    const res = await fetch(`/api/debts/${id}`, { method: 'DELETE' });
+    if (!res.ok) throw new Error(`HTTP ${res.status}`);
+    await loadDebts();
+  } catch (e) {
+    if (typeof showToast === 'function') showToast('Failed to delete debt entry', 'error');
+  }
 }
 
 // ================= AI MEMORY MANAGER =================
@@ -975,12 +988,17 @@ async function addAiMemoryPrompt() {
     ]
   });
   if (!formRes || !formRes.title.trim() || !formRes.content.trim()) return;
-  await fetch('/api/notes', {
-    method: 'POST',
-    headers: { 'Content-Type': 'application/json' },
-    body: JSON.stringify({ title: formRes.title.trim(), content: formRes.content.trim(), category: (formRes.category || 'Personal').trim(), is_pinned: 1 })
-  });
-  await loadAiMemories();
+  try {
+    const res = await fetch('/api/notes', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ title: formRes.title.trim(), content: formRes.content.trim(), category: (formRes.category || 'Personal').trim(), is_pinned: 1 })
+    });
+    if (!res.ok) throw new Error(`HTTP ${res.status}`);
+    await loadAiMemories();
+  } catch (e) {
+    if (typeof showToast === 'function') showToast('Failed to save memory', 'error');
+  }
 }
 
 async function deleteAiMemory(id) {
@@ -991,8 +1009,13 @@ async function deleteAiMemory(id) {
     danger: true
   });
   if (!ok) return;
-  await fetch(`/api/notes/${id}`, { method: 'DELETE' });
-  await loadAiMemories();
+  try {
+    const res = await fetch(`/api/notes/${id}`, { method: 'DELETE' });
+    if (!res.ok) throw new Error(`HTTP ${res.status}`);
+    await loadAiMemories();
+  } catch (e) {
+    if (typeof showToast === 'function') showToast('Failed to delete memory', 'error');
+  }
 }
 
 // ================= STUDIO DARK MODE WITH RADIAL REVEAL =================

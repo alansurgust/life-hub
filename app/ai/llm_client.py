@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import asyncio
 import json
 import logging
 import os
@@ -53,13 +54,22 @@ def _parse_json_lenient(raw_text: str) -> Dict[str, Any]:
         s = s[:-3]
     s = s.strip()
     try:
-        parsed = json.loads(s)
+        parsed = json.loads(s, strict=False)
         return parsed if isinstance(parsed, dict) else {"data": parsed}
     except Exception:
+        decoder = json.JSONDecoder(strict=False)
+        for ch in ("{", "["):
+            idx = s.find(ch)
+            while idx != -1:
+                try:
+                    parsed, _ = decoder.raw_decode(s, idx)
+                    return parsed if isinstance(parsed, dict) else {"data": parsed}
+                except Exception:
+                    idx = s.find(ch, idx + 1)
         m = re.search(r"\{.*\}", s, flags=re.DOTALL)
         if m:
             try:
-                parsed = json.loads(m.group(0))
+                parsed = json.loads(m.group(0), strict=False)
                 if isinstance(parsed, dict):
                     return parsed
             except Exception:
@@ -141,6 +151,9 @@ def call_openrouter_json_sync(
             last_err = f"OpenRouter API lỗi HTTP {res.status_code}: {res.text[:200]}"
             if res.status_code in (401, 402):
                 raise RuntimeError(last_err)
+            if res.status_code == 429:
+                retry_after = float(res.headers.get("Retry-After") or 1.0)
+                time.sleep(min(max(retry_after, 0.4), 2.5))
             logger.warning(f"[LLM] feature={feature} model={target_model} HTTP {res.status_code} ({latency_ms}ms), trying fallback...")
         except RuntimeError:
             raise
@@ -214,6 +227,9 @@ async def call_openrouter_json_async(
             last_err = f"OpenRouter API lỗi HTTP {res.status_code}: {res.text[:200]}"
             if res.status_code in (401, 402):
                 raise RuntimeError(last_err)
+            if res.status_code == 429:
+                retry_after = float(res.headers.get("Retry-After") or 1.0)
+                await asyncio.sleep(min(max(retry_after, 0.4), 2.5))
             logger.warning(f"[LLM] feature={feature} model={target_model} HTTP {res.status_code} ({latency_ms}ms), trying fallback...")
         except RuntimeError:
             raise

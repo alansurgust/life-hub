@@ -26,12 +26,15 @@ def prune_old_records(
     owns_conn = conn is None
     db = conn if conn is not None else get_db_connection()
 
+    loc_cutoff_tst = int(now_ts - max(180, days) * 86400)
     pruned: Dict[str, int] = {
         "pending_actions": 0,
         "telegram_chat_history": 0,
         "commute_samples": 0,
         "health_metrics_raw_json": 0,
         "deleted_records": 0,
+        "location_points": 0,
+        "reverse_geocode_cache": 0,
     }
 
     tasks = [
@@ -60,6 +63,16 @@ def prune_old_records(
             "DELETE FROM deleted_records WHERE deleted_at < ?",
             (cutoff_dt_str,),
         ),
+        (
+            "location_points",
+            "DELETE FROM location_points WHERE tst < ?",
+            (loc_cutoff_tst,),
+        ),
+        (
+            "reverse_geocode_cache",
+            "DELETE FROM reverse_geocode_cache WHERE updated_at < ?",
+            (cutoff_dt_str,),
+        ),
     ]
 
     try:
@@ -70,6 +83,14 @@ def prune_old_records(
                 pruned[key] = max(0, int(rc)) if rc is not None else 0
             except Exception as exc:
                 logger.debug(f"[Maintenance] Skipped pruning {key}: {exc}")
+        if pruned.get("deleted_records", 0) > 0:
+            try:
+                db.execute(
+                    "INSERT INTO settings (key, value) VALUES ('min_sync_cutoff', ?) ON CONFLICT(key) DO UPDATE SET value = excluded.value",
+                    (cutoff_dt_str,),
+                )
+            except Exception:
+                pass
         db.commit()
     finally:
         if owns_conn:

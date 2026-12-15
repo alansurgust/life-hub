@@ -156,19 +156,28 @@ def import_extra_sync_tables(conn: Any, payload: Dict[str, Any]) -> int:
             ),
         ))
 
-    # 3. commute_sessions (dedup by date + direction + board_tst)
-    existing_sessions = set()
+    # 3. commute_sessions (dedup by natural key: date + direction + board_tst)
+    session_key_by_src_id: Dict[int, Tuple[str, str, int]] = {}
+    existing_session_id_by_key: Dict[Tuple[str, str, int], int] = {}
     try:
-        for r in c.execute("SELECT date, direction, board_tst FROM commute_sessions").fetchall():
-            existing_sessions.add((str(r[0] or ""), str(r[1] or ""), int(r[2] or 0)))
+        for r in c.execute("SELECT id, date, direction, board_tst FROM commute_sessions").fetchall():
+            nkey = (str(r[1] or ""), str(r[2] or ""), int(r[3] or 0))
+            if nkey[0] and nkey[1]:
+                existing_session_id_by_key[nkey] = int(r[0])
     except Exception:
         pass
+    session_stmts: List[Tuple[str, Tuple[Any, ...]]] = []
     for cs in payload.get("commute_sessions", []) or []:
         key = (str(cs.get("date") or ""), str(cs.get("direction") or ""), int(cs.get("board_tst") or 0))
-        if not key[0] or not key[1] or key in existing_sessions:
+        if cs.get("id") is not None and key[0] and key[1]:
+            try:
+                session_key_by_src_id[int(cs.get("id"))] = key
+            except (TypeError, ValueError):
+                pass
+        if not key[0] or not key[1] or key in existing_session_id_by_key:
             continue
-        existing_sessions.add(key)
-        stmts.append((
+        existing_session_id_by_key[key] = -1
+        session_stmts.append((
             """
             INSERT INTO commute_sessions (
                 date, direction, status, board_time, board_tst, board_lat, board_lon, board_place,
@@ -191,8 +200,18 @@ def import_extra_sync_tables(conn: Any, payload: Dict[str, Any]) -> int:
                 float(cs.get("total_duration_min") or 0), int(cs.get("day_of_week") or 0), str(cs.get("hour_slot") or ""), int(cs.get("sample_count") or 0), str(cs.get("notes") or ""),
             ),
         ))
+    inserted_sessions = 0
+    if session_stmts:
+        inserted_sessions = exec_chunked_batch(conn, session_stmts, chunk_size=75)
+        try:
+            for r in c.execute("SELECT id, date, direction, board_tst FROM commute_sessions").fetchall():
+                nkey = (str(r[1] or ""), str(r[2] or ""), int(r[3] or 0))
+                if nkey[0] and nkey[1]:
+                    existing_session_id_by_key[nkey] = int(r[0])
+        except Exception:
+            pass
 
-    # 4. commute_samples (dedup by session_id + tst)
+    # 4. commute_samples (resolve target session_id via natural parent key, dedup by session_id + tst)
     existing_samples = set()
     try:
         for r in c.execute("SELECT session_id, tst FROM commute_samples").fetchall():
@@ -200,7 +219,12 @@ def import_extra_sync_tables(conn: Any, payload: Dict[str, Any]) -> int:
     except Exception:
         pass
     for smp in payload.get("commute_samples", []) or []:
-        s_key = (int(smp.get("session_id") or 0), int(smp.get("tst") or 0))
+        src_sid = int(smp.get("session_id") or 0)
+        parent_key = session_key_by_src_id.get(src_sid)
+        target_sid = existing_session_id_by_key.get(parent_key, -1) if parent_key else src_sid
+        if target_sid <= 0:
+            continue
+        s_key = (target_sid, int(smp.get("tst") or 0))
         if not s_key[0] or not s_key[1] or s_key in existing_samples:
             continue
         existing_samples.add(s_key)

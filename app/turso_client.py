@@ -68,7 +68,7 @@ def _is_safe_retry_pipeline(requests_list: List[dict]) -> bool:
         if req.get("type") != "execute":
             continue
         sql = ((req.get("stmt") or {}).get("sql") or "").lstrip().upper()
-        if not (sql.startswith("SELECT") or sql.startswith("PRAGMA") or sql.startswith("EXPLAIN")):
+        if not (sql.startswith("SELECT") or sql.startswith("WITH") or sql.startswith("PRAGMA") or sql.startswith("EXPLAIN")):
             return False
     return True
 
@@ -205,7 +205,7 @@ class TursoConnection:
         for attempt in range(max_retries + 1):
             try:
                 resp = _SHARED_HTTP_CLIENT.post(self._pipeline_url, headers=self._headers, json=payload)
-            except (httpx.TimeoutException, httpx.ConnectError) as exc:
+            except (httpx.TimeoutException, httpx.ConnectError, httpx.RemoteProtocolError, httpx.ReadError) as exc:
                 last_exc = exc
                 if attempt < max_retries:
                     time.sleep(0.2 * (2 ** attempt))

@@ -167,7 +167,7 @@ async def check_scholarship_179_status() -> str:
     openrouter_key = os.environ.get("OPENROUTER_API_KEY", "").strip()
     if openrouter_key:
         try:
-            from app.ai.speaking_assessor import _call_openrouter_json
+            from app.ai.llm_client import call_openrouter_json_async
             headlines_txt = "\n".join(
                 f"- [{it['date_str']}] {it['title']}" for it in target_items
             )
@@ -176,7 +176,7 @@ async def check_scholarship_179_status() -> str:
                 "CHỈ dựa vào danh sách tiêu đề tin tức được cung cấp, TUYỆT ĐỐI không bịa thêm số liệu hay mốc giải ngân không có trong tin. "
                 "Trả về JSON: {\"summary\": \"2-3 câu plain text tiếng Việt ngắn gọn, nêu rõ tiến độ hiện tại và điểm liên quan đến HUST nếu có (không dùng dấu **).\"}."
             )
-            res = await asyncio.to_thread(_call_openrouter_json, sp, f"Tin tức mới nhất (hôm nay {now_label}):\n{headlines_txt}", openrouter_key)
+            res = await call_openrouter_json_async(sp, f"Tin tức mới nhất (hôm nay {now_label}):\n{headlines_txt}", api_key=openrouter_key, feature="scholarship_179")
             ai_brief = str(res.get("summary") or "").replace("**", "").strip()
         except Exception:
             ai_brief = ""

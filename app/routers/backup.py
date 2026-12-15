@@ -49,11 +49,21 @@ def _get_encryption_secret() -> str:
         return explicit_key
     if _is_cloud_env():
         raise ValueError("BACKUP_ENCRYPTION_KEY must be configured on cloud instances")
-    return (
-        os.environ.get("TURSO_AUTH_TOKEN", "").strip()
-        or os.environ.get("GITHUB_TOKEN", "").strip()
-        or "lifehub-default-backup-secret"
-    )
+    conn = get_db_connection()
+    try:
+        row = conn.execute("SELECT value FROM settings WHERE key = 'backup_encryption_key'").fetchone()
+        val = str(row[0] or "").strip() if row else ""
+        if not val:
+            val = secrets.token_hex(32)
+            conn.execute(
+                "INSERT INTO settings (key, value) VALUES ('backup_encryption_key', ?) "
+                "ON CONFLICT(key) DO UPDATE SET value = excluded.value",
+                (val,),
+            )
+            conn.commit()
+        return val
+    finally:
+        conn.close()
 
 
 def _derive_keys(secret: str, salt: bytes) -> Tuple[bytes, bytes]:

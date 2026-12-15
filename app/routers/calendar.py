@@ -177,6 +177,7 @@ async def sync_google_calendar_to_turso(months: Optional[List[str]] = None) -> D
     finally:
         conn.close()
 
+    pushed_updates: List[tuple] = []
     for row in pending_rows:
         st_t = str(row["start_time"] or "09:00")[:5] or "09:00"
         en_t = str(row["end_time"] or "10:00")[:5] or "10:00"
@@ -194,16 +195,27 @@ async def sync_google_calendar_to_turso(months: Optional[List[str]] = None) -> D
         if res.get("ok"):
             ev = res.get("event") or {}
             gid = str(ev.get("id") or "")
-            conn = get_db_connection()
-            try:
-                conn.execute(
-                    "UPDATE calendar_events SET google_event_id = ?, synced_to_google = 1, updated_at = CURRENT_TIMESTAMP WHERE id = ?",
-                    (gid, row["id"]),
-                )
-                conn.commit()
-            finally:
-                conn.close()
+            pushed_updates.append((gid, row["id"]))
             pushed_count += 1
+
+    if pushed_updates:
+        conn = get_db_connection()
+        try:
+            stmts = [
+                (
+                    "UPDATE calendar_events SET google_event_id = ?, synced_to_google = 1, updated_at = CURRENT_TIMESTAMP WHERE id = ?",
+                    pair,
+                )
+                for pair in pushed_updates
+            ]
+            if hasattr(conn, "execute_transaction"):
+                conn.execute_transaction(stmts)
+            else:
+                for sql, params in stmts:
+                    conn.execute(sql, params)
+                conn.commit()
+        finally:
+            conn.close()
 
     # 2. Pull Google Calendar events in 5-day parallel windows per month (bypasses Apps Script 25-event cap)
     synced_count = 0

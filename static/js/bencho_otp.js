@@ -382,6 +382,8 @@
     markRejected() {
       const s = _mount();
       if (!s) return;
+      const liveEl = document.getElementById('pinOtpErrorLive');
+      if (liveEl) liveEl.textContent = 'Incorrect PIN. Please try again.';
       s.clearTimers();
       s.setPhase('no');
       s.shookAt = performance.now();

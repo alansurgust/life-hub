@@ -8,10 +8,11 @@
   let currentRouteDate = '';
 
   function getTodayIsoVN() {
+    if (typeof window.getLocalTodayIso === 'function') return window.getLocalTodayIso();
     const now = new Date();
     const utcMs = now.getTime() + now.getTimezoneOffset() * 60000;
     const vn = new Date(utcMs + 7 * 3600000);
-    return vn.toISOString().slice(0, 10);
+    return `${vn.getUTCFullYear()}-${String(vn.getUTCMonth() + 1).padStart(2, '0')}-${String(vn.getUTCDate()).padStart(2, '0')}`;
   }
 
   function ensureLeaflet() {
@@ -251,7 +252,7 @@
     const base = currentRouteDate || getTodayIsoVN();
     const parts = base.split('-').map(Number);
     const d = new Date(Date.UTC(parts[0], parts[1] - 1, parts[2] + Number(delta || 0)));
-    const nextIso = d.toISOString().slice(0, 10);
+    const nextIso = `${d.getUTCFullYear()}-${String(d.getUTCMonth() + 1).padStart(2, '0')}-${String(d.getUTCDate()).padStart(2, '0')}`;
     window.loadRoutesDay(nextIso);
   };
 

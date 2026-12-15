@@ -104,6 +104,9 @@
         var metaTheme = document.querySelector('meta[name="theme-color"]');
         if (metaTheme) metaTheme.setAttribute('content', '#0F1110');
       }
+      if (localStorage.getItem('lh_pin_enabled') === '1') {
+        document.documentElement.classList.add('pin-prelocked');
+      }
     })();
   </script>
 </head>
@@ -322,8 +325,8 @@
               </button>
             </div>
 
-            <!-- Mobile Quick Settings Button (Hidden on mobile as requested) -->
-            <button onclick="openSettingsModal()" class="hidden w-9 h-9 rounded-xl items-center justify-center bg-[#FFF9F6] hover:bg-[#F2E4DC] border border-[#BABDB2] shadow-2xs shrink-0 transition text-[#6F7C6B] hover:text-[#352116] cursor-pointer" title="Settings">
+            <!-- Mobile Quick Settings Button -->
+            <button onclick="openSettingsModal()" class="flex md:hidden w-9 h-9 rounded-xl items-center justify-center bg-[#FFF9F6] hover:bg-[#F2E4DC] border border-[#BABDB2] shadow-2xs shrink-0 transition text-[#6F7C6B] hover:text-[#352116] cursor-pointer" title="Settings" aria-label="Settings">
               <i data-lucide="settings" class="w-4 h-4"></i>
             </button>
 
@@ -2807,7 +2810,8 @@
   </nav>
 
   <!-- ================= PIN LOCK OVERLAY (Bencho 6-Box Minimal Lock Screen) ================= -->
-  <div id="pinLockOverlay" class="hidden fixed inset-0 z-[999] bg-[#FFF0E9] flex items-center justify-center p-4 overflow-hidden select-none">
+  <div id="pinLockOverlay" role="dialog" aria-modal="true" aria-label="PIN Lock" class="hidden fixed inset-0 z-[999] bg-[#FFF0E9] flex flex-col items-center justify-center p-4 overflow-hidden select-none">
+    <div id="pinOtpErrorLive" class="sr-only" aria-live="assertive"></div>
     <div id="pinOtpRoot">
       <div class="otp" data-phase="type">
         <div class="otp-scale">
@@ -2948,7 +2952,7 @@
   <div id="calEventPopover" class="bui-cal-popover hidden" role="dialog" aria-label="Event details"></div>
 
   <!-- Toast Container -->
-  <div id="toastContainer" class="fixed top-4 right-4 z-50 flex flex-col gap-2 pointer-events-none max-w-sm"></div>
+  <div id="toastContainer" role="status" aria-live="polite" class="fixed top-4 right-4 z-[1200] flex flex-col gap-2 pointer-events-none max-w-sm"></div>
 
   <!-- Application Logic -->
   <script src="/static/js/context_meter.js?v=1.0.0"></script>
@@ -2963,8 +2967,8 @@
   <script src="/static/js/exam_countdown.js?v=1.0.1"></script>
   <script src="/static/js/health_sync.js?v=2.5.5"></script>
   <script src="/static/js/english_tracker.js?v=3.6.3"></script>
-  <script src="/static/js/system_health.js"></script>
-  <script src="/static/js/overview_bootstrap.js"></script>
+  <script src="/static/js/system_health.js?v=2.100.0"></script>
+  <script src="/static/js/overview_bootstrap.js?v=2.100.0"></script>
   <script src="/static/js/ai_chat_drawer.js?v=1.0.3"></script>
   <script>
     if ('serviceWorker' in navigator) {

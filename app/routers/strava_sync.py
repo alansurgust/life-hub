@@ -101,6 +101,8 @@ def get_strava_access_token(force_refresh: bool = False) -> Tuple[str, Optional[
                         "refresh_token": refresh_token,
                     },
                 )
+            if resp.status_code in (400, 401):
+                return "", f"Strava refresh token invalid or expired ({resp.status_code}). Please reconnect Strava OAuth."
             if resp.status_code != 200:
                 return "", f"Strava token refresh failed ({resp.status_code}): {resp.text[:200]}"
             payload = resp.json()
@@ -217,15 +219,22 @@ def sync_strava_workouts(
         conn = get_db_connection()
         try:
             mifit_by_date: Dict[str, List[Dict[str, Any]]] = {}
+            existing_by_sid: Dict[str, Dict[str, Any]] = {}
             try:
                 for mr in conn.execute(
                     "SELECT id, strava_id, date, start_time, duration_sec, distance_m, calories, avg_hr, max_hr, source, raw_json "
-                    "FROM health_workouts WHERE strava_id LIKE 'mifit:%' OR strava_id LIKE 'mifit_%'"
+                    "FROM health_workouts"
                 ).fetchall():
                     md = dict(mr)
-                    mifit_by_date.setdefault(str(md.get("date") or ""), []).append(md)
-            except Exception:
+                    sid_key = str(md.get("strava_id") or "").strip()
+                    if sid_key:
+                        existing_by_sid[sid_key] = md
+                    if sid_key.startswith(("mifit:", "mifit_")):
+                        mifit_by_date.setdefault(str(md.get("date") or ""), []).append(md)
+            except Exception as ex:
+                logger.debug(f"[Strava] Preload existing workouts failed: {ex}")
                 mifit_by_date = {}
+                existing_by_sid = {}
 
             for act in activities:
                 sid = str(act.get("id") or "").strip()
@@ -240,10 +249,7 @@ def sync_strava_workouts(
                 max_hr = float(act.get("max_heartrate") or 0.0)
                 calories = float(act.get("calories") or 0.0)
 
-                existing = conn.execute(
-                    "SELECT id, calories, avg_hr, max_hr, source, raw_json FROM health_workouts WHERE strava_id = ?",
-                    (sid,),
-                ).fetchone()
+                existing = existing_by_sid.get(sid)
 
                 matched_mifit: Optional[Dict[str, Any]] = None
                 if not existing and date_iso in mifit_by_date:

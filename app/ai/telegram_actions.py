@@ -186,22 +186,25 @@ def _execute_bot_actions(
 
             elif atype == "delete_todo":
                 todo_id = act.get("todo_id")
-                if todo_id is None and act.get("title"):
+                row_td = None
+                if todo_id is not None:
+                    row_td = c.execute("SELECT * FROM todos WHERE id = ?", (int(todo_id),)).fetchone()
+                if not row_td and act.get("title"):
                     row_td = c.execute(
-                        "SELECT id FROM todos WHERE title LIKE ? ORDER BY id DESC LIMIT 1",
+                        "SELECT * FROM todos WHERE title LIKE ? ORDER BY id DESC LIMIT 1",
                         (f"%{str(act.get('title')).strip()}%",),
                     ).fetchone()
-                    if row_td:
-                        todo_id = row_td["id"]
-                if todo_id is None:
+                if not row_td:
                     notes_out.append(f"⚠️ Không tìm thấy task để xóa ({act.get('title') or act.get('todo_id') or ''}).")
                     continue
-                c.execute("DELETE FROM todos WHERE id = ?", (int(todo_id),))
+                snap_td = dict(row_td)
+                c.execute("DELETE FROM todos WHERE id = ?", (int(snap_td["id"]),))
                 if c.rowcount > 0:
                     mutated = True
-                    notes_out.append(f"Đã xóa task #{todo_id}")
+                    notes_out.append(f"Đã xóa task #{snap_td['id']}")
+                    _push_undo({"op": "restore_deleted_todo", "id": int(snap_td["id"]), "old": snap_td, "label": snap_td.get("title") or f"Task #{snap_td['id']}"})
                 else:
-                    notes_out.append(f"⚠️ Không tìm thấy task #{todo_id} để xóa.")
+                    notes_out.append(f"⚠️ Không tìm thấy task #{snap_td['id']} để xóa.")
 
             elif atype == "checkin_habit":
                 habit_id = act.get("habit_id")
@@ -497,10 +500,12 @@ def _execute_bot_actions(
                 if not target_tx:
                     notes_out.append(f"⚠️ Không tìm thấy giao dịch để xóa ({act.get('match_description') or tx_id or ''}).")
                     continue
+                snap_tx = dict(target_tx)
                 c.execute("DELETE FROM transactions WHERE id = ?", (target_tx["id"],))
                 if c.rowcount > 0:
                     mutated = True
                     notes_out.append(f"Đã xóa giao dịch #{target_tx['id']}: {int(float(target_tx['amount'] or 0)):,} VND")
+                    _push_undo({"op": "restore_deleted_transaction", "id": int(target_tx["id"]), "old": snap_tx, "label": snap_tx.get("description") or f"Giao dịch #{target_tx['id']}"})
 
             elif atype == "add_debt":
                 person = str(act.get("person") or "").strip()
@@ -585,6 +590,7 @@ def _execute_bot_actions(
                 if c.rowcount > 0:
                     mutated = True
                     notes_out.append(f"✓ Đã tất toán khoản nợ #{int(did)}")
+                    _push_undo({"op": "reopen_debt", "id": int(did), "label": f"Khoản nợ #{int(did)}"})
                 else:
                     notes_out.append(f"⚠️ Không tìm thấy khoản nợ #{int(did)} để tất toán.")
 
@@ -644,6 +650,25 @@ def execute_undo_ops(undo_ops: List[Dict[str, Any]]) -> str:
                     (old.get("amount"), old.get("category"), old.get("description"), old.get("type"), int(oid)),
                 )
                 reverted.append(f"Đã khôi phục: {lbl}")
+            elif op == "restore_deleted_todo" and isinstance(item.get("old"), dict):
+                old = item["old"]
+                conn.execute(
+                    "INSERT OR IGNORE INTO todos (id, title, description, due_date, priority, status, category, pomodoro_est, pomodoro_done, recurrence, created_at, updated_at) "
+                    "VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, CURRENT_TIMESTAMP)",
+                    (old.get("id"), old.get("title"), old.get("description") or "", old.get("due_date"), old.get("priority") or "normal", old.get("status") or "pending", old.get("category") or "Personal", int(old.get("pomodoro_est") or 1), int(old.get("pomodoro_done") or 0), old.get("recurrence") or "none", old.get("created_at")),
+                )
+                reverted.append(f"Đã khôi phục task: {lbl}")
+            elif op == "restore_deleted_transaction" and isinstance(item.get("old"), dict):
+                old = item["old"]
+                conn.execute(
+                    "INSERT OR IGNORE INTO transactions (id, date, month, week, type, amount, category, description, raw_description, ref_no, balance, ai_confidence, is_manual_category, created_at, updated_at) "
+                    "VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, CURRENT_TIMESTAMP)",
+                    (old.get("id"), old.get("date"), old.get("month"), old.get("week"), old.get("type"), old.get("amount"), old.get("category"), old.get("description"), old.get("raw_description"), old.get("ref_no"), old.get("balance"), old.get("ai_confidence") or 0.9, int(old.get("is_manual_category") or 0), old.get("created_at")),
+                )
+                reverted.append(f"Đã khôi phục giao dịch: {lbl}")
+            elif op == "reopen_debt" and oid is not None:
+                conn.execute("UPDATE debts SET status = 'open', settled_at = NULL, updated_at = CURRENT_TIMESTAMP WHERE id = ?", (int(oid),))
+                reverted.append(f"Đã mở lại: {lbl}")
         conn.commit()
     finally:
         conn.close()

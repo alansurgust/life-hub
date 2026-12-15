@@ -34,12 +34,40 @@ let state = {
   }
 };
 
+// Shared local YYYY-MM-DD helpers (prevents UTC midnight-06:59 VN off-by-one)
+window.formatLocalDateIso = function (d) {
+  const dt = d instanceof Date ? d : new Date();
+  return `${dt.getFullYear()}-${String(dt.getMonth() + 1).padStart(2, '0')}-${String(dt.getDate()).padStart(2, '0')}`;
+};
+window.getLocalTodayIso = function () {
+  return window.formatLocalDateIso(new Date());
+};
+
+// Shared API fetch wrapper: handles 401 session-expiry and !res.ok error parsing
+window.apiFetch = async function (url, opts = {}) {
+  const res = await fetch(url, { credentials: 'same-origin', ...opts });
+  if (res.status === 401 && typeof checkPinAuth === 'function') {
+    checkPinAuth();
+  }
+  if (!res.ok) {
+    let detail = `HTTP ${res.status}`;
+    try {
+      const errBody = await res.clone().json();
+      if (errBody && errBody.detail) detail = String(errBody.detail);
+    } catch (_) {}
+    throw new Error(detail);
+  }
+  return res;
+};
+
 // Chart.js Instances
 let charts = {
   pie: null,
   weekly: null,
   monthly: null
 };
+const _chartControllers = { weekly: null, monthly: null, pie: null };
+const _chartSeq = { weekly: 0, monthly: 0, pie: 0 };
 
 // Shared Chart.js Theme Tokens for Soft UI Light & Studio Dark Mode
 window.getChartThemeTokens = function () {
@@ -182,6 +210,16 @@ window.applyThemeToChart = function (chart, opts = {}) {
       if (ds.pointHoverBorderColor) ds.pointHoverBorderColor = t.surface;
     });
   }
+  if (chart.config && chart.config.type === 'bar' && chart.data && Array.isArray(chart.data.datasets)) {
+    chart.data.datasets.forEach((ds) => {
+      const lbl = String(ds.label || '').toLowerCase();
+      if (lbl.includes('expense') || lbl.includes('chi')) {
+        ds.backgroundColor = t.isDark ? '#E07D5A' : '#C25E3A';
+      } else if (lbl.includes('income') || lbl.includes('thu')) {
+        ds.backgroundColor = t.isDark ? '#639278' : '#526F5D';
+      }
+    });
+  }
   chart.update('none');
 };
 
@@ -304,6 +342,29 @@ document.addEventListener('DOMContentLoaded', async () => {
   ];
   const _modalFocusStack = new Map();
 
+  const _trapModalTab = (e) => {
+    if (e.key !== 'Tab') return;
+    const openId = ALL_APP_MODAL_IDS.find((id) => {
+      const m = document.getElementById(id);
+      return m && !m.classList.contains('hidden');
+    });
+    if (!openId) return;
+    const modal = document.getElementById(openId);
+    const focusables = Array.from(modal.querySelectorAll('a[href],button:not([disabled]),input:not([disabled]),select:not([disabled]),textarea:not([disabled]),[tabindex]:not([tabindex="-1"])'))
+      .filter((el) => el.offsetParent !== null);
+    if (!focusables.length) return;
+    const first = focusables[0];
+    const last = focusables[focusables.length - 1];
+    if (e.shiftKey && document.activeElement === first) {
+      e.preventDefault();
+      last.focus();
+    } else if (!e.shiftKey && document.activeElement === last) {
+      e.preventDefault();
+      first.focus();
+    }
+  };
+  document.addEventListener('keydown', _trapModalTab);
+
   window.openAppModal = function (id) {
     const el = document.getElementById(id);
     if (!el) return;
@@ -318,6 +379,10 @@ document.addEventListener('DOMContentLoaded', async () => {
     }
     if (typeof window.syncAllCustomSelects === 'function') window.syncAllCustomSelects();
     if (window.lucide) lucide.createIcons({ root: el });
+    setTimeout(() => {
+      const firstInput = el.querySelector('input:not([type="hidden"]):not([disabled]),select:not([disabled]),textarea:not([disabled]),button:not([disabled])');
+      if (firstInput && typeof firstInput.focus === 'function') firstInput.focus();
+    }, 30);
   };
 
   window.closeAppModal = function (id) {
@@ -682,6 +747,7 @@ async function checkPinAuth() {
   try {
     const res = await fetch('/api/auth/status');
     const data = await res.json();
+    try { localStorage.setItem('lh_pin_enabled', data.pin_enabled ? '1' : '0'); } catch (_) {}
     const sideLock = document.getElementById('sidebarLockBtn');
     const setLock = document.getElementById('settingsLockBtn');
     if (data.pin_enabled) {
@@ -883,7 +949,7 @@ async function loadTransactionColumns() {
   }
 
   try {
-    const res = await fetch(url);
+    const res = await window.apiFetch(url);
     const data = await res.json();
     state.columnsData = data;
 
@@ -1555,7 +1621,9 @@ async function renderCategoryPieChart() {
 
   try {
     const monthVal = state.selectedMonth || 'all';
-    const res = await fetch(`/api/stats/categories?month=${encodeURIComponent(monthVal)}&type=expense`);
+    const url = `/api/stats/categories?month=${encodeURIComponent(monthVal)}&type=expense`;
+    const res = typeof window.apiFetch === 'function' ? await window.apiFetch(url) : await fetch(url);
+    if (!res.ok) throw new Error(`HTTP ${res.status}`);
     const data = await res.json();
     const breakdown = Array.isArray(data) ? data : (data.breakdown || []);
 
@@ -1651,9 +1719,14 @@ async function renderWeeklyChart() {
   const noDataEl = document.getElementById('weeklyNoData');
 
   try {
+    if (_chartControllers.weekly) _chartControllers.weekly.abort();
+    const ctrl = new AbortController();
+    _chartControllers.weekly = ctrl;
+    const seq = ++_chartSeq.weekly;
     const monthVal = state.selectedMonth || '';
-    const res = await fetch(`/api/stats/weekly?month=${encodeURIComponent(monthVal)}`);
+    const res = await window.apiFetch(`/api/stats/weekly?month=${encodeURIComponent(monthVal)}`, { signal: ctrl.signal });
     const data = await res.json();
+    if (seq !== _chartSeq.weekly) return;
     const weeks = Array.isArray(data) ? data : (data.weeks || []);
 
     if (!weeks || weeks.length === 0) {
@@ -1772,7 +1845,9 @@ async function renderWeeklyChart() {
     });
 
   } catch (err) {
+    if (err && err.name === 'AbortError') return;
     console.error('Failed to render weekly chart', err);
+    if (charts.weekly) { charts.weekly.destroy(); charts.weekly = null; }
   }
 }
 
@@ -1790,8 +1865,13 @@ async function renderMonthlyChart() {
   const summaryEl = document.getElementById('monthlySummaryText');
 
   try {
-    const res = await fetch('/api/stats/monthly');
+    if (_chartControllers.monthly) _chartControllers.monthly.abort();
+    const ctrl = new AbortController();
+    _chartControllers.monthly = ctrl;
+    const seq = ++_chartSeq.monthly;
+    const res = await window.apiFetch('/api/stats/monthly', { signal: ctrl.signal });
     const data = await res.json();
+    if (seq !== _chartSeq.monthly) return;
     const months = Array.isArray(data) ? data : (data.months || []);
 
     if (!months || months.length === 0) {
@@ -1835,7 +1915,7 @@ async function renderMonthlyChart() {
       summaryEl.textContent = `Net balance (${targetYear}): ${formatCurrency(totalNet)}`;
     }
 
-    if (charts.monthly) charts.monthly.destroy();
+    if (charts.monthly) { charts.monthly.destroy(); charts.monthly = null; }
     const theme = window.getChartThemeTokens();
 
     charts.monthly = new Chart(ctx, {
@@ -1987,7 +2067,7 @@ function renderFinanceCalendar(monthStr) {
   // Convert Sunday=0..Saturday=6 into Monday=0..Sunday=6
   const startOffset = (firstDay.getDay() + 6) % 7;
   const daysInMonth = new Date(year, month, 0).getDate();
-  const todayStr = new Date().toISOString().slice(0, 10);
+  const todayStr = window.getLocalTodayIso();
   const HEATMAP_MAX_EXPENSE = 500000;
 
   let html = '';
@@ -2106,7 +2186,7 @@ async function loadTransactions() {
   }
 
   try {
-    const res = await fetch(url);
+    const res = await window.apiFetch(url);
     const data = await res.json();
     const items = data.items || data.transactions || [];
 
@@ -2218,6 +2298,9 @@ async function loadTransactions() {
 
   } catch (err) {
     console.error('Failed to load transactions', err);
+    if (tbody) {
+      tbody.innerHTML = '<tr><td colspan="5" class="py-6 text-center text-xs text-[#D05D0A]">Could not load transactions. <button type="button" onclick="loadTransactions()" class="ml-2 px-2.5 py-1 rounded-lg bg-[#3E5247] text-[#FFF9F6] font-bold cursor-pointer">Retry</button></td></tr>';
+    }
   }
 }
 
@@ -2519,7 +2602,7 @@ function openAddTransactionModal() {
     if (modal) modal.classList.remove('hidden');
   }
   const dateInput = document.getElementById('transDate');
-  if (dateInput) dateInput.value = new Date().toISOString().slice(0, 10);
+  if (dateInput) dateInput.value = window.getLocalTodayIso();
   const descInput = document.getElementById('transDesc');
   if (descInput) descInput.value = '';
   const amountInput = document.getElementById('transAmount');

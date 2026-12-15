@@ -424,14 +424,8 @@ def import_mifitness_zip(
     def _run_batch(stmts: List[Tuple[str, Tuple[Any, ...]]]) -> None:
         if not stmts:
             return
-        if hasattr(db, "execute_batch"):
-            for i in range(0, len(stmts), 50):
-                db.execute_batch(stmts[i : i + 50])
-        else:
-            cur = db.cursor()
-            for sql, params in stmts:
-                cur.execute(sql, params)
-            db.commit()
+        from app.core.sync_helpers import exec_chunked_batch
+        exec_chunked_batch(db, stmts, chunk_size=50)
 
     try:
         existing_days: Dict[str, Dict[str, Any]] = {}

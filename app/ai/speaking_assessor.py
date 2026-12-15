@@ -478,22 +478,29 @@ def analyze_audio_with_groq(audio_path: str, groq_api_key: str) -> Dict[str, Any
     """
     Uses Groq's ultra-fast `whisper-large-v3-turbo` with word timestamps (~1-2s for 5 min audio, 0MB local RAM).
     """
+    import time
     import httpx
 
     fname = os.path.basename(audio_path) or "recording.webm"
-    with open(audio_path, "rb") as f:
-        res = httpx.post(
-            "https://api.groq.com/openai/v1/audio/transcriptions",
-            headers={"Authorization": f"Bearer {groq_api_key}"},
-            files={"file": (fname, f, "application/octet-stream")},
-            data={
-                "model": "whisper-large-v3-turbo",
-                "language": "en",
-                "response_format": "verbose_json",
-                "timestamp_granularities[]": ["word", "segment"],
-            },
-            timeout=45.0,
-        )
+    res = None
+    for attempt in range(2):
+        with open(audio_path, "rb") as f:
+            res = httpx.post(
+                "https://api.groq.com/openai/v1/audio/transcriptions",
+                headers={"Authorization": f"Bearer {groq_api_key}"},
+                files={"file": (fname, f, "application/octet-stream")},
+                data={
+                    "model": "whisper-large-v3-turbo",
+                    "language": "en",
+                    "response_format": "verbose_json",
+                    "timestamp_granularities[]": ["word", "segment"],
+                },
+                timeout=45.0,
+            )
+        if res.status_code == 429 and attempt == 0:
+            time.sleep(min(max(float(res.headers.get("Retry-After") or 1.0), 0.5), 3.0))
+            continue
+        break
     if res.status_code != 200:
         raise RuntimeError(f"Groq Whisper API lỗi HTTP {res.status_code}: {res.text[:200]}")
 

@@ -219,7 +219,7 @@ async def synthesize_and_save_daily_journal(
     openrouter_key = get_setting("OPENROUTER_API_KEY", "openrouter_api_key")
     if openrouter_key:
         try:
-            from app.ai.speaking_assessor import _call_openrouter_json
+            from app.ai.llm_client import call_openrouter_json_async
             sp = (
                 "Bạn là trợ lý tổng hợp nhật ký cá nhân thông minh cho Life Hub OS. "
                 "Dựa trên 7 nguồn dữ liệu thực tế của ngày hôm đó (Sức khỏe & tập luyện, Di chuyển & điểm dừng, Planner tasks & habits, "
@@ -241,7 +241,7 @@ async def synthesize_and_save_daily_journal(
                 f"6. Tài chính: Chi {int(net_exp):,} VND ({tx_txt}), Thu {int(inc_amt):,} VND | Tiếng Anh: {eng_cnt} buổi\n"
                 f"7. Ghi nhận Telegram trong ngày: {logs}"
             )
-            ai_res = await asyncio.to_thread(_call_openrouter_json, sp, up, openrouter_key)
+            ai_res = await call_openrouter_json_async(sp, up, api_key=openrouter_key, feature="daily_journal")
             if isinstance(ai_res, dict) and str(ai_res.get("content") or "").strip():
                 title = str(ai_res.get("title") or title).replace("**", "").strip()
                 m_val = str(ai_res.get("mood") or "good").strip().lower()

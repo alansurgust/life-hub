@@ -7,8 +7,14 @@
       .replace(/>/g, '&gt;');
   }
 
+  function _todayLocal() {
+    if (typeof window.getLocalTodayIso === 'function') return window.getLocalTodayIso();
+    const d = new Date();
+    return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`;
+  }
+
   window.loadJournalActivityLogs = async function (dateStr) {
-    const d = (dateStr || (document.getElementById('journalDateInput') || {}).value || new Date().toISOString().slice(0, 10)).slice(0, 10);
+    const d = (dateStr || (document.getElementById('journalDateInput') || {}).value || _todayLocal()).slice(0, 10);
     const listEl = document.getElementById('journalTimelineList');
     if (!listEl) return;
     try {
@@ -38,7 +44,7 @@
     const dateInp = document.getElementById('journalDateInput');
     if (!inp || !inp.value.trim()) return;
     const content = inp.value.trim();
-    const d = (dateInp && dateInp.value) || new Date().toISOString().slice(0, 10);
+    const d = (dateInp && dateInp.value) || _todayLocal();
     try {
       const res = await fetch('/api/journal/activity-logs', {
         method: 'POST',
@@ -57,7 +63,7 @@
   window.synthesizeJournalToday = async function () {
     const btn = document.getElementById('journalSynthesizeBtn');
     const dateInp = document.getElementById('journalDateInput');
-    const d = (dateInp && dateInp.value) || new Date().toISOString().slice(0, 10);
+    const d = (dateInp && dateInp.value) || _todayLocal();
     if (btn) {
       btn.disabled = true;
       btn.textContent = 'Đang tổng hợp...';
