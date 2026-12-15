@@ -2470,6 +2470,43 @@ class TestLifeHubCore(unittest.TestCase):
                 r_hist_after = client.get("/api/ai/chat/history")
                 self.assertEqual(r_hist_after.json().get("messages"), [])
 
+    def test_index_prelock_class_when_pin_enabled(self):
+        import tempfile
+        from unittest.mock import patch
+        from fastapi.testclient import TestClient
+        import app.database as db_mod
+        import app.main as main_mod
+
+        with tempfile.TemporaryDirectory() as tmp_dir:
+            db_path = os.path.join(tmp_dir, "prelock.db")
+            orig_db_path = db_mod.DB_PATH
+            try:
+                db_mod.DB_PATH = db_path
+                db_mod.init_db()
+            finally:
+                db_mod.DB_PATH = orig_db_path
+
+            def _conn():
+                conn = sqlite3.connect(db_path, check_same_thread=False)
+                conn.row_factory = sqlite3.Row
+                return conn
+
+            client = TestClient(main_mod.app)
+            with (
+                patch.object(main_mod, "get_db_connection", side_effect=_conn),
+                patch.dict(os.environ, {"APP_PIN": "123456"}, clear=False),
+            ):
+                main_mod.cache_invalidate("auth:")
+                r_locked = client.get("/")
+                self.assertEqual(r_locked.status_code, 200)
+                self.assertIn('class="pin-prelocked"', r_locked.text)
+
+                r_login = client.post("/api/auth/login", json={"pin": "123456"})
+                self.assertEqual(r_login.status_code, 200)
+                r_unlocked = client.get("/")
+                self.assertEqual(r_unlocked.status_code, 200)
+                self.assertNotIn('class="pin-prelocked"', r_unlocked.text)
+
 
 if __name__ == "__main__":
     unittest.main()

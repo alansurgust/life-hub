@@ -25,7 +25,7 @@ from fastapi import FastAPI, UploadFile, File, Form, Query, HTTPException, Depen
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.middleware.gzip import GZipMiddleware
 from fastapi.staticfiles import StaticFiles
-from fastapi.responses import FileResponse, StreamingResponse, JSONResponse
+from fastapi.responses import FileResponse, StreamingResponse, JSONResponse, HTMLResponse
 
 from app.core.sync_helpers import (
     export_extra_sync_tables,
@@ -5368,8 +5368,19 @@ def serve_service_worker():
 
 
 @app.api_route("/", methods=["GET", "HEAD"])
-def serve_index():
+def serve_index(request: Request):
     index_file = os.path.join(STATIC_DIR, "index.html")
-    if os.path.exists(index_file):
-        return FileResponse(index_file)
-    return {"message": "AI Expense Tracker API is running. Static files not yet mounted."}
+    if not os.path.exists(index_file):
+        return {"message": "AI Expense Tracker API is running. Static files not yet mounted."}
+
+    pin, _ = _get_configured_pin()
+    cookie_val = request.cookies.get(PIN_COOKIE_NAME)
+    if pin and not _is_cookie_valid(cookie_val, pin):
+        with open(index_file, "r", encoding="utf-8") as f:
+            html = f.read().replace('<html lang="en">', '<html lang="en" class="pin-prelocked">', 1)
+        return HTMLResponse(
+            content=html,
+            headers={"Cache-Control": "no-store, no-cache, must-revalidate"},
+        )
+
+    return FileResponse(index_file, headers={"Cache-Control": "no-cache"})

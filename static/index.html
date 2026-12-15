@@ -64,13 +64,37 @@
     }
   </script>
   <script src="/static/vendor/lucide.min.js"></script>
-  <link rel="stylesheet" href="/static/css/style.css?v=2.91.1">
+  <link rel="stylesheet" href="/static/css/style.css?v=2.91.2">
   <style>
-    /* Video-Matched Dark Mode base (detailed tokens in style.css) */
+    /* Video-Matched Dark Mode base & Zero-Flash PIN Prelock */
     html.warm-dark body { background-color: #0F1110 !important; color: #F4F5F3 !important; }
     html.warm-dark input, html.warm-dark select, html.warm-dark textarea {
       background-color: #222624 !important; color: #F4F5F3 !important; border-color: rgba(244,245,243,0.10) !important;
     }
+    html.pin-prelocked body > *:not(#pinLockOverlay) {
+      visibility: hidden !important;
+      pointer-events: none !important;
+    }
+    html.pin-prelocked #pinLockOverlay {
+      display: flex !important;
+      position: fixed !important;
+      inset: 0 !important;
+      z-index: 9999 !important;
+      align-items: center !important;
+      justify-content: center !important;
+      background-color: #ECEAE4 !important;
+      padding: 16px !important;
+    }
+    html.pin-prelocked.warm-dark #pinLockOverlay {
+      background-color: #0F1110 !important;
+    }
+    .otp { --otp-slab: #FFFFFF; --otp-ink: #17181A; position: relative; display: grid; place-items: center; }
+    html.warm-dark .otp { --otp-slab: #262626; --otp-ink: #FFFFFF; }
+    .otp-scale { transform: scale(1.16); transform-origin: center; }
+    @media (min-width: 640px) { .otp-scale { transform: scale(1.3); } }
+    .otp-row { position: relative; width: 251px; height: 44px; }
+    .otp-goo { position: absolute; inset: 0; }
+    .otp-cell { position: absolute; left: 0; top: 0; height: 100%; width: 36px; border-radius: 12px; background: var(--otp-slab); }
   </style>
   <script>
     (function () {
@@ -2737,7 +2761,22 @@
 
   <!-- ================= PIN LOCK OVERLAY (Bencho 6-Box Minimal Lock Screen) ================= -->
   <div id="pinLockOverlay" class="hidden fixed inset-0 z-[999] bg-[#FFF0E9] flex items-center justify-center p-4 overflow-hidden select-none">
-    <div id="pinOtpRoot"></div>
+    <div id="pinOtpRoot">
+      <div class="otp" data-phase="type">
+        <div class="otp-scale">
+          <div class="otp-row" style="width:251px;height:44px;">
+            <div class="otp-goo" aria-hidden="true">
+              <span class="otp-cell" style="transform:translateX(0px);"></span>
+              <span class="otp-cell" style="transform:translateX(43px);"></span>
+              <span class="otp-cell" style="transform:translateX(86px);"></span>
+              <span class="otp-cell" style="transform:translateX(129px);"></span>
+              <span class="otp-cell" style="transform:translateX(172px);"></span>
+              <span class="otp-cell" style="transform:translateX(215px);"></span>
+            </div>
+          </div>
+        </div>
+      </div>
+    </div>
   </div>
 
   <!-- Calendar Event Modal -->
@@ -2863,8 +2902,8 @@
 
   <!-- Application Logic -->
   <script src="/static/js/context_meter.js?v=1.0.0"></script>
-  <script src="/static/js/bencho_otp.js?v=1.0.1"></script>
-  <script src="/static/js/app.js?v=3.9.6"></script>
+  <script src="/static/js/bencho_otp.js?v=1.0.2"></script>
+  <script src="/static/js/app.js?v=3.9.7"></script>
   <script src="/static/js/life_hub.js?v=3.11.1"></script>
   <script src="/static/js/realtime_sync.js?v=1.0.0"></script>
   <script src="/static/js/calendar_budgets.js?v=3.8.7"></script>

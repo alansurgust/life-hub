@@ -672,24 +672,27 @@ async function checkPinAuth() {
       if (setLock) setLock.classList.remove('hidden');
     }
     if (data.pin_enabled && !data.authenticated) {
+      document.documentElement.classList.add('pin-prelocked');
       window.__appPinLocked = true;
       const overlay = document.getElementById('pinLockOverlay');
       if (overlay) {
         if (window.PinOtpUI) {
           window.PinOtpUI.init((code) => submitPinLogin(null, code));
-          window.PinOtpUI.reset();
+          if (!window.PinOtpUI.getValue()) window.PinOtpUI.reset();
         }
         overlay.classList.remove('hidden');
         setTimeout(() => {
           if (window.PinOtpUI) window.PinOtpUI.focus();
           else document.getElementById('pinLoginInput')?.focus();
-        }, 80);
+        }, 40);
       }
       return false;
     }
+    document.documentElement.classList.remove('pin-prelocked');
     window.__appPinLocked = false;
     return true;
   } catch (e) {
+    document.documentElement.classList.remove('pin-prelocked');
     window.__appPinLocked = false;
     return true;
   }
@@ -719,6 +722,7 @@ async function submitPinLogin(e, explicitPin) {
     }
 
     const finalizeUnlock = async () => {
+      document.documentElement.classList.remove('pin-prelocked');
       window.__appPinLocked = false;
       window.__appPinUnlocked = true;
       const overlay = document.getElementById('pinLockOverlay');

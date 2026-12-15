@@ -400,4 +400,8 @@
       s.timers.push(tid);
     },
   };
+  if (typeof document !== 'undefined' && document.documentElement.classList.contains('pin-prelocked')) {
+    const s = _mount();
+    if (s && s.inputEl) setTimeout(() => s.inputEl.focus(), 20);
+  }
 })();
