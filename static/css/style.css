@@ -938,6 +938,206 @@ html, body {
   overscroll-behavior: contain;
 }
 
+/* ==========================================================================
+   BOARDUI CALENDAR SYSTEM (Header Switcher, Sunken Tray, Pastel Chips & Popover)
+   ========================================================================== */
+.bui-cal-tray {
+  background-color: var(--soft-surface-subtle);
+  border-radius: 20px;
+  padding: 10px;
+}
+
+html.warm-dark .bui-cal-tray {
+  background-color: #141615;
+}
+
+.bui-cal-ctrl-btn {
+  height: 36px;
+  border-radius: 10px;
+  border: 1px solid var(--soft-border-strong);
+  background-color: var(--soft-surface);
+  color: var(--soft-text);
+  box-shadow: var(--soft-shadow-xs);
+  transition: background-color 140ms ease, border-color 140ms ease, transform 120ms ease;
+}
+
+.bui-cal-ctrl-btn:hover {
+  background-color: var(--soft-surface-muted);
+}
+
+.bui-cal-cell {
+  position: relative;
+  display: flex;
+  flex-direction: column;
+  height: 100%;
+  min-height: 88px;
+  border-radius: 12px;
+  background-color: var(--soft-surface);
+  box-shadow: 0 1px 2px rgba(17, 19, 18, 0.045), 0 0 0 1px rgba(17, 19, 18, 0.04);
+  overflow: hidden;
+  cursor: pointer;
+  transition: background-color 140ms ease, box-shadow 140ms ease;
+}
+
+html.warm-dark .bui-cal-cell {
+  background-color: #1D201E;
+  box-shadow: 0 0 0 1px rgba(244, 245, 243, 0.07);
+}
+
+.bui-cal-cell:hover {
+  background-color: #FAF9F6;
+}
+
+html.warm-dark .bui-cal-cell:hover {
+  background-color: #232724;
+}
+
+.bui-cal-cell.is-selected {
+  box-shadow: 0 0 0 2px var(--soft-cta);
+}
+
+.bui-cal-cell.is-holiday {
+  background-color: #E7EFEA;
+}
+
+html.warm-dark .bui-cal-cell.is-holiday {
+  background-color: #182921;
+}
+
+.bui-cal-cell-muted {
+  background-color: rgba(255, 255, 255, 0.45);
+  box-shadow: none;
+}
+
+.bui-cal-cell-muted:hover {
+  background-color: rgba(255, 255, 255, 0.72);
+}
+
+html.warm-dark .bui-cal-cell-muted {
+  background-color: #161817;
+  box-shadow: none;
+}
+
+html.warm-dark .bui-cal-cell-muted:hover {
+  background-color: #1B1E1C;
+}
+
+@keyframes buiCalRingFlash {
+  0% { box-shadow: inset 0 0 0 2.5px var(--soft-cta); }
+  75% { box-shadow: inset 0 0 0 2.5px var(--soft-cta); }
+  100% { box-shadow: inset 0 0 0 0px transparent; }
+}
+
+.bui-cal-ring-flash::after {
+  content: '';
+  position: absolute;
+  inset: 0;
+  border-radius: 12px;
+  pointer-events: none;
+  animation: buiCalRingFlash 1.4s ease forwards;
+}
+
+.bui-cal-chip {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 4px;
+  width: 100%;
+  min-width: 0;
+  padding: 2.5px 6px;
+  border-radius: 6px;
+  border: none;
+  font-size: 11px;
+  line-height: 15px;
+  font-weight: 600;
+  text-align: left;
+  cursor: pointer;
+  transition: filter 140ms ease, transform 120ms ease;
+}
+
+.bui-cal-chip:hover {
+  filter: brightness(0.95);
+}
+
+.bui-cal-chip:active {
+  transform: scale(0.98);
+}
+
+.bui-cal-chip-time {
+  flex-shrink: 0;
+  font-size: 10px;
+  font-weight: 600;
+  opacity: 0.72;
+  font-variant-numeric: tabular-nums;
+}
+
+.bui-chip-blue { background-color: #DBEAFE; color: #1E40AF; }
+.bui-chip-purple { background-color: #F3E8FF; color: #6B21A8; }
+.bui-chip-pink { background-color: #FCE7F3; color: #9D174D; }
+.bui-chip-lime { background-color: #ECFCCB; color: #3F6212; }
+.bui-chip-emerald { background-color: #D1FAE5; color: #065F46; }
+
+html.warm-dark .bui-chip-blue { background-color: #172554; color: #93C5FD; }
+html.warm-dark .bui-chip-purple { background-color: #2E1065; color: #D8B4FE; }
+html.warm-dark .bui-chip-pink { background-color: #500724; color: #F9A8D4; }
+html.warm-dark .bui-chip-lime { background-color: #1A2E05; color: #BEF264; }
+html.warm-dark .bui-chip-emerald { background-color: #022C22; color: #6EE7B7; }
+
+/* BoardUI Dropdown & Event Details Popover */
+.bui-cal-dropdown {
+  position: absolute;
+  top: calc(100% + 6px);
+  z-index: 80;
+  border-radius: 16px;
+  border: 1px solid var(--soft-border-strong);
+  background-color: var(--soft-surface);
+  box-shadow: var(--soft-shadow-lg);
+  padding: 10px;
+}
+
+.bui-cal-popover {
+  position: fixed;
+  z-index: 1050;
+  width: 302px;
+  max-width: calc(100vw - 24px);
+  border-radius: 20px;
+  border: 1px solid var(--soft-border-strong);
+  background-color: var(--soft-surface);
+  box-shadow: 0 2px 6px rgba(0, 0, 0, 0.06), 0 14px 34px rgba(0, 0, 0, 0.14);
+  padding: 10px;
+}
+
+@media (max-width: 639px) {
+  .bui-cal-popover {
+    left: 12px !important;
+    right: 12px !important;
+    bottom: 12px !important;
+    top: auto !important;
+    width: auto !important;
+    max-width: none !important;
+  }
+}
+
+.bui-cal-subcard {
+  border-radius: 12px;
+  background-color: var(--soft-surface-muted);
+  padding: 8px 10px;
+}
+
+.bui-cal-badge {
+  border-radius: 6px;
+  background-color: var(--soft-surface-subtle);
+  color: var(--soft-text-muted);
+  padding: 2px 6px;
+  font-size: 11px;
+  font-weight: 600;
+}
+
+html.warm-dark .bui-cal-popover,
+html.warm-dark .bui-cal-dropdown {
+  background-color: #1A1D1B;
+}
+
 /* Soft Pill Sidebar Hover Tooltip (Aligned Straight Right of Icon) */
 .sidebar-hover-pill-tooltip {
   position: fixed;
