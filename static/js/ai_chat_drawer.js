@@ -86,28 +86,135 @@
     _scrollBottom();
   }
 
-  function _showTypingIndicator() {
-    const box = document.getElementById('aiChatMessages');
-    if (!box) return null;
-    if (!box.querySelector('.ai-msg-row')) {
-      box.innerHTML = '';
-    }
-    const existing = document.getElementById('aiChatTypingRow');
-    if (existing) existing.remove();
+  let _thinkingCleanup = null;
 
-    const row = document.createElement('div');
-    row.id = 'aiChatTypingRow';
-    row.className = 'ai-msg-row flex items-start';
-    row.innerHTML = `
-      <div class="px-3.5 py-2.5 rounded-2xl rounded-tl-sm bg-[#F4F3EF] text-[#6F7C6B] text-xs font-bold flex items-center gap-1.5">
-        <span class="w-1.5 h-1.5 rounded-full bg-[#526F5D] animate-bounce" style="animation-delay:0ms"></span>
-        <span class="w-1.5 h-1.5 rounded-full bg-[#526F5D] animate-bounce" style="animation-delay:140ms"></span>
-        <span class="w-1.5 h-1.5 rounded-full bg-[#526F5D] animate-bounce" style="animation-delay:280ms"></span>
+  function _mountAgentThinking(variant = 'wave', label = 'Thinking') {
+    const bar = document.getElementById('aiAgentThinkingBar');
+    if (!bar) return null;
+    if (typeof _thinkingCleanup === 'function') {
+      _thinkingCleanup();
+      _thinkingCleanup = null;
+    }
+
+    const DOTS_GRID = 3;
+    const DOTS_SIZE = 4;
+    const DOTS_GAP = 2;
+    const DOTS_TICK_MS = 80;
+    const DOTS_FADE_MS = 220;
+    const DOTS_TRAIL = 0.3;
+    const DOTS_MIN_OPACITY = 0.12;
+    const DOTS_PHASE_STEP = 1 / 8;
+    const DOTS_SEED = [0.55, 0.3, 0.15, 0.85, 0.55, 0.3, 1, 0.85, 0.55];
+
+    const dotScalar = (mode, col, row) => {
+      const m = DOTS_GRID - 1;
+      if (mode === 'wave') {
+        return ((col + row) / (2 * m)) * (DOTS_GRID / (DOTS_GRID + 1));
+      }
+      const center = m / 2;
+      return (Math.atan2(row - center, col - center) / (Math.PI * 2) + 1) % 1;
+    };
+
+    const dotOpacities = (mode, phase) =>
+      Array.from({ length: DOTS_GRID * DOTS_GRID }, (_, i) => {
+        const s = dotScalar(mode, i % DOTS_GRID, Math.floor(i / DOTS_GRID));
+        const behind = (phase - s + 1) % 1;
+        const lit = Math.pow(Math.max(0, 1 - behind / DOTS_TRAIL), 1.5);
+        return DOTS_MIN_OPACITY + (1 - DOTS_MIN_OPACITY) * lit;
+      });
+
+    const reduced =
+      typeof window.matchMedia === 'function' &&
+      window.matchMedia('(prefers-reduced-motion: reduce)').matches;
+
+    let indicatorHtml = '';
+    if (variant === 'stars') {
+      const STAR_PERIOD_S = 1.4;
+      const STAR_SIZE = 14;
+      const STAR_COUNT = 5;
+      const STAR_LAYOUT = [
+        { x: 50, y: 46, scale: 1 },
+        { x: 18, y: 22, scale: 0.55 },
+        { x: 82, y: 26, scale: 0.45 },
+        { x: 78, y: 76, scale: 0.55 },
+        { x: 22, y: 78, scale: 0.4 },
+      ];
+      const STAR_PATH = 'M12 0C13 7 17 11 24 12C17 13 13 17 12 24C11 17 7 13 0 12C7 11 11 7 12 0Z';
+      const box = STAR_SIZE * 1.5;
+      const svgs = STAR_LAYOUT.slice(0, STAR_COUNT)
+        .map((star, i) => {
+          const size = STAR_SIZE * star.scale;
+          const delay = ((i * STAR_PERIOD_S * 0.7) / STAR_COUNT).toFixed(3);
+          return `<svg viewBox="0 0 24 24" class="bui-agent-thinking-star" style="width:${size}px;height:${size}px;left:${star.x}%;top:${star.y}%;margin-left:${-size / 2}px;margin-top:${-size / 2}px;animation-duration:${STAR_PERIOD_S}s;animation-delay:${delay}s;"><path d="${STAR_PATH}" fill="currentColor" /></svg>`;
+        })
+        .join('');
+      indicatorHtml = `<span aria-hidden="true" class="bui-agent-thinking-stars" style="width:${box}px;height:${box}px;">${svgs}</span>`;
+    } else if (variant === 'infinity') {
+      const INF_W = 32;
+      const INF_TRAIL = 11;
+      const INF_STROKE = 2.75;
+      const INF_DUR = 1.2;
+      const INF_PATH = 'M28 14C33 5 47 5 47 14C47 23 33 23 28 14C23 5 9 5 9 14C9 23 23 23 28 14Z';
+      indicatorHtml = `
+        <svg aria-hidden="true" viewBox="0 0 56 28" class="shrink-0" style="width:${INF_W}px;height:${INF_W / 2}px;margin:0 -4px;">
+          <path d="${INF_PATH}" fill="none" stroke="currentColor" stroke-width="${INF_STROKE}" opacity="0.15" />
+          <path d="${INF_PATH}" pathLength="100" fill="none" stroke="currentColor" stroke-width="${INF_STROKE}" stroke-linecap="round" stroke-dasharray="${INF_TRAIL} ${100 - INF_TRAIL}" class="bui-agent-thinking-comet" style="animation-duration:${INF_DUR}s;" />
+        </svg>`;
+    } else {
+      const cells = DOTS_SEED.map(
+        (op) =>
+          `<span class="bui-agent-thinking-dot" style="width:${DOTS_SIZE}px;height:${DOTS_SIZE}px;opacity:${op};transition:opacity ${DOTS_FADE_MS}ms ease;"></span>`
+      ).join('');
+      indicatorHtml = `<span aria-hidden="true" class="bui-agent-thinking-dots" style="grid-template-columns:repeat(${DOTS_GRID},${DOTS_SIZE}px);gap:${DOTS_GAP}px;">${cells}</span>`;
+    }
+
+    bar.innerHTML = `
+      <div class="bui-agent-thinking">
+        ${indicatorHtml}
+        <span class="bui-agent-thinking-label">${_esc(label)}</span>
+        <span class="bui-agent-thinking-timer">0.0s</span>
       </div>
     `;
-    box.appendChild(row);
-    _scrollBottom();
-    return row;
+    bar.classList.remove('hidden');
+
+    let dotsTimer = 0;
+    if ((variant === 'wave' || variant === 'spin') && !reduced) {
+      const dotEls = Array.from(bar.querySelectorAll('.bui-agent-thinking-dot'));
+      let phase = 0;
+      dotsTimer = window.setInterval(() => {
+        phase = (phase + DOTS_PHASE_STEP) % 1;
+        const ops = dotOpacities(variant, phase);
+        dotEls.forEach((d, idx) => {
+          d.style.opacity = String(ops[idx]);
+        });
+      }, DOTS_TICK_MS);
+    }
+
+    const timerEl = bar.querySelector('.bui-agent-thinking-timer');
+    const started = performance.now();
+    const secTimer = window.setInterval(() => {
+      if (timerEl) {
+        timerEl.textContent = `${((performance.now() - started) / 1000).toFixed(1)}s`;
+      }
+    }, 100);
+
+    const stop = () => {
+      if (dotsTimer) window.clearInterval(dotsTimer);
+      if (secTimer) window.clearInterval(secTimer);
+      bar.classList.add('hidden');
+      bar.innerHTML = '';
+      if (_thinkingCleanup === stop) _thinkingCleanup = null;
+    };
+    _thinkingCleanup = stop;
+    return { remove: stop };
+  }
+
+  function _showTypingIndicator() {
+    const box = document.getElementById('aiChatMessages');
+    if (box && !box.querySelector('.ai-msg-row')) {
+      box.innerHTML = '';
+    }
+    return _mountAgentThinking('wave', 'Thinking');
   }
 
   async function _loadHistory() {

@@ -1007,6 +1007,83 @@ html.warm-dark #aiChatToggleBtn.eyt-btn {
   border-color: transparent !important;
 }
 
+/* ==========================================================================
+   BOARDUI AGENT THINKING (Above AI Chat Composer)
+   ========================================================================== */
+.bui-agent-thinking {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  color: var(--soft-text-muted);
+}
+
+.bui-agent-thinking-dots {
+  display: grid;
+  flex-shrink: 0;
+}
+
+.bui-agent-thinking-dot {
+  border-radius: 1px;
+  background-color: currentColor;
+}
+
+.bui-agent-thinking-stars {
+  position: relative;
+  display: block;
+  flex-shrink: 0;
+}
+
+.bui-agent-thinking-star {
+  position: absolute;
+  animation: buiStarTwinkle 1.4s ease-in-out infinite;
+}
+
+.bui-agent-thinking-comet {
+  animation: buiInfinityComet 1.2s linear infinite;
+}
+
+.bui-agent-thinking-label {
+  font-size: 13px;
+  line-height: 18px;
+  font-weight: 500;
+  letter-spacing: -0.01em;
+  background: linear-gradient(110deg, var(--soft-text-muted) 25%, var(--soft-text) 50%, var(--soft-text-muted) 75%);
+  background-size: 220% 100%;
+  -webkit-background-clip: text;
+  background-clip: text;
+  color: transparent;
+  animation: buiLabelShimmer 1.6s linear infinite;
+}
+
+.bui-agent-thinking-timer {
+  font-family: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace;
+  font-size: 11px;
+  line-height: 16px;
+  font-variant-numeric: tabular-nums;
+  color: var(--soft-text-subtle);
+}
+
+@keyframes buiStarTwinkle {
+  0%, 100% {
+    transform: scale(0.25);
+    opacity: 0.18;
+  }
+  50% {
+    transform: scale(1);
+    opacity: 1;
+  }
+}
+
+@keyframes buiInfinityComet {
+  from { stroke-dashoffset: 0; }
+  to { stroke-dashoffset: -100; }
+}
+
+@keyframes buiLabelShimmer {
+  0% { background-position: 100% 0; }
+  100% { background-position: -120% 0; }
+}
+
 .ai-chat-drawer {
   position: fixed;
   top: max(env(safe-area-inset-top, 10px), 10px);
@@ -1829,8 +1906,15 @@ html.warm-dark .otp {
   .animate-pulse-subtle,
   .sparkle-particle,
   .skeleton,
-  .soft-card-enter {
+  .soft-card-enter,
+  .bui-agent-thinking-star,
+  .bui-agent-thinking-comet {
     animation: none !important;
+  }
+  .bui-agent-thinking-label {
+    animation: none !important;
+    background: none !important;
+    color: var(--soft-text-muted) !important;
   }
   ::view-transition-new(root) {
     animation: none !important;
