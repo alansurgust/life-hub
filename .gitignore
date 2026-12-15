@@ -1,0 +1,17 @@
+.env
+.env.*
+*.db
+*.db-wal
+*.db-shm
+*.bak
+*.key
+*.pem
+*.p12
+*.pfx
+.github_token
+.git_mirror/
+__pycache__/
+*.py[cod]
+.pytest_cache/
+versions/
+update/

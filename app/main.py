@@ -1,0 +1,5825 @@
+from __future__ import annotations
+
+import os
+import sys
+import time
+import uuid
+import hmac
+import hashlib
+import secrets
+import threading
+import io
+import csv
+import json
+import socket
+import sqlite3
+import ipaddress
+import urllib.parse
+import logging
+import datetime
+import calendar
+from contextlib import asynccontextmanager
+from typing import Any, Dict, List, Optional, Tuple
+import asyncio
+from pydantic import BaseModel
+from fastapi import FastAPI, UploadFile, File, Form, Query, HTTPException, Depends, WebSocket, WebSocketDisconnect, Request
+from fastapi.middleware.cors import CORSMiddleware
+from fastapi.middleware.gzip import GZipMiddleware
+from fastapi.staticfiles import StaticFiles
+from fastapi.responses import FileResponse, StreamingResponse, JSONResponse, HTMLResponse
+
+from app.core.sync_helpers import (
+    exec_chunked_batch,
+    export_extra_sync_tables,
+    import_extra_sync_tables,
+    is_secret_setting_key,
+)
+from app.routers.system_health import record_worker_heartbeat
+
+from app.database import (
+    get_db_connection, init_db, migrate_categories_to_english, ensure_opening_balance,
+    ensure_initial_subscriptions, is_turso_enabled, get_db_status,
+    cache_get, cache_set, cache_invalidate
+)
+from app.models import (
+    TransactionCreate, TransactionUpdate, SettingsUpdate, RawTextUpload, UserRuleCreate, CategoryUpdate,
+    TodoCreate, TodoUpdate, TodoStatusUpdate, HabitCreate, HabitUpdate, JournalEntryCreate,
+    PinLoginRequest, SePaySyncRequest
+)
+from app.parsers.csv_parser import parse_csv_statement
+from app.parsers.excel_parser import parse_excel_statement
+from app.parsers.pdf_parser import parse_pdf_statement
+from app.parsers.text_parser import parse_raw_text_statement
+from app.parsers.normalizer import parse_vietnamese_date, is_duplicate_transaction
+from app.ai.categorizer import batch_categorize_transactions, learn_user_rule
+
+logging.basicConfig(level=logging.INFO)
+logger = logging.getLogger(__name__)
+
+
+def _row_get(row: Any, key: str, default: Any = None) -> Any:
+    """Safe column lookup compatible with both sqlite3.Row and TursoRow."""
+    if row is None:
+        return default
+    if isinstance(row, dict):
+        val = row.get(key, default)
+        return default if val is None else val
+    try:
+        if key in row.keys():
+            val = row[key]
+            return default if val is None else val
+    except Exception:
+        pass
+    return default
+
+
+def _norm_sync_ts(ts: Any) -> str:
+    """Normalize SQLite CURRENT_TIMESTAMP (' ') and ISO-8601 ('T', +07:00/Z) to sortable UTC '%Y-%m-%d %H:%M:%S'."""
+    s = str(ts or "").strip()
+    if not s:
+        return ""
+    try:
+        iso_in = s[:-1] + "+00:00" if s.endswith("Z") else s
+        dt = datetime.datetime.fromisoformat(iso_in)
+        if dt.tzinfo is not None:
+            dt = dt.astimezone(datetime.timezone.utc).replace(tzinfo=None)
+        return dt.strftime("%Y-%m-%d %H:%M:%S")
+    except Exception:
+        cleaned = s.replace("T", " ").split(".", 1)[0].split("+", 1)[0].strip()
+        return cleaned[:19]
+access_logger = logging.getLogger("life_hub.access")
+
+
+def _read_app_version() -> str:
+    try:
+        v_path = os.path.join(os.path.dirname(os.path.dirname(__file__)), "VERSION")
+        if os.path.exists(v_path):
+            with open(v_path, "r", encoding="utf-8") as fp:
+                val = fp.read().strip()
+                if val:
+                    return val
+    except Exception:
+        pass
+    return "2.84.0"
+
+
+APP_VERSION = _read_app_version()
+_BACKGROUND_TASKS: set = set()
+
+
+def _spawn_bg_task(coro) -> asyncio.Task:
+    task = asyncio.create_task(coro)
+    _BACKGROUND_TASKS.add(task)
+    task.add_done_callback(_BACKGROUND_TASKS.discard)
+    return task
+
+
+@asynccontextmanager
+async def _app_lifespan(fastapi_app: FastAPI):
+    await asyncio.to_thread(init_db)
+    await _on_startup_tasks()
+    try:
+        yield
+    finally:
+        for t in list(_BACKGROUND_TASKS):
+            t.cancel()
+        if _BACKGROUND_TASKS:
+            await asyncio.gather(*list(_BACKGROUND_TASKS), return_exceptions=True)
+        _BACKGROUND_TASKS.clear()
+
+
+# Keep fast local test/CLI import behavior while avoiding blocking Render cloud cold-start at import time
+if not (os.environ.get("RENDER") or os.environ.get("IS_CLOUD") or os.environ.get("DB_PATH") == "/data/expense_data.db"):
+    init_db()
+
+# Vietnam Standard Time (UTC+7) for all operations across both Desktop and Cloud
+VN_TZ = datetime.timezone(datetime.timedelta(hours=7))
+
+def get_vn_now():
+    return datetime.datetime.now(VN_TZ)
+
+def get_vn_today():
+    return get_vn_now().date()
+
+app = FastAPI(title="Finance - Quản Lý & Thống Kê Chi Tiêu AI", version=APP_VERSION, lifespan=_app_lifespan)
+
+from app.routers.budgets import router as budgets_router
+from app.routers.backup import router as backup_router
+from app.routers.subscriptions import router as subscriptions_router
+from app.routers.telegram import router as telegram_router
+from app.routers.calendar import router as calendar_router
+from app.routers.journal import router as journal_router
+from app.routers.finance_extras import router as finance_extras_router
+from app.routers.hust_academic import router as hust_academic_router
+from app.routers.location import router as location_router
+from app.routers.commute import router as commute_router
+from app.routers.health import router as health_router
+from app.routers.system_health import router as system_health_router
+from app.routers.planner import router as planner_router
+from app.routers.auth_utils import _hash_pin, _verify_pin
+
+app.include_router(budgets_router)
+app.include_router(backup_router)
+app.include_router(subscriptions_router)
+app.include_router(telegram_router)
+app.include_router(calendar_router)
+app.include_router(journal_router)
+app.include_router(finance_extras_router)
+app.include_router(hust_academic_router)
+app.include_router(location_router)
+app.include_router(commute_router)
+app.include_router(health_router)
+app.include_router(system_health_router)
+app.include_router(planner_router)
+
+# Enable CORS with explicit trusted origins
+_cors_origins = [
+    origin.strip()
+    for origin in os.environ.get(
+        "CORS_ALLOWED_ORIGINS",
+        "https://surgust.io.vn,http://localhost:8000,http://127.0.0.1:8000,http://localhost:3000",
+    ).split(",")
+    if origin.strip()
+]
+app.add_middleware(
+    CORSMiddleware,
+    allow_origins=_cors_origins,
+    allow_credentials=True,
+    allow_methods=["GET", "POST", "PUT", "PATCH", "DELETE", "OPTIONS"],
+    allow_headers=["Content-Type", "Authorization", "X-API-Key", "X-Request-ID"],
+)
+app.add_middleware(GZipMiddleware, minimum_size=500)
+
+_CSP_HEADER = (
+    "default-src 'self'; "
+    "script-src 'self' 'unsafe-inline' 'unsafe-eval' https://cdn.jsdelivr.net https://unpkg.com https://cdnjs.cloudflare.com https://cdn.tailwindcss.com; "
+    "style-src 'self' 'unsafe-inline' https://fonts.googleapis.com https://cdn.jsdelivr.net https://unpkg.com https://cdnjs.cloudflare.com; "
+    "font-src 'self' data: https://fonts.gstatic.com https://cdn.jsdelivr.net https://cdnjs.cloudflare.com; "
+    "img-src 'self' data: blob: https: http:; "
+    "media-src 'self' data: blob: https:; "
+    "connect-src 'self' wss: ws: https:; "
+    "frame-ancestors 'none'"
+)
+
+
+# Prevent phones / home-screen PWAs from serving stale HTML, attach security headers & structured access log
+@app.middleware("http")
+async def no_stale_cache_middleware(request: Request, call_next):
+    req_id = (request.headers.get("X-Request-ID") or "").strip() or uuid.uuid4().hex[:12]
+    start_ts = time.perf_counter()
+    response = await call_next(request)
+    elapsed_ms = round((time.perf_counter() - start_ts) * 1000.0, 2)
+
+    path = request.url.path
+    if path == "/" or path.endswith(".html") or path.endswith("manifest.json") or path.endswith("sw.js"):
+        response.headers["Cache-Control"] = "no-store, no-cache, must-revalidate, max-age=0"
+        response.headers["Pragma"] = "no-cache"
+        response.headers["Expires"] = "0"
+    elif path.startswith("/static/vendor/") or (path.startswith("/static/") and "v" in request.query_params):
+        response.headers["Cache-Control"] = "public, max-age=31536000, immutable"
+    elif path.startswith("/static/") and (path.endswith(".js") or path.endswith(".css")):
+        response.headers["Cache-Control"] = "no-cache, must-revalidate"
+
+    response.headers["X-Request-ID"] = req_id
+    response.headers["X-Content-Type-Options"] = "nosniff"
+    response.headers["X-Frame-Options"] = "DENY"
+    response.headers["Referrer-Policy"] = "strict-origin-when-cross-origin"
+    response.headers["Content-Security-Policy"] = _CSP_HEADER
+
+    if path.startswith("/api/"):
+        access_logger.info(json.dumps({
+            "ts": get_vn_now().isoformat(),
+            "level": "INFO",
+            "req_id": req_id,
+            "method": request.method,
+            "path": path,
+            "status": response.status_code,
+            "ms": elapsed_ms,
+        }))
+    return response
+
+# ================= PIN LOCK SECURITY & HEALTHCHECK =================
+PIN_COOKIE_NAME = "lh_auth"
+_PIN_FAIL_LOG: Dict[str, List[float]] = {}
+_PIN_GLOBAL_CACHE: Tuple[int, float] = (0, 0.0)
+_MAX_PIN_TRACKED_IPS = 2048
+_GLOBAL_PIN_FAIL_WINDOW = 300.0
+_GLOBAL_PIN_COOLDOWN_AFTER = 20
+
+
+def _get_configured_pin() -> Tuple[str, str]:
+    env_pin = os.environ.get("APP_PIN", "").strip()
+    if env_pin:
+        return env_pin, "env"
+    cached = cache_get("auth:app_pin")
+    if cached is not None:
+        return cached
+    try:
+        conn = get_db_connection()
+        c = conn.cursor()
+        c.execute("SELECT value FROM settings WHERE key = 'app_pin'")
+        row = c.fetchone()
+        conn.close()
+        db_pin = (row["value"] if row and row["value"] else "").strip()
+        res = (db_pin, "db") if db_pin else ("", "none")
+        cache_set("auth:app_pin", res, ttl_sec=60.0)
+        return res
+    except Exception:
+        pass
+    return "", "none"
+
+
+_PIN_SESSION_TTL_SEC = 30 * 86400
+_RUNTIME_SESSION_SECRET_CACHE: Optional[str] = None
+_RUNTIME_SESSION_SECRET_LOCK = threading.Lock()
+
+
+def _get_or_create_db_session_secret() -> str:
+    global _RUNTIME_SESSION_SECRET_CACHE
+    if _RUNTIME_SESSION_SECRET_CACHE:
+        return _RUNTIME_SESSION_SECRET_CACHE
+    with _RUNTIME_SESSION_SECRET_LOCK:
+        if _RUNTIME_SESSION_SECRET_CACHE:
+            return _RUNTIME_SESSION_SECRET_CACHE
+        conn = get_db_connection()
+        try:
+            row = conn.execute("SELECT value FROM settings WHERE key = 'app_session_secret'").fetchone()
+            val = str(row[0] or "").strip() if row else ""
+            if not val:
+                val = secrets.token_hex(32)
+                conn.execute(
+                    "INSERT INTO settings (key, value) VALUES ('app_session_secret', ?) "
+                    "ON CONFLICT(key) DO UPDATE SET value = excluded.value",
+                    (val,),
+                )
+                conn.commit()
+            _RUNTIME_SESSION_SECRET_CACHE = val
+            return val
+        finally:
+            conn.close()
+
+
+def _get_session_secret(pin: str) -> bytes:
+    env_secret = os.environ.get("APP_SESSION_SECRET", "").strip()
+    if env_secret:
+        return f"{env_secret}:{pin}".encode("utf-8")
+    db_secret = _get_or_create_db_session_secret()
+    return f"{db_secret}:{pin}".encode("utf-8")
+
+
+def _make_pin_token(pin: str, issued_at: Optional[int] = None) -> str:
+    ts = int(issued_at if issued_at is not None else time.time())
+    sig = hmac.new(_get_session_secret(pin), f"{ts}".encode("utf-8"), hashlib.sha256).hexdigest()
+    return f"{ts}.{sig}"
+
+
+def _is_cookie_valid(cookie_val: Optional[str], pin: str) -> bool:
+    if not pin:
+        return True
+    if not cookie_val or "." not in cookie_val:
+        return False
+    parts = cookie_val.split(".", 1)
+    if len(parts) == 2 and parts[0].isdigit():
+        ts = int(parts[0])
+        now_s = int(time.time())
+        if now_s - ts > _PIN_SESSION_TTL_SEC or ts > now_s + 300:
+            return False
+        expected = _make_pin_token(pin, issued_at=ts)
+        return hmac.compare_digest(cookie_val, expected)
+    return False
+
+
+def _get_client_ip(request: Request) -> str:
+    # Behind trusted reverse proxy (Render/Cloudflare), the proxy appends the real client hop at the end;
+    # never trust caller-controlled leftmost hops[0] or X-Real-IP when client host exists.
+    xff = (request.headers.get("X-Forwarded-For") or "").strip()
+    if xff:
+        hops = [h.strip() for h in xff.split(",") if h.strip()]
+        if hops:
+            return hops[-1]
+    if request.client and request.client.host:
+        return request.client.host
+    x_real = (request.headers.get("X-Real-IP") or "").strip()
+    if x_real:
+        return x_real
+    return "unknown"
+
+
+@app.middleware("http")
+async def pin_auth_middleware(request: Request, call_next):
+    path = request.url.path
+    if not path.startswith("/api/"):
+        return await call_next(request)
+
+    exempt_paths = {"/api/health", "/api/webhook/sepay", "/api/webhook/telegram", "/api/webhook/location", "/api/webhook/health", "/api/auth/status", "/api/auth/login", "/api/auth/logout"}
+    if path in exempt_paths:
+        return await call_next(request)
+
+    pin, _ = await asyncio.to_thread(_get_configured_pin)
+    if not pin:
+        return await call_next(request)
+
+    cookie_val = request.cookies.get(PIN_COOKIE_NAME)
+    if not _is_cookie_valid(cookie_val, pin):
+        return JSONResponse({"detail": "PIN required", "locked": True}, status_code=401)
+
+    return await call_next(request)
+
+@app.api_route("/api/health", methods=["GET", "HEAD"])
+def health_check():
+    return {
+        "status": "ok",
+        "version": APP_VERSION,
+        "timestamp": get_vn_now().isoformat(),
+    }
+
+@app.get("/api/auth/status")
+def auth_status(request: Request):
+    pin, source = _get_configured_pin()
+    cookie_val = request.cookies.get(PIN_COOKIE_NAME)
+    return {
+        "pin_enabled": bool(pin),
+        "authenticated": _is_cookie_valid(cookie_val, pin),
+        "pin_source": source
+    }
+
+def _load_persisted_pin_lock_state() -> Tuple[int, float]:
+    try:
+        conn = get_db_connection()
+        try:
+            row = conn.execute("SELECT value FROM settings WHERE key = 'pin_global_lockout'").fetchone()
+            if row and row["value"]:
+                obj = json.loads(row["value"])
+                return int(obj.get("count") or 0), float(obj.get("until") or 0.0)
+        finally:
+            conn.close()
+    except Exception:
+        pass
+    return 0, 0.0
+
+
+def _save_persisted_pin_lock_state(fail_count: int, until_epoch: float) -> None:
+    try:
+        conn = get_db_connection()
+        try:
+            payload = json.dumps({"count": int(fail_count), "until": float(until_epoch)})
+            conn.execute(
+                "INSERT INTO settings (key, value) VALUES ('pin_global_lockout', ?) ON CONFLICT(key) DO UPDATE SET value = excluded.value",
+                (payload,),
+            )
+            conn.commit()
+        finally:
+            conn.close()
+    except Exception:
+        pass
+
+
+def _evict_pin_fail_log(now_ts: float, window_sec: float) -> None:
+    for ip_k in list(_PIN_FAIL_LOG.keys()):
+        fresh = [t for t in _PIN_FAIL_LOG[ip_k] if now_ts - t < window_sec]
+        if fresh:
+            _PIN_FAIL_LOG[ip_k] = fresh
+        else:
+            _PIN_FAIL_LOG.pop(ip_k, None)
+    while len(_PIN_FAIL_LOG) > _MAX_PIN_TRACKED_IPS:
+        oldest_ip = min(_PIN_FAIL_LOG.keys(), key=lambda k: (_PIN_FAIL_LOG[k][-1] if _PIN_FAIL_LOG[k] else 0.0))
+        _PIN_FAIL_LOG.pop(oldest_ip, None)
+
+
+def _check_pin_rate_limit(client_ip: str, window_sec: float = 300.0, max_attempts: int = 5) -> None:
+    global _PIN_GLOBAL_CACHE
+    now_ts = time.monotonic()
+    _evict_pin_fail_log(now_ts, window_sec)
+    fails = _PIN_FAIL_LOG.get(client_ip, [])
+    if len(fails) >= max_attempts:
+        raise HTTPException(status_code=429, detail="Quá nhiều lần nhập sai PIN. Vui lòng thử lại sau 5 phút.")
+    g_count, g_until = _PIN_GLOBAL_CACHE
+    if g_count == 0 and g_until == 0.0 and len(fails) > 0:
+        g_count, g_until = _load_persisted_pin_lock_state()
+        _PIN_GLOBAL_CACHE = (g_count, g_until)
+    if g_until > time.time() and g_count >= _GLOBAL_PIN_COOLDOWN_AFTER:
+        raise HTTPException(status_code=429, detail="Hệ thống tạm khóa xác thực do quá nhiều lần thử sai. Vui lòng thử lại sau.")
+
+
+def _record_pin_failure(client_ip: str, window_sec: float = 300.0) -> None:
+    global _PIN_GLOBAL_CACHE
+    now_ts = time.monotonic()
+    _evict_pin_fail_log(now_ts, window_sec)
+    fails = [t for t in _PIN_FAIL_LOG.get(client_ip, []) if now_ts - t < window_sec]
+    fails.append(now_ts)
+    _PIN_FAIL_LOG[client_ip] = fails
+    g_count, _ = _PIN_GLOBAL_CACHE
+    new_count = g_count + 1
+    cooldown_sec = min(900.0, 60.0 * (2 ** max(0, new_count - _GLOBAL_PIN_COOLDOWN_AFTER))) if new_count >= _GLOBAL_PIN_COOLDOWN_AFTER else 0.0
+    until_ep = (time.time() + cooldown_sec) if cooldown_sec else 0.0
+    _PIN_GLOBAL_CACHE = (new_count, until_ep)
+    if new_count >= 5:
+        _save_persisted_pin_lock_state(new_count, until_ep)
+
+
+def _clear_pin_failures(client_ip: str) -> None:
+    global _PIN_GLOBAL_CACHE
+    _PIN_FAIL_LOG.pop(client_ip, None)
+    was_persisted = _PIN_GLOBAL_CACHE[0] >= 5 or _PIN_GLOBAL_CACHE[1] > 0.0
+    _PIN_GLOBAL_CACHE = (0, 0.0)
+    if was_persisted:
+        _save_persisted_pin_lock_state(0, 0.0)
+
+
+@app.post("/api/auth/login")
+def auth_login(payload: PinLoginRequest, request: Request):
+    client_ip = _get_client_ip(request)
+    _check_pin_rate_limit(client_ip)
+
+    pin, _ = _get_configured_pin()
+    if not pin:
+        return {"status": "ok", "pin_enabled": False}
+    if not _verify_pin(payload.pin, pin):
+        _record_pin_failure(client_ip)
+        raise HTTPException(status_code=401, detail="Incorrect PIN")
+    _clear_pin_failures(client_ip)
+    resp = JSONResponse({"status": "ok", "authenticated": True})
+    resp.set_cookie(
+        key=PIN_COOKIE_NAME,
+        value=_make_pin_token(pin),
+        max_age=30 * 86400,
+        httponly=True,
+        samesite="lax",
+        secure=is_cloud_instance(),
+        path="/"
+    )
+    return resp
+
+@app.post("/api/auth/logout")
+def auth_logout():
+    resp = JSONResponse({"status": "ok", "authenticated": False})
+    resp.delete_cookie(
+        key=PIN_COOKIE_NAME,
+        path="/",
+        httponly=True,
+        samesite="lax",
+        secure=is_cloud_instance(),
+    )
+    return resp
+
+# ================= REALTIME WEBSOCKET SYNC MANAGER =================
+class HabitToggleDelta(BaseModel):
+    habit_name: str
+    date: str
+    status: Optional[int] = None # 1 = done, 0 = undone, None = toggle
+
+class TodoToggleDelta(BaseModel):
+    title: str
+    due_date: str
+    status: Optional[str] = None # "completed" | "pending"
+
+class RealtimeSyncManager:
+    def __init__(self):
+        self.active_connections: list[WebSocket] = []
+        self.loop = None
+
+    async def connect(self, websocket: WebSocket):
+        await websocket.accept()
+        self.active_connections.append(websocket)
+        try:
+            self.loop = asyncio.get_running_loop()
+        except Exception:
+            pass
+        logger.info(f"[WS-Sync] Client connected. Total active: {len(self.active_connections)}")
+
+    def disconnect(self, websocket: WebSocket):
+        if websocket in self.active_connections:
+            self.active_connections.remove(websocket)
+            logger.info(f"[WS-Sync] Client disconnected. Total active: {len(self.active_connections)}")
+
+    async def _broadcast_async(self, message: dict):
+        for connection in list(self.active_connections):
+            try:
+                await connection.send_json(message)
+            except Exception:
+                self.disconnect(connection)
+
+    def broadcast(self, message: dict):
+        source = message.get("source", "")
+        if message.get("event") == "data_changed":
+            cache_invalidate("stats:")
+            cache_invalidate("auth:")
+            if source not in ("import_sync", "cloud_pull", "cloud_sync", "gist_restore") and not is_turso_enabled():
+                try:
+                    from app.cloud_persistence import schedule_gist_backup
+                    schedule_gist_backup(export_sync_data, delay_sec=0.5)
+                except Exception as ex:
+                    logger.debug(f"[WS-Sync] Gist backup error: {ex}")
+
+            # If running locally on laptop without Turso, push fresh state to Render Cloud in background
+            if source not in ("import_sync", "cloud_pull", "cloud_sync", "gist_restore") and not is_cloud_instance() and not is_turso_enabled():
+                try:
+                    schedule_cloud_push(delay_sec=1.0)
+                except Exception as ex:
+                    logger.debug(f"[Auto Cloud Push] Schedule error: {ex}")
+
+        if not self.active_connections:
+            return
+        try:
+            if self.loop and self.loop.is_running():
+                asyncio.run_coroutine_threadsafe(self._broadcast_async(message), self.loop)
+            else:
+                loop = asyncio.get_event_loop()
+                if loop.is_running():
+                    asyncio.create_task(self._broadcast_async(message))
+        except Exception as e:
+            logger.debug(f"[WS-Sync] Broadcast error: {e}")
+
+def is_cloud_instance() -> bool:
+    return bool(
+        os.environ.get("RENDER")
+        or os.environ.get("IS_CLOUD")
+        or os.environ.get("DB_PATH") == "/data/expense_data.db"
+        or sys.platform != "win32"
+    )
+
+
+def _exec_batch_results(conn, statements: List[Tuple[str, Tuple[Any, ...]]]) -> List[List[Any]]:
+    """Run multiple SELECT queries in 1 Turso pipeline HTTP call (or sequentially on SQLite)."""
+    if hasattr(conn, "execute_batch_results"):
+        return conn.execute_batch_results(statements)
+    c = conn.cursor()
+    out: List[List[Any]] = []
+    for sql, params in statements:
+        c.execute(sql, params)
+        out.append(c.fetchall())
+    return out
+
+
+def _get_allowed_sync_hosts() -> set:
+    raw = os.environ.get("ALLOWED_SYNC_HOSTS", "surgust.io.vn,life-hub-cv9l.onrender.com")
+    return {h.strip().lower() for h in raw.split(",") if h.strip()}
+
+
+def _is_forbidden_ip(ip_str: str) -> bool:
+    try:
+        ip_obj = ipaddress.ip_address(ip_str)
+        return (
+            ip_obj.is_private
+            or ip_obj.is_loopback
+            or ip_obj.is_link_local
+            or ip_obj.is_multicast
+            or ip_obj.is_reserved
+            or ip_obj.is_unspecified
+        )
+    except ValueError:
+        return False
+
+
+def _validate_sync_cloud_url(cloud_url: str) -> str:
+    """Validate cloud_url against HTTPS-only, host allowlist, and private/loopback IP SSRF guards."""
+    raw = (cloud_url or "").strip().rstrip("/")
+    parsed = urllib.parse.urlparse(raw)
+    if parsed.scheme.lower() != "https":
+        raise HTTPException(status_code=400, detail="cloud_url must use https://")
+    if parsed.username or parsed.password:
+        raise HTTPException(status_code=400, detail="cloud_url must not contain credentials")
+    host = (parsed.hostname or "").strip().lower()
+    if not host:
+        raise HTTPException(status_code=400, detail="Invalid cloud_url hostname")
+    if _is_forbidden_ip(host):
+        raise HTTPException(status_code=400, detail="Private or loopback sync host is not allowed")
+    allowed_hosts = _get_allowed_sync_hosts()
+    if host not in allowed_hosts:
+        raise HTTPException(status_code=400, detail=f"Sync host '{host}' is not in ALLOWED_SYNC_HOSTS")
+    # Resolve DNS to prevent DNS-rebinding or allowlisted host pointing at internal/private IPs
+    try:
+        infos = socket.getaddrinfo(host, parsed.port or 443, type=socket.SOCK_STREAM)
+        for info in infos:
+            resolved_ip = info[4][0]
+            if _is_forbidden_ip(resolved_ip):
+                raise HTTPException(status_code=400, detail="Sync host resolves to a private or loopback IP")
+    except HTTPException:
+        raise
+    except OSError:
+        # DNS may be temporarily unavailable in offline/unit-test environments for an allowlisted host
+        pass
+    return f"https://{parsed.netloc}"
+
+_cloud_push_timer = None
+_cloud_push_lock = threading.Lock()
+
+def schedule_cloud_push(delay_sec: float = 1.0):
+    global _cloud_push_timer
+    with _cloud_push_lock:
+        if _cloud_push_timer is not None:
+            try:
+                _cloud_push_timer.cancel()
+            except Exception:
+                pass
+
+        def _do_push():
+            try:
+                conn = get_db_connection()
+                c = conn.cursor()
+                c.execute("SELECT value FROM settings WHERE key = 'cloud_run_url'")
+                row = c.fetchone()
+                conn.close()
+                cloud_url = (row["value"] if row and row["value"] else "https://life-hub-cv9l.onrender.com").strip().rstrip("/")
+                if cloud_url:
+                    cloud_url = _validate_sync_cloud_url(cloud_url)
+                    import httpx
+                    local_data = export_sync_data()
+                    r = httpx.post(f"{cloud_url}/api/sync/import-data", json=local_data, timeout=30.0)
+                    if r.status_code == 200:
+                        logger.info("⚡ [Auto Cloud Push] Successfully pushed local data to Cloud!")
+            except Exception as e:
+                logger.debug(f"[Auto Cloud Push] Push error: {e}")
+
+        _cloud_push_timer = threading.Timer(delay_sec, _do_push)
+        _cloud_push_timer.daemon = True
+        _cloud_push_timer.start()
+
+sync_manager = RealtimeSyncManager()
+
+async def _run_worker_job(job_name: str, coro, timeout_sec: float = 45.0):
+    try:
+        res = await asyncio.wait_for(coro, timeout=timeout_sec)
+        record_worker_heartbeat(job_name, ok=True)
+        return res
+    except asyncio.TimeoutError:
+        record_worker_heartbeat(job_name, ok=False, error=f"timeout after {timeout_sec}s")
+        logger.warning(f"[Worker:{job_name}] Timed out after {timeout_sec}s")
+    except asyncio.CancelledError:
+        raise
+    except Exception as exc:
+        record_worker_heartbeat(job_name, ok=False, error=str(exc))
+        logger.warning(f"[Worker:{job_name}] Failed: {exc}", exc_info=True)
+    return None
+
+
+async def _on_startup_tasks():
+    # Store running event loop for threadsafe broadcast
+    try:
+        sync_manager.loop = asyncio.get_running_loop()
+    except Exception:
+        pass
+
+    # If Turso is active and already populated, it is the source of truth (skip Gist overwrite on boot)
+    should_restore_gist = True
+    if is_turso_enabled():
+        try:
+            def _check_turso_populated():
+                conn = get_db_connection()
+                try:
+                    row = conn.execute(
+                        "SELECT (SELECT COUNT(*) FROM transactions) + (SELECT COUNT(*) FROM subscriptions) + (SELECT COUNT(*) FROM notes) AS cnt"
+                    ).fetchone()
+                    return bool(row and (row[0] or 0) > 0)
+                finally:
+                    conn.close()
+
+            if await asyncio.to_thread(_check_turso_populated):
+                should_restore_gist = False
+                logger.info("⚡ [Boot Sync] Turso Cloud SQLite active with existing data; skipping Gist boot restore.")
+        except Exception as e:
+            logger.warning(f"Turso startup check warning: {e}")
+
+    if should_restore_gist:
+        try:
+            from app.cloud_persistence import load_data_from_gist
+            gist_data = await asyncio.to_thread(load_data_from_gist)
+            if gist_data:
+                res = await asyncio.to_thread(import_sync_data, gist_data)
+                logger.info(f"⚡ [Boot Sync] Restored latest state from GitHub Gist! (changes: {res.get('changes_count', 0)})")
+        except Exception as e:
+            logger.warning(f"Failed to load from Gist on startup: {e}")
+
+    if os.environ.get("GWORKSPACE_WEBHOOK_URL", "").strip():
+        async def _boot_calendar_sync():
+            await asyncio.sleep(3)
+            from app.routers.calendar import sync_google_calendar_to_turso
+            await _run_worker_job("boot_calendar_sync", sync_google_calendar_to_turso(), timeout_sec=45.0)
+
+        _spawn_bg_task(_boot_calendar_sync())
+
+    # If running locally on PC without Turso, maintain a background connection to Cloud WebSocket
+    if not is_cloud_instance() and not is_turso_enabled():
+        async def _initial_pc_cloud_sync():
+            try:
+                await asyncio.sleep(1.0)
+                pull_res = await asyncio.to_thread(pull_from_cloud, {"cloud_url": "https://life-hub-cv9l.onrender.com"})
+                if isinstance(pull_res, dict) and pull_res.get("changes_count", 0) > 0:
+                    await sync_manager._broadcast_async({"event": "data_changed", "source": "cloud_sync", "changes_count": pull_res.get("changes_count", 0)})
+                schedule_cloud_push(delay_sec=1.5)
+            except Exception as e:
+                logger.warning(f"[Initial PC Cloud Sync] Warning: {e}")
+        _spawn_bg_task(_initial_pc_cloud_sync())
+
+        async def _cloud_ws_worker():
+            import websockets
+            cloud_ws_url = "wss://life-hub-cv9l.onrender.com/ws/sync"
+            retry_delay = 2
+            while True:
+                try:
+                    logger.info(f"[Cloud Listener] Connecting to Cloud WebSocket: {cloud_ws_url}")
+                    async with websockets.connect(cloud_ws_url, ping_interval=20, ping_timeout=20) as ws:
+                        logger.info("[Cloud Listener] Connected to Cloud WebSocket successfully!")
+                        retry_delay = 2
+                        async for raw_msg in ws:
+                            try:
+                                msg = json.loads(raw_msg)
+                                if msg.get("event") == "data_changed" and msg.get("source") not in ("import_sync", "cloud_pull", "cloud_sync", "gist_restore"):
+                                    logger.info("[Cloud Listener] Cloud data changed! Pulling to local SQLite...")
+                                    pull_res = await asyncio.to_thread(pull_from_cloud, {"cloud_url": "https://life-hub-cv9l.onrender.com"})
+                                    if isinstance(pull_res, dict) and pull_res.get("changes_count", 0) > 0:
+                                        await sync_manager._broadcast_async({"event": "data_changed", "source": "cloud_sync", "changes_count": pull_res.get("changes_count", 0)})
+                            except Exception as ex:
+                                logger.warning(f"[Cloud Listener] Message handle error: {ex}")
+                except asyncio.CancelledError:
+                    raise
+                except Exception as conn_err:
+                    logger.debug(f"[Cloud Listener] Reconnecting in {retry_delay}s... ({conn_err})")
+                    await asyncio.sleep(retry_delay)
+                    retry_delay = min(retry_delay * 1.5, 30)
+
+        _spawn_bg_task(_cloud_ws_worker())
+    elif is_cloud_instance():
+        async def _cloud_keep_alive_worker():
+            import httpx
+            await asyncio.sleep(120)
+            while True:
+                try:
+                    async with httpx.AsyncClient(timeout=15.0) as client:
+                        await client.get("https://surgust.io.vn/api/health")
+                    record_worker_heartbeat("keep_alive", ok=True)
+                except asyncio.CancelledError:
+                    raise
+                except Exception as ka_err:
+                    record_worker_heartbeat("keep_alive", ok=False, error=str(ka_err))
+                    logger.warning(f"[Keep-Alive] Self-ping error: {ka_err}")
+                await asyncio.sleep(600)
+
+        _spawn_bg_task(_cloud_keep_alive_worker())
+
+        if os.environ.get("TELEGRAM_BOT_TOKEN", "").strip():
+            async def _register_tg_webhook_on_boot():
+                await asyncio.sleep(5)
+                from app.ai.telegram_bot import register_telegram_webhook
+                await _run_worker_job("tg_webhook_boot", register_telegram_webhook(), timeout_sec=30.0)
+
+            _spawn_bg_task(_register_tg_webhook_on_boot())
+
+            if os.environ.get("TELEGRAM_ALLOWED_CHAT_ID", "").strip():
+                async def _reminder_worker():
+                    await asyncio.sleep(30)
+                    tick = 0
+                    while True:
+                        from app.ai.telegram_bot import (
+                            check_and_send_subscription_reminders,
+                            check_and_send_daily_briefings,
+                            check_and_send_birthday_reminders,
+                            check_and_send_vocab_review,
+                            check_and_send_weekly_digest,
+                            check_and_send_important_gmail,
+                            check_and_send_debt_reminders,
+                            check_and_send_quick_reminders,
+                            check_and_send_calendar_reminders,
+                        )
+                        from app.routers.budgets import check_and_send_budget_alerts
+                        from app.routers.backup import check_and_run_nightly_backup
+                        from app.ai.daily_journal import check_and_run_midday_journal
+
+                        await _run_worker_job("sub_reminders", check_and_send_subscription_reminders(), timeout_sec=30.0)
+                        await _run_worker_job("daily_briefings", check_and_send_daily_briefings(), timeout_sec=45.0)
+                        await _run_worker_job("birthday_reminders", check_and_send_birthday_reminders(), timeout_sec=30.0)
+                        await _run_worker_job("budget_alerts", check_and_send_budget_alerts(), timeout_sec=30.0)
+
+                        async def _nightly_backup_job():
+                            snapshot_holder: Dict[str, Any] = {}
+
+                            def _cached_export() -> Dict[str, Any]:
+                                if "data" not in snapshot_holder:
+                                    snapshot_holder["data"] = export_sync_data()
+                                return snapshot_holder["data"]
+
+                            ran_nightly = await check_and_run_nightly_backup(_cached_export)
+                            if ran_nightly and is_turso_enabled():
+                                from app.cloud_persistence import save_data_to_gist_sync
+                                snap = snapshot_holder.get("data") or await asyncio.to_thread(export_sync_data)
+                                await asyncio.to_thread(save_data_to_gist_sync, snap)
+
+                        await _run_worker_job("nightly_backup", _nightly_backup_job(), timeout_sec=90.0)
+
+                        if tick % 288 == 0:
+                            from app.maintenance import prune_old_records
+                            await _run_worker_job("db_retention_prune", asyncio.to_thread(prune_old_records), timeout_sec=60.0)
+
+                        await _run_worker_job("quick_reminders", check_and_send_quick_reminders(), timeout_sec=25.0)
+                        await _run_worker_job("vocab_review", check_and_send_vocab_review(), timeout_sec=25.0)
+                        await _run_worker_job("weekly_digest", check_and_send_weekly_digest(), timeout_sec=45.0)
+                        await _run_worker_job("debt_reminders", check_and_send_debt_reminders(), timeout_sec=25.0)
+                        if tick % 3 == 0:
+                            await _run_worker_job("important_gmail", check_and_send_important_gmail(dry_run=False), timeout_sec=45.0)
+
+                        if os.environ.get("GWORKSPACE_WEBHOOK_URL", "").strip():
+                            if tick % 12 == 0:
+                                from app.routers.calendar import sync_google_calendar_to_turso
+                                await _run_worker_job("calendar_full_sync", sync_google_calendar_to_turso(), timeout_sec=60.0)
+                            else:
+                                from app.routers.calendar import sync_google_calendar_upcoming
+                                await _run_worker_job("calendar_upcoming_sync", sync_google_calendar_upcoming(3), timeout_sec=45.0)
+                            await _run_worker_job("calendar_reminders", check_and_send_calendar_reminders(), timeout_sec=30.0)
+
+                        if tick % 6 == 0:
+                            async def _strava_job():
+                                from app.routers.strava_sync import is_strava_configured, sync_strava_workouts
+                                if is_strava_configured():
+                                    await asyncio.to_thread(sync_strava_workouts, per_page=20)
+
+                            await _run_worker_job("strava_sync", _strava_job(), timeout_sec=45.0)
+
+                        await _run_worker_job("midday_journal", check_and_run_midday_journal(), timeout_sec=60.0)
+
+                        tick += 1
+                        await asyncio.sleep(300)
+
+                _spawn_bg_task(_reminder_worker())
+
+@app.websocket("/ws/sync")
+async def websocket_sync_endpoint(websocket: WebSocket):
+    pin, _ = await asyncio.to_thread(_get_configured_pin)
+    if pin and not _is_cookie_valid(websocket.cookies.get(PIN_COOKIE_NAME), pin):
+        await websocket.close(code=4401)
+        return
+    await sync_manager.connect(websocket)
+    try:
+        while True:
+            data = await websocket.receive_text()
+            if data == "ping":
+                await websocket.send_text("pong")
+            else:
+                try:
+                    payload = json.loads(data)
+                    if payload.get("action") == "notify":
+                        sync_manager.broadcast(payload)
+                except Exception:
+                    pass
+    except WebSocketDisconnect:
+        sync_manager.disconnect(websocket)
+    except Exception:
+        sync_manager.disconnect(websocket)
+
+@app.post("/api/sync/restore-gist")
+def restore_from_gist_endpoint():
+    from app.cloud_persistence import load_data_from_gist
+    gist_data = load_data_from_gist()
+    if not gist_data:
+        raise HTTPException(status_code=500, detail="Could not load data from GitHub Gist")
+    res = import_sync_data(gist_data)
+    changes = res.get("changes_count", 0)
+    return {"success": True, "message": "Restored data from GitHub Gist successfully!", "changes_count": changes, "details": res}
+
+@app.post("/api/sync/notify")
+def notify_sync_event(payload: Optional[dict] = None):
+    msg = payload or {"event": "data_changed", "timestamp": datetime.datetime.now().isoformat()}
+    sync_manager.broadcast(msg)
+    return {"success": True, "clients_notified": len(sync_manager.active_connections)}
+
+@app.post("/api/sync/habit-toggle")
+def sync_habit_toggle_delta(payload: HabitToggleDelta):
+    conn = get_db_connection()
+    c = conn.cursor()
+    try:
+        c.execute("SELECT id FROM habits WHERE name = ?", (payload.habit_name,))
+        row = c.fetchone()
+        if not row:
+            c.execute("INSERT INTO habits (name, icon, color, target_days) VALUES (?, 'sparkles', '#6F7C6B', 7)", (payload.habit_name,))
+            habit_id = c.lastrowid
+        else:
+            habit_id = row["id"]
+
+        log_uid = f"{payload.habit_name}||{payload.date}"
+        c.execute("SELECT id FROM habit_logs WHERE habit_id = ? AND date = ?", (habit_id, payload.date))
+        existing = c.fetchone()
+
+        if payload.status is not None:
+            new_done = (payload.status == 1)
+        else:
+            new_done = (not existing)
+
+        if new_done:
+            c.execute("DELETE FROM deleted_records WHERE table_name = 'habit_logs' AND record_uid = ?", (log_uid,))
+            c.execute("INSERT OR REPLACE INTO habit_logs (habit_id, date, status, created_at) VALUES (?, ?, 1, CURRENT_TIMESTAMP)", (habit_id, payload.date))
+        else:
+            c.execute("DELETE FROM habit_logs WHERE habit_id = ? AND date = ?", (habit_id, payload.date))
+            c.execute("INSERT OR REPLACE INTO deleted_records (table_name, record_uid, deleted_at) VALUES ('habit_logs', ?, CURRENT_TIMESTAMP)", (log_uid,))
+
+        # Recalculate streak
+        c.execute("SELECT date FROM habit_logs WHERE habit_id = ? ORDER BY date DESC", (habit_id,))
+        all_dates = {r["date"] for r in c.fetchall()}
+        streak = 0
+        check_day = get_vn_today()
+        if check_day.isoformat() not in all_dates:
+            check_day = check_day - datetime.timedelta(days=1)
+        while check_day.isoformat() in all_dates:
+            streak += 1
+            check_day = check_day - datetime.timedelta(days=1)
+
+        c.execute("SELECT best_streak FROM habits WHERE id = ?", (habit_id,))
+        b_row = c.fetchone()
+        best_streak = max(b_row["best_streak"] if b_row else 0, streak)
+        c.execute("UPDATE habits SET streak = ?, best_streak = ?, updated_at = CURRENT_TIMESTAMP WHERE id = ?", (streak, best_streak, habit_id))
+        conn.commit()
+
+        # Broadcast instantly via WebSocket to all listening clients
+        sync_manager.broadcast({
+            "event": "data_changed",
+            "tab": "habits",
+            "habit_name": payload.habit_name,
+            "date": payload.date,
+            "is_done": new_done,
+            "status": 1 if new_done else 0,
+            "timestamp": datetime.datetime.now().isoformat()
+        })
+
+        return {"success": True, "habit_name": payload.habit_name, "is_done": new_done, "status": 1 if new_done else 0}
+    finally:
+        conn.close()
+
+@app.post("/api/sync/todo-toggle")
+def sync_todo_toggle_delta(payload: TodoToggleDelta):
+    conn = get_db_connection()
+    c = conn.cursor()
+    try:
+        c.execute("SELECT id, status FROM todos WHERE title = ? AND due_date = ?", (payload.title, payload.due_date))
+        row = c.fetchone()
+        if not row:
+            return {"success": False, "message": "Todo not found"}
+
+        if payload.status:
+            new_status = payload.status
+        else:
+            new_status = "pending" if row["status"] == "completed" else "completed"
+
+        completed_at = datetime.datetime.now().isoformat() if new_status == "completed" else None
+        c.execute("UPDATE todos SET status = ?, completed_at = ?, updated_at = CURRENT_TIMESTAMP WHERE id = ?", (new_status, completed_at, row["id"]))
+        if new_status == "completed":
+            full_row = c.execute("SELECT * FROM todos WHERE id = ?", (row["id"],)).fetchone()
+            _spawn_next_recurring_todo(conn, full_row)
+        conn.commit()
+
+        sync_manager.broadcast({
+            "event": "data_changed",
+            "tab": "todos",
+            "title": payload.title,
+            "due_date": payload.due_date,
+            "status": new_status,
+            "timestamp": datetime.datetime.now().isoformat()
+        })
+
+        return {"success": True, "title": payload.title, "status": new_status}
+    finally:
+        conn.close()
+
+
+
+STATIC_DIR = os.path.join(os.path.dirname(os.path.dirname(__file__)), "static")
+
+# ----------------- BOOTSTRAP & STATS APIS -----------------
+
+@app.get("/api/bootstrap")
+def get_bootstrap_overview() -> Dict[str, Any]:
+    """Single-request Overview bundle combining todos, habits, health, exams, commute, and month finance."""
+    today_vn = get_vn_today()
+    today_iso = today_vn.isoformat()
+    curr_month = today_vn.strftime("%Y-%m")
+    cache_key = f"stats:bootstrap:{today_iso}"
+    cached = cache_get(cache_key)
+    if cached is not None:
+        return cached
+
+    conn = get_db_connection()
+    try:
+        c = conn.cursor()
+        stmts: List[Tuple[str, Tuple[Any, ...]]] = [
+            (
+                """
+                SELECT * FROM todos
+                WHERE due_date = ?
+                   OR (due_date < ? AND status != 'completed')
+                   OR (status = 'completed' AND (date(completed_at, '+7 hours') = ? OR (completed_at IS NULL AND due_date = ?)))
+                ORDER BY
+                    CASE status WHEN 'completed' THEN 1 ELSE 0 END ASC,
+                    CASE priority WHEN 'urgent' THEN 0 WHEN 'high' THEN 1 WHEN 'normal' THEN 2 ELSE 3 END ASC,
+                    due_date ASC, id DESC
+                """,
+                (today_iso, today_iso, today_iso, today_iso),
+            ),
+            ("SELECT * FROM habits ORDER BY id ASC", ()),
+            ("SELECT habit_id FROM habit_logs WHERE date = ?", (today_iso,)),
+            ("SELECT * FROM health_metrics WHERE date = ? LIMIT 1", (today_iso,)),
+            (
+                "SELECT * FROM hust_exams WHERE date >= ? OR date = '' ORDER BY CASE WHEN date = '' THEN 1 ELSE 0 END, date ASC LIMIT 10",
+                (today_iso,),
+            ),
+            (
+                "SELECT * FROM commute_sessions WHERE status IN ('on_bus', 'walking') ORDER BY id DESC LIMIT 1",
+                (),
+            ),
+            (
+                "SELECT COALESCE(SUM(amount), 0) FROM transactions WHERE month = ? AND type = 'income' AND category != 'Refund / Excluded'",
+                (curr_month,),
+            ),
+            (
+                "SELECT COALESCE(SUM(amount), 0) FROM transactions WHERE month = ? AND type = 'income' AND category = 'Refund / Excluded'",
+                (curr_month,),
+            ),
+            (
+                "SELECT COALESCE(SUM(amount), 0) FROM transactions WHERE month = ? AND type = 'expense'",
+                (curr_month,),
+            ),
+            (
+                "SELECT COUNT(*) FROM transactions WHERE month = ?",
+                (curr_month,),
+            ),
+        ]
+
+        if hasattr(conn, "execute_batch_results"):
+            res_list = conn.execute_batch_results(stmts)
+        else:
+            res_list = [c.execute(s, p).fetchall() for s, p in stmts]
+
+        todos = [dict(r) for r in res_list[0]]
+        done_habit_ids = {r[0] for r in res_list[2]}
+        habits: List[Dict[str, Any]] = []
+        for r in res_list[1]:
+            hd = dict(r)
+            hd["completed_today"] = hd.get("id") in done_habit_ids
+            habits.append(hd)
+
+        health_today = dict(res_list[3][0]) if res_list[3] else None
+        from app.routers.hust_academic import _load_upcoming_hust_exams
+
+        hust_exams = _load_upcoming_hust_exams(conn, prefetched_exams=res_list[4])
+        commute_active = dict(res_list[5][0]) if res_list[5] else None
+
+        total_income = float(res_list[6][0][0] or 0) if res_list[6] else 0.0
+        total_refund = float(res_list[7][0][0] or 0) if res_list[7] else 0.0
+        raw_expense = float(res_list[8][0][0] or 0) if res_list[8] else 0.0
+        total_expense = max(0.0, raw_expense - total_refund)
+        tx_count = int(res_list[9][0][0] or 0) if res_list[9] else 0
+        net_balance = total_income + total_refund - raw_expense
+
+        finance_summary: Dict[str, Any] = {
+            "month": curr_month,
+            "total_income": total_income,
+            "total_expense": total_expense,
+            "total_refund": total_refund,
+            "net_balance": net_balance,
+            "total_transactions": tx_count,
+        }
+
+        result = {
+            "today": today_iso,
+            "todos": todos,
+            "habits": habits,
+            "health_today": health_today,
+            "hust_exams": hust_exams,
+            "upcoming_exams": hust_exams,
+            "commute_active": commute_active,
+            "finance_month_summary": finance_summary,
+            "finance_summary": finance_summary,
+        }
+        cache_set(cache_key, result, ttl_sec=5.0)
+        return result
+    finally:
+        conn.close()
+
+
+@app.get("/api/stats/overview")
+def get_stats_overview(month: Optional[str] = Query(None)):
+    """Returns overview KPI metrics, MoM % comparison, and month-end forecast."""
+    cache_key = f"stats:overview:{month or 'default'}"
+    cached = cache_get(cache_key)
+    if cached is not None:
+        return cached
+
+    conn = get_db_connection()
+    try:
+        c = conn.cursor()
+
+        # Get available months list
+        c.execute("SELECT DISTINCT month FROM transactions ORDER BY month DESC")
+        available_months = [row["month"] for row in c.fetchall()]
+
+        selected_month = month
+        if not selected_month and available_months:
+            selected_month = available_months[0]
+
+        where_clause = ""
+        params = []
+        if selected_month and selected_month != "all":
+            where_clause = "WHERE month = ?"
+            params = [selected_month]
+
+        and_or_where = "AND" if where_clause else "WHERE"
+        stmts = [
+            (f"SELECT COALESCE(SUM(amount), 0) FROM transactions {where_clause} {and_or_where} type = 'income' AND category != 'Refund / Excluded'", tuple(params)),
+            (f"SELECT COALESCE(SUM(amount), 0) FROM transactions {where_clause} {and_or_where} type = 'income' AND category = 'Refund / Excluded'", tuple(params)),
+            (f"SELECT COALESCE(SUM(amount), 0) FROM transactions {where_clause} {and_or_where} type = 'expense'", tuple(params)),
+            (f"SELECT COUNT(*) FROM transactions {where_clause}", tuple(params)),
+            (f"SELECT category, SUM(amount) as cat_total FROM transactions {where_clause} {and_or_where} type = 'expense' GROUP BY category ORDER BY cat_total DESC LIMIT 1", tuple(params)),
+        ]
+
+        prev_month_iso = None
+        if selected_month and selected_month != "all" and "-" in selected_month:
+            try:
+                y_s, m_s = selected_month.split("-")
+                yr, mo = int(y_s), int(m_s)
+                py, pm = (yr - 1, 12) if mo == 1 else (yr, mo - 1)
+                prev_month_iso = f"{py:04d}-{pm:02d}"
+                stmts.append(("SELECT COALESCE(SUM(amount), 0) FROM transactions WHERE month = ? AND type = 'expense'", (prev_month_iso,)))
+                stmts.append(("SELECT COALESCE(SUM(amount), 0) FROM transactions WHERE month = ? AND type = 'income' AND category = 'Refund / Excluded'", (prev_month_iso,)))
+                stmts.append(("SELECT amount, end_date FROM subscriptions WHERE status = 'active' AND end_date LIKE ?", (f"{selected_month}-%",)))
+                stmts.append(("SELECT COALESCE(SUM(amount), 0) FROM transactions WHERE month = ? AND type = 'income' AND category != 'Refund / Excluded'", (prev_month_iso,)))
+            except Exception:
+                prev_month_iso = None
+
+        if hasattr(conn, "execute_batch_results"):
+            res_list = conn.execute_batch_results(stmts)
+        else:
+            res_list = [c.execute(s, p).fetchall() for s, p in stmts]
+
+        total_income = float(res_list[0][0][0] or 0) if res_list[0] else 0.0
+        total_refund = float(res_list[1][0][0] or 0) if res_list[1] else 0.0
+        raw_expense = float(res_list[2][0][0] or 0) if res_list[2] else 0.0
+        total_expense = max(0.0, raw_expense - total_refund)
+        total_transactions = int(res_list[3][0][0] or 0) if res_list[3] else 0
+        top_cat_row = res_list[4][0] if res_list[4] else None
+
+        top_category = {
+            "name": top_cat_row["category"] if top_cat_row else "None",
+            "amount": top_cat_row["cat_total"] if top_cat_row else 0,
+            "percentage": round((top_cat_row["cat_total"] / raw_expense * 100), 1) if (top_cat_row and raw_expense > 0) else 0,
+        }
+
+        prev_month_expense = None
+        expense_mom_pct = None
+        prev_month_income = None
+        income_mom_pct = None
+        balance_mom_pct = None
+        forecast_expense = None
+        if prev_month_iso and len(res_list) >= 8:
+            prev_raw = float(res_list[5][0][0] or 0) if res_list[5] else 0.0
+            prev_ref = float(res_list[6][0][0] or 0) if res_list[6] else 0.0
+            prev_month_expense = max(0.0, prev_raw - prev_ref)
+            if prev_month_expense > 0:
+                expense_mom_pct = round(((total_expense - prev_month_expense) / prev_month_expense) * 100.0, 1)
+
+            if len(res_list) >= 9:
+                prev_month_income = float(res_list[8][0][0] or 0) if res_list[8] else 0.0
+                if prev_month_income > 0:
+                    income_mom_pct = round(((total_income - prev_month_income) / prev_month_income) * 100.0, 1)
+                prev_net = prev_month_income + prev_ref - prev_raw
+                curr_net = total_income + total_refund - raw_expense
+                if abs(prev_net) > 0:
+                    balance_mom_pct = round(((curr_net - prev_net) / abs(prev_net)) * 100.0, 1)
+
+            today_vn = get_vn_today()
+            if selected_month == today_vn.strftime("%Y-%m"):
+                days_in_m = calendar.monthrange(today_vn.year, today_vn.month)[1]
+                elapsed = max(1, today_vn.day)
+                remaining_days = max(0, days_in_m - elapsed)
+                daily_pace = total_expense / elapsed
+                today_iso = today_vn.isoformat()
+                upcoming_subs = sum(
+                    float(sr["amount"] or 0)
+                    for sr in res_list[7]
+                    if str(sr["end_date"] or "")[:10] > today_iso
+                )
+                forecast_expense = round(total_expense + daily_pace * remaining_days + upcoming_subs)
+
+        net_balance = total_income + total_refund - raw_expense
+        savings_rate = round((net_balance / total_income * 100), 1) if total_income > 0 else 0.0
+
+        result = {
+            "selected_month": selected_month or "all",
+            "available_months": available_months,
+            "total_income": total_income,
+            "total_expense": total_expense,
+            "total_refund": total_refund,
+            "net_balance": net_balance,
+            "savings_rate": savings_rate,
+            "total_transactions": total_transactions,
+            "top_category": top_category,
+            "prev_month_expense": prev_month_expense,
+            "expense_mom_pct": expense_mom_pct,
+            "prev_month_income": prev_month_income,
+            "income_mom_pct": income_mom_pct,
+            "balance_mom_pct": balance_mom_pct,
+            "forecast_expense": forecast_expense,
+        }
+        cache_set(cache_key, result, ttl_sec=5.0)
+        return result
+    finally:
+        conn.close()
+
+@app.get("/api/stats/monthly")
+def get_stats_monthly():
+    """Returns monthly income, expense and balance timeline for charts."""
+    cache_key = "stats:monthly"
+    cached = cache_get(cache_key)
+    if cached is not None:
+        return cached
+    conn = get_db_connection()
+    try:
+        c = conn.cursor()
+        c.execute("""
+            SELECT 
+                month,
+                SUM(CASE WHEN type = 'income' AND category != 'Refund / Excluded' THEN amount ELSE 0 END) as income,
+                SUM(CASE WHEN type = 'income' AND category = 'Refund / Excluded' THEN amount ELSE 0 END) as refund,
+                SUM(CASE WHEN type = 'expense' THEN amount ELSE 0 END) as raw_expense
+            FROM transactions
+            GROUP BY month
+            ORDER BY month ASC
+        """)
+        rows = c.fetchall()
+
+        result = []
+        for r in rows:
+            inc = float(r["income"] or 0)
+            ref = float(r["refund"] or 0)
+            raw_exp = float(r["raw_expense"] or 0)
+            exp = max(0.0, raw_exp - ref)
+            result.append({
+                "month": r["month"],
+                "income": inc,
+                "expense": exp,
+                "balance": inc + ref - raw_exp
+            })
+        cache_set(cache_key, result, ttl_sec=5.0)
+        return result
+    finally:
+        conn.close()
+
+@app.get("/api/stats/weekly")
+def get_stats_weekly(month: Optional[str] = Query(None)):
+    """Returns weekly expense and income breakdown using Sunday-Saturday calendar weeks clipped to the month."""
+    cache_key = f"stats:weekly:{month or 'default'}"
+    cached = cache_get(cache_key)
+    if cached is not None:
+        return cached
+    import calendar
+    conn = get_db_connection()
+    try:
+        c = conn.cursor()
+
+        # If no month specified, pick latest transaction month or current VN month
+        if not month or month == "all":
+            c.execute("SELECT month FROM transactions ORDER BY month DESC LIMIT 1")
+            m_row = c.fetchone()
+            month = m_row["month"] if m_row else get_vn_today().strftime("%Y-%m")
+
+        try:
+            year_num, mon_num = map(int, month.split("-")[:2])
+            calendar.monthrange(year_num, mon_num)
+        except Exception:
+            today = get_vn_today()
+            year_num, mon_num = today.year, today.month
+            month = f"{year_num:04d}-{mon_num:02d}"
+
+        cal_weeks = calendar.Calendar(firstweekday=calendar.SUNDAY).monthdayscalendar(year_num, mon_num)
+        buckets = []
+        day_to_week = {}
+        for week_row in cal_weeks:
+            valid_days = [d for d in week_row if d > 0]
+            if not valid_days:
+                continue
+            start_day, end_day = valid_days[0], valid_days[-1]
+            w_range = f"{start_day:02d}/{mon_num:02d}" if start_day == end_day else f"{start_day:02d}–{end_day:02d}/{mon_num:02d}"
+            b_idx = len(buckets)
+            for d in valid_days:
+                day_to_week[d] = b_idx
+            buckets.append({
+                "week_label": f"Week {b_idx + 1}",
+                "week_range": w_range,
+                "week_code": f"{month}-W{b_idx + 1}",
+                "expense": 0.0,
+                "income": 0.0,
+                "count": 0
+            })
+
+        c.execute("""
+            SELECT date, type, amount
+            FROM transactions
+            WHERE month = ?
+        """, (month,))
+        for r in c.fetchall():
+            try:
+                day_num = int(str(r["date"]).split("-")[2])
+            except Exception:
+                continue
+            w_idx = day_to_week.get(day_num)
+            if w_idx is None:
+                continue
+            amt = float(r["amount"] or 0)
+            if r["type"] == "expense":
+                buckets[w_idx]["expense"] += amt
+            elif r["type"] == "income":
+                buckets[w_idx]["income"] += amt
+            buckets[w_idx]["count"] += 1
+
+        cache_set(cache_key, buckets, ttl_sec=5.0)
+        return buckets
+    finally:
+        conn.close()
+
+@app.get("/api/stats/categories")
+def get_stats_categories(month: Optional[str] = Query(None), type: str = "expense"):
+    """Returns category breakdown with percentages and colors for Pie / Donut Chart."""
+    cache_key = f"stats:categories:{month or 'all'}:{type}"
+    cached = cache_get(cache_key)
+    if cached is not None:
+        return cached
+    conn = get_db_connection()
+    try:
+        c = conn.cursor()
+
+        where_clause = "WHERE t.type = ?"
+        params = [type]
+
+        if month and month != "all":
+            where_clause += " AND t.month = ?"
+            params.append(month)
+
+        query = f"""
+            SELECT 
+                t.category,
+                COALESCE(c.color, '#6F7C6B') as color,
+                COALESCE(c.icon, 'tag') as icon,
+                SUM(t.amount) as total_amount,
+                COUNT(t.id) as count
+            FROM transactions t
+            LEFT JOIN categories c ON t.category = c.name
+            {where_clause}
+            GROUP BY t.category
+            ORDER BY total_amount DESC
+        """
+        c.execute(query, params)
+        rows = c.fetchall()
+
+        total_sum = sum(r["total_amount"] for r in rows) if rows else 0.0
+
+        result = []
+        for r in rows:
+            amt = r["total_amount"]
+            pct = round((amt / total_sum * 100), 1) if total_sum > 0 else 0.0
+            result.append({
+                "category": r["category"],
+                "color": r["color"],
+                "icon": r["icon"],
+                "amount": amt,
+                "count": r["count"],
+                "percentage": pct
+            })
+
+        res_obj = {"total": total_sum, "breakdown": result}
+        cache_set(cache_key, res_obj, ttl_sec=5.0)
+        return res_obj
+    finally:
+        conn.close()
+
+@app.get("/api/stats/daily")
+def get_stats_daily(month: Optional[str] = Query(None)):
+    """Returns daily income, expense, transfer, and count breakdown for a calendar month."""
+    target_month = month
+    if not target_month or target_month == "all":
+        target_month = get_vn_now().strftime("%Y-%m")
+    cache_key = f"stats:daily:{target_month}"
+    cached = cache_get(cache_key)
+    if cached is not None:
+        return cached
+    conn = get_db_connection()
+    try:
+        c = conn.cursor()
+
+        c.execute("""
+            SELECT
+                date,
+                SUM(CASE WHEN type = 'expense' THEN amount ELSE 0 END) as raw_expense,
+                SUM(CASE WHEN type = 'income' AND category != 'Refund / Excluded' THEN amount ELSE 0 END) as income,
+                SUM(CASE WHEN type = 'income' AND category = 'Refund / Excluded' THEN amount ELSE 0 END) as refund,
+                SUM(CASE WHEN type = 'transfer' THEN amount ELSE 0 END) as transfer,
+                COUNT(*) as count
+            FROM transactions
+            WHERE month = ?
+            GROUP BY date
+            ORDER BY date ASC
+        """, (target_month,))
+        rows = c.fetchall()
+
+        days = {}
+        for r in rows:
+            raw_exp = float(r["raw_expense"] or 0)
+            ref = float(r["refund"] or 0)
+            days[r["date"]] = {
+                "expense": max(0.0, raw_exp - ref),
+                "income": float(r["income"] or 0),
+                "transfer": r["transfer"] or 0,
+                "count": r["count"] or 0
+            }
+        res_obj = {"month": target_month, "days": days}
+        cache_set(cache_key, res_obj, ttl_sec=5.0)
+        return res_obj
+    finally:
+        conn.close()
+
+# ----------------- TRANSACTIONS APIS -----------------
+
+@app.get("/api/transactions")
+def get_transactions(
+    month: Optional[str] = Query(None),
+    date: Optional[str] = Query(None),
+    week: Optional[str] = Query(None),
+    category: Optional[str] = Query(None),
+    type: Optional[str] = Query(None),
+    search: Optional[str] = Query(None),
+    limit: int = 100,
+    offset: int = 0
+):
+    conn = get_db_connection()
+    c = conn.cursor()
+
+    filters = []
+    params = []
+
+    if date:
+        filters.append("t.date = ?")
+        params.append(date)
+    elif month and month != "all":
+        filters.append("t.month = ?")
+        params.append(month)
+    if week and week != "all":
+        filters.append("t.week = ?")
+        params.append(week)
+    if category and category != "all":
+        filters.append("t.category = ?")
+        params.append(category)
+    if type and type != "all":
+        filters.append("t.type = ?")
+        params.append(type)
+    if search:
+        filters.append("(t.description LIKE ? OR t.raw_description LIKE ? OR t.ref_no LIKE ?)")
+        s_pat = f"%{search}%"
+        params.extend([s_pat, s_pat, s_pat])
+
+    where_str = ("WHERE " + " AND ".join(filters)) if filters else ""
+
+    # Count total
+    c.execute(f"SELECT COUNT(*) FROM transactions t {where_str}", params)
+    total_count = c.fetchone()[0]
+
+    # Select transactions
+    query = f"""
+        SELECT 
+            t.id, t.statement_id, t.date, t.month, t.week, t.type,
+            t.amount, t.category, t.description, t.raw_description,
+            t.ref_no, t.balance, t.ai_confidence, t.is_manual_category,
+            t.created_at,
+            COALESCE(c.color, '#6F7C6B') as color,
+            COALESCE(c.icon, 'tag') as icon
+        FROM transactions t
+        LEFT JOIN categories c ON t.category = c.name
+        {where_str}
+        ORDER BY t.date DESC, t.created_at DESC, t.id DESC
+        LIMIT ? OFFSET ?
+    """
+    c.execute(query, params + [limit, offset])
+    rows = [dict(r) for r in c.fetchall()]
+    conn.close()
+
+    return {"total": total_count, "items": rows}
+
+@app.post("/api/transactions")
+def create_transaction(item: TransactionCreate):
+    date_iso, month_iso, week_iso = parse_vietnamese_date(item.date)
+    tx_type = "transfer" if item.category in ("Internal Transfer", "Chuyển khoản nội bộ") else item.type
+
+    conn = get_db_connection()
+    c = conn.cursor()
+    trans_uid = f"{date_iso}||{item.amount}||{tx_type}||{item.description}"
+    c.execute("DELETE FROM deleted_records WHERE table_name = 'transactions' AND record_uid = ?", (trans_uid,))
+    created_at_vn = f"{date_iso} {get_vn_now().strftime('%H:%M:%S')}"
+    c.execute("""
+        INSERT INTO transactions (
+            date, month, week, type, amount, category, 
+            description, raw_description, ref_no, is_manual_category, ai_confidence, created_at, updated_at
+        ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, 1, 1.0, ?, CURRENT_TIMESTAMP)
+    """, (
+        date_iso, month_iso, week_iso, tx_type, item.amount, item.category,
+        item.description, item.raw_description or item.description, item.ref_no or "", created_at_vn
+    ))
+    new_id = c.lastrowid
+    conn.commit()
+    conn.close()
+
+    learn_user_rule(item.description, item.category)
+    if tx_type in ("expense", "income") and new_id and sync_manager.loop and sync_manager.loop.is_running():
+        try:
+            from app.ai.telegram_bot import notify_new_transaction_to_telegram
+            asyncio.run_coroutine_threadsafe(
+                notify_new_transaction_to_telegram(
+                    int(new_id),
+                    tx_type,
+                    float(item.amount),
+                    item.description,
+                    item.category,
+                    date_iso,
+                ),
+                sync_manager.loop,
+            )
+        except Exception:
+            pass
+    sync_manager.broadcast({"event": "data_changed", "tab": "finance", "action": "create", "id": new_id, "timestamp": datetime.datetime.now().isoformat()})
+    return {"status": "success", "id": new_id}
+
+@app.put("/api/transactions/{trans_id}")
+def update_transaction(trans_id: int, item: TransactionUpdate):
+    conn = get_db_connection()
+    c = conn.cursor()
+
+    c.execute("SELECT * FROM transactions WHERE id = ?", (trans_id,))
+    current = c.fetchone()
+    if not current:
+        conn.close()
+        raise HTTPException(status_code=404, detail="Transaction not found")
+
+    date_iso = current["date"]
+    month_iso = current["month"]
+    week_iso = current["week"]
+    if item.date:
+        date_iso, month_iso, week_iso = parse_vietnamese_date(item.date)
+
+    new_amount = item.amount if item.amount is not None else current["amount"]
+    new_type = item.type if item.type is not None else current["type"]
+    new_category = item.category if item.category is not None else current["category"]
+    new_desc = item.description if item.description is not None else current["description"]
+    is_manual = item.is_manual_category if item.is_manual_category is not None else current["is_manual_category"]
+
+    c.execute("""
+        UPDATE transactions
+        SET date = ?, month = ?, week = ?, amount = ?, type = ?, category = ?, description = ?, is_manual_category = ?, ai_confidence = 1.0, updated_at = CURRENT_TIMESTAMP
+        WHERE id = ?
+    """, (date_iso, month_iso, week_iso, new_amount, new_type, new_category, new_desc, is_manual, trans_id))
+    conn.commit()
+    conn.close()
+
+    # Automatically learn from user category correction
+    if item.category and item.category != current["category"]:
+        learn_user_rule(new_desc, item.category)
+
+    sync_manager.broadcast({"event": "data_changed", "tab": "finance", "action": "update", "id": trans_id, "timestamp": datetime.datetime.now().isoformat()})
+    return {"status": "success"}
+
+@app.put("/api/transactions/{trans_id}/category")
+def update_transaction_category(trans_id: int, payload: CategoryUpdate):
+    new_category = payload.category
+    if not new_category:
+        raise HTTPException(status_code=400, detail="Category is required")
+
+    conn = get_db_connection()
+    c = conn.cursor()
+    c.execute("SELECT * FROM transactions WHERE id = ?", (trans_id,))
+    current = c.fetchone()
+    if not current:
+        conn.close()
+        raise HTTPException(status_code=404, detail="Transaction not found")
+
+    new_type = current["type"]
+    if new_category in ("Internal Transfer", "Chuyển khoản nội bộ"):
+        new_type = "transfer"
+    elif new_category == "Refund / Excluded":
+        new_type = "income"
+    elif current["type"] == "transfer":
+        c.execute("SELECT type FROM categories WHERE name = ?", (new_category,))
+        cat_row = c.fetchone()
+        new_type = cat_row["type"] if (cat_row and cat_row["type"] in ("expense", "income")) else "expense"
+
+    c.execute("""
+        UPDATE transactions
+        SET category = ?, type = ?, is_manual_category = 1, ai_confidence = 1.0, updated_at = CURRENT_TIMESTAMP
+        WHERE id = ?
+    """, (new_category, new_type, trans_id))
+    conn.commit()
+
+    # Re-fetch updated row with category color & icon
+    c.execute("""
+        SELECT t.*, COALESCE(c.color, '#6F7C6B') as color, COALESCE(c.icon, 'tag') as icon
+        FROM transactions t
+        LEFT JOIN categories c ON t.category = c.name
+        WHERE t.id = ?
+    """, (trans_id,))
+    updated_row = dict(c.fetchone())
+    conn.close()
+
+    # Learn user rule
+    desc = updated_row.get("description") or updated_row.get("raw_description") or ""
+    learn_user_rule(desc, new_category)
+
+    sync_manager.broadcast({"event": "data_changed", "tab": "finance", "action": "update_category", "id": trans_id, "timestamp": datetime.datetime.now().isoformat()})
+
+    target_column = "other" if new_category in ("Other", "Khác") else "categorized"
+
+    return {
+        "status": "success",
+        "id": trans_id,
+        "category": new_category,
+        "target_column": target_column,
+        "transaction": updated_row
+    }
+
+@app.get("/api/transactions/columns")
+def get_transaction_columns(
+    month: Optional[str] = Query(None),
+    type: Optional[str] = Query(None),
+    search: Optional[str] = Query(None)
+):
+    """
+    Returns transactions organized into 3 columns:
+    1. 'categorized' (Đã phân loại): category NOT IN ('Khác', 'Chưa phân loại') AND (is_manual_category = 1 OR ai_confidence >= 0.65)
+    2. 'unclassified' (Chưa phân loại): (is_manual_category = 0 AND (ai_confidence < 0.65 OR category = 'Chưa phân loại'))
+    3. 'other' (Khác): category = 'Khác' AND (is_manual_category = 1 OR ai_confidence >= 0.65)
+    """
+    conn = get_db_connection()
+    c = conn.cursor()
+
+    base_filters = []
+    base_params = []
+
+    if month and month != "all":
+        base_filters.append("t.month = ?")
+        base_params.append(month)
+    if type and type != "all":
+        base_filters.append("t.type = ?")
+        base_params.append(type)
+    if search:
+        base_filters.append("(t.description LIKE ? OR t.raw_description LIKE ? OR t.ref_no LIKE ?)")
+        s_pat = f"%{search}%"
+        base_params.extend([s_pat, s_pat, s_pat])
+
+    filter_sql = (" WHERE " + " AND ".join(base_filters)) if base_filters else ""
+
+    select_clause = f"""
+        SELECT 
+            t.id, t.statement_id, t.date, t.month, t.week, t.type,
+            t.amount, t.category, t.description, t.raw_description,
+            t.ref_no, t.balance, t.ai_confidence, t.is_manual_category,
+            COALESCE(c.color, '#6F7C6B') as color,
+            COALESCE(c.icon, 'tag') as icon
+        FROM transactions t
+        LEFT JOIN categories c ON t.category = c.name
+        {filter_sql}
+        ORDER BY t.date DESC, t.id DESC
+    """
+
+    try:
+        c.execute(select_clause, base_params)
+        all_rows = [dict(r) for r in c.fetchall()]
+    finally:
+        conn.close()
+
+    categorized_items = []
+    unclassified_items = []
+    other_items = []
+    for row in all_rows:
+        cat = row.get("category") or ""
+        is_manual = int(row.get("is_manual_category") or 0) == 1
+        conf = float(row.get("ai_confidence") or 0)
+        if not is_manual and (conf < 0.65 or cat in ("Uncategorized", "Chưa phân loại")):
+            unclassified_items.append(row)
+        elif cat in ("Other", "Khác") and (is_manual or conf >= 0.65):
+            other_items.append(row)
+        elif cat not in ("Other", "Uncategorized", "Khác", "Chưa phân loại") and (is_manual or conf >= 0.65):
+            categorized_items.append(row)
+
+    cat_total = sum(x["amount"] for x in categorized_items if x["type"] == "expense")
+    unclass_total = sum(x["amount"] for x in unclassified_items if x["type"] == "expense")
+    other_total = sum(x["amount"] for x in other_items if x["type"] == "expense")
+
+    return {
+        "categorized": categorized_items,
+        "unclassified": unclassified_items,
+        "other": other_items,
+        "stats": {
+            "categorized_count": len(categorized_items),
+            "categorized_amount": cat_total,
+            "unclassified_count": len(unclassified_items),
+            "unclassified_amount": unclass_total,
+            "other_count": len(other_items),
+            "other_amount": other_total,
+            "total_count": len(categorized_items) + len(unclassified_items) + len(other_items)
+        }
+    }
+
+@app.delete("/api/transactions/{trans_id}")
+def delete_transaction(trans_id: int):
+    conn = get_db_connection()
+    c = conn.cursor()
+    c.execute("SELECT date, amount, type, description FROM transactions WHERE id = ?", (trans_id,))
+    row = c.fetchone()
+    if row:
+        uid = f"{row['date']}||{row['amount']}||{row['type']}||{row['description']}"
+        c.execute("INSERT OR REPLACE INTO deleted_records (table_name, record_uid) VALUES ('transactions', ?)", (uid,))
+        c.execute("DELETE FROM transactions WHERE id = ?", (trans_id,))
+    conn.commit()
+    conn.close()
+    sync_manager.broadcast({"event": "data_changed", "tab": "finance", "action": "delete", "id": trans_id, "timestamp": datetime.datetime.now().isoformat()})
+    return {"status": "success", "message": "Transaction deleted successfully"}
+
+# ----------------- UPLOAD & STATEMENT INGESTION APIS -----------------
+
+@app.post("/api/upload/statement")
+async def upload_statement(
+    file: UploadFile = File(...),
+    bank_name: str = Form("Ngân hàng"),
+    statement_month: Optional[str] = Form(None)
+):
+    """
+    Accepts PDF, Excel (.xlsx, .xls), or CSV bank statement file.
+    Parses and auto-categorizes via AI rules + LLM fallback.
+    """
+    content = await file.read()
+    filename = file.filename.lower()
+
+    parsed = []
+    try:
+        if filename.endswith(".csv"):
+            parsed = parse_csv_statement(content, default_month=statement_month)
+        elif filename.endswith((".xlsx", ".xls")):
+            parsed = parse_excel_statement(content, default_month=statement_month)
+        elif filename.endswith(".pdf"):
+            parsed = parse_pdf_statement(content, default_month=statement_month)
+        else:
+            parsed = parse_raw_text_statement(content.decode("utf-8", errors="ignore"), default_month=statement_month)
+    except Exception as parse_err:
+        logger.error(f"Error in primary parser for {filename}: {parse_err}")
+
+    # Fallback: If primary parser failed or returned 0 items on an Excel/CSV file,
+    # try decoding text and using raw text parser
+    if not parsed:
+        try:
+            text_candidate = ""
+            for enc in ['utf-8', 'utf-8-sig', 'cp1258', 'latin-1']:
+                try:
+                    text_candidate = content.decode(enc)
+                    break
+                except UnicodeDecodeError:
+                    continue
+            if text_candidate:
+                parsed = parse_raw_text_statement(text_candidate, default_month=statement_month)
+        except Exception:
+            pass
+
+    if not parsed:
+        raise HTTPException(
+            status_code=400, 
+            detail=f"No transactions detected in '{file.filename}'. Please check that the file is a valid bank statement (with Date and Amount columns) or use 'Paste SMS / Text' instead."
+        )
+
+    # Deduce date range & statement month
+    dates = [t["date"] for t in parsed if t.get("date")]
+    min_date = min(dates) if dates else "2026-11-01"
+    max_date = max(dates) if dates else "2026-11-02"
+    min_month = min_date[:7]
+    max_month = max_date[:7]
+    statement_range = f"{min_month} ~ {max_month}" if min_month != max_month else min_month
+
+    # Connect to DB and check for duplicate transactions (offload blocking DB I/O to worker thread)
+    def _fetch_existing_txs():
+        conn = get_db_connection()
+        try:
+            c = conn.cursor()
+            c.execute("""
+                SELECT id, date, type, amount, description, raw_description, ref_no, balance 
+                FROM transactions 
+                WHERE date >= ? AND date <= ?
+            """, (min_date, max_date))
+            return [dict(r) for r in c.fetchall()]
+        finally:
+            conn.close()
+
+    existing_rows = await asyncio.to_thread(_fetch_existing_txs)
+
+    existing_by_date = {}
+    for ex in existing_rows:
+        d = ex["date"]
+        existing_by_date.setdefault(d, []).append(ex)
+
+    # Filter out duplicates
+    new_transactions = []
+    duplicate_count = 0
+
+    for t in parsed:
+        d = t.get("date", "")
+        day_existing = existing_by_date.get(d, [])
+        if is_duplicate_transaction(t, day_existing):
+            duplicate_count += 1
+        else:
+            new_transactions.append(t)
+            day_existing.append(t)
+            existing_by_date[d] = day_existing
+
+    # If all items were duplicates
+    if not new_transactions:
+        return {
+            "status": "warning",
+            "message": f"All {duplicate_count} transactions in this statement already exist (automatically skipped to avoid duplicates).",
+            "transaction_count": 0,
+            "duplicate_count": duplicate_count,
+            "month": statement_range,
+            "total_in": 0,
+            "total_out": 0
+        }
+
+    # AI Auto-Categorize batch ONLY for newly detected transactions
+    categorized = await batch_categorize_transactions(new_transactions, use_ai=True)
+
+    total_in = sum(t["amount"] for t in categorized if t["type"] == "income")
+    total_out = sum(t["amount"] for t in categorized if t["type"] == "expense")
+
+    def _persist_statement():
+        conn = get_db_connection()
+        stmt_id = None
+        try:
+            c = conn.cursor()
+            c.execute("""
+                INSERT INTO statements (filename, bank_name, statement_month, total_in, total_out, transaction_count)
+                VALUES (?, ?, ?, ?, ?, ?)
+            """, (file.filename, bank_name, statement_range, total_in, total_out, len(categorized)))
+            stmt_id = c.lastrowid
+
+            tx_stmts = [
+                (
+                    """
+                    INSERT INTO transactions (
+                        statement_id, date, month, week, type, amount, category, 
+                        description, raw_description, ref_no, balance, ai_confidence, is_manual_category
+                    ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+                    """,
+                    (
+                        stmt_id, t["date"], t["month"], t["week"], t["type"], t["amount"], t["category"],
+                        t["description"], t.get("raw_description", ""), t.get("ref_no", ""),
+                        t.get("balance"), t.get("ai_confidence", 0.8), t.get("is_manual_category", 0)
+                    ),
+                )
+                for t in categorized
+            ]
+            exec_chunked_batch(conn, tx_stmts)
+            conn.commit()
+            return stmt_id
+        except Exception:
+            try:
+                conn.rollback()
+            except Exception:
+                pass
+            if stmt_id:
+                try:
+                    if hasattr(conn, "execute_transaction"):
+                        conn.execute_transaction([
+                            ("DELETE FROM transactions WHERE statement_id = ?", (stmt_id,)),
+                            ("DELETE FROM statements WHERE id = ?", (stmt_id,)),
+                        ])
+                    else:
+                        conn.execute("DELETE FROM transactions WHERE statement_id = ?", (stmt_id,))
+                        conn.execute("DELETE FROM statements WHERE id = ?", (stmt_id,))
+                        conn.commit()
+                except Exception:
+                    pass
+            raise
+        finally:
+            conn.close()
+
+    statement_id = await asyncio.to_thread(_persist_statement)
+
+    sync_manager.broadcast({"event": "data_changed", "tab": "finance", "action": "upload_statement", "count": len(categorized), "timestamp": datetime.datetime.now().isoformat()})
+    return {
+        "status": "success",
+        "statement_id": statement_id,
+        "filename": file.filename,
+        "month": statement_range,
+        "latest_month": max_month,
+        "transaction_count": len(categorized),
+        "duplicate_count": duplicate_count,
+        "total_in": total_in,
+        "total_out": total_out,
+        "message": f"Added {len(categorized)} new transactions ({duplicate_count} duplicates skipped)."
+    }
+
+@app.post("/api/upload/text")
+async def upload_raw_text(payload: RawTextUpload):
+    """Parses pasted raw SMS / bank notifications text with duplicate check."""
+    parsed = parse_raw_text_statement(payload.text, default_month=payload.statement_month)
+    if not parsed:
+        raise HTTPException(status_code=400, detail="No valid transactions found in the pasted text.")
+
+    dates = [t["date"] for t in parsed if t.get("date")]
+    min_date = min(dates) if dates else "2026-11-01"
+    max_date = max(dates) if dates else "2026-11-02"
+    min_month = min_date[:7]
+    max_month = max_date[:7]
+    stmt_month = f"{min_month} ~ {max_month}" if min_month != max_month else min_month
+
+    def _fetch_existing_raw():
+        conn = get_db_connection()
+        try:
+            c = conn.cursor()
+            c.execute("""
+                SELECT id, date, type, amount, description, raw_description, ref_no, balance 
+                FROM transactions 
+                WHERE date >= ? AND date <= ?
+            """, (min_date, max_date))
+            return [dict(r) for r in c.fetchall()]
+        finally:
+            conn.close()
+
+    existing_rows = await asyncio.to_thread(_fetch_existing_raw)
+
+    existing_by_date = {}
+    for ex in existing_rows:
+        d = ex["date"]
+        existing_by_date.setdefault(d, []).append(ex)
+
+    new_transactions = []
+    duplicate_count = 0
+
+    for t in parsed:
+        d = t.get("date", "")
+        day_existing = existing_by_date.get(d, [])
+        if is_duplicate_transaction(t, day_existing):
+            duplicate_count += 1
+        else:
+            new_transactions.append(t)
+            day_existing.append(t)
+            existing_by_date[d] = day_existing
+
+    if not new_transactions:
+        return {
+            "status": "warning",
+            "message": f"All {duplicate_count} transactions already exist in the system (duplicates skipped).",
+            "transaction_count": 0,
+            "duplicate_count": duplicate_count,
+            "month": stmt_month,
+            "total_in": 0,
+            "total_out": 0
+        }
+
+    categorized = await batch_categorize_transactions(new_transactions, use_ai=True)
+
+    total_in = sum(t["amount"] for t in categorized if t["type"] == "income")
+    total_out = sum(t["amount"] for t in categorized if t["type"] == "expense")
+
+    def _persist_raw_statement():
+        conn = get_db_connection()
+        stmt_id = None
+        try:
+            c = conn.cursor()
+            c.execute("""
+                INSERT INTO statements (filename, bank_name, statement_month, total_in, total_out, transaction_count)
+                VALUES (?, ?, ?, ?, ?, ?)
+            """, ("Văn bản dán trực tiếp", payload.bank_name or "Ngân hàng", stmt_month, total_in, total_out, len(categorized)))
+            stmt_id = c.lastrowid
+
+            tx_stmts = [
+                (
+                    """
+                    INSERT INTO transactions (
+                        statement_id, date, month, week, type, amount, category, 
+                        description, raw_description, ref_no, balance, ai_confidence, is_manual_category
+                    ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+                    """,
+                    (
+                        stmt_id, t["date"], t["month"], t["week"], t["type"], t["amount"], t["category"],
+                        t["description"], t.get("raw_description", ""), t.get("ref_no", ""),
+                        t.get("balance"), t.get("ai_confidence", 0.8), 0
+                    ),
+                )
+                for t in categorized
+            ]
+            exec_chunked_batch(conn, tx_stmts)
+            conn.commit()
+            return stmt_id
+        except Exception:
+            try:
+                conn.rollback()
+            except Exception:
+                pass
+            if stmt_id:
+                try:
+                    if hasattr(conn, "execute_transaction"):
+                        conn.execute_transaction([
+                            ("DELETE FROM transactions WHERE statement_id = ?", (stmt_id,)),
+                            ("DELETE FROM statements WHERE id = ?", (stmt_id,)),
+                        ])
+                    else:
+                        conn.execute("DELETE FROM transactions WHERE statement_id = ?", (stmt_id,))
+                        conn.execute("DELETE FROM statements WHERE id = ?", (stmt_id,))
+                        conn.commit()
+                except Exception:
+                    pass
+            raise
+        finally:
+            conn.close()
+
+    statement_id = await asyncio.to_thread(_persist_raw_statement)
+
+    sync_manager.broadcast({"event": "data_changed", "tab": "finance", "action": "upload_raw_text", "count": len(categorized), "timestamp": datetime.datetime.now().isoformat()})
+    return {
+        "status": "success",
+        "statement_id": statement_id,
+        "month": stmt_month,
+        "latest_month": max_month,
+        "transaction_count": len(categorized),
+        "duplicate_count": duplicate_count,
+        "total_in": total_in,
+        "total_out": total_out,
+        "message": f"Added {len(categorized)} new transactions ({duplicate_count} duplicates skipped)."
+    }
+
+@app.post("/api/reset-all")
+def reset_all_data():
+    """Resets all transactions and uploaded statements cleanly."""
+    conn = get_db_connection()
+    try:
+        stmts = [
+            ("DELETE FROM transactions", ()),
+            ("DELETE FROM statements", ()),
+        ]
+        if hasattr(conn, "execute_transaction"):
+            conn.execute_transaction(stmts)
+        else:
+            c = conn.cursor()
+            c.execute("BEGIN")
+            c.execute("DELETE FROM transactions")
+            c.execute("DELETE FROM statements")
+            conn.commit()
+    except Exception:
+        try:
+            conn.rollback()
+        except Exception:
+            pass
+        raise
+    finally:
+        conn.close()
+    sync_manager.broadcast({"event": "data_changed", "tab": "finance", "action": "reset_all", "timestamp": datetime.datetime.now().isoformat()})
+    return {"status": "success", "message": "All transactions and statements have been cleared."}
+
+@app.post("/api/ai/categorize-pending")
+async def categorize_pending():
+    """Forces AI re-categorization on any transaction labeled 'Khác' or low confidence."""
+    def _fetch_pending():
+        conn = get_db_connection()
+        try:
+            c = conn.cursor()
+            c.execute("""
+                SELECT id, description, raw_description, amount, type, category, is_manual_category
+                FROM transactions
+                WHERE is_manual_category = 0 AND (category = 'Khác' OR ai_confidence < 0.75)
+                LIMIT 50
+            """)
+            return [dict(r) for r in c.fetchall()]
+        finally:
+            conn.close()
+
+    rows = await asyncio.to_thread(_fetch_pending)
+    if not rows:
+        return {"status": "success", "updated_count": 0, "message": "Tất cả giao dịch đã được phân loại chính xác!"}
+
+    updated = await batch_categorize_transactions(rows, use_ai=True)
+
+    def _apply_updates():
+        stmts = [
+            (
+                "UPDATE transactions SET category = ?, ai_confidence = ?, updated_at = CURRENT_TIMESTAMP WHERE id = ?",
+                (item["category"], item.get("ai_confidence", 0.9), item["id"]),
+            )
+            for item in updated
+            if item.get("category") not in ("Khác", "Other", "Uncategorized", "Chưa phân loại", None, "")
+        ]
+        if not stmts:
+            return 0
+        conn = get_db_connection()
+        try:
+            return exec_chunked_batch(conn, stmts, chunk_size=75)
+        finally:
+            conn.close()
+
+    count = await asyncio.to_thread(_apply_updates)
+    if count > 0:
+        cache_invalidate("stats:")
+        sync_manager.broadcast({"event": "data_changed", "tab": "finance", "action": "categorize_pending", "timestamp": datetime.datetime.now().isoformat()})
+    return {"status": "success", "updated_count": count}
+
+
+# ----------------- WEB AI ASSISTANT CHAT APIS -----------------
+
+WEB_AI_CHAT_ID = "web_ui"
+
+
+class WebAiChatRequest(BaseModel):
+    message: str
+
+
+@app.get("/api/ai/chat/history")
+def get_web_ai_chat_history(limit: int = 30):
+    safe_limit = max(1, min(int(limit or 30), 60))
+    conn = get_db_connection()
+    try:
+        rows = conn.execute(
+            "SELECT id, user_text, bot_reply, created_at FROM telegram_chat_history WHERE chat_id = ? ORDER BY id DESC LIMIT ?",
+            (WEB_AI_CHAT_ID, safe_limit),
+        ).fetchall()
+        items = [dict(r) for r in reversed(rows)]
+        return {"messages": items}
+    finally:
+        conn.close()
+
+
+@app.delete("/api/ai/chat/history")
+def clear_web_ai_chat_history():
+    conn = get_db_connection()
+    try:
+        conn.execute("DELETE FROM telegram_chat_history WHERE chat_id = ?", (WEB_AI_CHAT_ID,))
+        conn.commit()
+    finally:
+        conn.close()
+    try:
+        from app.ai.telegram_bot import _CHAT_HISTORY
+        _CHAT_HISTORY.pop(WEB_AI_CHAT_ID, None)
+    except Exception:
+        pass
+    return {"status": "cleared"}
+
+
+@app.post("/api/ai/chat")
+async def post_web_ai_chat(payload: WebAiChatRequest):
+    text = (payload.message or "").strip()
+    if not text:
+        raise HTTPException(status_code=400, detail="Message cannot be empty")
+    if len(text) > 4000:
+        raise HTTPException(status_code=400, detail="Message is too long")
+
+    from app.ai.places_search import is_place_search_query, search_and_format_places_for_telegram
+    from app.ai.telegram_bot import _handle_ai_message, _append_chat_history, _LAST_UNDO_BY_CHAT
+
+    if is_place_search_query(text):
+        reply = await search_and_format_places_for_telegram(text)
+        await asyncio.to_thread(_append_chat_history, WEB_AI_CHAT_ID, text, reply)
+        return {"reply": reply, "mutated": False, "can_undo": False, "created_expenses": [], "created_todos": []}
+
+    reply, mutated, created_expenses, created_todos = await _handle_ai_message(WEB_AI_CHAT_ID, text)
+    if mutated:
+        sync_manager.broadcast({
+            "event": "data_changed",
+            "tab": "all",
+            "action": "ai_chat",
+            "timestamp": datetime.datetime.now().isoformat(),
+        })
+    return {
+        "reply": reply,
+        "mutated": bool(mutated),
+        "can_undo": bool(_LAST_UNDO_BY_CHAT.get(WEB_AI_CHAT_ID)),
+        "created_expenses": created_expenses or [],
+        "created_todos": created_todos or [],
+    }
+
+
+@app.post("/api/ai/undo")
+async def post_web_ai_undo():
+    from app.ai.telegram_bot import _LAST_UNDO_BY_CHAT, _PENDING_UNDO, _pop_pending_action_db
+    from app.ai.telegram_actions import execute_undo_ops
+
+    tok = _LAST_UNDO_BY_CHAT.pop(WEB_AI_CHAT_ID, None)
+    if not tok:
+        return {"ok": False, "reply": "Không có thao tác gần đây để hoàn tác."}
+    ops = _PENDING_UNDO.pop(tok, None)
+    if ops is None:
+        db_p = await asyncio.to_thread(_pop_pending_action_db, tok, "undo_ops")
+        ops = (db_p or {}).get("ops") if isinstance(db_p, dict) else None
+    if not ops:
+        return {"ok": False, "reply": "Phiên hoàn tác đã hết hạn."}
+    msg = await asyncio.to_thread(execute_undo_ops, ops)
+    sync_manager.broadcast({
+        "event": "data_changed",
+        "tab": "all",
+        "action": "ai_undo",
+        "timestamp": datetime.datetime.now().isoformat(),
+    })
+    return {"ok": True, "reply": msg}
+
+
+# ----------------- SETTINGS & CATEGORIES & RULES APIS -----------------
+
+@app.get("/api/categories")
+def get_categories():
+    conn = get_db_connection()
+    c = conn.cursor()
+    c.execute("SELECT * FROM categories ORDER BY type DESC, name ASC")
+    cats = [dict(r) for r in c.fetchall()]
+    conn.close()
+    return cats
+
+@app.get("/api/rules")
+def get_rules():
+    conn = get_db_connection()
+    c = conn.cursor()
+    c.execute("SELECT * FROM user_rules ORDER BY created_at DESC")
+    rules = [dict(r) for r in c.fetchall()]
+    conn.close()
+    return rules
+
+@app.post("/api/rules")
+def add_rule(rule: UserRuleCreate):
+    conn = get_db_connection()
+    c = conn.cursor()
+    c.execute("""
+        INSERT INTO user_rules (pattern, category)
+        VALUES (?, ?)
+        ON CONFLICT(pattern) DO UPDATE SET category = excluded.category
+    """, (rule.pattern.lower().strip(), rule.category))
+    conn.commit()
+    conn.close()
+    sync_manager.broadcast({"event": "data_changed", "tab": "finance", "action": "add_rule", "timestamp": datetime.datetime.now().isoformat()})
+    return {"status": "success"}
+
+@app.delete("/api/rules/{rule_id}")
+def delete_rule(rule_id: int):
+    conn = get_db_connection()
+    try:
+        c = conn.cursor()
+        c.execute("DELETE FROM user_rules WHERE id = ?", (rule_id,))
+        conn.commit()
+    finally:
+        conn.close()
+    cache_invalidate("stats:")
+    sync_manager.broadcast({"event": "data_changed", "tab": "finance", "action": "delete_rule", "timestamp": datetime.datetime.now().isoformat()})
+    return {"status": "success"}
+
+def _get_sepay_config() -> dict:
+    conn = get_db_connection()
+    c = conn.cursor()
+    c.execute("SELECT key, value FROM settings WHERE key IN ('sepay_api_token', 'sepay_account_number', 'sepay_last_sync', 'sepay_webhook_api_key', 'sepay_start_date', 'app_pin')")
+    db_cfg = {r["key"]: (r["value"] or "").strip() for r in c.fetchall()}
+    conn.close()
+
+    env_webhook = os.environ.get("SEPAY_WEBHOOK_API_KEY", "").strip()
+    env_token = os.environ.get("SEPAY_API_TOKEN", "").strip()
+    env_pin = os.environ.get("APP_PIN", "").strip()
+    start_date = os.environ.get("SEPAY_START_DATE", "").strip() or db_cfg.get("sepay_start_date", "") or "2026-12-04"
+
+    return {
+        "webhook_key": env_webhook or db_cfg.get("sepay_webhook_api_key", ""),
+        "webhook_source": "env" if env_webhook else ("db" if db_cfg.get("sepay_webhook_api_key") else "none"),
+        "api_token": env_token or db_cfg.get("sepay_api_token", ""),
+        "api_source": "env" if env_token else ("db" if db_cfg.get("sepay_api_token") else "none"),
+        "account_number": os.environ.get("SEPAY_ACCOUNT_NUMBER", "").strip() or db_cfg.get("sepay_account_number", ""),
+        "last_sync": db_cfg.get("sepay_last_sync", ""),
+        "start_date": start_date,
+        "pin_enabled": bool(env_pin or db_cfg.get("app_pin", "")),
+        "pin_source": "env" if env_pin else ("db" if db_cfg.get("app_pin") else "none"),
+    }
+
+async def ingest_sepay_transactions(items: list[dict], source: str = "sepay") -> dict:
+    if not items:
+        return {"inserted": 0, "skipped": 0}
+
+    def _parse_amount(val) -> float:
+        if val is None:
+            return 0.0
+        s = str(val).replace(",", "").strip()
+        if not s:
+            return 0.0
+        try:
+            return float(s)
+        except Exception:
+            return 0.0
+
+    def _parse_sepay_datetime(raw_date: str) -> tuple[str, str, str, str, bool]:
+        """Parse SePay transactionDate/transaction_date into (date_iso, month_iso, week_iso, tx_datetime_vn, has_explicit_time)."""
+        raw = (raw_date or "").strip()
+        has_time = ":" in raw
+        if raw:
+            # Check explicit timezone suffix (Z or +HH:MM / -HH:MM after date part)
+            has_tz = raw.endswith("Z") or ("+" in raw[10:]) or ("-" in raw[10:])
+            if has_tz:
+                try:
+                    iso_str = raw[:-1] + "+00:00" if raw.endswith("Z") else raw
+                    dt = datetime.datetime.fromisoformat(iso_str)
+                    dt_vn = dt.astimezone(VN_TZ)
+                    d_iso = dt_vn.date().isoformat()
+                    d_iso, m_iso, w_iso = parse_vietnamese_date(d_iso)
+                    return d_iso, m_iso, w_iso, dt_vn.strftime("%Y-%m-%d %H:%M:%S"), True
+                except Exception:
+                    pass
+
+        date_part = raw.split(" ")[0].split("T")[0] if raw else get_vn_today().isoformat()
+        d_iso, m_iso, w_iso = parse_vietnamese_date(date_part)
+        time_part = ""
+        if has_time:
+            sep = "T" if "T" in raw and (" " not in raw or raw.index("T") < raw.index(" ")) else " "
+            after = raw.split(sep, 1)[1].strip() if sep in raw else ""
+            # Strip fractional seconds or trailing chars
+            after = after.split(".")[0].strip()
+            parts = after.split(":")
+            if len(parts) >= 2 and parts[0].isdigit() and parts[1].isdigit():
+                hh = parts[0].zfill(2)[:2]
+                mm = parts[1].zfill(2)[:2]
+                ss = parts[2].zfill(2)[:2] if len(parts) >= 3 and parts[2].isdigit() else "00"
+                time_part = f"{hh}:{mm}:{ss}"
+
+        if not time_part:
+            time_part = get_vn_now().strftime("%H:%M:%S")
+        return d_iso, m_iso, w_iso, f"{d_iso} {time_part}", bool(has_time)
+
+    def _prepare_candidates():
+        start_date = _get_sepay_config().get("start_date", "2026-12-04")
+        parsed_items = []
+        sk = 0
+        for item in items:
+            if not isinstance(item, dict):
+                continue
+            t_amt = _parse_amount(item.get("transferAmount"))
+            amt_in = _parse_amount(item.get("amount_in"))
+            amt_out = _parse_amount(item.get("amount_out"))
+            t_type_raw = str(item.get("transferType") or "").strip().lower()
+
+            if t_amt > 0:
+                amount = t_amt
+                tx_type = "income" if t_type_raw == "in" else "expense"
+            elif amt_in > 0:
+                amount = amt_in
+                tx_type = "income"
+            elif amt_out > 0:
+                amount = amt_out
+                tx_type = "expense"
+            else:
+                sk += 1
+                continue
+
+            raw_date = str(item.get("transactionDate") or item.get("transaction_date") or "").strip()
+            date_iso, month_iso, week_iso, tx_datetime, has_explicit_time = _parse_sepay_datetime(raw_date)
+            if start_date and date_iso < start_date:
+                sk += 1
+                continue
+
+            raw_desc = str(item.get("content") or item.get("description") or item.get("transaction_content") or "Giao dịch SePay").strip() or "Giao dịch SePay"
+            ref_no = str(item.get("referenceCode") or item.get("reference_number") or "").strip()
+            if not ref_no and item.get("id"):
+                ref_no = f"sepay_{item.get('id')}"
+
+            balance = None
+            if item.get("accumulated") not in (None, ""):
+                try:
+                    balance = _parse_amount(item.get("accumulated"))
+                except Exception:
+                    balance = None
+
+            parsed_items.append({
+                "date_iso": date_iso,
+                "month_iso": month_iso,
+                "week_iso": week_iso,
+                "tx_datetime": tx_datetime,
+                "has_explicit_time": has_explicit_time,
+                "tx_type": tx_type,
+                "amount": amount,
+                "raw_desc": raw_desc,
+                "ref_no": ref_no,
+                "balance": balance,
+            })
+
+        if not parsed_items:
+            return [], sk, 0
+
+        conn = get_db_connection()
+        try:
+            c = conn.cursor()
+            cands = []
+            upd_stmts = []
+
+            dates = sorted({p["date_iso"] for p in parsed_items})
+            min_d, max_d = dates[0], dates[-1]
+            c.execute(
+                "SELECT id, date, type, amount, description, raw_description, ref_no, balance, created_at "
+                "FROM transactions WHERE date >= ? AND date <= ?",
+                (min_d, max_d),
+            )
+            by_date: dict[str, list[dict]] = {}
+            by_ref: dict[str, list[dict]] = {}
+            for r in c.fetchall():
+                d = dict(r)
+                by_date.setdefault(str(d.get("date") or ""), []).append(d)
+                rn = str(d.get("ref_no") or "").strip()
+                if rn:
+                    by_ref.setdefault(rn, []).append(d)
+
+            refs = sorted({p["ref_no"] for p in parsed_items if p["ref_no"] and p["ref_no"] not in by_ref})
+            if refs:
+                for i in range(0, len(refs), 80):
+                    chunk_refs = refs[i:i + 80]
+                    ph = ",".join("?" for _ in chunk_refs)
+                    c.execute(
+                        f"SELECT id, date, type, amount, description, raw_description, ref_no, balance, created_at "
+                        f"FROM transactions WHERE ref_no IN ({ph})",
+                        chunk_refs,
+                    )
+                    for r in c.fetchall():
+                        d = dict(r)
+                        rn = str(d.get("ref_no") or "").strip()
+                        if rn:
+                            by_ref.setdefault(rn, []).append(d)
+
+            c.execute("SELECT record_uid FROM deleted_records WHERE table_name = 'transactions'")
+            deleted_uids = {str(r[0] or "") for r in c.fetchall()}
+
+            for p in parsed_items:
+                date_iso = p["date_iso"]
+                tx_type = p["tx_type"]
+                amount = p["amount"]
+                raw_desc = p["raw_desc"]
+                ref_no = p["ref_no"]
+                tx_datetime = p["tx_datetime"]
+                has_explicit_time = p["has_explicit_time"]
+
+                # 1. Duplicate check by ref_no + amount + compatible type
+                if ref_no:
+                    existing_ref = next(
+                        (
+                            ex for ex in by_ref.get(ref_no, [])
+                            if abs(float(ex.get("amount") or 0) - amount) < 1
+                            and ex.get("type") in (tx_type, "transfer")
+                        ),
+                        None,
+                    )
+                    if existing_ref:
+                        if has_explicit_time and existing_ref.get("created_at") != tx_datetime:
+                            upd_stmts.append((
+                                "UPDATE transactions SET created_at = ?, updated_at = CURRENT_TIMESTAMP WHERE id = ?",
+                                (tx_datetime, existing_ref["id"]),
+                            ))
+                            existing_ref["created_at"] = tx_datetime
+                        sk += 1
+                        continue
+
+                # 2. Duplicate check by date + type + amount + description
+                existing_same_day = [
+                    ex for ex in by_date.get(date_iso, [])
+                    if abs(float(ex.get("amount") or 0) - amount) < 1
+                ]
+                cand_dup = {
+                    "date": date_iso,
+                    "type": tx_type,
+                    "amount": amount,
+                    "description": raw_desc,
+                    "raw_description": raw_desc,
+                    "ref_no": ref_no,
+                    "balance": p["balance"],
+                }
+                if is_duplicate_transaction(cand_dup, existing_same_day):
+                    if has_explicit_time:
+                        for ex in existing_same_day:
+                            if is_duplicate_transaction(cand_dup, [ex]):
+                                if ex.get("created_at") != tx_datetime:
+                                    upd_stmts.append((
+                                        "UPDATE transactions SET created_at = ?, updated_at = CURRENT_TIMESTAMP WHERE id = ?",
+                                        (tx_datetime, ex["id"]),
+                                    ))
+                                    ex["created_at"] = tx_datetime
+                                break
+                    sk += 1
+                    continue
+
+                # 3. Check deletion tombstone
+                trans_uid = f"{date_iso}||{amount}||{tx_type}||{raw_desc}"
+                if trans_uid in deleted_uids:
+                    sk += 1
+                    continue
+
+                cands.append({
+                    "date": date_iso,
+                    "month": p["month_iso"],
+                    "week": p["week_iso"],
+                    "type": tx_type,
+                    "amount": amount,
+                    "description": raw_desc,
+                    "raw_description": raw_desc,
+                    "ref_no": ref_no,
+                    "balance": p["balance"],
+                    "created_at": tx_datetime,
+                })
+
+            upd_t = exec_chunked_batch(conn, upd_stmts, chunk_size=75) if upd_stmts else 0
+            return cands, sk, upd_t
+        finally:
+            conn.close()
+
+    candidates, skipped, updated_times = await asyncio.to_thread(_prepare_candidates)
+
+    inserted = 0
+    renewed_subs = []
+    inserted_expenses = []
+    if candidates:
+        categorized = await batch_categorize_transactions(candidates)
+
+        def _insert_categorized():
+            conn = get_db_connection()
+            try:
+                c = conn.cursor()
+                ins = 0
+                dup_sk = 0
+                ins_exp = []
+                ren_subs = []
+                for tx in categorized:
+                    cat = tx.get("category") or "Other"
+                    if cat in ("Chưa phân loại", "Uncategorized", "Khác"):
+                        cat = "Other"
+                    if cat in ("Chuyển khoản nội bộ", "Internal Transfer"):
+                        tx_type = "transfer"
+                        cat = "Other"
+                    elif cat == "Refund / Excluded":
+                        tx_type = "income"
+                    else:
+                        tx_type = tx.get("type", "expense")
+                    try:
+                        c.execute("""
+                            INSERT INTO transactions (
+                                date, month, week, type, amount, category,
+                                description, raw_description, ref_no, balance,
+                                ai_confidence, is_manual_category, created_at, updated_at
+                            ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, CURRENT_TIMESTAMP)
+                        """, (
+                            tx["date"], tx["month"], tx["week"], tx_type, tx["amount"], cat,
+                            tx["description"], tx["raw_description"], tx["ref_no"], tx["balance"],
+                            tx.get("ai_confidence", 0.8), 1 if tx.get("is_manual_category") else 0,
+                            tx.get("created_at") or get_vn_now().strftime("%Y-%m-%d %H:%M:%S")
+                        ))
+                    except sqlite3.IntegrityError:
+                        dup_sk += 1
+                        continue
+                    if tx_type in ("expense", "income") and c.lastrowid:
+                        ins_exp.append({
+                            "id": int(c.lastrowid),
+                            "tx_type": tx_type,
+                            "type": tx_type,
+                            "amount": float(tx["amount"]),
+                            "description": tx["description"],
+                            "raw_description": tx["raw_description"],
+                            "category": cat,
+                            "date": tx["date"],
+                        })
+                    ins += 1
+                try:
+                    from app.routers.subscriptions import find_subscription_renewal_candidates
+                    ren_subs = find_subscription_renewal_candidates(conn, ins_exp)
+                except Exception as sub_ex:
+                    logger.debug(f"[SePay -> SubCandidate] Error: {sub_ex}")
+                if ins > 0:
+                    conn.commit()
+                return ins, dup_sk, ins_exp, ren_subs
+            finally:
+                conn.close()
+
+        inserted, dup_skipped, inserted_expenses, renewed_subs = await asyncio.to_thread(_insert_categorized)
+        skipped += dup_skipped
+
+    if renewed_subs:
+        try:
+            from app.ai.telegram_bot import notify_subscription_renewal_candidate
+            for rsub in renewed_subs:
+                await notify_subscription_renewal_candidate(rsub)
+        except Exception as tg_sub_ex:
+            logger.debug(f"[SePay -> SubNotify] Error: {tg_sub_ex}")
+
+    if inserted > 0:
+        cache_invalidate("stats:")
+        sync_manager.broadcast({"event": "data_changed", "tab": "finance", "action": "sepay_ingest", "timestamp": datetime.datetime.now().isoformat()})
+        if inserted_expenses:
+            try:
+                from app.ai.telegram_bot import notify_new_transaction_to_telegram
+                for exp in inserted_expenses[:5]:
+                    await notify_new_transaction_to_telegram(
+                        exp["id"], exp.get("tx_type", "expense"), exp["amount"], exp["description"], exp["category"], exp["date"]
+                    )
+            except Exception as tg_exp_ex:
+                logger.debug(f"[SePay -> TxNotify] Error: {tg_exp_ex}")
+        try:
+            from app.routers.budgets import check_and_send_budget_alerts
+            await check_and_send_budget_alerts()
+        except Exception as bud_ex:
+            logger.debug(f"[SePay -> BudgetAlert] Error: {bud_ex}")
+
+    gist_synced = False
+    if inserted > 0 or updated_times > 0:
+        try:
+            from app.cloud_persistence import save_data_to_gist_sync
+            gist_synced = bool(await asyncio.to_thread(save_data_to_gist_sync, export_sync_data()))
+        except Exception as ex:
+            logger.warning(f"[SePay -> Gist] Immediate backup error: {ex}")
+
+        sync_manager.broadcast({
+            "event": "data_changed",
+            "tab": "finance",
+            "action": "sepay_ingest",
+            "source": source,
+            "inserted": inserted,
+            "updated_times": updated_times,
+            "timestamp": datetime.datetime.now().isoformat()
+        })
+
+    return {"inserted": inserted, "skipped": skipped, "updated_times": updated_times, "renewed_subscriptions": len(renewed_subs), "gist_synced": gist_synced}
+
+@app.post("/api/webhook/sepay")
+async def sepay_webhook(request: Request):
+    cfg = await asyncio.to_thread(_get_sepay_config)
+    expected_key = cfg["webhook_key"]
+    if not expected_key and is_cloud_instance():
+        raise HTTPException(status_code=503, detail="SePay webhook secret is not configured")
+    if expected_key:
+        auth_header = (request.headers.get("Authorization") or "").strip()
+        provided = auth_header
+        for prefix in ("Apikey ", "apikey ", "Bearer ", "bearer "):
+            if provided.startswith(prefix):
+                provided = provided[len(prefix):].strip()
+                break
+        if not provided or not hmac.compare_digest(provided, expected_key):
+            raise HTTPException(status_code=401, detail="Invalid SePay API Key")
+
+    try:
+        payload = await request.json()
+    except Exception:
+        raise HTTPException(status_code=400, detail="Invalid JSON payload")
+
+    items = payload if isinstance(payload, list) else [payload]
+    res = await ingest_sepay_transactions(items, source="sepay_webhook")
+    return {"success": True, **res}
+
+_last_auto_sepay_refresh_ts = 0.0
+
+async def _fetch_sepay_from_api(limit: int = 50, account_number: Optional[str] = None) -> dict:
+    import httpx
+    cfg = await asyncio.to_thread(_get_sepay_config)
+    token = cfg["api_token"]
+    if not token:
+        raise HTTPException(status_code=400, detail="Chưa cấu hình SEPAY_API_TOKEN trong Render hoặc Cài đặt")
+
+    acc_num = (account_number or cfg["account_number"]).strip()
+    params = {"limit": min(max(limit, 1), 200)}
+    if cfg.get("start_date"):
+        params["transaction_date_min"] = f"{cfg['start_date']} 00:00:00"
+    if acc_num:
+        params["account_number"] = acc_num
+
+    try:
+        async with httpx.AsyncClient(timeout=20.0) as client:
+            res = await client.get(
+                "https://my.sepay.vn/userapi/transactions/list",
+                headers={"Authorization": f"Bearer {token}", "Accept": "application/json"},
+                params=params
+            )
+    except Exception as e:
+        raise HTTPException(status_code=502, detail=f"Không thể kết nối SePay API: {e}")
+
+    if res.status_code == 401:
+        raise HTTPException(status_code=401, detail="SePay API Token không hợp lệ hoặc đã hết hạn")
+    if res.status_code != 200:
+        raise HTTPException(status_code=502, detail=f"SePay API trả lỗi HTTP {res.status_code}")
+
+    data = res.json()
+    txs = data.get("transactions") or []
+    ingest_res = await ingest_sepay_transactions(txs, source="sepay_api")
+
+    now_str = get_vn_now().strftime("%H:%M - %d/%m/%Y")
+
+    def _save_last_sync():
+        conn = get_db_connection()
+        try:
+            c = conn.cursor()
+            c.execute(
+                "INSERT INTO settings (key, value) VALUES ('sepay_last_sync', ?) ON CONFLICT(key) DO UPDATE SET value = excluded.value",
+                (now_str,)
+            )
+            conn.commit()
+        finally:
+            conn.close()
+
+    await asyncio.to_thread(_save_last_sync)
+
+    return {
+        "status": "success",
+        "fetched": len(txs),
+        "last_sync": now_str,
+        **ingest_res
+    }
+
+@app.post("/api/sepay/sync")
+async def sync_sepay_transactions(payload: Optional[SePaySyncRequest] = None):
+    limit = payload.limit if (payload and payload.limit) else 50
+    acc_num = payload.account_number if (payload and payload.account_number) else None
+    return await _fetch_sepay_from_api(limit=limit, account_number=acc_num)
+
+@app.post("/api/sync/refresh-latest")
+async def refresh_latest_data(force_gist: bool = False):
+    """Pulls latest state from GitHub Gist (only when Turso is disabled or force_gist=true) and fetches new SePay MB transactions (throttled 15s)."""
+    global _last_auto_sepay_refresh_ts
+    gist_changes = 0
+    sepay_inserted = 0
+    sepay_updated = 0
+    last_sync = ""
+
+    # 1. Turso is already the live cloud source of truth; skip heavy 2000-query Gist import on routine page loads
+    if force_gist or not is_turso_enabled():
+        try:
+            from app.cloud_persistence import load_data_from_gist
+            gist_data = await asyncio.to_thread(load_data_from_gist)
+            if gist_data:
+                res = await asyncio.to_thread(import_sync_data, gist_data)
+                gist_changes = res.get("changes_count", 0)
+        except Exception as ex:
+            logger.debug(f"[RefreshLatest] Gist restore skipped: {ex}")
+
+    # 2. Pull latest transactions from SePay API (if configured, max once per 15s)
+    cfg = await asyncio.to_thread(_get_sepay_config)
+    now_ts = time.monotonic()
+    if cfg.get("api_token") and (now_ts - _last_auto_sepay_refresh_ts >= 15.0):
+        _last_auto_sepay_refresh_ts = now_ts
+        try:
+            sepay_res = await _fetch_sepay_from_api(limit=30)
+            sepay_inserted = sepay_res.get("inserted", 0)
+            sepay_updated = sepay_res.get("updated_times", 0)
+            last_sync = sepay_res.get("last_sync", "")
+        except Exception as ex:
+            logger.debug(f"[RefreshLatest] SePay auto-sync skipped: {ex}")
+
+    return {
+        "status": "ok",
+        "gist_changes": gist_changes,
+        "sepay_inserted": sepay_inserted,
+        "sepay_updated": sepay_updated,
+        "last_sync": last_sync,
+        "has_updates": (gist_changes > 0 or sepay_inserted > 0 or sepay_updated > 0)
+    }
+
+@app.get("/api/settings")
+def get_settings():
+    conn = get_db_connection()
+    c = conn.cursor()
+    c.execute("SELECT key, value FROM settings")
+    settings = {r["key"]: r["value"] for r in c.fetchall()}
+    conn.close()
+    cfg = _get_sepay_config()
+    # Mask secret keys by pattern (*_key, *_token, *_secret, *_webhook_url, app_pin) for security in UI display
+    masked = dict(settings)
+    for secret_key in list(masked.keys()):
+        if is_secret_setting_key(secret_key):
+            raw_val = masked.pop(secret_key, "")
+            if raw_val:
+                s_val = str(raw_val)
+                masked[f"{secret_key}_masked"] = s_val[:4] + "..." + s_val[-4:] if len(s_val) > 8 else "••••"
+    masked["sepay_webhook_configured"] = bool(cfg["webhook_key"])
+    masked["sepay_webhook_source"] = cfg["webhook_source"]
+    masked["sepay_api_configured"] = bool(cfg["api_token"])
+    masked["sepay_api_source"] = cfg["api_source"]
+    masked["sepay_account_number"] = cfg["account_number"]
+    masked["sepay_last_sync"] = cfg["last_sync"]
+    masked["sepay_start_date"] = cfg["start_date"]
+    masked["pin_enabled"] = cfg["pin_enabled"]
+    masked["pin_source"] = cfg["pin_source"]
+    return masked
+
+@app.post("/api/settings")
+def update_settings(payload: SettingsUpdate):
+    conn = get_db_connection()
+    updates = payload.dict(exclude_unset=True)
+    secret_fields = {"gemini_api_key", "openai_api_key", "sepay_api_token", "sepay_webhook_api_key", "app_pin"}
+    try:
+        c = conn.cursor()
+        for k, v in updates.items():
+            if v is None:
+                continue
+            if k in secret_fields and str(v).strip() == "":
+                continue
+            val_to_store = _hash_pin(str(v).strip()) if k == "app_pin" else str(v).strip()
+            c.execute("INSERT INTO settings (key, value) VALUES (?, ?) ON CONFLICT(key) DO UPDATE SET value = excluded.value", (k, val_to_store))
+        conn.commit()
+    finally:
+        conn.close()
+    cache_invalidate("auth:")
+    from app.config import invalidate_setting_cache
+    invalidate_setting_cache()
+    new_pin = str(updates.get("app_pin") or "").strip()
+    if new_pin:
+        stored_pin, _ = _get_configured_pin()
+        resp = JSONResponse({"status": "success"})
+        resp.set_cookie(
+            key=PIN_COOKIE_NAME,
+            value=_make_pin_token(stored_pin),
+            max_age=30 * 86400,
+            httponly=True,
+            samesite="lax",
+            secure=is_cloud_instance(),
+            path="/"
+        )
+        return resp
+    return {"status": "success"}
+
+@app.get("/api/statements")
+def get_statements():
+    conn = get_db_connection()
+    c = conn.cursor()
+    c.execute("SELECT * FROM statements ORDER BY uploaded_at DESC")
+    stmts = [dict(r) for r in c.fetchall()]
+    conn.close()
+    return stmts
+
+@app.delete("/api/statements/{statement_id}")
+def delete_statement(statement_id: int):
+    conn = get_db_connection()
+    try:
+        stmts = [
+            ("DELETE FROM transactions WHERE statement_id = ?", (statement_id,)),
+            ("DELETE FROM statements WHERE id = ?", (statement_id,)),
+        ]
+        if hasattr(conn, "execute_transaction"):
+            conn.execute_transaction(stmts)
+        else:
+            c = conn.cursor()
+            c.execute("BEGIN")
+            c.execute("DELETE FROM transactions WHERE statement_id = ?", (statement_id,))
+            c.execute("DELETE FROM statements WHERE id = ?", (statement_id,))
+            conn.commit()
+    except Exception:
+        try:
+            conn.rollback()
+        except Exception:
+            pass
+        raise
+    finally:
+        conn.close()
+    sync_manager.broadcast({"event": "data_changed", "tab": "finance", "action": "delete_statement", "statement_id": statement_id, "timestamp": datetime.datetime.now().isoformat()})
+    return {"status": "success"}
+
+# ----------------- SEED SAMPLE DEMO DATA -----------------
+
+@app.post("/api/seed-sample-data")
+async def seed_sample_data():
+    """Generates realistic Vietnamese banking data across 3 consecutive months for testing."""
+    sample_records = [
+        # Tháng 11/2026
+        {"date": "2026-11-01", "type": "income", "amount": 28000000, "category": "Lương & Thu nhập", "description": "CONG TY TECH VN TRA LUONG T10/2026", "raw": "VCB.10293.CONG TY TECH VN TRA LUONG T10/2026"},
+        {"date": "2026-11-02", "type": "expense", "amount": 6500000, "category": "Nhà ở & Sinh hoạt", "description": "TIEN NHA THANG 11 CHUNG CU ECOPARK", "raw": "MB.9381.TIEN NHA THANG 11 CHUNG CU ECOPARK"},
+        {"date": "2026-11-03", "type": "expense", "amount": 1250000, "category": "Hóa đơn & Tiện ích", "description": "TIEN DIEN EVN T10", "raw": "TT TIEN DIEN EVN T10 MA KH PE02001928"},
+        {"date": "2026-11-04", "type": "expense", "amount": 85000, "category": "Ăn uống", "description": "TT QR SHOPEEFOOD COM TAM", "raw": "TT QR SHOPEEFOOD COM TAM DEM 1029"},
+        {"date": "2026-11-05", "type": "expense", "amount": 55000, "category": "Ăn uống", "description": "HIGHLANDS COFFEE HO GUOM", "raw": "POS HIGHLANDS COFFEE HO GUOM 1289"},
+        {"date": "2026-11-06", "type": "expense", "amount": 420000, "category": "Mua sắm", "description": "WINMART+ THUC PHAM TUOI", "raw": "WINMART+ THUC PHAM TUOI SO GD 9182"},
+        {"date": "2026-11-07", "type": "expense", "amount": 75000, "category": "Di chuyển", "description": "GRAB RIDE DI LAM", "raw": "GRAB*VN*RIDE 918237"},
+        {"date": "2026-11-08", "type": "expense", "amount": 650000, "category": "Ăn uống", "description": "NHA HANG LAU HAIDILAO", "raw": "POS HAIDILAO HOTPOT VINCOM"},
+        {"date": "2026-11-10", "type": "expense", "amount": 260000, "category": "Giải trí & Du lịch", "description": "NETFLIX.COM MONTHLY SUB", "raw": "NETFLIX.COM LUXEMBOURG"},
+        {"date": "2026-11-12", "type": "expense", "amount": 500000, "category": "Di chuyển", "description": "PETROLIMEX DO XANG OTO", "raw": "PETROLIMEX CTY XANG DAU SO 1"},
+        {"date": "2026-11-14", "type": "expense", "amount": 1800000, "category": "Mua sắm", "description": "UNIQLO AO KHOAC VA SO MI", "raw": "UNIQLO VINCOM TRAN DUY HUNG"},
+        {"date": "2026-11-16", "type": "income", "amount": 3500000, "category": "Thưởng & Hoa hồng", "description": "THUONG DU AN KPI Q3", "raw": "CTY TECH VN THUONG DU AN KPI"},
+        {"date": "2026-11-18", "type": "expense", "amount": 350000, "category": "Sức khỏe & Y tế", "description": "PHARMACITY THUOC VA VITAMIN", "raw": "NHA THUOC PHARMACITY CHI NHANH 24"},
+        {"date": "2026-11-20", "type": "expense", "amount": 1200000, "category": "Giáo dục & Học tập", "description": "KHOA HOC TIENG ANH TOEIC", "raw": "CHUYEN KHOAN HOC PHI TIENG ANH"},
+        {"date": "2026-11-22", "type": "expense", "amount": 5000000, "category": "Đầu tư & Tiết kiệm", "description": "GUI TIET KIEM ONLINE KY HAN 6T", "raw": "VCB TIET KIEM TRUC TUYEN"},
+        {"date": "2026-11-24", "type": "expense", "amount": 250000, "category": "Hóa đơn & Tiện ích", "description": "INTERNET FPT TELECOM T11", "raw": "FPT TELECOM CUC THUE MA KH HNI128"},
+        {"date": "2026-11-26", "type": "expense", "amount": 95000, "category": "Ăn uống", "description": "PHUC LONG TEA & COFFEE", "raw": "PHUC LONG VINCOM NG CHI THANH"},
+        {"date": "2026-11-28", "type": "expense", "amount": 1500000, "category": "Gia đình & Cá nhân", "description": "BIEU BO ME TIEN TIEU VAT", "raw": "CHUYEN KHOAN BIEU BO ME"},
+
+        # Tháng 10/2026
+        {"date": "2026-10-01", "type": "income", "amount": 27500000, "category": "Lương & Thu nhập", "description": "CONG TY TECH VN TRA LUONG T9/2026", "raw": "VCB.8812.CONG TY TECH VN TRA LUONG"},
+        {"date": "2026-10-02", "type": "expense", "amount": 6500000, "category": "Nhà ở & Sinh hoạt", "description": "TIEN NHA THANG 10 CHUNG CU ECOPARK", "raw": "MB.7712.TIEN NHA THANG 10"},
+        {"date": "2026-10-03", "type": "expense", "amount": 1180000, "category": "Hóa đơn & Tiện ích", "description": "TIEN DIEN EVN T9", "raw": "EVN HANOI TIEN DIEN SINH HOAT"},
+        {"date": "2026-10-06", "type": "expense", "amount": 2300000, "category": "Mua sắm", "description": "SHOPEE DON HANG DO GIA DUNG", "raw": "SHOPEEPAY THANH TOAN DON HANG 8291"},
+        {"date": "2026-10-10", "type": "expense", "amount": 1400000, "category": "Giải trí & Du lịch", "description": "CGV CINEMA VA AN TOI CUOI TUAN", "raw": "CGV VINCOM BA TRIEU VE XEM PHIM"},
+        {"date": "2026-10-15", "type": "expense", "amount": 800000, "category": "Di chuyển", "description": "XANH SM TAXI DI SAN BAY NOI BAI", "raw": "XANH SM CAR CHUYEN DI SAN BAY"},
+        {"date": "2026-10-20", "type": "expense", "amount": 1850000, "category": "Ăn uống", "description": "TIEC SINH NHAT BAN BE GOGI HOUSE", "raw": "GOGI HOUSE BBQ NGUYEN THAI HOC"},
+        {"date": "2026-10-25", "type": "expense", "amount": 6000000, "category": "Đầu tư & Tiết kiệm", "description": "MUA CHUNG KHOAN TCBS", "raw": "NAP TIEN VAO TK CHUNG KHOAN TCBS"},
+
+        # Tháng 09/2026
+        {"date": "2026-09-01", "type": "income", "amount": 27500000, "category": "Lương & Thu nhập", "description": "CONG TY TECH VN TRA LUONG T8/2026", "raw": "VCB.5543.LUONG THANG 8"},
+        {"date": "2026-09-02", "type": "expense", "amount": 6500000, "category": "Nhà ở & Sinh hoạt", "description": "TIEN NHA THANG 9 CHUNG CU ECOPARK", "raw": "MB.6621.TIEN NHA THANG 9"},
+        {"date": "2026-09-05", "type": "expense", "amount": 3200000, "category": "Giải trí & Du lịch", "description": "VE MAY BAY VIETJET DA NANG", "raw": "VIETJET AIR BOOKING RES 9182"},
+        {"date": "2026-09-12", "type": "expense", "amount": 1600000, "category": "Mua sắm", "description": "BACH HOA XANH THUC PHAM", "raw": "BHX SIEU THI THUC PHAM THANG 9"},
+        {"date": "2026-09-18", "type": "expense", "amount": 750000, "category": "Ăn uống", "description": "AN UONG CUOI TUAN QUAN NGON", "raw": "QUAN AN NGON 18 PHAN BOI CHAU"},
+        {"date": "2026-09-25", "type": "expense", "amount": 5000000, "category": "Đầu tư & Tiết kiệm", "description": "GUI TIET KIEM VCB 6 THANG", "raw": "VCB TIET KIEM ONLINE"},
+    ]
+
+    conn = get_db_connection()
+    c = conn.cursor()
+
+    # Clear existing data for a clean seed
+    c.execute("DELETE FROM transactions")
+    c.execute("DELETE FROM statements")
+
+    # Insert statements for the 3 months
+    c.execute("INSERT INTO statements (filename, bank_name, statement_month, total_in, total_out, transaction_count) VALUES (?, ?, ?, ?, ?, ?)",
+              ("Sao_ke_mau_T11_2026.xlsx", "Vietcombank", "2026-11", 31500000, 20620000, 18))
+    s1_id = c.lastrowid
+    c.execute("INSERT INTO statements (filename, bank_name, statement_month, total_in, total_out, transaction_count) VALUES (?, ?, ?, ?, ?, ?)",
+              ("Sao_ke_mau_T10_2026.pdf", "Techcombank", "2026-10", 27500000, 20030000, 8))
+    s2_id = c.lastrowid
+    c.execute("INSERT INTO statements (filename, bank_name, statement_month, total_in, total_out, transaction_count) VALUES (?, ?, ?, ?, ?, ?)",
+              ("Sao_ke_mau_T09_2026.csv", "MBBank", "2026-09", 27500000, 17050000, 6))
+    s3_id = c.lastrowid
+
+    for r in sample_records:
+        d_iso, m_iso, w_iso = parse_vietnamese_date(r["date"])
+        stmt_id = s1_id if m_iso == "2026-11" else (s2_id if m_iso == "2026-10" else s3_id)
+        c.execute("""
+            INSERT INTO transactions (
+                statement_id, date, month, week, type, amount, category, 
+                description, raw_description, ai_confidence, is_manual_category
+            ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, 0.95, 0)
+        """, (stmt_id, d_iso, m_iso, w_iso, r["type"], r["amount"], r["category"], r["description"], r["raw"]))
+
+    conn.commit()
+    conn.close()
+
+    sync_manager.broadcast({"event": "data_changed", "tab": "finance", "action": "seed_sample_data", "timestamp": datetime.datetime.now().isoformat()})
+    return {"status": "success", "message": "Đã nạp thành công 32 giao dịch mẫu thực tế qua 3 tháng!"}
+
+# ----------------- CSV EXPORT -----------------
+
+@app.get("/api/export/csv")
+def export_csv(month: Optional[str] = Query(None)):
+    conn = get_db_connection()
+    c = conn.cursor()
+    where = "WHERE month = ?" if month and month != "all" else ""
+    params = [month] if month and month != "all" else []
+
+    c.execute(f"""
+        SELECT date, month, week, type, amount, category, description, raw_description, ref_no
+        FROM transactions
+        {where}
+        ORDER BY date DESC
+    """, params)
+    rows = c.fetchall()
+    conn.close()
+
+    output = io.StringIO()
+    writer = csv.writer(output)
+    writer.writerow(["Ngày", "Tháng", "Tuần", "Loại", "Số tiền (VND)", "Danh mục", "Mô tả", "Nội dung gốc", "Mã GD"])
+    for r in rows:
+        writer.writerow([r["date"], r["month"], r["week"], "Thu nhập" if r["type"] == "income" else "Chi tiêu", r["amount"], r["category"], r["description"], r["raw_description"], r["ref_no"]])
+
+    output.seek(0)
+    return StreamingResponse(
+        iter([output.getvalue().encode('utf-8-sig')]),
+        media_type="text/csv",
+        headers={"Content-Disposition": f"attachment; filename=bao_cao_chi_tieu_{month or 'all'}.csv"}
+    )
+
+# =========================================================================
+# SECTION 0: DASHBOARD / EXECUTIVE SUMMARY (All-in-One Life Overview)
+# =========================================================================
+
+@app.get("/api/system/network-info")
+def get_network_info():
+    """Returns the local network IP and cloud URL for mobile linking."""
+    lan_ip = "127.0.0.1"
+    try:
+        s = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
+        s.connect(('8.8.8.8', 80))
+        lan_ip = s.getsockname()[0]
+        s.close()
+    except Exception:
+        try:
+            lan_ip = socket.gethostbyname(socket.gethostname())
+        except Exception:
+            pass
+
+    cloud_url = ""
+    try:
+        conn = get_db_connection()
+        c = conn.cursor()
+        c.execute("SELECT value FROM settings WHERE key = 'cloud_run_url'")
+        row = c.fetchone()
+        conn.close()
+        if row and row["value"]:
+            cloud_url = row["value"].strip()
+    except Exception:
+        pass
+
+    primary_url = cloud_url if cloud_url else f"http://{lan_ip}:8000"
+    return {
+        "lan_ip": lan_ip,
+        "port": 8000,
+        "url": primary_url,
+        "cloud_url": cloud_url,
+        "local_url": f"http://{lan_ip}:8000"
+    }
+
+@app.get("/api/dashboard")
+def get_dashboard_summary():
+    """Returns an integrated overview covering all 5 life modules."""
+    today = get_vn_today()
+    today_str = today.isoformat()
+    default_month = today.strftime("%Y-%m")
+
+    # Weekdays in English
+    weekday_names = ["Monday", "Tuesday", "Wednesday", "Thursday", "Friday", "Saturday", "Sunday"]
+    today_formatted = f"{weekday_names[today.weekday()]}, {today.strftime('%d/%m/%Y')}"
+
+    # Current hour greeting (Vietnam UTC+7)
+    hour = get_vn_now().hour
+    if 5 <= hour < 12:
+        greeting = "Good morning!"
+    elif 12 <= hour < 18:
+        greeting = "Good afternoon!"
+    else:
+        greeting = "Good evening!"
+
+    conn = get_db_connection()
+    try:
+        batch_res = _exec_batch_results(conn, [
+            ("SELECT MAX(month) AS latest_month FROM transactions", ()),
+            (
+                """
+                SELECT
+                    COALESCE(SUM(CASE WHEN type = 'income' AND category != 'Refund / Excluded' THEN amount ELSE 0 END), 0) AS fin_income,
+                    COALESCE(SUM(CASE WHEN type = 'income' AND category = 'Refund / Excluded' THEN amount ELSE 0 END), 0) AS fin_refund,
+                    COALESCE(SUM(CASE WHEN type = 'expense' THEN amount ELSE 0 END), 0) AS fin_raw_expense
+                FROM transactions
+                WHERE month = COALESCE((SELECT MAX(month) FROM transactions), ?)
+                """,
+                (default_month,),
+            ),
+            (
+                """
+                SELECT id, date, description, amount, category, type
+                FROM transactions
+                ORDER BY date DESC, id DESC
+                LIMIT 4
+                """,
+                (),
+            ),
+            (
+                """
+                SELECT
+                    SUM(CASE WHEN status = 'completed' AND (date(completed_at, '+7 hours') = ? OR (completed_at IS NULL AND due_date = ?)) THEN 1 ELSE 0 END) AS completed_cnt,
+                    SUM(CASE WHEN due_date <= ? AND status != 'completed' THEN 1 ELSE 0 END) AS pending_cnt,
+                    SUM(CASE WHEN due_date < ? AND status != 'completed' THEN 1 ELSE 0 END) AS rollover_cnt
+                FROM todos
+                """,
+                (today_str, today_str, today_str, today_str),
+            ),
+            (
+                """
+                SELECT id, title, priority, due_date, category, status, pomodoro_done, pomodoro_est
+                FROM todos
+                WHERE status != 'completed'
+                ORDER BY
+                    CASE priority WHEN 'urgent' THEN 1 WHEN 'high' THEN 2 WHEN 'normal' THEN 3 ELSE 4 END,
+                    due_date ASC, id ASC
+                LIMIT 3
+                """,
+                (),
+            ),
+            (
+                """
+                SELECT h.id, h.name, h.icon, h.color, h.streak, h.best_streak,
+                    (SELECT COUNT(*) FROM habit_logs hl WHERE hl.habit_id = h.id AND hl.date = ? AND hl.status = 1) as completed_today
+                FROM habits h
+                ORDER BY h.id ASC
+                """,
+                (today_str,),
+            ),
+            (
+                "SELECT date, title, mood, gratitude, improvement, content FROM journal_entries WHERE date = ?",
+                (today_str,),
+            ),
+            (
+                "SELECT date, title, mood, gratitude, improvement, content FROM journal_entries ORDER BY date DESC LIMIT 1",
+                (),
+            ),
+            (
+                """
+                SELECT id, title, content, category, is_pinned, color, updated_at
+                FROM notes
+                ORDER BY is_pinned DESC, updated_at DESC
+                LIMIT 3
+                """,
+                (),
+            ),
+            (
+                "SELECT date, pronunciation, vocabulary, grammar, fluency FROM english_sessions ORDER BY date DESC, created_at DESC",
+                (),
+            ),
+        ])
+    finally:
+        conn.close()
+
+    # 1. Finance Snapshot
+    lm_rows = batch_res[0]
+    latest_month = (lm_rows[0]["latest_month"] if lm_rows and lm_rows[0]["latest_month"] else default_month)
+    month_parts = str(latest_month).split("-")
+    month_label = f"{calendar.month_abbr[int(month_parts[1])]} {month_parts[0]}" if len(month_parts) == 2 and month_parts[1].isdigit() else "All time"
+
+    fin_row = batch_res[1][0] if batch_res[1] else None
+    fin_income = float(fin_row["fin_income"] or 0) if fin_row else 0.0
+    fin_refund = float(fin_row["fin_refund"] or 0) if fin_row else 0.0
+    fin_raw_expense = float(fin_row["fin_raw_expense"] or 0) if fin_row else 0.0
+    fin_expense = max(0.0, fin_raw_expense - fin_refund)
+    fin_balance = fin_income + fin_refund - fin_raw_expense
+    savings_rate = round((fin_balance / fin_income) * 100) if fin_income > 0 else 0
+
+    recent_transactions = [dict(r) for r in batch_res[2]]
+
+    # 2. To-Do & Productivity Snapshot (Today's active workload + Rollover)
+    todo_agg = batch_res[3][0] if batch_res[3] else None
+    completed_todos_count = int(todo_agg["completed_cnt"] or 0) if todo_agg else 0
+    pending_todos_count = int(todo_agg["pending_cnt"] or 0) if todo_agg else 0
+    rollover_todos_count = int(todo_agg["rollover_cnt"] or 0) if todo_agg else 0
+
+    total_todos = pending_todos_count + completed_todos_count
+    todo_rate = round((completed_todos_count / total_todos) * 100) if total_todos > 0 else 0
+    top_todos = [dict(r) for r in batch_res[4]]
+
+    # 3. Habits Snapshot (Today's status)
+    habits = [dict(r) for r in batch_res[5]]
+    habits_done_today = sum(1 for h in habits if h["completed_today"])
+    habits_rate = round((habits_done_today / len(habits)) * 100) if habits else 0
+
+    # 4. Journal Snapshot
+    j_today_rows = batch_res[6]
+    j_latest_rows = batch_res[7]
+    today_journal = dict(j_today_rows[0]) if j_today_rows else (dict(j_latest_rows[0]) if j_latest_rows else None)
+
+    # 5. Notes Snapshot (Pinned or recent)
+    recent_notes = [dict(r) for r in batch_res[8]]
+
+    # 6. English Speaking Snapshot (Streak + Today's Goal + Latest Average)
+    eng_rows = batch_res[9]
+    eng_dates = {str(r["date"]) for r in eng_rows if r["date"]}
+    eng_today_count = sum(1 for r in eng_rows if str(r["date"]) == today_str)
+    eng_streak = 0
+    chk_d = today if today_str in eng_dates else (today - datetime.timedelta(days=1))
+    while chk_d.isoformat() in eng_dates:
+        eng_streak += 1
+        chk_d = chk_d - datetime.timedelta(days=1)
+    eng_latest_avg = 0.0
+    if eng_rows:
+        r0 = eng_rows[0]
+        eng_latest_avg = round((float(r0["pronunciation"] or 0) + float(r0["vocabulary"] or 0) + float(r0["grammar"] or 0) + float(r0["fluency"] or 0)) / 4.0, 1)
+
+    return {
+        "greeting": greeting,
+        "today_str": today_str,
+        "today_formatted": today_formatted,
+        "finance": {
+            "month_label": month_label,
+            "total_income": fin_income,
+            "total_expense": fin_expense,
+            "balance": fin_balance,
+            "savings_rate": savings_rate,
+            "recent_transactions": recent_transactions
+        },
+        "todos": {
+            "pending_count": pending_todos_count,
+            "completed_count": completed_todos_count,
+            "rollover_count": rollover_todos_count,
+            "total": total_todos,
+            "rate": todo_rate,
+            "top_todos": top_todos
+        },
+        "habits": {
+            "total": len(habits),
+            "completed_today": habits_done_today,
+            "rate": habits_rate,
+            "items": habits
+        },
+        "journal": today_journal,
+        "notes": recent_notes,
+        "speaking": {
+            "sessions_today": eng_today_count,
+            "daily_goal": 1,
+            "streak": eng_streak,
+            "total_sessions": len(eng_rows),
+            "latest_avg": eng_latest_avg,
+        },
+    }
+
+
+@app.post("/api/dashboard/weekly-review")
+def generate_weekly_ai_review():
+    """Generates a 1-tap 7-day summary across Finance, Habits/Tasks, and English Speaking."""
+    conn = get_db_connection()
+    try:
+        c = conn.cursor()
+        today = get_vn_today()
+        today_str = today.isoformat()
+        start_7d = (today - datetime.timedelta(days=6)).isoformat()
+        prev_7d_start = (today - datetime.timedelta(days=13)).isoformat()
+        prev_7d_end = (today - datetime.timedelta(days=7)).isoformat()
+
+        stmts = [
+            (
+                "SELECT "
+                "COALESCE(SUM(CASE WHEN type = 'expense' THEN amount ELSE 0 END), 0), "
+                "COALESCE(SUM(CASE WHEN type = 'income' AND category != 'Refund / Excluded' THEN amount ELSE 0 END), 0), "
+                "COALESCE(SUM(CASE WHEN type = 'income' AND category = 'Refund / Excluded' THEN amount ELSE 0 END), 0) "
+                "FROM transactions WHERE date >= ? AND date <= ?",
+                (start_7d, today_str),
+            ),
+            (
+                "SELECT category, COALESCE(SUM(amount), 0) AS total "
+                "FROM transactions WHERE date >= ? AND date <= ? AND type = 'expense' "
+                "GROUP BY category ORDER BY total DESC LIMIT 3",
+                (start_7d, today_str),
+            ),
+            ("SELECT COUNT(*) FROM habits", ()),
+            ("SELECT COUNT(*) FROM habit_logs WHERE date >= ? AND date <= ? AND status = 1", (start_7d, today_str)),
+            (
+                "SELECT "
+                "SUM(CASE WHEN status = 'completed' AND (CASE WHEN completed_at IS NOT NULL THEN date(completed_at, '+7 hours') ELSE due_date END) BETWEEN ? AND ? THEN 1 ELSE 0 END), "
+                "SUM(CASE WHEN status != 'completed' THEN 1 ELSE 0 END) "
+                "FROM todos",
+                (start_7d, today_str),
+            ),
+            ("SELECT date, pronunciation, vocabulary, grammar, fluency FROM english_sessions WHERE date >= ? AND date <= ?", (prev_7d_start, today_str)),
+        ]
+
+        if hasattr(conn, "execute_batch"):
+            res_sets = conn.execute_batch(stmts)
+        else:
+            res_sets = [c.execute(sql, p).fetchall() for sql, p in stmts]
+
+        tx_row = res_sets[0][0] if res_sets[0] else (0, 0, 0)
+        raw_expense_7d = float(tx_row[0] or 0)
+        income_7d = float(tx_row[1] or 0)
+        refund_7d = float(tx_row[2] or 0)
+        expense_7d = max(0.0, raw_expense_7d - refund_7d)
+        top_cats = [{"category": r["category"], "total": float(r["total"] or 0)} for r in res_sets[1]]
+
+        total_habits = int(res_sets[2][0][0] or 0) if res_sets[2] else 0
+        habit_checkins_7d = int(res_sets[3][0][0] or 0) if res_sets[3] else 0
+        habit_rate_7d = round((habit_checkins_7d / (total_habits * 7)) * 100) if total_habits > 0 else 0
+
+        todo_row = res_sets[4][0] if res_sets[4] else (0, 0)
+        tasks_done_7d = int(todo_row[0] or 0)
+        tasks_pending = int(todo_row[1] or 0)
+
+        sp_rows = [r for r in res_sets[5] if str(r["date"] or "") >= start_7d]
+        sp_prev = [r for r in res_sets[5] if str(r["date"] or "") <= prev_7d_end]
+        speaking_sessions_7d = len(sp_rows)
+        speaking_avg_7d = round(sum((float(r["pronunciation"] or 0) + float(r["vocabulary"] or 0) + float(r["grammar"] or 0) + float(r["fluency"] or 0)) / 4.0 for r in sp_rows) / speaking_sessions_7d, 1) if speaking_sessions_7d else 0.0
+        speaking_avg_prev_7d = round(sum((float(r["pronunciation"] or 0) + float(r["vocabulary"] or 0) + float(r["grammar"] or 0) + float(r["fluency"] or 0)) / 4.0 for r in sp_prev) / len(sp_prev), 1) if sp_prev else 0.0
+    finally:
+        conn.close()
+
+    top_cat_str = ", ".join(f"{x['category']} ({int(x['total']):,} VND)" for x in top_cats) if top_cats else "None"
+    metrics = {
+        "range": f"{start_7d} to {today_str}",
+        "income_7d": income_7d,
+        "expense_7d": expense_7d,
+        "top_expense_categories": top_cats,
+        "habit_checkins_7d": habit_checkins_7d,
+        "habit_rate_7d": habit_rate_7d,
+        "tasks_done_7d": tasks_done_7d,
+        "tasks_pending": tasks_pending,
+        "speaking_sessions_7d": speaking_sessions_7d,
+        "speaking_avg_7d": speaking_avg_7d,
+        "speaking_avg_prev_7d": speaking_avg_prev_7d,
+    }
+
+    fallback = {
+        "headline": f"7-day snapshot ({start_7d} → {today_str}): {tasks_done_7d} tasks done, {habit_rate_7d}% habit consistency, {speaking_sessions_7d} speaking sessions.",
+        "finance": f"Income {int(income_7d):,} đ vs Expense {int(expense_7d):,} đ. Top spending: {top_cat_str}.",
+        "habits": f"Logged {habit_checkins_7d} habit check-ins ({habit_rate_7d}% rate) and finished {tasks_done_7d} tasks ({tasks_pending} still pending).",
+        "speaking": f"Completed {speaking_sessions_7d} speaking session(s) this week" + (f" with avg {speaking_avg_7d}/10." if speaking_sessions_7d else ". Record a 1-minute session today to build your streak!"),
+        "next_week_tip": "Keep your daily habit check-ins above 75% and aim for one short English speaking session each day.",
+        "source": "summary",
+    }
+
+    openrouter_key = os.environ.get("OPENROUTER_API_KEY", "").strip()
+    if not openrouter_key:
+        return {"review": fallback, "metrics": metrics}
+
+    try:
+        from app.ai.speaking_assessor import _call_openrouter_json
+        sys_p = (
+            "You are a concise, encouraging personal productivity coach. "
+            "Given the user's 7-day stats across Finance, Habits/Tasks, and English Speaking, "
+            "return ONLY valid JSON with keys: headline, finance, habits, speaking, next_week_tip. "
+            "Write each value in 1 crisp, friendly English sentence with exact numbers."
+        )
+        usr_p = (
+            f"Period: {start_7d} to {today_str}\n"
+            f"Finance: income={int(income_7d):,} VND, expense={int(expense_7d):,} VND, top_categories={top_cat_str}\n"
+            f"Habits & Tasks: habit_checkins={habit_checkins_7d} ({habit_rate_7d}%), tasks_done={tasks_done_7d}, tasks_pending={tasks_pending}\n"
+            f"Speaking: sessions_7d={speaking_sessions_7d}, avg_7d={speaking_avg_7d}/10, prev_avg_7d={speaking_avg_prev_7d}/10"
+        )
+        ai_res = _call_openrouter_json(sys_p, usr_p, api_key=openrouter_key)
+        review = {
+            "headline": str(ai_res.get("headline") or fallback["headline"]).strip(),
+            "finance": str(ai_res.get("finance") or fallback["finance"]).strip(),
+            "habits": str(ai_res.get("habits") or fallback["habits"]).strip(),
+            "speaking": str(ai_res.get("speaking") or fallback["speaking"]).strip(),
+            "next_week_tip": str(ai_res.get("next_week_tip") or fallback["next_week_tip"]).strip(),
+            "source": "ai",
+        }
+        return {"review": review, "metrics": metrics}
+    except Exception as e:
+        logger.warning(f"Weekly AI review fallback used: {e}")
+        return {"review": fallback, "metrics": metrics}
+
+# =========================================================================
+# SECTION 2: TO-DO & PRODUCTIVITY TRACKING (Vikunja & Super Productivity)
+# =========================================================================
+
+@app.get("/api/todos")
+def get_todos(
+    filter_by: str = "all",
+    category: Optional[str] = None,
+    status: Optional[str] = None
+):
+    conn = get_db_connection()
+    c = conn.cursor()
+    today = get_vn_today()
+    today_str = today.isoformat()
+    week_end = (today + datetime.timedelta(days=7)).isoformat()
+
+    query = "SELECT * FROM todos WHERE 1=1"
+    params = []
+
+    if filter_by == "today":
+        # Today includes:
+        # 1. Planned for today: due_date = today_str
+        # 2. Rollover uncompleted from past days: due_date < today_str AND status != 'completed'
+        # 3. Tasks completed today: status = 'completed' AND (date(completed_at) = today_str OR (completed_at IS NULL AND due_date = today_str))
+        query += """ AND (
+            due_date = ?
+            OR (due_date < ? AND status != 'completed')
+            OR (status = 'completed' AND (date(completed_at, '+7 hours') = ? OR (completed_at IS NULL AND due_date = ?)))
+        )"""
+        params.extend([today_str, today_str, today_str, today_str])
+    elif filter_by == "week":
+        week_start = (today - datetime.timedelta(days=today.weekday())).isoformat()
+        query += """ AND (
+            (due_date >= ? AND due_date <= ?)
+            OR (due_date < ? AND status != 'completed')
+            OR (status = 'completed' AND (date(completed_at, '+7 hours') >= ? OR (completed_at IS NULL AND due_date >= ?)))
+        )"""
+        params.extend([week_start, week_end, week_start, week_start, week_start])
+    elif filter_by == "urgent":
+        query += " AND priority = 'urgent'"
+    elif filter_by == "completed":
+        query += " AND status = 'completed'"
+    elif filter_by == "pending":
+        query += " AND status != 'completed'"
+
+    if status and filter_by != "completed" and filter_by != "pending":
+        query += " AND status = ?"
+        params.append(status)
+
+    if category and category != "all":
+        query += " AND category = ?"
+        params.append(category)
+
+    query += """
+        ORDER BY 
+            CASE status WHEN 'completed' THEN 2 ELSE 1 END,
+            CASE priority WHEN 'urgent' THEN 1 WHEN 'high' THEN 2 WHEN 'normal' THEN 3 ELSE 4 END,
+            due_date ASC, id DESC
+    """
+    c.execute(query, params)
+    todos = [dict(row) for row in c.fetchall()]
+    conn.close()
+    return todos
+
+def _spawn_next_recurring_todo(conn, todo_row) -> None:
+    if not todo_row:
+        return
+    rec = str(_row_get(todo_row, "recurrence", "none") or "none").strip().lower()
+    if rec not in ("daily", "weekly", "monthly"):
+        return
+    try:
+        cur_due = datetime.date.fromisoformat(str(todo_row["due_date"] or "")[:10])
+    except Exception:
+        cur_due = get_vn_today()
+    if rec == "daily":
+        next_due = cur_due + datetime.timedelta(days=1)
+    elif rec == "weekly":
+        next_due = cur_due + datetime.timedelta(days=7)
+    else:
+        nm = cur_due.month + 1
+        ny = cur_due.year
+        if nm > 12:
+            nm = 1
+            ny += 1
+        next_due = datetime.date(ny, nm, min(cur_due.day, calendar.monthrange(ny, nm)[1]))
+
+    next_iso = next_due.isoformat()
+    c = conn.cursor()
+    exists = c.execute("SELECT 1 FROM todos WHERE title = ? AND due_date = ? AND status != 'completed'", (todo_row["title"], next_iso)).fetchone()
+    if exists:
+        return
+    c.execute(
+        """
+        INSERT INTO todos (title, description, due_date, priority, category, pomodoro_est, recurrence, status, updated_at)
+        VALUES (?, ?, ?, ?, ?, ?, ?, 'pending', CURRENT_TIMESTAMP)
+        """,
+        (
+            todo_row["title"],
+            todo_row["description"] or "",
+            next_iso,
+            todo_row["priority"] or "normal",
+            todo_row["category"] or "Công việc",
+            todo_row["pomodoro_est"] or 1,
+            rec,
+        ),
+    )
+
+
+@app.post("/api/todos")
+def create_todo(item: TodoCreate):
+    conn = get_db_connection()
+    c = conn.cursor()
+    rec = (item.recurrence or "none").strip().lower()
+    if rec not in ("none", "daily", "weekly", "monthly"):
+        rec = "none"
+    uid = f"{item.title}||{item.due_date}"
+    c.execute("DELETE FROM deleted_records WHERE table_name = 'todos' AND record_uid = ?", (uid,))
+    c.execute("""
+        INSERT INTO todos (title, description, due_date, priority, category, pomodoro_est, recurrence, status, updated_at)
+        VALUES (?, ?, ?, ?, ?, ?, ?, 'pending', CURRENT_TIMESTAMP)
+    """, (item.title, item.description or "", item.due_date, item.priority or "normal", item.category or "Công việc", item.pomodoro_est or 1, rec))
+    new_id = c.lastrowid
+    conn.commit()
+    c.execute("SELECT * FROM todos WHERE id = ?", (new_id,))
+    created = dict(c.fetchone())
+    conn.close()
+    sync_manager.broadcast({"event": "data_changed", "tab": "todos", "action": "create", "timestamp": datetime.datetime.now().isoformat()})
+    return created
+
+@app.put("/api/todos/{todo_id}")
+def update_todo(todo_id: int, item: TodoUpdate):
+    payload = item.dict(exclude_unset=True)
+    if "title" in payload and not str(payload["title"] or "").strip():
+        raise HTTPException(status_code=400, detail="Tiêu đề không được để trống")
+    if "priority" in payload and payload["priority"] not in ("urgent", "high", "normal", "low"):
+        raise HTTPException(status_code=400, detail="Priority không hợp lệ")
+    if "status" in payload and payload["status"] not in ("pending", "completed"):
+        raise HTTPException(status_code=400, detail="Status không hợp lệ")
+    if "recurrence" in payload and payload["recurrence"] not in ("none", "daily", "weekly", "monthly"):
+        raise HTTPException(status_code=400, detail="Recurrence không hợp lệ")
+
+    conn = get_db_connection()
+    try:
+        c = conn.cursor()
+        c.execute("SELECT * FROM todos WHERE id = ?", (todo_id,))
+        existing = c.fetchone()
+        if not existing:
+            raise HTTPException(status_code=404, detail="Không tìm thấy việc cần làm")
+
+        old_uid = f"{existing['title']}||{existing['due_date']}"
+        new_title = str(payload.get("title") if "title" in payload else existing["title"]).strip()
+        new_due = payload.get("due_date") if payload.get("due_date") is not None else existing["due_date"]
+        new_uid = f"{new_title}||{new_due}"
+        if old_uid != new_uid:
+            c.execute("INSERT OR REPLACE INTO deleted_records (table_name, record_uid) VALUES ('todos', ?)", (old_uid,))
+            c.execute("DELETE FROM deleted_records WHERE table_name = 'todos' AND record_uid = ?", (new_uid,))
+
+        updates = []
+        params = []
+        transitioned_completed = False
+        for field, val in payload.items():
+            if val is None and field in ("title", "due_date", "priority", "status", "category", "recurrence", "pomodoro_est", "pomodoro_done"):
+                continue
+            updates.append(f"{field} = ?")
+            params.append(new_title if field == "title" else val)
+            if field == "status" and val == "completed":
+                updates.append("completed_at = CURRENT_TIMESTAMP")
+                if existing["status"] != "completed":
+                    transitioned_completed = True
+            elif field == "status" and val != "completed":
+                updates.append("completed_at = NULL")
+
+        if updates:
+            updates.append("updated_at = CURRENT_TIMESTAMP")
+            params.append(todo_id)
+            c.execute(f"UPDATE todos SET {', '.join(updates)} WHERE id = ?", params)
+            if transitioned_completed:
+                _spawn_next_recurring_todo(conn, existing)
+            conn.commit()
+
+        c.execute("SELECT * FROM todos WHERE id = ?", (todo_id,))
+        updated = dict(c.fetchone())
+    finally:
+        conn.close()
+    sync_manager.broadcast({"event": "data_changed", "tab": "todos", "action": "update", "todo_id": todo_id, "timestamp": datetime.datetime.now().isoformat()})
+    return updated
+
+@app.patch("/api/todos/{todo_id}/toggle")
+def toggle_todo(todo_id: int):
+    conn = get_db_connection()
+    c = conn.cursor()
+    c.execute("SELECT * FROM todos WHERE id = ?", (todo_id,))
+    todo = c.fetchone()
+    if not todo:
+        conn.close()
+        raise HTTPException(status_code=404, detail="Không tìm thấy việc cần làm")
+
+    new_status = "pending" if todo["status"] == "completed" else "completed"
+    if new_status == "completed":
+        c.execute("UPDATE todos SET status = 'completed', completed_at = CURRENT_TIMESTAMP, updated_at = CURRENT_TIMESTAMP WHERE id = ?", (todo_id,))
+        _spawn_next_recurring_todo(conn, todo)
+    else:
+        c.execute("UPDATE todos SET status = 'pending', completed_at = NULL, updated_at = CURRENT_TIMESTAMP WHERE id = ?", (todo_id,))
+
+    conn.commit()
+    c.execute("SELECT * FROM todos WHERE id = ?", (todo_id,))
+    updated = dict(c.fetchone())
+    conn.close()
+    sync_manager.broadcast({"event": "data_changed", "tab": "todos", "todo_id": todo_id, "timestamp": datetime.datetime.now().isoformat()})
+    return updated
+
+@app.patch("/api/todos/{todo_id}/status")
+def update_todo_status(todo_id: int, item: TodoStatusUpdate):
+    if item.status not in ["pending", "in_progress", "completed"]:
+        raise HTTPException(status_code=400, detail="Trạng thái không hợp lệ")
+    conn = get_db_connection()
+    c = conn.cursor()
+    c.execute("SELECT * FROM todos WHERE id = ?", (todo_id,))
+    if not c.fetchone():
+        conn.close()
+        raise HTTPException(status_code=404, detail="Không tìm thấy việc cần làm")
+
+    if item.status == "completed":
+        c.execute("UPDATE todos SET status = ?, completed_at = CURRENT_TIMESTAMP, updated_at = CURRENT_TIMESTAMP WHERE id = ?", (item.status, todo_id))
+        todo_row = c.execute("SELECT * FROM todos WHERE id = ?", (todo_id,)).fetchone()
+        _spawn_next_recurring_todo(conn, todo_row)
+    else:
+        c.execute("UPDATE todos SET status = ?, completed_at = NULL, updated_at = CURRENT_TIMESTAMP WHERE id = ?", (item.status, todo_id))
+    conn.commit()
+    c.execute("SELECT * FROM todos WHERE id = ?", (todo_id,))
+    updated = dict(c.fetchone())
+    conn.close()
+    sync_manager.broadcast({"event": "data_changed", "tab": "todos", "todo_id": todo_id, "timestamp": datetime.datetime.now().isoformat()})
+    return updated
+
+@app.post("/api/todos/{todo_id}/pomodoro-done")
+def increment_todo_pomodoro(todo_id: int):
+    conn = get_db_connection()
+    c = conn.cursor()
+    c.execute("SELECT * FROM todos WHERE id = ?", (todo_id,))
+    if not c.fetchone():
+        conn.close()
+        raise HTTPException(status_code=404, detail="Không tìm thấy việc cần làm")
+
+    c.execute("UPDATE todos SET pomodoro_done = COALESCE(pomodoro_done, 0) + 1, updated_at = CURRENT_TIMESTAMP WHERE id = ?", (todo_id,))
+    conn.commit()
+    c.execute("SELECT * FROM todos WHERE id = ?", (todo_id,))
+    updated = dict(c.fetchone())
+    conn.close()
+    sync_manager.broadcast({"event": "data_changed", "tab": "todos", "action": "pomodoro", "todo_id": todo_id, "timestamp": datetime.datetime.now().isoformat()})
+    return updated
+
+@app.delete("/api/todos/completed/clear")
+def clear_completed_todos():
+    conn = get_db_connection()
+    c = conn.cursor()
+    c.execute("SELECT title, due_date FROM todos WHERE status = 'completed'")
+    rows = c.fetchall()
+    for row in rows:
+        uid = f"{row['title']}||{row['due_date']}"
+        c.execute("INSERT OR REPLACE INTO deleted_records (table_name, record_uid) VALUES ('todos', ?)", (uid,))
+    c.execute("DELETE FROM todos WHERE status = 'completed'")
+    deleted = len(rows)
+    conn.commit()
+    conn.close()
+    sync_manager.broadcast({"event": "data_changed", "tab": "todos", "action": "clear", "deleted_count": deleted, "timestamp": datetime.datetime.now().isoformat()})
+    return {"success": True, "deleted_count": deleted}
+
+@app.delete("/api/todos/{todo_id}")
+def delete_todo(todo_id: int):
+    conn = get_db_connection()
+    c = conn.cursor()
+    c.execute("SELECT title, due_date FROM todos WHERE id = ?", (todo_id,))
+    row = c.fetchone()
+    if row:
+        uid = f"{row['title']}||{row['due_date']}"
+        c.execute("INSERT OR REPLACE INTO deleted_records (table_name, record_uid) VALUES ('todos', ?)", (uid,))
+        c.execute("DELETE FROM todos WHERE id = ?", (todo_id,))
+    conn.commit()
+    conn.close()
+    sync_manager.broadcast({"event": "data_changed", "tab": "todos", "action": "delete", "todo_id": todo_id, "timestamp": datetime.datetime.now().isoformat()})
+    return {"success": True, "message": "Đã xóa việc thành công"}
+
+def _ts_to_vn_date(ts_val: Any) -> str:
+    """Convert SQLite UTC timestamp ('YYYY-MM-DD HH:MM:SS' or ISO) to VN_TZ YYYY-MM-DD."""
+    s = str(ts_val or "").strip()
+    if not s:
+        return ""
+    try:
+        if "T" in s or "+" in s or s.endswith("Z"):
+            dt = datetime.datetime.fromisoformat(s.replace("Z", "+00:00"))
+        elif len(s) >= 19:
+            dt = datetime.datetime.strptime(s[:19], "%Y-%m-%d %H:%M:%S").replace(tzinfo=datetime.timezone.utc)
+        else:
+            return s[:10]
+        if dt.tzinfo is None:
+            dt = dt.replace(tzinfo=datetime.timezone.utc)
+        return dt.astimezone(VN_TZ).date().isoformat()
+    except Exception:
+        return s[:10]
+
+
+@app.get("/api/todos/stats")
+def get_todo_stats():
+    conn = get_db_connection()
+    try:
+        rows = conn.execute(
+            "SELECT id, due_date, priority, status, category, created_at, completed_at FROM todos"
+        ).fetchall()
+    finally:
+        conn.close()
+
+    today = get_vn_today()
+    today_str = today.isoformat()
+    seven_days_ago = (today - datetime.timedelta(days=6)).isoformat()
+
+    parsed_rows: List[Dict[str, str]] = []
+    cat_counts: Dict[str, int] = {}
+    today_completed = 0
+    today_pending = 0
+    rollover_count = 0
+    today_planned = 0
+    urgent_count = 0
+    week_completed = 0
+
+    for r in rows:
+        due = str(r["due_date"] or "")[:10]
+        st = str(r["status"] or "pending")
+        pri = str(r["priority"] or "normal")
+        cat = str(r["category"] or "Personal")
+        c_vn = _ts_to_vn_date(r["created_at"])
+        comp_vn = _ts_to_vn_date(r["completed_at"])
+        parsed_rows.append({"due": due, "status": st, "c_vn": c_vn, "comp_vn": comp_vn})
+
+        cat_counts[cat] = cat_counts.get(cat, 0) + 1
+        if pri == "urgent" and st != "completed":
+            urgent_count += 1
+
+        is_comp_today = (st == "completed") and (comp_vn == today_str or (not comp_vn and due == today_str))
+        if is_comp_today:
+            today_completed += 1
+
+        if due and due <= today_str and st != "completed":
+            today_pending += 1
+        if due and due < today_str and st != "completed":
+            rollover_count += 1
+        if due == today_str and not (st == "completed" and comp_vn and comp_vn < today_str):
+            today_planned += 1
+
+        if st == "completed" and ((comp_vn and comp_vn >= seven_days_ago) or (not comp_vn and due >= seven_days_ago)):
+            week_completed += 1
+
+    today_total = today_completed + today_pending
+    today_rate = round((today_completed / today_total * 100), 1) if today_total > 0 else 0
+
+    daily_labels: List[str] = []
+    completed_series: List[int] = []
+    backlog_series: List[int] = []
+    new_series: List[int] = []
+    created_series: List[int] = []
+    day_names = ["T2", "T3", "T4", "T5", "T6", "T7", "CN"]
+
+    for i in range(6, -1, -1):
+        d = today - datetime.timedelta(days=i)
+        d_str = d.isoformat()
+        daily_labels.append(f"{day_names[d.weekday()]} ({d.strftime('%d/%m')})")
+
+        comp_cnt = 0
+        back_cnt = 0
+        new_cnt = 0
+        for item in parsed_rows:
+            due = item["due"]
+            st = item["status"]
+            c_vn = item["c_vn"]
+            comp_vn = item["comp_vn"]
+
+            if st == "completed" and (comp_vn == d_str or (not comp_vn and due == d_str)):
+                comp_cnt += 1
+            if due and due < d_str and (not c_vn or c_vn <= d_str) and (st != "completed" or not comp_vn or comp_vn >= d_str):
+                back_cnt += 1
+            if due == d_str and (not c_vn or c_vn <= d_str) and not (st == "completed" and comp_vn and comp_vn < d_str):
+                new_cnt += 1
+
+        completed_series.append(comp_cnt)
+        backlog_series.append(back_cnt)
+        new_series.append(new_cnt)
+        created_series.append(back_cnt + new_cnt)
+
+    categories_breakdown = [
+        {"category": k, "count": v}
+        for k, v in sorted(cat_counts.items(), key=lambda kv: -kv[1])
+    ]
+
+    return {
+        "today_total": today_total,
+        "today_completed": today_completed,
+        "today_pending": today_pending,
+        "today_planned": today_planned,
+        "rollover_count": rollover_count,
+        "today_rate": today_rate,
+        "urgent_count": urgent_count,
+        "week_completed": week_completed,
+        "chart": {
+            "labels": daily_labels,
+            "completed": completed_series,
+            "backlog": backlog_series,
+            "new_tasks": new_series,
+            "created": created_series,
+        },
+        "categories": categories_breakdown,
+    }
+
+# =========================================================================
+# SECTION 3: HABITS & STREAKS (Habitica)
+# =========================================================================
+
+@app.get("/api/habits")
+def get_habits(month: Optional[str] = None):
+    today = get_vn_today()
+    today_str = today.isoformat()
+
+    # Determine target month (YYYY-MM)
+    if not month or month == "current":
+        month = today.strftime("%Y-%m")
+
+    try:
+        year, m_num = map(int, month.split("-"))
+    except Exception:
+        year, m_num = today.year, today.month
+        month = today.strftime("%Y-%m")
+
+    num_days = calendar.monthrange(year, m_num)[1]
+    start_date = f"{year:04d}-{m_num:02d}-01"
+    end_date = f"{year:04d}-{m_num:02d}-{num_days:02d}"
+    first_weekday = datetime.date(year, m_num, 1).weekday()  # 0 = Monday (T2), 6 = Sunday (CN)
+
+    conn = get_db_connection()
+    try:
+        batch_res = _exec_batch_results(conn, [
+            ("SELECT * FROM habits ORDER BY id ASC", ()),
+            (
+                "SELECT habit_id, date FROM habit_logs WHERE date BETWEEN ? AND ?",
+                (start_date, end_date),
+            ),
+            (
+                """
+                SELECT date, COUNT(DISTINCT habit_id) as cnt
+                FROM habit_logs
+                WHERE date IS NOT NULL
+                GROUP BY date
+                ORDER BY date ASC
+                """,
+                (),
+            ),
+        ])
+    finally:
+        conn.close()
+
+    habits = [dict(row) for row in batch_res[0]]
+    month_logs = batch_res[1]
+    all_daily_counts = batch_res[2]
+
+    # Group month logs by habit_id and by date in Python (eliminates N+1 and 31-day loops)
+    logs_by_habit: Dict[int, set] = {}
+    habits_by_date: Dict[str, set] = {}
+    for row in month_logs:
+        hid = row["habit_id"]
+        d_val = row["date"]
+        logs_by_habit.setdefault(hid, set()).add(d_val)
+        habits_by_date.setdefault(d_val, set()).add(hid)
+
+    # Available months derived from grouped daily counts
+    available_months = [
+        str(row["date"])[:7]
+        for row in all_daily_counts
+        if row["date"] and len(str(row["date"])) >= 7
+    ]
+    curr_ym = today.strftime("%Y-%m")
+    if curr_ym not in available_months:
+        available_months.insert(0, curr_ym)
+    prev_ym = (today.replace(day=1) - datetime.timedelta(days=1)).strftime("%Y-%m")
+    if prev_ym not in available_months:
+        available_months.append(prev_ym)
+    available_months = sorted(list(set(available_months)), reverse=True)
+
+    result = []
+    for h in habits:
+        h_id = h["id"]
+        logged_dates = logs_by_habit.get(h_id, set())
+
+        month_days = []
+        for d in range(1, num_days + 1):
+            d_str = f"{year:04d}-{m_num:02d}-{d:02d}"
+            d_obj = datetime.date(year, m_num, d)
+            month_days.append({
+                "date": d_str,
+                "day": d,
+                "weekday": d_obj.weekday(),
+                "completed": d_str in logged_dates,
+                "is_today": d_str == today_str,
+                "is_past": d_str < today_str,
+                "is_future": d_str > today_str
+            })
+
+        h["month_days"] = month_days
+        h["month_completed_count"] = len(logged_dates)
+        h["completed_today"] = today_str in logged_dates
+        result.append(h)
+
+    # Monthly Daily Completion curve for Area Chart (computed from grouped month logs)
+    chart_labels = []
+    chart_completed = []
+    for d in range(1, num_days + 1):
+        d_str = f"{year:04d}-{m_num:02d}-{d:02d}"
+        chart_labels.append(f"{d:02d}/{m_num:02d}")
+        chart_completed.append(len(habits_by_date.get(d_str, ())))
+
+    daily_counts_map = {
+        str(r["date"]): int(r["cnt"] or 0)
+        for r in all_daily_counts
+        if r["date"]
+    }
+
+    chart_data = {
+        "labels": chart_labels,
+        "completed": chart_completed,
+        "total_habits": len(habits),
+        "month_label": f"{calendar.month_abbr[m_num]} {year}",
+        "days_in_month": num_days,
+        "daily_counts": daily_counts_map,
+    }
+
+    # Discipline Streak (>= 75% daily completion rate across all habits)
+    total_habits_count = len(habits)
+    discipline_max_streak = 0
+    discipline_current_streak = 0
+    if total_habits_count > 0:
+        qualified_dates = []
+        for row in all_daily_counts:
+            d_val = str(row["date"] or "")
+            if not d_val or d_val > today_str:
+                continue
+            if (row["cnt"] / total_habits_count) >= 0.75:
+                try:
+                    qualified_dates.append(datetime.date.fromisoformat(d_val))
+                except Exception:
+                    pass
+        qualified_set = set(qualified_dates)
+        cur_run = 0
+        prev_d = None
+        for d_obj in qualified_dates:
+            if prev_d is not None and (d_obj - prev_d).days == 1:
+                cur_run += 1
+            else:
+                cur_run = 1
+            if cur_run > discipline_max_streak:
+                discipline_max_streak = cur_run
+            prev_d = d_obj
+
+        chk = today
+        if chk not in qualified_set:
+            chk = chk - datetime.timedelta(days=1)
+        while chk in qualified_set:
+            discipline_current_streak += 1
+            chk = chk - datetime.timedelta(days=1)
+
+    return {
+        "habits": result,
+        "selected_month": month,
+        "month_label": f"{calendar.month_abbr[m_num]} {year}",
+        "available_months": available_months,
+        "first_weekday": first_weekday,
+        "days_in_month": num_days,
+        "chart": chart_data,
+        "today_str": today_str,
+        "discipline_max_streak": discipline_max_streak,
+        "discipline_current_streak": discipline_current_streak
+    }
+
+@app.post("/api/habits")
+def create_habit(item: HabitCreate):
+    conn = get_db_connection()
+    c = conn.cursor()
+    c.execute("DELETE FROM deleted_records WHERE table_name = 'habits' AND record_uid = ?", (item.name,))
+    c.execute("""
+        INSERT INTO habits (name, icon, color, target_days, streak, best_streak, updated_at)
+        VALUES (?, ?, ?, ?, 0, 0, CURRENT_TIMESTAMP)
+    """, (item.name, item.icon or "sparkles", item.color or "#6F7C6B", item.target_days or 7))
+    new_id = c.lastrowid
+    conn.commit()
+    c.execute("SELECT * FROM habits WHERE id = ?", (new_id,))
+    habit = dict(c.fetchone())
+    conn.close()
+    sync_manager.broadcast({"event": "data_changed", "tab": "habits", "action": "create", "habit_id": new_id, "timestamp": datetime.datetime.now().isoformat()})
+    return habit
+
+@app.post("/api/habits/{habit_id}/toggle")
+def toggle_habit_log(habit_id: int, date: Optional[str] = None):
+    target_date = date or get_vn_today().isoformat()
+    conn = get_db_connection()
+    c = conn.cursor()
+
+    c.execute("SELECT name FROM habits WHERE id = ?", (habit_id,))
+    h_row = c.fetchone()
+    h_name = h_row["name"] if h_row else str(habit_id)
+    log_uid = f"{h_name}||{target_date}"
+
+    c.execute("SELECT id FROM habit_logs WHERE habit_id = ? AND date = ?", (habit_id, target_date))
+    existing = c.fetchone()
+    if existing:
+        c.execute("DELETE FROM habit_logs WHERE habit_id = ? AND date = ?", (habit_id, target_date))
+        c.execute("INSERT OR REPLACE INTO deleted_records (table_name, record_uid, deleted_at) VALUES ('habit_logs', ?, CURRENT_TIMESTAMP)", (log_uid,))
+        is_done = False
+    else:
+        c.execute("DELETE FROM deleted_records WHERE table_name = 'habit_logs' AND record_uid = ?", (log_uid,))
+        c.execute("INSERT OR REPLACE INTO habit_logs (habit_id, date, status, created_at) VALUES (?, ?, 1, CURRENT_TIMESTAMP)", (habit_id, target_date))
+        is_done = True
+
+    c.execute("SELECT date FROM habit_logs WHERE habit_id = ? ORDER BY date DESC", (habit_id,))
+    all_dates = {row["date"] for row in c.fetchall()}
+
+    streak = 0
+    check_day = get_vn_today()
+    if check_day.isoformat() not in all_dates:
+        check_day = check_day - datetime.timedelta(days=1)
+
+    while check_day.isoformat() in all_dates:
+        streak += 1
+        check_day = check_day - datetime.timedelta(days=1)
+
+    c.execute("SELECT best_streak FROM habits WHERE id = ?", (habit_id,))
+    row = c.fetchone()
+    best_streak = max(row["best_streak"] if row else 0, streak)
+
+    c.execute("UPDATE habits SET streak = ?, best_streak = ?, updated_at = CURRENT_TIMESTAMP WHERE id = ?", (streak, best_streak, habit_id))
+    conn.commit()
+    conn.close()
+    sync_manager.broadcast({
+        "event": "data_changed",
+        "tab": "habits",
+        "habit_id": habit_id,
+        "habit_name": h_name,
+        "date": target_date,
+        "is_done": is_done,
+        "status": 1 if is_done else 0,
+        "timestamp": datetime.datetime.now().isoformat()
+    })
+    return {"success": True, "habit_id": habit_id, "is_done": is_done, "streak": streak, "best_streak": best_streak}
+
+@app.put("/api/habits/{habit_id}")
+def update_habit(habit_id: int, item: HabitUpdate):
+    conn = get_db_connection()
+    c = conn.cursor()
+    c.execute("SELECT * FROM habits WHERE id = ?", (habit_id,))
+    existing = c.fetchone()
+    if not existing:
+        conn.close()
+        raise HTTPException(status_code=404, detail="Không tìm thấy thói quen")
+
+    if item.name and item.name != existing["name"]:
+        c.execute("INSERT OR REPLACE INTO deleted_records (table_name, record_uid) VALUES ('habits', ?)", (existing["name"],))
+        c.execute("DELETE FROM deleted_records WHERE table_name = 'habits' AND record_uid = ?", (item.name,))
+
+    updates = []
+    params = []
+    for f, v in item.dict(exclude_unset=True).items():
+        if v is not None:
+            updates.append(f"{f} = ?")
+            params.append(v)
+
+    if updates:
+        updates.append("updated_at = CURRENT_TIMESTAMP")
+        params.append(habit_id)
+        c.execute(f"UPDATE habits SET {', '.join(updates)} WHERE id = ?", params)
+        conn.commit()
+
+    c.execute("SELECT * FROM habits WHERE id = ?", (habit_id,))
+    updated = dict(c.fetchone())
+    conn.close()
+    sync_manager.broadcast({"event": "data_changed", "tab": "habits", "action": "update", "habit_id": habit_id, "timestamp": datetime.datetime.now().isoformat()})
+    return updated
+
+@app.delete("/api/habits/{habit_id}")
+def delete_habit(habit_id: int):
+    conn = get_db_connection()
+    c = conn.cursor()
+    c.execute("SELECT name FROM habits WHERE id = ?", (habit_id,))
+    row = c.fetchone()
+    if row:
+        c.execute("INSERT OR REPLACE INTO deleted_records (table_name, record_uid) VALUES ('habits', ?)", (row['name'],))
+        c.execute("DELETE FROM habits WHERE id = ?", (habit_id,))
+    conn.commit()
+    conn.close()
+    sync_manager.broadcast({"event": "data_changed", "tab": "habits", "action": "delete", "habit_id": habit_id, "timestamp": datetime.datetime.now().isoformat()})
+    return {"success": True}
+
+# =========================================================================
+# SECTION 5: NOTES & SECOND BRAIN (AppFlowy & Vikunja)
+# =========================================================================
+# Notes CRUD routes extracted to app/routers/planner.py
+# =========================================================================
+
+# =========================================================================
+# SECTION 6B: ENGLISH SPEAKING & VOCABULARY TRACKER (SpeakUp)
+# =========================================================================
+
+class EnglishScores(BaseModel):
+    pronunciation: float = 0
+    vocabulary: float = 0
+    grammar: float = 0
+    fluency: float = 0
+
+class EnglishSessionCreate(BaseModel):
+    date: Optional[str] = None
+    topic: str = "Daily Speaking Practice"
+    duration: Optional[str] = ""
+    scores: Optional[EnglishScores] = None
+    feedback: Optional[str] = ""
+    highlights: Optional[str] = ""
+    improvements: Optional[str] = ""
+    audio_url: Optional[str] = ""
+    newVocab: Optional[list] = None
+
+class EnglishSessionUpdate(BaseModel):
+    date: Optional[str] = None
+    topic: Optional[str] = None
+    duration: Optional[str] = None
+    scores: Optional[EnglishScores] = None
+    feedback: Optional[str] = None
+    highlights: Optional[str] = None
+    improvements: Optional[str] = None
+    audio_url: Optional[str] = None
+
+class EnglishVocabCreate(BaseModel):
+    word: str
+    phonetic: Optional[str] = ""
+    meaning: Optional[str] = ""
+    example: Optional[str] = ""
+    context: Optional[str] = ""
+    sessionId: Optional[str] = None
+    dateAdded: Optional[str] = None
+    status: Optional[str] = "new"
+
+class EnglishVocabUpdate(BaseModel):
+    word: Optional[str] = None
+    phonetic: Optional[str] = None
+    meaning: Optional[str] = None
+    example: Optional[str] = None
+    context: Optional[str] = None
+    status: Optional[str] = None
+
+class EnglishImportPayload(BaseModel):
+    sessions: list = []
+    vocabulary: list = []
+
+def _clamp_eng_score(val) -> float:
+    try:
+        num = float(val or 0)
+    except Exception:
+        return 0.0
+    if num != num:
+        return 0.0
+    return max(0.0, min(10.0, round(num * 10) / 10))
+
+def _format_eng_session(row) -> dict:
+    return {
+        "id": row["id"],
+        "date": row["date"],
+        "topic": row["topic"],
+        "duration": row["duration"] or "",
+        "scores": {
+            "pronunciation": float(row["pronunciation"] or 0),
+            "vocabulary": float(row["vocabulary"] or 0),
+            "grammar": float(row["grammar"] or 0),
+            "fluency": float(row["fluency"] or 0),
+        },
+        "feedback": row["feedback"] or "",
+        "highlights": row["highlights"] or "",
+        "improvements": row["improvements"] or "",
+        "audio_url": _row_get(row, "audio_url", ""),
+        "createdAt": row["created_at"] or "",
+    }
+
+def _format_eng_vocab(row) -> dict:
+    return {
+        "id": row["id"],
+        "word": row["word"],
+        "phonetic": row["phonetic"] or "",
+        "meaning": row["meaning"] or "",
+        "example": row["example"] or "",
+        "context": row["context"] or "",
+        "sessionId": row["session_id"],
+        "dateAdded": row["date_added"],
+        "status": row["status"] or "new",
+    }
+
+def _get_english_data_dict(conn) -> dict:
+    c = conn.cursor()
+    c.execute("SELECT * FROM english_sessions ORDER BY date ASC, created_at ASC")
+    sessions = [_format_eng_session(r) for r in c.fetchall()]
+    c.execute("SELECT * FROM english_vocab ORDER BY created_at DESC, rowid DESC")
+    vocabulary = [_format_eng_vocab(r) for r in c.fetchall()]
+    return {"sessions": sessions, "vocabulary": vocabulary}
+
+@app.get("/api/english/data")
+def get_english_data():
+    conn = get_db_connection()
+    try:
+        return _get_english_data_dict(conn)
+    finally:
+        conn.close()
+
+@app.post("/api/english/sessions")
+def create_english_session(payload: EnglishSessionCreate):
+    import uuid
+    conn = get_db_connection()
+    try:
+        c = conn.cursor()
+        session_id = str(uuid.uuid4())
+        date_str = (payload.date or "").strip() or get_vn_today().isoformat()
+        sc = payload.scores or EnglishScores()
+        pron = _clamp_eng_score(sc.pronunciation)
+        voc = _clamp_eng_score(sc.vocabulary)
+        gram = _clamp_eng_score(sc.grammar)
+        flu = _clamp_eng_score(sc.fluency)
+        now_iso = get_vn_now().isoformat()
+
+        c.execute("DELETE FROM deleted_records WHERE table_name = 'english_sessions' AND record_uid = ?", (session_id,))
+        c.execute("""
+            INSERT INTO english_sessions (
+                id, date, topic, duration, pronunciation, vocabulary, grammar, fluency,
+                feedback, highlights, improvements, audio_url, created_at, updated_at
+            ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+        """, (
+            session_id, date_str, (payload.topic or "Daily Speaking Practice").strip(),
+            (payload.duration or "").strip(), pron, voc, gram, flu,
+            (payload.feedback or "").strip(), (payload.highlights or "").strip(),
+            (payload.improvements or "").strip(), (payload.audio_url or "").strip(), now_iso, now_iso
+        ))
+
+        if isinstance(payload.newVocab, list):
+            for item in payload.newVocab:
+                if not isinstance(item, dict) or not str(item.get("word") or "").strip():
+                    continue
+                vid = str(item.get("id") or uuid.uuid4())
+                c.execute("""
+                    INSERT INTO english_vocab (
+                        id, word, phonetic, meaning, example, context,
+                        session_id, date_added, status, created_at, updated_at
+                    ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, 'new', ?, ?)
+                """, (
+                    vid, str(item.get("word")).strip(), str(item.get("phonetic") or "").strip(),
+                    str(item.get("meaning") or "").strip(), str(item.get("example") or "").strip(),
+                    str(item.get("context") or "").strip(), session_id, date_str, now_iso, now_iso
+                ))
+
+        conn.commit()
+        c.execute("SELECT * FROM english_sessions WHERE id = ?", (session_id,))
+        created = _format_eng_session(c.fetchone())
+        data = _get_english_data_dict(conn)
+    finally:
+        conn.close()
+
+    sync_manager.broadcast({"event": "data_changed", "tab": "english", "action": "create_session", "timestamp": datetime.datetime.now().isoformat()})
+    return {"session": created, "data": data}
+
+@app.put("/api/english/sessions/{session_id}")
+def update_english_session(session_id: str, payload: EnglishSessionUpdate):
+    conn = get_db_connection()
+    try:
+        c = conn.cursor()
+        c.execute("SELECT * FROM english_sessions WHERE id = ?", (session_id,))
+        existing = c.fetchone()
+        if not existing:
+            raise HTTPException(status_code=404, detail="Session not found")
+
+        date_str = (payload.date or "").strip() or existing["date"]
+        topic = payload.topic.strip() if payload.topic is not None else existing["topic"]
+        duration = payload.duration.strip() if payload.duration is not None else existing["duration"]
+        if payload.scores is not None:
+            pron = _clamp_eng_score(payload.scores.pronunciation)
+            voc = _clamp_eng_score(payload.scores.vocabulary)
+            gram = _clamp_eng_score(payload.scores.grammar)
+            flu = _clamp_eng_score(payload.scores.fluency)
+        else:
+            pron = existing["pronunciation"]
+            voc = existing["vocabulary"]
+            gram = existing["grammar"]
+            flu = existing["fluency"]
+        feedback = payload.feedback.strip() if payload.feedback is not None else existing["feedback"]
+        highlights = payload.highlights.strip() if payload.highlights is not None else existing["highlights"]
+        improvements = payload.improvements.strip() if payload.improvements is not None else existing["improvements"]
+        audio_url = payload.audio_url.strip() if payload.audio_url is not None else _row_get(existing, "audio_url", "")
+        now_iso = get_vn_now().isoformat()
+
+        c.execute("""
+            UPDATE english_sessions SET
+                date = ?, topic = ?, duration = ?, pronunciation = ?, vocabulary = ?,
+                grammar = ?, fluency = ?, feedback = ?, highlights = ?, improvements = ?,
+                audio_url = ?, updated_at = ?
+            WHERE id = ?
+        """, (date_str, topic, duration, pron, voc, gram, flu, feedback, highlights, improvements, audio_url, now_iso, session_id))
+        conn.commit()
+        c.execute("SELECT * FROM english_sessions WHERE id = ?", (session_id,))
+        updated = _format_eng_session(c.fetchone())
+        data = _get_english_data_dict(conn)
+    finally:
+        conn.close()
+
+    sync_manager.broadcast({"event": "data_changed", "tab": "english", "action": "update_session", "timestamp": datetime.datetime.now().isoformat()})
+    return {"session": updated, "data": data}
+
+@app.delete("/api/english/sessions/{session_id}")
+def delete_english_session(session_id: str):
+    conn = get_db_connection()
+    try:
+        c = conn.cursor()
+        c.execute("INSERT OR REPLACE INTO deleted_records (table_name, record_uid) VALUES ('english_sessions', ?)", (session_id,))
+        c.execute("DELETE FROM english_sessions WHERE id = ?", (session_id,))
+        conn.commit()
+        data = _get_english_data_dict(conn)
+    finally:
+        conn.close()
+
+    sync_manager.broadcast({"event": "data_changed", "tab": "english", "action": "delete_session", "timestamp": datetime.datetime.now().isoformat()})
+    return {"data": data}
+
+@app.post("/api/english/vocab")
+def create_english_vocab(payload: EnglishVocabCreate):
+    import uuid
+    word = (payload.word or "").strip()
+    if not word:
+        raise HTTPException(status_code=400, detail="Word is required")
+    status = payload.status if payload.status in ("new", "practicing", "mastered") else "new"
+    conn = get_db_connection()
+    try:
+        c = conn.cursor()
+        vid = str(uuid.uuid4())
+        now_iso = get_vn_now().isoformat()
+        date_added = (payload.dateAdded or "").strip() or get_vn_today().isoformat()
+        c.execute("DELETE FROM deleted_records WHERE table_name = 'english_vocab' AND record_uid = ?", (vid,))
+        c.execute("""
+            INSERT INTO english_vocab (
+                id, word, phonetic, meaning, example, context,
+                session_id, date_added, status, created_at, updated_at
+            ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+        """, (
+            vid, word, (payload.phonetic or "").strip(), (payload.meaning or "").strip(),
+            (payload.example or "").strip(), (payload.context or "").strip(),
+            payload.sessionId, date_added, status, now_iso, now_iso
+        ))
+        conn.commit()
+        c.execute("SELECT * FROM english_vocab WHERE id = ?", (vid,))
+        created = _format_eng_vocab(c.fetchone())
+        data = _get_english_data_dict(conn)
+    finally:
+        conn.close()
+
+    sync_manager.broadcast({"event": "data_changed", "tab": "english", "action": "create_vocab", "timestamp": datetime.datetime.now().isoformat()})
+    return {"item": created, "data": data}
+
+@app.patch("/api/english/vocab/{vocab_id}")
+def update_english_vocab(vocab_id: str, payload: EnglishVocabUpdate):
+    conn = get_db_connection()
+    try:
+        c = conn.cursor()
+        c.execute("SELECT * FROM english_vocab WHERE id = ?", (vocab_id,))
+        existing = c.fetchone()
+        if not existing:
+            raise HTTPException(status_code=404, detail="Vocabulary item not found")
+
+        word = payload.word.strip() if payload.word is not None else existing["word"]
+        phonetic = payload.phonetic.strip() if payload.phonetic is not None else existing["phonetic"]
+        meaning = payload.meaning.strip() if payload.meaning is not None else existing["meaning"]
+        example = payload.example.strip() if payload.example is not None else existing["example"]
+        context = payload.context.strip() if payload.context is not None else existing["context"]
+        status = payload.status if payload.status in ("new", "practicing", "mastered") else existing["status"]
+        now_iso = get_vn_now().isoformat()
+
+        c.execute("""
+            UPDATE english_vocab SET
+                word = ?, phonetic = ?, meaning = ?, example = ?, context = ?, status = ?, updated_at = ?
+            WHERE id = ?
+        """, (word, phonetic, meaning, example, context, status, now_iso, vocab_id))
+        conn.commit()
+        c.execute("SELECT * FROM english_vocab WHERE id = ?", (vocab_id,))
+        updated = _format_eng_vocab(c.fetchone())
+        data = _get_english_data_dict(conn)
+    finally:
+        conn.close()
+
+    sync_manager.broadcast({"event": "data_changed", "tab": "english", "action": "update_vocab", "timestamp": datetime.datetime.now().isoformat()})
+    return {"item": updated, "data": data}
+
+@app.delete("/api/english/vocab/{vocab_id}")
+def delete_english_vocab(vocab_id: str):
+    conn = get_db_connection()
+    try:
+        c = conn.cursor()
+        c.execute("INSERT OR REPLACE INTO deleted_records (table_name, record_uid) VALUES ('english_vocab', ?)", (vocab_id,))
+        c.execute("DELETE FROM english_vocab WHERE id = ?", (vocab_id,))
+        conn.commit()
+        data = _get_english_data_dict(conn)
+    finally:
+        conn.close()
+
+    sync_manager.broadcast({"event": "data_changed", "tab": "english", "action": "delete_vocab", "timestamp": datetime.datetime.now().isoformat()})
+    return {"data": data}
+
+@app.post("/api/english/import")
+def import_english_data(payload: EnglishImportPayload):
+    import uuid
+    conn = get_db_connection()
+    try:
+        c = conn.cursor()
+        now_iso = get_vn_now().isoformat()
+        for s in payload.sessions:
+            if not isinstance(s, dict):
+                continue
+            sid = str(s.get("id") or uuid.uuid4())
+            sc = s.get("scores") or {}
+            c.execute("DELETE FROM deleted_records WHERE table_name = 'english_sessions' AND record_uid = ?", (sid,))
+            c.execute("""
+                INSERT INTO english_sessions (
+                    id, date, topic, duration, pronunciation, vocabulary, grammar, fluency,
+                    feedback, highlights, improvements, created_at, updated_at
+                ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+                ON CONFLICT(id) DO UPDATE SET
+                    date = excluded.date, topic = excluded.topic, duration = excluded.duration,
+                    pronunciation = excluded.pronunciation, vocabulary = excluded.vocabulary,
+                    grammar = excluded.grammar, fluency = excluded.fluency,
+                    feedback = excluded.feedback, highlights = excluded.highlights,
+                    improvements = excluded.improvements, updated_at = excluded.updated_at
+            """, (
+                sid, str(s.get("date") or get_vn_today().isoformat()),
+                str(s.get("topic") or "Daily Speaking Practice").strip(),
+                str(s.get("duration") or "").strip(),
+                _clamp_eng_score(sc.get("pronunciation")), _clamp_eng_score(sc.get("vocabulary")),
+                _clamp_eng_score(sc.get("grammar")), _clamp_eng_score(sc.get("fluency")),
+                str(s.get("feedback") or "").strip(), str(s.get("highlights") or "").strip(),
+                str(s.get("improvements") or "").strip(),
+                str(s.get("createdAt") or now_iso), now_iso
+            ))
+        for v in payload.vocabulary:
+            if not isinstance(v, dict) or not str(v.get("word") or "").strip():
+                continue
+            vid = str(v.get("id") or uuid.uuid4())
+            st = v.get("status") if v.get("status") in ("new", "practicing", "mastered") else "new"
+            c.execute("DELETE FROM deleted_records WHERE table_name = 'english_vocab' AND record_uid = ?", (vid,))
+            c.execute("""
+                INSERT INTO english_vocab (
+                    id, word, phonetic, meaning, example, context,
+                    session_id, date_added, status, created_at, updated_at
+                ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+                ON CONFLICT(id) DO UPDATE SET
+                    word = excluded.word, phonetic = excluded.phonetic, meaning = excluded.meaning,
+                    example = excluded.example, context = excluded.context,
+                    session_id = excluded.session_id, date_added = excluded.date_added,
+                    status = excluded.status, updated_at = excluded.updated_at
+            """, (
+                vid, str(v.get("word")).strip(), str(v.get("phonetic") or "").strip(),
+                str(v.get("meaning") or "").strip(), str(v.get("example") or "").strip(),
+                str(v.get("context") or "").strip(), v.get("sessionId"),
+                str(v.get("dateAdded") or get_vn_today().isoformat()), st, now_iso, now_iso
+            ))
+        conn.commit()
+        data = _get_english_data_dict(conn)
+    finally:
+        conn.close()
+
+    sync_manager.broadcast({"event": "data_changed", "tab": "english", "action": "import", "timestamp": datetime.datetime.now().isoformat()})
+    return {"data": data}
+
+class EnglishPassageRequest(BaseModel):
+    topic: Optional[str] = ""
+    level: Optional[str] = "B1-B2"
+
+def _load_settings_keys(keys: Tuple[str, ...]) -> Dict[str, str]:
+    conn = get_db_connection()
+    try:
+        placeholders = ",".join("?" for _ in keys)
+        rows = conn.execute(
+            f"SELECT key, value FROM settings WHERE key IN ({placeholders})",
+            keys,
+        ).fetchall()
+        return {str(r["key"]): str(r["value"] or "").strip() for r in rows}
+    finally:
+        conn.close()
+
+
+@app.post("/api/english/generate-passage")
+async def generate_english_passage_endpoint(payload: Optional[EnglishPassageRequest] = None):
+    from app.ai.speaking_assessor import generate_reading_passage
+
+    openrouter_key = os.environ.get("OPENROUTER_API_KEY", "").strip()
+    gemini_key = os.environ.get("GEMINI_API_KEY", "").strip()
+    if not openrouter_key or not gemini_key:
+        db_vals = await asyncio.to_thread(_load_settings_keys, ("openrouter_api_key", "gemini_api_key"))
+        if not openrouter_key:
+            openrouter_key = db_vals.get("openrouter_api_key", "")
+        if not gemini_key:
+            gemini_key = db_vals.get("gemini_api_key", "")
+
+    if not openrouter_key and not gemini_key:
+        raise HTTPException(status_code=400, detail="Chưa cấu hình OPENROUTER_API_KEY hoặc GEMINI_API_KEY.")
+
+    topic = (payload.topic if payload else "") or ""
+    level = (payload.level if payload else "") or "B1-B2"
+    try:
+        return await asyncio.to_thread(
+            generate_reading_passage,
+            topic,
+            level,
+            gemini_key,
+            openrouter_key,
+        )
+    except Exception as ex:
+        logger.exception(f"[GeneratePassage] Failed: {ex}")
+        raise HTTPException(status_code=500, detail=f"Không tạo được đoạn đọc: {ex}")
+
+@app.post("/api/assess-speaking")
+async def assess_speaking_endpoint(
+    file: UploadFile = File(...),
+    topic: str = Form(""),
+    question: str = Form(""),
+    reference_text: str = Form(""),
+):
+    import tempfile
+    from app.ai.speaking_assessor import assess_speaking_file, upload_audio_to_gdrive
+
+    openrouter_key = os.environ.get("OPENROUTER_API_KEY", "").strip()
+    gemini_key = os.environ.get("GEMINI_API_KEY", "").strip()
+    groq_key = os.environ.get("GROQ_API_KEY", "").strip()
+    gdrive_webhook = os.environ.get("GDRIVE_WEBHOOK_URL", "").strip()
+    if not openrouter_key or not gemini_key or not groq_key or not gdrive_webhook:
+        db_vals = await asyncio.to_thread(
+            _load_settings_keys,
+            ("openrouter_api_key", "gemini_api_key", "groq_api_key", "gdrive_webhook_url"),
+        )
+        if not openrouter_key:
+            openrouter_key = db_vals.get("openrouter_api_key", "")
+        if not gemini_key:
+            gemini_key = db_vals.get("gemini_api_key", "")
+        if not groq_key:
+            groq_key = db_vals.get("groq_api_key", "")
+        if not gdrive_webhook:
+            gdrive_webhook = db_vals.get("gdrive_webhook_url", "")
+
+    if not openrouter_key and not gemini_key:
+        raise HTTPException(
+            status_code=400,
+            detail="Chưa cấu hình OPENROUTER_API_KEY hoặc GEMINI_API_KEY trong biến môi trường Render hoặc Cài đặt."
+        )
+
+    audio_bytes = await file.read()
+    if not audio_bytes:
+        raise HTTPException(status_code=400, detail="File ghi âm bị rỗng.")
+
+    orig_name = (file.filename or "recording.webm").strip()
+    _, ext = os.path.splitext(orig_name)
+    if ext.lower() not in (".webm", ".wav", ".ogg", ".mp3", ".m4a", ".aac", ".flac"):
+        ext = ".webm"
+
+    tmp_path = None
+    try:
+        with tempfile.NamedTemporaryFile(suffix=ext, delete=False) as tmp:
+            tmp.write(audio_bytes)
+            tmp_path = tmp.name
+
+        assess_coro = asyncio.to_thread(
+            assess_speaking_file,
+            tmp_path,
+            gemini_key,
+            (topic or "").strip(),
+            (question or "").strip(),
+            openrouter_key,
+            "",
+            groq_key,
+            (reference_text or "").strip(),
+        )
+        if gdrive_webhook:
+            drive_coro = asyncio.to_thread(
+                upload_audio_to_gdrive,
+                audio_bytes,
+                orig_name,
+                file.content_type or "audio/webm",
+                gdrive_webhook,
+                (topic or "").strip(),
+            )
+            result, drive_res = await asyncio.gather(assess_coro, drive_coro)
+        else:
+            result = await assess_coro
+            drive_res = {"saved": False, "error": "not_configured"}
+
+        result["drive"] = drive_res
+        return result
+    except ValueError as ve:
+        raise HTTPException(status_code=400, detail=str(ve))
+    except HTTPException:
+        raise
+    except Exception as ex:
+        logger.exception(f"[AssessSpeaking] Failed: {ex}")
+        raise HTTPException(status_code=500, detail=f"Lỗi phân tích phát âm: {ex}")
+    finally:
+        if tmp_path and os.path.exists(tmp_path):
+            try:
+                os.remove(tmp_path)
+            except Exception:
+                pass
+
+
+@app.post("/api/english/upload-drive")
+async def upload_english_drive_endpoint(
+    file: UploadFile = File(...),
+    topic: str = Form(""),
+):
+    from app.ai.speaking_assessor import upload_audio_to_gdrive
+
+    gdrive_webhook = os.environ.get("GDRIVE_WEBHOOK_URL", "").strip()
+    if not gdrive_webhook:
+        db_vals = await asyncio.to_thread(_load_settings_keys, ("gdrive_webhook_url",))
+        gdrive_webhook = db_vals.get("gdrive_webhook_url", "")
+
+    if not gdrive_webhook:
+        raise HTTPException(status_code=400, detail="Chưa cấu hình GDRIVE_WEBHOOK_URL trong Render Environment.")
+
+    audio_bytes = await file.read()
+    if not audio_bytes:
+        raise HTTPException(status_code=400, detail="File ghi âm bị rỗng.")
+
+    return await asyncio.to_thread(
+        upload_audio_to_gdrive,
+        audio_bytes,
+        file.filename or "recording.webm",
+        file.content_type or "audio/webm",
+        gdrive_webhook,
+        (topic or "").strip(),
+    )
+
+# =========================================================================
+# SECTION 7: TWO-WAY CLOUD RUN SYNC
+# =========================================================================
+
+@app.get("/api/sync/export-data")
+def export_sync_data():
+    conn = get_db_connection()
+    try:
+        c = conn.cursor()
+        c.execute("SELECT * FROM transactions")
+        transactions = [dict(r) for r in c.fetchall()]
+
+        c.execute("SELECT * FROM todos")
+        todos = [dict(r) for r in c.fetchall()]
+
+        c.execute("SELECT * FROM habits")
+        habits = [dict(r) for r in c.fetchall()]
+
+        c.execute("""
+            SELECT hl.*, h.name as habit_name 
+            FROM habit_logs hl 
+            LEFT JOIN habits h ON hl.habit_id = h.id
+        """)
+        habit_logs = [dict(r) for r in c.fetchall()]
+
+        c.execute("SELECT * FROM journal_entries")
+        journal_entries = [dict(r) for r in c.fetchall()]
+
+        c.execute("SELECT * FROM notes")
+        notes = [dict(r) for r in c.fetchall()]
+
+        c.execute("SELECT * FROM english_sessions")
+        english_sessions = [dict(r) for r in c.fetchall()]
+
+        c.execute("SELECT * FROM english_vocab")
+        english_vocab = [dict(r) for r in c.fetchall()]
+
+        c.execute("SELECT * FROM subscriptions")
+        subscriptions = [dict(r) for r in c.fetchall()]
+
+        c.execute("SELECT * FROM category_budgets")
+        category_budgets = [dict(r) for r in c.fetchall()]
+
+        c.execute("SELECT * FROM calendar_events")
+        calendar_events = [dict(r) for r in c.fetchall()]
+
+        c.execute("SELECT * FROM debts")
+        debts = [dict(r) for r in c.fetchall()]
+
+        def _safe_fetch_all(tbl: str) -> list:
+            try:
+                c.execute(f"SELECT * FROM {tbl}")
+                return [dict(r) for r in c.fetchall()]
+            except Exception:
+                return []
+
+        location_points = _safe_fetch_all("location_points")
+        saved_places = _safe_fetch_all("saved_places")
+        daily_activity_logs = _safe_fetch_all("daily_activity_logs")
+        hust_profile = _safe_fetch_all("hust_profile")
+        hust_courses = _safe_fetch_all("hust_courses")
+        hust_exams = _safe_fetch_all("hust_exams")
+        subscription_renewals = _safe_fetch_all("subscription_renewals")
+        health_metrics = _safe_fetch_all("health_metrics")
+        user_rules = _safe_fetch_all("user_rules")
+        extra_tables = export_extra_sync_tables(c)
+
+        # Clean up and exclude any stale tombstones for habits that are actively logged
+        active_habit_log_uids = {f"{r['habit_name']}||{r['date']}" for r in habit_logs if r.get('habit_name') and r.get('date')}
+        all_del = [dict(r) for r in c.execute("SELECT table_name, record_uid, deleted_at FROM deleted_records").fetchall()]
+        deleted_records = [r for r in all_del if not (r['table_name'] == 'habit_logs' and r['record_uid'] in active_habit_log_uids)]
+
+        return {
+            "timestamp": datetime.datetime.now().isoformat(),
+            "deleted_records": deleted_records,
+            "transactions": transactions,
+            "todos": todos,
+            "habits": habits,
+            "habit_logs": habit_logs,
+            "journal_entries": journal_entries,
+            "notes": notes,
+            "english_sessions": english_sessions,
+            "english_vocab": english_vocab,
+            "subscriptions": subscriptions,
+            "category_budgets": category_budgets,
+            "calendar_events": calendar_events,
+            "debts": debts,
+            "location_points": location_points,
+            "saved_places": saved_places,
+            "daily_activity_logs": daily_activity_logs,
+            "hust_profile": hust_profile,
+            "hust_courses": hust_courses,
+            "hust_exams": hust_exams,
+            "subscription_renewals": subscription_renewals,
+            "health_metrics": health_metrics,
+            "user_rules": user_rules,
+            **extra_tables,
+        }
+    finally:
+        conn.close()
+
+@app.post("/api/sync/import-data")
+def import_sync_data(payload: dict):
+    conn = get_db_connection()
+    changes_count = 0
+    try:
+        c = conn.cursor()
+
+        # Build local habit name -> local habit id map early for tombstone handling
+        c.execute("SELECT id, name FROM habits")
+        local_habit_name_to_id = {row["name"]: row["id"] for row in c.fetchall()}
+        valid_local_habit_ids = set(local_habit_name_to_id.values())
+
+        # Remote habit id -> name lookup map prepared early to prevent UnboundLocalError
+        remote_habit_id_to_name = {
+            h.get("id"): h.get("name")
+            for h in payload.get("habits", [])
+            if h.get("id") and h.get("name")
+        }
+
+        # Identify all active habit logs (both incoming and local) so positive check-ins ALWAYS win
+        active_incoming_habit_logs = set()
+        for hl in payload.get("habit_logs", []):
+            h_name = hl.get("habit_name") or remote_habit_id_to_name.get(hl.get("habit_id"))
+            dt = hl.get("date")
+            if h_name and dt and hl.get("status", 1) == 1:
+                active_incoming_habit_logs.add(f"{h_name}||{dt}")
+
+        c.execute("SELECT h.name, hl.date FROM habit_logs hl JOIN habits h ON hl.habit_id = h.id WHERE hl.status = 1")
+        active_local_habit_logs = {f"{row['name']}||{row['date']}" for row in c.fetchall()}
+        all_active_habit_logs = active_incoming_habit_logs | active_local_habit_logs
+
+        # Active incoming todos timestamp map
+        incoming_todos_map = {
+            f"{t.get('title')}||{t.get('due_date')}": t.get("updated_at") or t.get("created_at") or ""
+            for t in payload.get("todos", []) if t.get("title") and t.get("due_date")
+        }
+
+        # 0. Sync and apply tombstones (deleted records)
+        for dr in payload.get("deleted_records", []):
+            t_name = dr.get("table_name")
+            uid = dr.get("record_uid")
+            deleted_at = dr.get("deleted_at") or datetime.datetime.now().isoformat()
+            if not t_name or not uid:
+                continue
+
+            # If this is a habit_log tombstone:
+            if t_name == "habit_logs":
+                # If incoming payload explicitly has this habit log active, then positive check in payload wins
+                if uid in active_incoming_habit_logs:
+                    c.execute("DELETE FROM deleted_records WHERE table_name = 'habit_logs' AND record_uid = ?", (uid,))
+                    continue
+                # Otherwise, sender explicitly unchecked it -> delete it locally!
+                parts = uid.split("||", 1)
+                if len(parts) == 2:
+                    h_id = local_habit_name_to_id.get(parts[0])
+                    if h_id:
+                        c.execute("DELETE FROM habit_logs WHERE habit_id = ? AND date = ?", (h_id, parts[1]))
+                        if c.rowcount > 0:
+                            changes_count += 1
+                c.execute("INSERT OR REPLACE INTO deleted_records (table_name, record_uid, deleted_at) VALUES (?, ?, ?)",
+                          (t_name, uid, deleted_at))
+                continue
+
+            # If this is a todo tombstone but incoming todo was updated after deletion, skip tombstone
+            if t_name == "todos":
+                inc_up = incoming_todos_map.get(uid)
+                if inc_up and _norm_sync_ts(inc_up) >= _norm_sync_ts(deleted_at):
+                    c.execute("DELETE FROM deleted_records WHERE table_name = 'todos' AND record_uid = ?", (uid,))
+                    continue
+
+            c.execute("INSERT OR REPLACE INTO deleted_records (table_name, record_uid, deleted_at) VALUES (?, ?, ?)",
+                      (t_name, uid, _norm_sync_ts(deleted_at) or deleted_at))
+            if t_name == "todos":
+                parts = uid.split("||", 1)
+                if len(parts) == 2:
+                    c.execute("DELETE FROM todos WHERE title = ? AND due_date = ?", (parts[0], parts[1]))
+                else:
+                    c.execute("DELETE FROM todos WHERE title = ?", (parts[0],))
+                if c.rowcount > 0:
+                    changes_count += 1
+            elif t_name == "notes":
+                c.execute("DELETE FROM notes WHERE title = ?", (uid,))
+                if c.rowcount > 0:
+                    changes_count += 1
+            elif t_name == "habits":
+                c.execute("DELETE FROM habits WHERE name = ?", (uid,))
+                if c.rowcount > 0:
+                    changes_count += 1
+            elif t_name == "journal_entries":
+                c.execute("DELETE FROM journal_entries WHERE date = ?", (uid,))
+                if c.rowcount > 0:
+                    changes_count += 1
+            elif t_name == "debts":
+                parts = uid.split("||", 3)
+                if len(parts) == 4:
+                    try:
+                        c.execute(
+                            "DELETE FROM debts WHERE person = ? AND amount = ? AND direction = ? AND COALESCE(created_at, '') = ?",
+                            (parts[0], float(parts[1]), parts[2], parts[3]),
+                        )
+                        if c.rowcount > 0:
+                            changes_count += 1
+                    except Exception:
+                        pass
+            elif t_name == "transactions":
+                parts = uid.split("||", 3)
+                if len(parts) == 4:
+                    try:
+                        c.execute("DELETE FROM transactions WHERE date = ? AND amount = ? AND type = ? AND description = ?",
+                                  (parts[0], float(parts[1]), parts[2], parts[3]))
+                        if c.rowcount > 0:
+                            changes_count += 1
+                    except Exception:
+                        pass
+
+        # Load active deleted records (excluding active habit logs)
+        c.execute("SELECT table_name, record_uid FROM deleted_records")
+        del_records = {(row["table_name"], row["record_uid"]) for row in c.fetchall()}
+
+        # 1. Transactions merge (with ref_no lookup first + normalized UTC LWW updated_at check)
+        for t in payload.get("transactions", []):
+            t_ref = str(t.get("ref_no") or "").strip()
+            trans_uid = f"{t.get('date')}||{t.get('amount')}||{t.get('type')}||{t.get('description')}"
+            if ("transactions", trans_uid) in del_records or (t_ref and ("transactions", f"{trans_uid}||{t_ref}") in del_records):
+                continue
+            row = None
+            if t_ref:
+                c.execute(
+                    "SELECT id, date, month, week, type, amount, category, description, raw_description, balance, is_manual_category, updated_at, created_at FROM transactions WHERE ref_no = ? LIMIT 1",
+                    (t_ref,),
+                )
+                row = c.fetchone()
+            if not row:
+                c.execute("""
+                    SELECT id, date, month, week, type, amount, category, description, raw_description, balance, is_manual_category, updated_at, created_at FROM transactions 
+                    WHERE date = ? AND amount = ? AND type = ? AND description = ? AND (ref_no = ? OR (? = '' AND (ref_no IS NULL OR ref_no = '')))
+                """, (t.get("date"), t.get("amount"), t.get("type"), t.get("description"), t_ref, t_ref))
+                row = c.fetchone()
+            if not row:
+                c.execute("""
+                    INSERT INTO transactions (date, month, week, type, amount, category, description, raw_description, ref_no, balance, is_manual_category, ai_confidence, updated_at, created_at)
+                    VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+                """, (
+                    t.get("date"), t.get("month"), t.get("week"), t.get("type"), t.get("amount"),
+                    t.get("category"), t.get("description"), t.get("raw_description"), t.get("ref_no"),
+                    t.get("balance"), t.get("is_manual_category", 1), t.get("ai_confidence", 1.0),
+                    _norm_sync_ts(t.get("updated_at") or t.get("created_at")) or datetime.datetime.now(datetime.timezone.utc).strftime("%Y-%m-%d %H:%M:%S"),
+                    t.get("created_at") or datetime.datetime.now(datetime.timezone.utc).strftime("%Y-%m-%d %H:%M:%S")
+                ))
+                changes_count += 1
+            else:
+                rem_up = _norm_sync_ts(t.get("updated_at"))
+                loc_up = _norm_sync_ts(row["updated_at"])
+                if rem_up and loc_up and rem_up < loc_up:
+                    continue
+                inc_created = t.get("created_at")
+                if rem_up and loc_up and rem_up > loc_up:
+                    new_cat = t.get("category") if (t.get("category") is not None) else row["category"]
+                    new_manual = t.get("is_manual_category", row["is_manual_category"])
+                    if row["is_manual_category"] == 1 and t.get("is_manual_category") == 0:
+                        new_cat = row["category"]
+                        new_manual = 1
+                    new_desc = t.get("description") if t.get("description") is not None else row["description"]
+                    new_raw = t.get("raw_description") if t.get("raw_description") is not None else row["raw_description"]
+                    new_type = t.get("type") or row["type"]
+                    new_date = t.get("date") or row["date"]
+                    new_month = t.get("month") or row["month"]
+                    new_week = t.get("week") or row["week"]
+                    new_bal = t.get("balance") if t.get("balance") is not None else row["balance"]
+                    new_created = inc_created or row["created_at"]
+                    if (new_cat != row["category"] or new_manual != row["is_manual_category"] or
+                        new_desc != row["description"] or new_raw != row["raw_description"] or
+                        new_type != row["type"] or new_date != row["date"] or new_created != row["created_at"]):
+                        c.execute(
+                            """
+                            UPDATE transactions
+                            SET date = ?, month = ?, week = ?, type = ?, category = ?, description = ?, raw_description = ?, balance = ?, is_manual_category = ?, created_at = ?, updated_at = ?
+                            WHERE id = ?
+                            """,
+                            (new_date, new_month, new_week, new_type, new_cat, new_desc, new_raw, new_bal, new_manual, new_created, rem_up, row["id"]),
+                        )
+                        changes_count += 1
+                elif t.get("is_manual_category") == 1 and (row["category"] != t.get("category") or row["is_manual_category"] == 0):
+                    c.execute("UPDATE transactions SET category = ?, is_manual_category = 1, updated_at = ? WHERE id = ?",
+                              (t.get("category"), rem_up or datetime.datetime.now(datetime.timezone.utc).strftime("%Y-%m-%d %H:%M:%S"), row["id"]))
+                    changes_count += 1
+
+        # 2. Todos merge (with Last-Write-Wins updated_at check and created_at preservation)
+        for item in payload.get("todos", []):
+            todo_uid = f"{item.get('title')}||{item.get('due_date')}"
+            if ("todos", todo_uid) in del_records:
+                continue
+
+            c.execute("SELECT id, status, description, priority, category, pomodoro_est, pomodoro_done, recurrence, updated_at, created_at FROM todos WHERE title = ? AND due_date = ?", (item.get("title"), item.get("due_date")))
+            row = c.fetchone()
+            if not row:
+                c.execute("""
+                    INSERT INTO todos (title, description, due_date, priority, status, category, pomodoro_est, pomodoro_done, recurrence, completed_at, updated_at, created_at)
+                    VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+                """, (
+                    item.get("title"), item.get("description", ""), item.get("due_date"),
+                    item.get("priority", "normal"), item.get("status", "pending"),
+                    item.get("category", "Công việc"), item.get("pomodoro_est", 1),
+                    item.get("pomodoro_done", 0), item.get("recurrence") or "none",
+                    item.get("completed_at"),
+                    item.get("updated_at") or item.get("completed_at") or item.get("created_at") or datetime.datetime.now().isoformat(),
+                    item.get("created_at") or datetime.datetime.now().isoformat()
+                ))
+                changes_count += 1
+            else:
+                inc_created = item.get("created_at")
+                if inc_created and row["created_at"] and inc_created < row["created_at"]:
+                    c.execute("UPDATE todos SET created_at = ? WHERE id = ?", (inc_created, row["id"]))
+                    changes_count += 1
+
+                rem_up = _norm_sync_ts(item.get("updated_at") or item.get("completed_at"))
+                loc_up = _norm_sync_ts(row["updated_at"])
+                if rem_up and loc_up and rem_up < loc_up:
+                    # Local was modified more recently on this device; do NOT overwrite!
+                    continue
+
+                remote_status = item.get("status", "pending")
+                remote_desc = item.get("description", "")
+                remote_pri = item.get("priority", "normal")
+                remote_cat = item.get("category", "Công việc")
+                remote_pomo_done = item.get("pomodoro_done", 0)
+                remote_rec = item.get("recurrence") or "none"
+                if (remote_status != row["status"] or remote_desc != row["description"] or
+                    remote_pri != row["priority"] or remote_cat != row["category"] or
+                    remote_pomo_done != row["pomodoro_done"] or
+                    remote_rec != (row["recurrence"] or "none")):
+                    c.execute("""
+                        UPDATE todos
+                        SET status = ?, completed_at = ?, description = ?, priority = ?, category = ?, pomodoro_done = ?, recurrence = ?, updated_at = ?
+                        WHERE id = ?
+                    """, (remote_status, item.get("completed_at"), remote_desc, remote_pri, remote_cat, remote_pomo_done, remote_rec, rem_up or datetime.datetime.now().isoformat(), row["id"]))
+                    changes_count += 1
+
+        # Remote habit id -> name lookup map
+        remote_habit_id_to_name = {
+            h.get("id"): h.get("name")
+            for h in payload.get("habits", [])
+            if h.get("id") and h.get("name")
+        }
+
+        # 3. Habits merge (with Last-Write-Wins updated_at check)
+        for h in payload.get("habits", []):
+            name = h.get("name")
+            if not name or ("habits", name) in del_records:
+                continue
+            c.execute("SELECT id, streak, best_streak, updated_at FROM habits WHERE name = ?", (name,))
+            row = c.fetchone()
+            if not row:
+                c.execute("INSERT INTO habits (name, icon, color, target_days, streak, best_streak, updated_at) VALUES (?, ?, ?, ?, ?, ?, ?)",
+                          (name, h.get("icon", "flame"), h.get("color", "#6F7C6B"), h.get("target_days", 7), h.get("streak", 0), h.get("best_streak", 0),
+                           h.get("updated_at") or datetime.datetime.now().isoformat()))
+                changes_count += 1
+            else:
+                rem_up = _norm_sync_ts(h.get("updated_at"))
+                loc_up = _norm_sync_ts(row["updated_at"])
+                if rem_up and loc_up and rem_up < loc_up:
+                    continue
+                new_streak = max(row["streak"], h.get("streak", 0))
+                new_best = max(row["best_streak"], h.get("best_streak", 0))
+                if new_streak != row["streak"] or new_best != row["best_streak"]:
+                    c.execute("UPDATE habits SET streak = ?, best_streak = ?, updated_at = ? WHERE id = ?",
+                              (new_streak, new_best, rem_up or datetime.datetime.now().isoformat(), row["id"]))
+                    changes_count += 1
+
+        # Refresh local habit map after inserting any new habits
+        c.execute("SELECT id, name FROM habits")
+        local_habit_name_to_id = {row["name"]: row["id"] for row in c.fetchall()}
+        valid_local_habit_ids = set(local_habit_name_to_id.values())
+
+        # 4. Habit logs merge (safe merge respecting positive checks and wiping tombstones)
+        for hl in payload.get("habit_logs", []):
+            h_name = hl.get("habit_name") or remote_habit_id_to_name.get(hl.get("habit_id"))
+            local_h_id = local_habit_name_to_id.get(h_name)
+            if not local_h_id and hl.get("habit_id") in valid_local_habit_ids:
+                local_h_id = hl.get("habit_id")
+
+            if local_h_id and h_name:
+                log_uid = f"{h_name}||{hl.get('date')}"
+                # Eradicate tombstone since user explicitly checked this habit
+                c.execute("DELETE FROM deleted_records WHERE table_name = 'habit_logs' AND record_uid = ?", (log_uid,))
+                del_records.discard(("habit_logs", log_uid))
+                c.execute("INSERT OR IGNORE INTO habit_logs (habit_id, date, status) VALUES (?, ?, ?)",
+                          (local_h_id, hl.get("date"), hl.get("status", 1)))
+                if c.rowcount > 0:
+                    changes_count += 1
+
+        # 5. Journal entries merge (with tombstone check + normalized LWW updated_at check)
+        for j in payload.get("journal_entries", []):
+            j_date = str(j.get("date") or "").strip()
+            if not j_date or ("journal_entries", j_date) in del_records:
+                continue
+            c.execute("SELECT id, title, mood, gratitude, improvement, content, updated_at FROM journal_entries WHERE date = ?", (j_date,))
+            row = c.fetchone()
+            if not row:
+                c.execute("INSERT INTO journal_entries (date, title, mood, gratitude, improvement, content, updated_at) VALUES (?, ?, ?, ?, ?, ?, ?)",
+                          (j_date, j.get("title"), j.get("mood"), j.get("gratitude"), j.get("improvement"), j.get("content"),
+                           _norm_sync_ts(j.get("updated_at")) or datetime.datetime.now(datetime.timezone.utc).strftime("%Y-%m-%d %H:%M:%S")))
+                changes_count += 1
+            else:
+                rem_up = _norm_sync_ts(j.get("updated_at"))
+                loc_up = _norm_sync_ts(row["updated_at"])
+                if rem_up and loc_up and rem_up < loc_up:
+                    continue
+                if (j.get("title") != row["title"] or j.get("mood") != row["mood"] or
+                    j.get("gratitude") != row["gratitude"] or j.get("improvement") != row["improvement"] or
+                    j.get("content") != row["content"]):
+                    c.execute("""
+                        UPDATE journal_entries SET title = COALESCE(?, title), mood = COALESCE(?, mood),
+                        gratitude = COALESCE(?, gratitude), improvement = COALESCE(?, improvement), content = COALESCE(?, content), updated_at = ?
+                        WHERE date = ?
+                    """, (j.get("title"), j.get("mood"), j.get("gratitude"), j.get("improvement"), j.get("content"),
+                          rem_up or datetime.datetime.now().isoformat(), j.get("date")))
+                    changes_count += 1
+
+        # 6. Notes merge (with Last-Write-Wins updated_at check)
+        for n in payload.get("notes", []):
+            title = n.get("title")
+            if not title or ("notes", title) in del_records:
+                continue
+            c.execute("SELECT id, content, category, is_pinned, color, updated_at FROM notes WHERE title = ?", (title,))
+            row = c.fetchone()
+            if not row:
+                c.execute("INSERT INTO notes (title, content, category, is_pinned, color, updated_at) VALUES (?, ?, ?, ?, ?, ?)",
+                          (n.get("title"), n.get("content"), n.get("category"), n.get("is_pinned", 0), n.get("color", "#6F7C6B"),
+                           n.get("updated_at") or datetime.datetime.now().isoformat()))
+                changes_count += 1
+            else:
+                rem_up = _norm_sync_ts(n.get("updated_at"))
+                loc_up = _norm_sync_ts(row["updated_at"])
+                if rem_up and loc_up and rem_up < loc_up:
+                    continue
+                if (n.get("content") != row["content"] or n.get("category") != row["category"] or
+                    n.get("is_pinned", 0) != row["is_pinned"]):
+                    c.execute("UPDATE notes SET content = ?, category = ?, is_pinned = ?, color = ?, updated_at = ? WHERE title = ?",
+                              (n.get("content"), n.get("category"), n.get("is_pinned", 0), n.get("color", "#6F7C6B"),
+                               rem_up or datetime.datetime.now().isoformat(), title))
+                    changes_count += 1
+
+        # 7. English Speaking Sessions merge
+        for es in payload.get("english_sessions", []):
+            es_id = str(es.get("id") or "").strip()
+            if not es_id or ("english_sessions", es_id) in del_records:
+                continue
+            c.execute("SELECT id, updated_at FROM english_sessions WHERE id = ?", (es_id,))
+            row = c.fetchone()
+            rem_up = _norm_sync_ts(es.get("updated_at") or es.get("created_at"))
+            if not row:
+                c.execute("""
+                    INSERT INTO english_sessions (
+                        id, date, topic, duration, pronunciation, vocabulary, grammar, fluency,
+                        feedback, highlights, improvements, audio_url, created_at, updated_at
+                    ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+                """, (
+                    es_id, es.get("date"), es.get("topic"), es.get("duration", ""),
+                    es.get("pronunciation", 0), es.get("vocabulary", 0), es.get("grammar", 0), es.get("fluency", 0),
+                    es.get("feedback", ""), es.get("highlights", ""), es.get("improvements", ""),
+                    es.get("audio_url", ""),
+                    es.get("created_at") or datetime.datetime.now(datetime.timezone.utc).strftime("%Y-%m-%d %H:%M:%S"),
+                    rem_up or datetime.datetime.now(datetime.timezone.utc).strftime("%Y-%m-%d %H:%M:%S")
+                ))
+                changes_count += 1
+            else:
+                loc_up = _norm_sync_ts(row["updated_at"])
+                if rem_up and loc_up and rem_up > loc_up:
+                    c.execute("""
+                        UPDATE english_sessions SET
+                            date = ?, topic = ?, duration = ?, pronunciation = ?, vocabulary = ?,
+                            grammar = ?, fluency = ?, feedback = ?, highlights = ?, improvements = ?, audio_url = ?, updated_at = ?
+                        WHERE id = ?
+                    """, (
+                        es.get("date"), es.get("topic"), es.get("duration", ""),
+                        es.get("pronunciation", 0), es.get("vocabulary", 0), es.get("grammar", 0), es.get("fluency", 0),
+                        es.get("feedback", ""), es.get("highlights", ""), es.get("improvements", ""),
+                        es.get("audio_url", ""),
+                        rem_up, es_id
+                    ))
+                    changes_count += 1
+
+        # 8. English Vocabulary merge
+        for ev in payload.get("english_vocab", []):
+            ev_id = str(ev.get("id") or "").strip()
+            if not ev_id or ("english_vocab", ev_id) in del_records:
+                continue
+            c.execute("SELECT id, updated_at FROM english_vocab WHERE id = ?", (ev_id,))
+            row = c.fetchone()
+            rem_up = _norm_sync_ts(ev.get("updated_at") or ev.get("created_at"))
+            if not row:
+                c.execute("""
+                    INSERT INTO english_vocab (
+                        id, word, phonetic, meaning, example, context,
+                        session_id, date_added, status, next_review_date, review_interval, created_at, updated_at
+                    ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+                """, (
+                    ev_id, ev.get("word"), ev.get("phonetic", ""), ev.get("meaning", ""),
+                    ev.get("example", ""), ev.get("context", ""), ev.get("session_id"),
+                    ev.get("date_added"), ev.get("status", "new"),
+                    ev.get("next_review_date") or "", int(ev.get("review_interval") or 1),
+                    ev.get("created_at") or datetime.datetime.now(datetime.timezone.utc).strftime("%Y-%m-%d %H:%M:%S"),
+                    rem_up or datetime.datetime.now(datetime.timezone.utc).strftime("%Y-%m-%d %H:%M:%S")
+                ))
+                changes_count += 1
+            else:
+                loc_up = _norm_sync_ts(row["updated_at"])
+                if rem_up and loc_up and rem_up > loc_up:
+                    c.execute("""
+                        UPDATE english_vocab SET
+                            word = ?, phonetic = ?, meaning = ?, example = ?, context = ?,
+                            session_id = ?, date_added = ?, status = ?, next_review_date = ?, review_interval = ?, updated_at = ?
+                        WHERE id = ?
+                    """, (
+                        ev.get("word"), ev.get("phonetic", ""), ev.get("meaning", ""),
+                        ev.get("example", ""), ev.get("context", ""), ev.get("session_id"),
+                        ev.get("date_added"), ev.get("status", "new"),
+                        ev.get("next_review_date") or "", int(ev.get("review_interval") or 1),
+                        rem_up, ev_id
+                    ))
+                    changes_count += 1
+
+        # 9. Subscriptions merge (resolve subscription_renewals via natural (name, start_date) key)
+        sub_key_by_src_id = {}
+        target_sub_id_by_key = {}
+        for sr_row in c.execute("SELECT id, name, start_date FROM subscriptions").fetchall():
+            target_sub_id_by_key[(str(sr_row["name"] or ""), str(sr_row["start_date"] or ""))] = int(sr_row["id"])
+
+        for sub in payload.get("subscriptions", []):
+            s_name = str(sub.get("name") or "").strip()
+            s_start = str(sub.get("start_date") or "").strip()
+            if not s_name or not s_start:
+                continue
+            if sub.get("id") is not None:
+                try:
+                    sub_key_by_src_id[int(sub.get("id"))] = (s_name, s_start)
+                except (TypeError, ValueError):
+                    pass
+            sub_uid = f"{s_name}||{s_start}"
+            if ("subscriptions", sub_uid) in del_records:
+                continue
+            c.execute("SELECT id, updated_at FROM subscriptions WHERE name = ? AND start_date = ?", (s_name, s_start))
+            row = c.fetchone()
+            rem_up = _norm_sync_ts(sub.get("updated_at") or sub.get("created_at"))
+            if not row:
+                c.execute(
+                    """
+                    INSERT INTO subscriptions (name, amount, billing_cycle, start_date, end_date, category, status, notes, created_at, updated_at)
+                    VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+                    """,
+                    (
+                        s_name, float(sub.get("amount") or 0), sub.get("billing_cycle", "monthly"),
+                        s_start, sub.get("end_date") or s_start, sub.get("category", "Bills & Utilities"),
+                        sub.get("status", "active"), sub.get("notes", ""),
+                        sub.get("created_at") or datetime.datetime.now(datetime.timezone.utc).strftime("%Y-%m-%d %H:%M:%S"),
+                        rem_up or datetime.datetime.now(datetime.timezone.utc).strftime("%Y-%m-%d %H:%M:%S"),
+                    ),
+                )
+                if c.lastrowid:
+                    target_sub_id_by_key[(s_name, s_start)] = int(c.lastrowid)
+                changes_count += 1
+            else:
+                target_sub_id_by_key[(s_name, s_start)] = int(row["id"])
+                loc_up = _norm_sync_ts(row["updated_at"])
+                if rem_up and loc_up and rem_up > loc_up:
+                    c.execute(
+                        """
+                        UPDATE subscriptions SET
+                            amount = ?, billing_cycle = ?, end_date = ?, category = ?, status = ?, notes = ?, updated_at = ?
+                        WHERE id = ?
+                        """,
+                        (
+                            float(sub.get("amount") or 0), sub.get("billing_cycle", "monthly"),
+                            sub.get("end_date") or s_start, sub.get("category", "Bills & Utilities"),
+                            sub.get("status", "active"), sub.get("notes", ""), rem_up, row["id"],
+                        ),
+                    )
+                    changes_count += 1
+
+        for sr in payload.get("subscription_renewals", []):
+            sr_sub_id = sr.get("subscription_id")
+            sr_date = str(sr.get("renewed_date") or "").strip()
+            sr_amt = float(sr.get("amount") or 0)
+            if not sr_sub_id or not sr_date or sr_amt <= 0:
+                continue
+            try:
+                src_sub_id = int(sr_sub_id)
+            except (TypeError, ValueError):
+                continue
+            parent_key = sub_key_by_src_id.get(src_sub_id)
+            target_sub_id = target_sub_id_by_key.get(parent_key) if parent_key else src_sub_id
+            if not target_sub_id:
+                continue
+            existing_sr = c.execute(
+                "SELECT id FROM subscription_renewals WHERE subscription_id = ? AND renewed_date = ? AND ABS(amount - ?) < 1.0",
+                (int(target_sub_id), sr_date, sr_amt),
+            ).fetchone()
+            if existing_sr:
+                continue
+            c.execute(
+                """
+                INSERT INTO subscription_renewals (subscription_id, renewed_date, amount, tx_id, note, source)
+                VALUES (?, ?, ?, ?, ?, ?)
+                """,
+                (
+                    int(target_sub_id),
+                    sr_date,
+                    sr_amt,
+                    sr.get("tx_id"),
+                    str(sr.get("note") or ""),
+                    str(sr.get("source") or "manual"),
+                ),
+            )
+            changes_count += 1
+
+        for cb in payload.get("category_budgets", []):
+            cat_name = str(cb.get("category") or "").strip()
+            limit_val = float(cb.get("monthly_limit") or 0)
+            if cat_name and limit_val > 0:
+                c.execute(
+                    "INSERT INTO category_budgets (category, monthly_limit, updated_at) VALUES (?, ?, ?) "
+                    "ON CONFLICT(category) DO NOTHING",
+                    (cat_name, limit_val, cb.get("updated_at") or datetime.datetime.now().isoformat()),
+                )
+                changes_count += int(c.rowcount or 0)
+
+        # 10. Saved Places & Location Points
+        for sp in payload.get("saved_places", []):
+            sp_name = str(sp.get("name") or "").strip()
+            if sp_name and sp.get("lat") is not None and sp.get("lon") is not None:
+                c.execute(
+                    "INSERT INTO saved_places (name, lat, lon, radius_m) VALUES (?, ?, ?, ?) "
+                    "ON CONFLICT(name) DO UPDATE SET lat = excluded.lat, lon = excluded.lon, radius_m = excluded.radius_m",
+                    (sp_name, float(sp["lat"]), float(sp["lon"]), int(sp.get("radius_m") or 150)),
+                )
+                changes_count += int(c.rowcount or 0)
+
+        for lp in payload.get("location_points", []):
+            if lp.get("tst") is not None and lp.get("lat") is not None and lp.get("lon") is not None:
+                c.execute(
+                    """
+                    INSERT OR IGNORE INTO location_points (
+                        tst, date, time, lat, lon, acc, alt, vel, batt, tid, device, trigger, place_name
+                    ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+                    """,
+                    (
+                        int(lp["tst"]), str(lp.get("date") or ""), str(lp.get("time") or ""),
+                        float(lp["lat"]), float(lp["lon"]),
+                        int(lp.get("acc") or 0), int(lp.get("alt") or 0), int(lp.get("vel") or 0),
+                        int(lp.get("batt") if lp.get("batt") is not None else -1),
+                        str(lp.get("tid") or ""), str(lp.get("device") or ""),
+                        str(lp.get("trigger") or ""), str(lp.get("place_name") or ""),
+                    ),
+                )
+                changes_count += int(c.rowcount or 0)
+
+        # 11. Daily Activity Logs
+        for al in payload.get("daily_activity_logs", []):
+            al_d = str(al.get("date") or "").strip()
+            al_t = str(al.get("time") or "").strip()
+            al_c = str(al.get("content") or "").strip()
+            if al_d and al_t and al_c:
+                exists = c.execute(
+                    "SELECT id FROM daily_activity_logs WHERE date = ? AND time = ? AND content = ?",
+                    (al_d, al_t, al_c),
+                ).fetchone()
+                if not exists:
+                    c.execute(
+                        "INSERT INTO daily_activity_logs (date, time, content, source) VALUES (?, ?, ?, ?)",
+                        (al_d, al_t, al_c, str(al.get("source") or "sync")),
+                    )
+                    changes_count += 1
+
+        # 11b. Health Metrics (merge safely by updated_at and preserve non-empty series/raw_json)
+        for hm in payload.get("health_metrics", []):
+            hm_d = str(hm.get("date") or "").strip()
+            if not hm_d:
+                continue
+            existing_hm = c.execute(
+                """
+                SELECT id, steps, sleep_minutes, bed_time, wake_time, resting_hr, avg_hr,
+                       active_calories, distance_km, workout_minutes, water_ml,
+                       hr_series, steps_series, calories_series, sleep_stages, ai_review, source, raw_json, updated_at
+                FROM health_metrics WHERE date = ?
+                """,
+                (hm_d,),
+            ).fetchone()
+            rem_up = str(hm.get("updated_at") or "")
+            if not existing_hm:
+                c.execute(
+                    """
+                    INSERT INTO health_metrics (
+                        date, steps, sleep_minutes, bed_time, wake_time,
+                        resting_hr, avg_hr, active_calories, distance_km,
+                        workout_minutes, water_ml, hr_series, steps_series, calories_series, sleep_stages, ai_review, source, raw_json, updated_at
+                    ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+                    """,
+                    (
+                        hm_d,
+                        int(hm.get("steps") or 0),
+                        int(hm.get("sleep_minutes") or 0),
+                        str(hm.get("bed_time") or ""),
+                        str(hm.get("wake_time") or ""),
+                        int(hm.get("resting_hr") or 0),
+                        int(hm.get("avg_hr") or 0),
+                        float(hm.get("active_calories") or 0),
+                        float(hm.get("distance_km") or 0),
+                        int(hm.get("workout_minutes") or 0),
+                        int(hm.get("water_ml") or 0),
+                        str(hm.get("hr_series") or ""),
+                        str(hm.get("steps_series") or ""),
+                        str(hm.get("calories_series") or ""),
+                        str(hm.get("sleep_stages") or ""),
+                        str(hm.get("ai_review") or ""),
+                        str(hm.get("source") or "sync"),
+                        str(hm.get("raw_json") or ""),
+                        rem_up or datetime.datetime.now().isoformat(),
+                    ),
+                )
+                changes_count += 1
+            else:
+                loc_up = str(existing_hm["updated_at"] or "")
+                if rem_up and loc_up and rem_up < loc_up:
+                    continue
+                merged_hr_series = str(hm.get("hr_series") or "") or str(existing_hm["hr_series"] or "")
+                merged_steps_series = str(hm.get("steps_series") or "") or str(existing_hm["steps_series"] or "")
+                merged_calories_series = str(hm.get("calories_series") or "") or str(existing_hm["calories_series"] or "")
+                merged_sleep_stages = str(hm.get("sleep_stages") or "") or str(existing_hm["sleep_stages"] or "")
+                merged_ai_review = str(hm.get("ai_review") or "") or str(existing_hm["ai_review"] or "")
+                merged_raw_json = str(hm.get("raw_json") or "") or str(existing_hm["raw_json"] or "")
+                merged_bed = str(hm.get("bed_time") or "") or str(existing_hm["bed_time"] or "")
+                merged_wake = str(hm.get("wake_time") or "") or str(existing_hm["wake_time"] or "")
+                merged_source = str(hm.get("source") or "") or str(existing_hm["source"] or "sync")
+                c.execute(
+                    """
+                    UPDATE health_metrics SET
+                        steps = ?, sleep_minutes = ?, bed_time = ?, wake_time = ?,
+                        resting_hr = ?, avg_hr = ?, active_calories = ?, distance_km = ?,
+                        workout_minutes = ?, water_ml = ?, hr_series = ?, steps_series = ?, calories_series = ?, sleep_stages = ?, ai_review = ?, source = ?, raw_json = ?, updated_at = ?
+                    WHERE id = ?
+                    """,
+                    (
+                        max(int(existing_hm["steps"] or 0), int(hm.get("steps") or 0)),
+                        max(int(existing_hm["sleep_minutes"] or 0), int(hm.get("sleep_minutes") or 0)),
+                        merged_bed,
+                        merged_wake,
+                        int(hm.get("resting_hr") or 0) or int(existing_hm["resting_hr"] or 0),
+                        int(hm.get("avg_hr") or 0) or int(existing_hm["avg_hr"] or 0),
+                        max(float(existing_hm["active_calories"] or 0), float(hm.get("active_calories") or 0)),
+                        max(float(existing_hm["distance_km"] or 0), float(hm.get("distance_km") or 0)),
+                        max(int(existing_hm["workout_minutes"] or 0), int(hm.get("workout_minutes") or 0)),
+                        max(int(existing_hm["water_ml"] or 0), int(hm.get("water_ml") or 0)),
+                        merged_hr_series,
+                        merged_steps_series,
+                        merged_calories_series,
+                        merged_sleep_stages,
+                        merged_ai_review,
+                        merged_source,
+                        merged_raw_json,
+                        rem_up or loc_up or datetime.datetime.now().isoformat(),
+                        existing_hm["id"],
+                    ),
+                )
+                changes_count += 1
+
+        # 12. HUST Profile & Courses
+        for hp in payload.get("hust_profile", []):
+            c.execute(
+                """
+                INSERT INTO hust_profile (
+                    id, program_name, cohort, current_semester, selected_module, target_cpa, total_required_credits,
+                    student_name, student_id, class_name, school_name, student_email, admission_year, high_school, hometown
+                )
+                VALUES (1, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+                ON CONFLICT(id) DO UPDATE SET
+                    program_name = excluded.program_name, cohort = excluded.cohort,
+                    current_semester = excluded.current_semester, selected_module = excluded.selected_module,
+                    target_cpa = excluded.target_cpa, total_required_credits = excluded.total_required_credits,
+                    student_name = CASE WHEN excluded.student_name != '' THEN excluded.student_name ELSE hust_profile.student_name END,
+                    student_id = CASE WHEN excluded.student_id != '' THEN excluded.student_id ELSE hust_profile.student_id END,
+                    class_name = CASE WHEN excluded.class_name != '' THEN excluded.class_name ELSE hust_profile.class_name END,
+                    school_name = CASE WHEN excluded.school_name != '' THEN excluded.school_name ELSE hust_profile.school_name END,
+                    student_email = CASE WHEN excluded.student_email != '' THEN excluded.student_email ELSE hust_profile.student_email END,
+                    admission_year = CASE WHEN excluded.admission_year != '' THEN excluded.admission_year ELSE hust_profile.admission_year END,
+                    high_school = CASE WHEN excluded.high_school != '' THEN excluded.high_school ELSE hust_profile.high_school END,
+                    hometown = CASE WHEN excluded.hometown != '' THEN excluded.hometown ELSE hust_profile.hometown END
+                """,
+                (
+                    str(hp.get("program_name") or "Kỹ thuật Cơ điện tử 2025 (K70 - Cử nhân)"),
+                    str(hp.get("cohort") or "K70"),
+                    str(hp.get("current_semester") or "20261"),
+                    str(hp.get("selected_module") or "MOD1"),
+                    float(hp.get("target_cpa") or 3.20),
+                    int(hp.get("total_required_credits") or 132),
+                    str(hp.get("student_name") or ""),
+                    str(hp.get("student_id") or ""),
+                    str(hp.get("class_name") or ""),
+                    str(hp.get("school_name") or ""),
+                    str(hp.get("student_email") or ""),
+                    str(hp.get("admission_year") or ""),
+                    str(hp.get("high_school") or ""),
+                    str(hp.get("hometown") or ""),
+                ),
+            )
+
+        for hc in payload.get("hust_courses", []):
+            hc_code = str(hc.get("code") or "").strip()
+            if not hc_code:
+                continue
+            c.execute(
+                """
+                INSERT INTO hust_courses (
+                    code, name, credits, module_group, module_tags, recommended_term, is_elective,
+                    status, semester, qt_score, exam_score, letter_grade, grade_point, class_code, schedule_info, notes
+                ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+                ON CONFLICT(code) DO UPDATE SET
+                    status = excluded.status, semester = excluded.semester,
+                    qt_score = excluded.qt_score, exam_score = excluded.exam_score,
+                    letter_grade = excluded.letter_grade, grade_point = excluded.grade_point,
+                    class_code = excluded.class_code, schedule_info = excluded.schedule_info, notes = excluded.notes
+                """,
+                (
+                    hc_code, str(hc.get("name") or hc_code), int(hc.get("credits") or 0),
+                    str(hc.get("module_group") or "CSCLN"), str(hc.get("module_tags") or ""),
+                    int(hc.get("recommended_term") or 1), int(hc.get("is_elective") or 0),
+                    str(hc.get("status") or "planned"), str(hc.get("semester") or ""),
+                    hc.get("qt_score"), hc.get("exam_score"),
+                    str(hc.get("letter_grade") or ""), hc.get("grade_point"),
+                    str(hc.get("class_code") or ""), str(hc.get("schedule_info") or ""), str(hc.get("notes") or ""),
+                ),
+            )
+
+        for he in payload.get("hust_exams", []):
+            he_name = str(he.get("course_name") or "").strip()
+            if not he_name:
+                continue
+            he_type = str(he.get("exam_type") or "midterm").strip()
+            he_date = str(he.get("date") or "").strip()
+            he_start = str(he.get("start_time") or "").strip()
+            existing_he = c.execute(
+                "SELECT id FROM hust_exams WHERE LOWER(course_name) = LOWER(?) AND exam_type = ? AND date = ? AND start_time = ?",
+                (he_name, he_type, he_date, he_start),
+            ).fetchone()
+            if existing_he:
+                continue
+            c.execute(
+                """
+                INSERT INTO hust_exams (
+                    course_code, course_name, exam_type, date, start_time, end_time,
+                    location, topics, notes, source
+                ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+                """,
+                (
+                    str(he.get("course_code") or ""),
+                    he_name,
+                    he_type,
+                    he_date,
+                    he_start,
+                    str(he.get("end_time") or ""),
+                    str(he.get("location") or ""),
+                    str(he.get("topics") or ""),
+                    str(he.get("notes") or ""),
+                    str(he.get("source") or "manual"),
+                ),
+            )
+            changes_count += 1
+
+        # 13. User Rules (AI auto-categorization rules)
+        for ur in payload.get("user_rules", []):
+            pat = str(ur.get("pattern") or "").strip()
+            cat = str(ur.get("category") or "").strip()
+            if not pat or not cat:
+                continue
+            c.execute(
+                """
+                INSERT INTO user_rules (pattern, category, created_at)
+                VALUES (?, ?, ?)
+                ON CONFLICT(pattern) DO UPDATE SET category = excluded.category
+                """,
+                (pat, cat, ur.get("created_at") or datetime.datetime.now().isoformat()),
+            )
+
+        # 14. Calendar Events (Last-Write-Wins by id)
+        for ce in payload.get("calendar_events", []):
+            ce_id = str(ce.get("id") or "").strip()
+            ce_date = str(ce.get("date") or "").strip()
+            ce_title = str(ce.get("title") or "").strip()
+            if not ce_id or not ce_date or not ce_title or ("calendar_events", ce_id) in del_records:
+                continue
+            existing_ce = c.execute("SELECT id, updated_at FROM calendar_events WHERE id = ?", (ce_id,)).fetchone()
+            rem_up = str(ce.get("updated_at") or ce.get("created_at") or "")
+            if not existing_ce:
+                c.execute(
+                    """
+                    INSERT INTO calendar_events (
+                        id, google_event_id, date, start_time, end_time, all_day,
+                        title, location, description, synced_to_google, created_at, updated_at
+                    ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+                    """,
+                    (
+                        ce_id, str(ce.get("google_event_id") or ""), ce_date,
+                        str(ce.get("start_time") or ""), str(ce.get("end_time") or ""),
+                        int(ce.get("all_day") or 0), ce_title,
+                        str(ce.get("location") or ""), str(ce.get("description") or ""),
+                        int(ce.get("synced_to_google") or 0),
+                        ce.get("created_at") or datetime.datetime.now().isoformat(),
+                        rem_up or datetime.datetime.now().isoformat(),
+                    ),
+                )
+                changes_count += 1
+            else:
+                loc_up = str(existing_ce["updated_at"] or "")
+                if rem_up and loc_up and rem_up > loc_up:
+                    c.execute(
+                        """
+                        UPDATE calendar_events SET
+                            google_event_id = ?, date = ?, start_time = ?, end_time = ?, all_day = ?,
+                            title = ?, location = ?, description = ?, synced_to_google = ?, updated_at = ?
+                        WHERE id = ?
+                        """,
+                        (
+                            str(ce.get("google_event_id") or ""), ce_date,
+                            str(ce.get("start_time") or ""), str(ce.get("end_time") or ""),
+                            int(ce.get("all_day") or 0), ce_title,
+                            str(ce.get("location") or ""), str(ce.get("description") or ""),
+                            int(ce.get("synced_to_google") or 0), rem_up, ce_id,
+                        ),
+                    )
+                    changes_count += 1
+
+        # 15. Debts & Split Tracker (idempotent merge by person, amount, direction, created_at/note)
+        for db_item in payload.get("debts", []):
+            d_person = str(db_item.get("person") or "").strip()
+            d_amount = float(db_item.get("amount") or 0)
+            d_dir = str(db_item.get("direction") or "owed_to_me")
+            if d_dir not in ("owed_to_me", "i_owe"):
+                d_dir = "owed_to_me"
+            if not d_person or d_amount <= 0:
+                continue
+            d_note = str(db_item.get("note") or "")
+            d_due = str(db_item.get("due_date") or "")
+            d_created = str(db_item.get("created_at") or "")
+            d_uid = f"{d_person}||{d_amount}||{d_dir}||{d_created}"
+            if ("debts", d_uid) in del_records:
+                continue
+            if d_created:
+                existing_d = c.execute(
+                    "SELECT id, updated_at FROM debts WHERE person = ? AND amount = ? AND direction = ? AND COALESCE(created_at, '') = ?",
+                    (d_person, d_amount, d_dir, d_created),
+                ).fetchone()
+            else:
+                existing_d = c.execute(
+                    "SELECT id, updated_at FROM debts WHERE person = ? AND amount = ? AND direction = ? AND COALESCE(note, '') = ?",
+                    (d_person, d_amount, d_dir, d_note),
+                ).fetchone()
+            rem_up = _norm_sync_ts(db_item.get("updated_at") or d_created)
+            d_status = str(db_item.get("status") or "open")
+            if d_status not in ("open", "settled"):
+                d_status = "open"
+            if not existing_d:
+                c.execute(
+                    """
+                    INSERT INTO debts (person, amount, direction, note, due_date, status, settled_at, created_at, updated_at)
+                    VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)
+                    """,
+                    (
+                        d_person, d_amount, d_dir, d_note, d_due, d_status,
+                        db_item.get("settled_at"),
+                        d_created or datetime.datetime.now(datetime.timezone.utc).strftime("%Y-%m-%d %H:%M:%S"),
+                        rem_up or datetime.datetime.now(datetime.timezone.utc).strftime("%Y-%m-%d %H:%M:%S"),
+                    ),
+                )
+                changes_count += 1
+            else:
+                loc_up = _norm_sync_ts(existing_d["updated_at"])
+                if rem_up and loc_up and rem_up > loc_up:
+                    c.execute(
+                        """
+                        UPDATE debts SET note = ?, due_date = ?, status = ?, settled_at = ?, updated_at = ?
+                        WHERE id = ?
+                        """,
+                        (d_note, d_due, d_status, db_item.get("settled_at"), rem_up, existing_d["id"]),
+                    )
+                    changes_count += 1
+
+        changes_count += import_extra_sync_tables(conn, payload)
+
+        migrate_categories_to_english(conn)
+        ensure_opening_balance(conn)
+        ensure_initial_subscriptions(conn)
+        conn.commit()
+        if changes_count > 0:
+            if is_cloud_instance():
+                try:
+                    from app.cloud_persistence import schedule_gist_backup
+                    schedule_gist_backup(export_sync_data, delay_sec=2.0)
+                except Exception:
+                    pass
+            sync_manager.broadcast({"event": "data_changed", "source": "import_sync", "changes_count": changes_count, "timestamp": datetime.datetime.now().isoformat()})
+        return {"success": True, "message": "Sync data imported successfully", "changes_count": changes_count}
+    finally:
+        conn.close()
+
+@app.post("/api/sync/push")
+def push_to_cloud(payload: dict = None):
+    payload = payload or {}
+    cloud_url = payload.get("cloud_url", "").strip().rstrip("/")
+    if not cloud_url:
+        conn = get_db_connection()
+        try:
+            c = conn.cursor()
+            c.execute("SELECT value FROM settings WHERE key = 'cloud_run_url'")
+            row = c.fetchone()
+            if row and row["value"]:
+                cloud_url = row["value"].strip().rstrip("/")
+        finally:
+            conn.close()
+
+    if not cloud_url:
+        cloud_url = "https://surgust.io.vn"
+    cloud_url = _validate_sync_cloud_url(cloud_url)
+
+    local_data = export_sync_data()
+    import httpx
+    try:
+        r_push = httpx.post(f"{cloud_url}/api/sync/import-data", json=local_data, timeout=60.0)
+        if r_push.status_code != 200:
+            raise HTTPException(status_code=502, detail=f"Lỗi đẩy dữ liệu lên Cloud: {r_push.text}")
+
+        conn = get_db_connection()
+        try:
+            c = conn.cursor()
+            now_str = datetime.datetime.now().strftime("%H:%M - %d/%m/%Y")
+            c.execute("INSERT OR REPLACE INTO settings (key, value) VALUES ('cloud_run_url', ?)", (cloud_url,))
+            c.execute("INSERT OR REPLACE INTO settings (key, value) VALUES ('last_cloud_sync', ?)", (now_str,))
+            conn.commit()
+        finally:
+            conn.close()
+
+        return {
+            "success": True,
+            "message": "Đã tải dữ liệu lên Cloud thành công!",
+            "last_synced": now_str,
+            "counts": {
+                "transactions": len(local_data.get("transactions", [])),
+                "todos": len(local_data.get("todos", [])),
+                "habits": len(local_data.get("habits", []))
+            }
+        }
+    except HTTPException:
+        raise
+    except Exception as e:
+        raise HTTPException(status_code=500, detail=f"Không thể kết nối Cloud Run: {str(e)}")
+
+@app.post("/api/sync/pull")
+def pull_from_cloud(payload: dict = None):
+    payload = payload or {}
+    cloud_url = payload.get("cloud_url", "").strip().rstrip("/")
+    if not cloud_url:
+        conn = get_db_connection()
+        try:
+            c = conn.cursor()
+            c.execute("SELECT value FROM settings WHERE key = 'cloud_run_url'")
+            row = c.fetchone()
+            if row and row["value"]:
+                cloud_url = row["value"].strip().rstrip("/")
+        finally:
+            conn.close()
+
+    if not cloud_url:
+        cloud_url = "https://life-hub-cv9l.onrender.com"
+    cloud_url = _validate_sync_cloud_url(cloud_url)
+
+    import httpx
+    try:
+        r_pull = httpx.get(f"{cloud_url}/api/sync/export-data", timeout=60.0)
+        if r_pull.status_code != 200:
+            raise HTTPException(status_code=502, detail=f"Lỗi lấy dữ liệu từ Cloud: {r_pull.text}")
+
+        cloud_data = r_pull.json()
+        import_res = import_sync_data(cloud_data)
+        changes_count = import_res.get("changes_count", 0)
+        if changes_count > 0:
+            sync_manager.broadcast({"event": "data_changed", "source": "cloud_pull", "changes_count": changes_count, "timestamp": datetime.datetime.now().isoformat()})
+
+        conn = get_db_connection()
+        try:
+            c = conn.cursor()
+            now_str = datetime.datetime.now().strftime("%H:%M - %d/%m/%Y")
+            c.execute("INSERT OR REPLACE INTO settings (key, value) VALUES ('cloud_run_url', ?)", (cloud_url,))
+            c.execute("INSERT OR REPLACE INTO settings (key, value) VALUES ('last_cloud_sync', ?)", (now_str,))
+            conn.commit()
+        finally:
+            conn.close()
+
+        return {
+            "success": True,
+            "message": "Đã lấy dữ liệu từ Cloud thành công!",
+            "last_synced": now_str,
+            "changes_count": changes_count
+        }
+    except HTTPException:
+        raise
+    except Exception as e:
+        raise HTTPException(status_code=500, detail=f"Không thể kết nối Cloud Run: {str(e)}")
+
+@app.post("/api/sync/trigger")
+def trigger_cloud_sync(payload: dict = None):
+    payload = payload or {}
+    cloud_url = payload.get("cloud_url", "").strip().rstrip("/")
+    if not cloud_url:
+        conn = get_db_connection()
+        try:
+            c = conn.cursor()
+            c.execute("SELECT value FROM settings WHERE key = 'cloud_run_url'")
+            row = c.fetchone()
+            if row and row["value"]:
+                cloud_url = row["value"].strip().rstrip("/")
+        finally:
+            conn.close()
+
+    if not cloud_url:
+        cloud_url = "https://surgust.io.vn"
+    cloud_url = _validate_sync_cloud_url(cloud_url)
+
+    import httpx
+    try:
+        # 1. Export local data (contains user's latest mutations on this machine)
+        local_data = export_sync_data()
+
+        # 2. Push local data to Cloud Run FIRST so any fresh local edits arrive at Cloud immediately
+        r_push = httpx.post(f"{cloud_url}/api/sync/import-data", json=local_data, timeout=60.0)
+        if r_push.status_code != 200:
+            raise HTTPException(status_code=502, detail=f"Lỗi đẩy dữ liệu lên Cloud: {r_push.text}")
+
+        # 3. Pull latest cloud data into local database (incorporates any mobile additions/changes)
+        pulled_changes = False
+        try:
+            r_pull = httpx.get(f"{cloud_url}/api/sync/export-data", timeout=60.0)
+            if r_pull.status_code == 200:
+                cloud_data = r_pull.json()
+                import_res = import_sync_data(cloud_data)
+                pulled_changes = import_res.get("changes_count", 0) > 0
+        except Exception as pull_err:
+            logger.warning(f"Pull step warning: {pull_err}")
+
+        # Update last_cloud_sync in settings
+        conn = get_db_connection()
+        try:
+            c = conn.cursor()
+            now_str = datetime.datetime.now().strftime("%H:%M - %d/%m/%Y")
+            c.execute("INSERT OR REPLACE INTO settings (key, value) VALUES ('cloud_run_url', ?)", (cloud_url,))
+            c.execute("INSERT OR REPLACE INTO settings (key, value) VALUES ('last_cloud_sync', ?)", (now_str,))
+            conn.commit()
+        finally:
+            conn.close()
+
+        return {
+            "success": True,
+            "message": "Đồng bộ 2 chiều thành công!",
+            "last_synced": now_str,
+            "pulled_changes": pulled_changes
+        }
+    except HTTPException:
+        raise
+    except Exception as e:
+        raise HTTPException(status_code=500, detail=f"Không thể kết nối Cloud Run: {str(e)}")
+
+@app.get("/api/sync/status")
+def get_sync_status():
+    conn = get_db_connection()
+    c = conn.cursor()
+    c.execute("SELECT key, value FROM settings WHERE key IN ('cloud_run_url', 'last_cloud_sync')")
+    res = {row["key"]: row["value"] for row in c.fetchall()}
+    conn.close()
+    return {
+        "cloud_run_url": res.get("cloud_run_url", ""),
+        "last_cloud_sync": res.get("last_cloud_sync", "")
+    }
+
+
+# ----------------- STATIC FILES & SPA ROUTING -----------------
+
+if os.path.exists(STATIC_DIR):
+    app.mount("/static", StaticFiles(directory=STATIC_DIR), name="static")
+
+@app.get("/sw.js")
+def serve_service_worker():
+    sw_file = os.path.join(STATIC_DIR, "sw.js")
+    if os.path.exists(sw_file):
+        return FileResponse(
+            sw_file,
+            media_type="application/javascript",
+            headers={"Service-Worker-Allowed": "/", "Cache-Control": "no-cache"},
+        )
+    raise HTTPException(status_code=404, detail="Service Worker not found")
+
+
+@app.api_route("/", methods=["GET", "HEAD"])
+def serve_index(request: Request):
+    index_file = os.path.join(STATIC_DIR, "index.html")
+    if not os.path.exists(index_file):
+        return {"message": "AI Expense Tracker API is running. Static files not yet mounted."}
+
+    pin, _ = _get_configured_pin()
+    cookie_val = request.cookies.get(PIN_COOKIE_NAME)
+    if pin and not _is_cookie_valid(cookie_val, pin):
+        with open(index_file, "r", encoding="utf-8") as f:
+            html = f.read().replace('<html lang="en">', '<html lang="en" class="pin-prelocked">', 1)
+        return HTMLResponse(
+            content=html,
+            headers={"Cache-Control": "no-store, no-cache, must-revalidate"},
+        )
+
+    return FileResponse(index_file, headers={"Cache-Control": "no-cache"})

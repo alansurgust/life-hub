@@ -1,0 +1,1091 @@
+import datetime
+import json
+import logging
+import os
+import re
+from typing import Any, Dict, List, Optional, Tuple
+
+from app.database import get_db_connection
+from app.ai.telegram_bot import (
+    VN_TZ,
+    _build_habits_list,
+    _call_gworkspace,
+    _get_allowed_chat_ids,
+    _get_bot_token,
+    _get_gworkspace_config,
+    _get_vn_today,
+    build_habits_checkin_keyboard,
+    send_telegram_message,
+)
+
+logger = logging.getLogger("life_hub.telegram_briefings")
+
+
+def _parse_event_start_dt(start_str: str) -> Optional[datetime.datetime]:
+    s = (start_str or "").strip()
+    if not s:
+        return None
+    try:
+        if "T" in s:
+            dt = datetime.datetime.fromisoformat(s.replace("Z", "+00:00"))
+            return dt.astimezone(VN_TZ) if dt.tzinfo else dt.replace(tzinfo=VN_TZ)
+        return datetime.datetime.strptime(s[:16], "%Y-%m-%d %H:%M").replace(tzinfo=VN_TZ)
+    except Exception:
+        return None
+
+
+async def check_and_send_calendar_reminders() -> int:
+    """Check Google Calendar, local calendar_events, and hust_exams starting within 1-35 mins and send 1-time Telegram reminders."""
+    token = _get_bot_token()
+    allowed = _get_allowed_chat_ids()
+    if not token or not allowed:
+        return 0
+
+    now_vn = datetime.datetime.now(VN_TZ)
+    today_iso = now_vn.date().isoformat()
+    tomorrow_iso = (now_vn.date() + datetime.timedelta(days=1)).isoformat()
+
+    events: List[Dict[str, Any]] = []
+    gw_url, _ = _get_gworkspace_config()
+    if gw_url:
+        try:
+            start_iso = now_vn.isoformat()
+            end_iso = (now_vn + datetime.timedelta(minutes=40)).isoformat()
+            res = await _call_gworkspace({"action": "calendar_list", "start": start_iso, "end": end_iso})
+            if res.get("ok") and isinstance(res.get("events"), list):
+                events.extend(res.get("events") or [])
+        except Exception as e:
+            logger.debug(f"[CalendarReminder] GWorkspace fetch error: {e}")
+
+    conn = get_db_connection()
+    c = conn.cursor()
+
+    # Include local calendar_events from Turso/SQLite
+    try:
+        cal_rows = c.execute(
+            """
+            SELECT id, date, start_time, end_time, title, location, is_all_day
+            FROM calendar_events
+            WHERE date IN (?, ?)
+            """,
+            (today_iso, tomorrow_iso),
+        ).fetchall()
+        for r in cal_rows:
+            if int(r["is_all_day"] or 0):
+                continue
+            st = str(r["start_time"] or "").strip()
+            if not st or len(st) < 4:
+                continue
+            d_str = str(r["date"] or "").strip()[:10]
+            et = str(r["end_time"] or "").strip()
+            events.append({
+                "id": f"cal:{r['id']}",
+                "title": str(r["title"] or "Sự kiện").strip(),
+                "start": f"{d_str} {st[:5]}" if "T" not in st else st,
+                "end": f"{d_str} {et[:5]}" if et and "T" not in et else et,
+                "location": str(r["location"] or "").strip(),
+                "all_day": False,
+            })
+    except Exception:
+        pass
+
+    # Include hust_exams from Turso/SQLite
+    try:
+        exam_rows = c.execute(
+            """
+            SELECT id, course_code, course_name, exam_type, date, start_time, end_time, location
+            FROM hust_exams
+            WHERE date IN (?, ?)
+            """,
+            (today_iso, tomorrow_iso),
+        ).fetchall()
+        type_map = {"midterm": "Giữa kì", "final": "Cuối kì", "quiz": "Kiểm tra"}
+        for r in exam_rows:
+            st = str(r["start_time"] or "").strip()
+            if not st or len(st) < 4:
+                continue
+            d_str = str(r["date"] or "").strip()[:10]
+            et = str(r["end_time"] or "").strip()
+            t_lbl = type_map.get(str(r["exam_type"] or "midterm").lower(), "Giữa kì")
+            code_sfx = f" ({r['course_code']})" if str(r["course_code"] or "").strip() else ""
+            events.append({
+                "id": f"exam:{r['id']}",
+                "title": f"Thi {t_lbl}: {r['course_name']}{code_sfx}",
+                "start": f"{d_str} {st[:5]}" if "T" not in st else st,
+                "end": f"{d_str} {et[:5]}" if et and "T" not in et else et,
+                "location": str(r["location"] or "").strip(),
+                "all_day": False,
+            })
+    except Exception:
+        pass
+
+    if not events:
+        conn.close()
+        return 0
+
+    c.execute("SELECT value FROM settings WHERE key = 'tg_notified_cal_events'")
+    row = c.fetchone()
+    try:
+        notified_list: List[str] = json.loads(row["value"]) if (row and row["value"]) else []
+    except Exception:
+        notified_list = []
+    notified_set = set(notified_list)
+
+    sent_count = 0
+    seen_title_time = set()
+    for ev in events:
+        if not isinstance(ev, dict) or ev.get("all_day"):
+            continue
+        start_str = str(ev.get("start") or "").strip()
+        if not start_str:
+            continue
+        start_dt = _parse_event_start_dt(start_str)
+        if start_dt is None:
+            continue
+
+        mins_left = round((start_dt - now_vn).total_seconds() / 60.0)
+        if not (1 <= mins_left <= 35):
+            continue
+
+        norm_start = start_dt.strftime("%Y-%m-%d %H:%M")
+        title = str(ev.get("title") or "Sự kiện").strip()
+        dedup_key = (title.lower(), norm_start)
+        if dedup_key in seen_title_time:
+            continue
+        seen_title_time.add(dedup_key)
+
+        ev_key = f"{ev.get('id') or title}||{norm_start}"
+        if ev_key in notified_set or f"{title.lower()}||{norm_start}" in notified_set:
+            continue
+
+        end_str = str(ev.get("end") or "").strip()
+        loc = str(ev.get("location") or "").strip()
+        lines = [
+            f"⏰ Nhắc lịch sau {mins_left} phút nữa:",
+            f"• {title}",
+            f"• Thời gian: {norm_start}" + (f" -> {end_str}" if end_str else ""),
+        ]
+        if loc:
+            lines.append(f"• Địa điểm: {loc}")
+        msg_text = "\n".join(lines)
+
+        delivered = False
+        for cid in allowed:
+            if await send_telegram_message(cid, msg_text):
+                delivered = True
+        if delivered:
+            notified_set.add(ev_key)
+            notified_set.add(f"{title.lower()}||{norm_start}")
+            notified_list.append(ev_key)
+            sent_count += 1
+
+    if sent_count > 0:
+        trimmed = notified_list[-100:]
+        c.execute(
+            "INSERT INTO settings (key, value) VALUES ('tg_notified_cal_events', ?) "
+            "ON CONFLICT(key) DO UPDATE SET value = excluded.value",
+            (json.dumps(trimmed),),
+        )
+        conn.commit()
+    conn.close()
+    return sent_count
+
+
+
+async def check_and_send_subscription_reminders() -> int:
+    """Send 1 Telegram alert per day for active subscriptions expiring in 3, 2, or 1 days."""
+    token = _get_bot_token()
+    allowed = _get_allowed_chat_ids()
+    if not token or not allowed:
+        return 0
+
+    today_vn = _get_vn_today()
+    conn = get_db_connection()
+    c = conn.cursor()
+    c.execute("SELECT id, name, amount, billing_cycle, end_date, notes FROM subscriptions WHERE status = 'active'")
+    subs = c.fetchall()
+    if not subs:
+        conn.close()
+        return 0
+
+    c.execute("SELECT value FROM settings WHERE key = 'tg_notified_sub_renewals'")
+    row = c.fetchone()
+    try:
+        notified_list: List[str] = json.loads(row["value"]) if (row and row["value"]) else []
+    except Exception:
+        notified_list = []
+    notified_set = set(notified_list)
+
+    sent_count = 0
+    for s in subs:
+        end_raw = str(s["end_date"] or "")[:10]
+        try:
+            end_dt = datetime.date.fromisoformat(end_raw)
+        except Exception:
+            continue
+
+        days_left = (end_dt - today_vn).days
+        if days_left not in (3, 2, 1):
+            continue
+
+        sub_key = f"{s['name']}||{end_raw}||d{days_left}"
+        if sub_key in notified_set:
+            continue
+
+        end_disp = end_dt.strftime("%d/%m/%Y")
+        lines = [
+            f"🔔 Nhắc gia hạn gói đăng ký (còn {days_left} ngày):",
+            f"• Gói: {s['name']}",
+            f"• Số tiền: {int(float(s['amount'] or 0)):,} VND ({s['billing_cycle']})",
+            f"• Ngày gia hạn: {end_disp}",
+        ]
+        if str(s["notes"] or "").strip():
+            lines.append(f"• Ghi chú: {str(s['notes']).strip()}")
+        msg_text = "\n".join(lines)
+
+        delivered = False
+        for cid in allowed:
+            if await send_telegram_message(cid, msg_text):
+                delivered = True
+        if delivered:
+            notified_set.add(sub_key)
+            notified_list.append(sub_key)
+            sent_count += 1
+
+    if sent_count > 0:
+        trimmed = notified_list[-200:]
+        c.execute(
+            "INSERT INTO settings (key, value) VALUES ('tg_notified_sub_renewals', ?) "
+            "ON CONFLICT(key) DO UPDATE SET value = excluded.value",
+            (json.dumps(trimmed),),
+        )
+        conn.commit()
+    conn.close()
+    return sent_count
+
+
+async def build_morning_briefing() -> str:
+    """Build 07:30 morning briefing: today's Calendar, priority Tasks, and upcoming Subscriptions."""
+    today_vn = _get_vn_today()
+    today_iso = today_vn.isoformat()
+    lines = [f"☀️ Chào buổi sáng! Lịch trình hôm nay ({today_vn.strftime('%d/%m/%Y')}):"]
+
+    gw_url, _ = _get_gworkspace_config()
+    if gw_url:
+        now_vn = datetime.datetime.now(VN_TZ)
+        start_iso = now_vn.replace(hour=0, minute=0, second=0, microsecond=0).isoformat()
+        end_iso = now_vn.replace(hour=23, minute=59, second=59, microsecond=0).isoformat()
+        res = await _call_gworkspace({"action": "calendar_list", "start": start_iso, "end": end_iso})
+        events = res.get("events") or [] if res.get("ok") else []
+        if events:
+            lines.append("\n📅 Google Calendar hôm nay:")
+            for ev in events[:10]:
+                loc = f" @ {ev['location']}" if ev.get("location") else ""
+                lines.append(f"• {ev.get('start')} -> {ev.get('end')}: {ev.get('title')}{loc}")
+        else:
+            lines.append("\n📅 Google Calendar hôm nay: Trống lịch.")
+
+    conn = get_db_connection()
+    try:
+        c = conn.cursor()
+        tasks = c.execute(
+            """
+            SELECT title, due_date, priority FROM todos
+            WHERE status != 'completed' AND (due_date <= ? OR priority IN ('urgent', 'high'))
+            ORDER BY CASE priority WHEN 'urgent' THEN 1 WHEN 'high' THEN 2 WHEN 'normal' THEN 3 ELSE 4 END, due_date ASC
+            LIMIT 8
+            """,
+            (today_iso,),
+        ).fetchall()
+        if tasks:
+            lines.append(f"\n✅ Việc ưu tiên ({len(tasks)}):")
+            for t in tasks:
+                lines.append(f"• [{t['priority']}] {t['title']} ({t['due_date']})")
+        else:
+            lines.append("\n✅ Không có việc quá hạn hay gấp hôm nay.")
+
+        subs = c.execute("SELECT name, amount, end_date FROM subscriptions WHERE status = 'active' ORDER BY end_date ASC").fetchall()
+        soon_subs = []
+        for s in subs:
+            try:
+                ed = datetime.date.fromisoformat(str(s["end_date"] or "")[:10])
+                dl = (ed - today_vn).days
+                if 0 <= dl <= 7:
+                    soon_subs.append((s["name"], int(float(s["amount"] or 0)), dl, ed.strftime("%d/%m")))
+            except Exception:
+                pass
+        if soon_subs:
+            lines.append("\n🔔 Gói sắp gia hạn (7 ngày tới):")
+            for name, amt, dl, d_str in soon_subs:
+                lines.append(f"• {name}: {amt:,}đ (còn {dl} ngày - {d_str})")
+
+        # Next HUST Exam Countdown
+        ex_row = conn.execute(
+            "SELECT date, start_time, title, location FROM calendar_events "
+            "WHERE date >= ? AND (title LIKE '%Thi CK%' OR title LIKE '%Lịch thi%') "
+            "ORDER BY date ASC, start_time ASC LIMIT 1",
+            (today_iso,),
+        ).fetchone()
+        if ex_row:
+            try:
+                ex_days = (datetime.date.fromisoformat(str(ex_row["date"])[:10]) - today_vn).days
+                loc_txt = f" @ {ex_row['location']}" if ex_row["location"] else ""
+                lines.append(f"\n📝 Môn thi gần nhất: {ex_row['title']} ({str(ex_row['date'])[:10]} {ex_row['start_time']}{loc_txt} — còn {ex_days} ngày)")
+            except Exception:
+                pass
+
+        # Adaptive Health & Sleep coaching alert
+        try:
+            h_rows = c.execute(
+                "SELECT date, sleep_minutes, bed_time, resting_hr FROM health_metrics ORDER BY date DESC LIMIT 7"
+            ).fetchall()
+            h_alerts: List[str] = []
+            sleep_debt = sum(1 for r in h_rows if 0 < float(r["sleep_minutes"] or 0) < 390)
+            if sleep_debt >= 2:
+                h_alerts.append(f"thiếu ngủ {sleep_debt}/7 đêm (<6.5h)")
+            rhr_vals = [float(r["resting_hr"]) for r in h_rows if float(r["resting_hr"] or 0) > 0]
+            if len(rhr_vals) >= 2:
+                rhr_delta = rhr_vals[0] - (sum(rhr_vals[1:]) / len(rhr_vals[1:]))
+                if rhr_delta >= 5.0:
+                    h_alerts.append(f"RHR tăng +{rhr_delta:.0f} bpm")
+            wo_row = c.execute("SELECT date FROM health_workouts ORDER BY date DESC LIMIT 1").fetchone()
+            if wo_row and wo_row["date"]:
+                wo_days = (today_vn - datetime.date.fromisoformat(str(wo_row["date"])[:10])).days
+                if wo_days >= 4:
+                    h_alerts.append(f"{wo_days} ngày chưa tập luyện")
+            if h_alerts:
+                lines.append(f"\n❤️ Gợi ý sức khỏe: {', '.join(h_alerts)} — hôm nay nhớ nghỉ ngơi và ưu tiên ngủ sớm nhé!")
+        except Exception:
+            pass
+    finally:
+        conn.close()
+
+    try:
+        import app.ai.telegram_bot as _tb
+        w = _tb._fetch_hanoi_weather_cached()
+        if isinstance(w, dict) and w:
+            cond = str(w.get("condition") or "Có mây").strip()
+            temp_c = w.get("temp_c")
+            t_min = w.get("today_min_c")
+            t_max = w.get("today_max_c")
+            rain_prob = int(w.get("today_rain_prob_pct") or 0)
+            temp_part = f"{temp_c}°C" if temp_c is not None else ""
+            range_part = f" ({t_min}°C - {t_max}°C)" if (t_min is not None and t_max is not None) else ""
+            lines.append(
+                f"\n🌤️ Thời tiết Hà Nội: {cond}"
+                + (f", {temp_part}" if temp_part else "")
+                + f"{range_part} • Khả năng mưa: {rain_prob}%"
+            )
+            if rain_prob >= 50:
+                lines.append(f"☔ Cảnh báo mưa ({rain_prob}%): Nhớ mang theo ô hoặc áo mưa trước khi ra đường nhé!")
+    except Exception:
+        pass
+
+    return "\n".join(lines)
+
+
+def build_evening_mood_keyboard(date_iso: str) -> Dict[str, Any]:
+    d_str = (date_iso or "").strip()[:10] or datetime.datetime.now(VN_TZ).date().isoformat()
+    return {
+        "inline_keyboard": [
+            [
+                {"text": "😄 Great", "callback_data": f"journal_mood:{d_str}:great"},
+                {"text": "😊 Good", "callback_data": f"journal_mood:{d_str}:good"},
+                {"text": "😐 Okay", "callback_data": f"journal_mood:{d_str}:neutral"},
+            ],
+            [
+                {"text": "🥱 Tired", "callback_data": f"journal_mood:{d_str}:tired"},
+                {"text": "😰 Stressed", "callback_data": f"journal_mood:{d_str}:stressed"},
+            ],
+        ]
+    }
+
+
+def build_evening_summary() -> str:
+    """Build 21:30 evening summary: today's spending, remaining habits, and speaking check."""
+    today_vn = _get_vn_today()
+    today_iso = today_vn.isoformat()
+    conn = get_db_connection()
+    try:
+        c = conn.cursor()
+        inc_row = c.execute(
+            "SELECT COALESCE(SUM(amount), 0) FROM transactions WHERE date = ? AND type = 'income' AND category != 'Refund / Excluded'",
+            (today_iso,),
+        ).fetchone()
+        exp_row = c.execute(
+            "SELECT COALESCE(SUM(amount), 0) FROM transactions WHERE date = ? AND type = 'expense'",
+            (today_iso,),
+        ).fetchone()
+        cnt_row = c.execute("SELECT COUNT(*) FROM transactions WHERE date = ?", (today_iso,)).fetchone()
+        inc_today = float(inc_row[0] or 0)
+        exp_today = float(exp_row[0] or 0)
+        tx_cnt = int(cnt_row[0] or 0)
+
+        habits = c.execute("SELECT id, name FROM habits").fetchall()
+        done_ids = {
+            r["habit_id"]
+            for r in c.execute("SELECT habit_id FROM habit_logs WHERE date = ? AND status = 1", (today_iso,)).fetchall()
+        }
+        remaining_habits = [h["name"] for h in habits if h["id"] not in done_ids]
+
+        eng_cnt = c.execute("SELECT COUNT(*) FROM english_sessions WHERE date = ?", (today_iso,)).fetchone()[0]
+    finally:
+        conn.close()
+
+    lines = [
+        f"🌙 Tổng kết cuối ngày ({today_vn.strftime('%d/%m/%Y')}):",
+        f"• Chi tiêu hôm nay: {int(exp_today):,} VND (Thu: {int(inc_today):,} VND • {tx_cnt} giao dịch)",
+        f"• Thói quen: Đã tick {len(habits) - len(remaining_habits)}/{len(habits)}",
+    ]
+    try:
+        from app.routers.budgets import compute_monthly_forecast
+        c_fc = get_db_connection()
+        try:
+            fc = compute_monthly_forecast(c_fc, today_vn.strftime("%Y-%m"))
+        finally:
+            c_fc.close()
+        lines.append(f"• Tốc độ chi tháng: {fc['daily_burn_rate']:,} VND/ngày (dự báo {fc['projected_expense']:,} VND)")
+        if fc.get("warning_categories"):
+            warns = ", ".join(f"{w['category']} ({w['pct']:.0f}%)" for w in fc["warning_categories"][:3])
+            lines.append(f"• ⚠️ Ngân sách >=80%: {warns}")
+    except Exception:
+        pass
+    if remaining_habits:
+        lines.append("  Chưa tick: " + ", ".join(remaining_habits[:6]))
+    lines.append(
+        f"• Luyện nói tiếng Anh: {'Đã hoàn thành hôm nay 🎉' if eng_cnt > 0 else 'Chưa luyện hôm nay — làm nhanh 1 bài 2 phút nhé!'}"
+    )
+    return "\n".join(lines)
+
+
+from app.ai.daily_journal import add_daily_activity_log, synthesize_and_save_daily_journal
+
+
+async def check_and_send_daily_briefings() -> int:
+    """Send 07:30 morning briefing and 21:30 evening summary (+ auto-save Journal) once per day."""
+    token = _get_bot_token()
+    allowed = _get_allowed_chat_ids()
+    if not token or not allowed:
+        return 0
+
+    now_vn = datetime.datetime.now(VN_TZ)
+    today_iso = now_vn.date().isoformat()
+    mins = now_vn.hour * 60 + now_vn.minute
+
+    target_key = None
+    if 7 * 60 + 30 <= mins < 8 * 60 + 30:
+        target_key = "tg_last_morning_brief"
+    elif 21 * 60 + 30 <= mins < 22 * 60 + 30:
+        target_key = "tg_last_evening_brief"
+
+    already_sent_brief = False
+    if target_key is not None:
+        conn = get_db_connection()
+        try:
+            row = conn.execute("SELECT value FROM settings WHERE key = ?", (target_key,)).fetchone()
+            if row and str(row["value"] or "").strip() == today_iso:
+                already_sent_brief = True
+        finally:
+            conn.close()
+
+    if target_key is None or already_sent_brief:
+        # 22:15 proactive sleep-habit reminder if sleep habit is still unchecked today
+        if 22 * 60 + 15 <= mins < 22 * 60 + 45:
+            conn_sl = get_db_connection()
+            try:
+                r_sl = conn_sl.execute("SELECT value FROM settings WHERE key = 'tg_last_sleep_reminder'").fetchone()
+                if r_sl and str(r_sl["value"] or "").strip() == today_iso:
+                    return 0
+                sleep_habits = conn_sl.execute(
+                    """
+                    SELECT h.id, h.name,
+                           (SELECT COUNT(*) FROM habit_logs hl WHERE hl.habit_id = h.id AND hl.date = ? AND hl.status = 1) AS done
+                    FROM habits h
+                    WHERE LOWER(h.name) LIKE '%ngủ%'
+                       OR LOWER(h.name) LIKE '%ngu%'
+                       OR LOWER(h.name) LIKE '%sleep%'
+                       OR LOWER(h.name) LIKE '%22:45%'
+                       OR LOWER(h.name) LIKE '%23:00%'
+                    """,
+                    (today_iso,),
+                ).fetchall()
+                if sleep_habits and any(not int(sh["done"] or 0) for sh in sleep_habits):
+                    sleep_msg = "😴 Nhắc ngủ sớm (22:15): Thói quen ngủ sớm hôm nay chưa được tick — thu xếp đi ngủ trước 22:45 nhé!"
+                    sent_sl = 0
+                    for cid in allowed:
+                        if await send_telegram_message(cid, sleep_msg):
+                            sent_sl += 1
+                    if sent_sl > 0:
+                        conn_sl.execute(
+                            "INSERT INTO settings (key, value) VALUES ('tg_last_sleep_reminder', ?) ON CONFLICT(key) DO UPDATE SET value = excluded.value",
+                            (today_iso,),
+                        )
+                        conn_sl.commit()
+                    return sent_sl
+            except Exception:
+                return 0
+            finally:
+                conn_sl.close()
+        return 0
+
+    if target_key == "tg_last_morning_brief":
+        text = await build_morning_briefing()
+        try:
+            from app.routers.location import compact_old_location_points
+            c_cmp = get_db_connection()
+            try:
+                compact_old_location_points(c_cmp, retention_days=30)
+            finally:
+                c_cmp.close()
+        except Exception as cmp_err:
+            logger.debug(f"[Location Compact] Daily error: {cmp_err}")
+    else:
+        # 21:30 evening check-in summarizes today's Finance/Tasks/Habits; N-1 Journal runs separately at 20:00 after Health sync
+        text = build_evening_summary()
+        # Remind user to sleep before 22:45 if sleep habit is unchecked today
+        try:
+            conn_sl = get_db_connection()
+            try:
+                sleep_habits = conn_sl.execute(
+                    """
+                    SELECT h.id, h.name,
+                           (SELECT COUNT(*) FROM habit_logs hl WHERE hl.habit_id = h.id AND hl.date = ? AND hl.status = 1) AS done
+                    FROM habits h
+                    WHERE LOWER(h.name) LIKE '%ngủ%'
+                       OR LOWER(h.name) LIKE '%ngu%'
+                       OR LOWER(h.name) LIKE '%sleep%'
+                       OR LOWER(h.name) LIKE '%22:45%'
+                       OR LOWER(h.name) LIKE '%23:00%'
+                    """,
+                    (today_iso,),
+                ).fetchall()
+                if sleep_habits and any(not int(sh["done"] or 0) for sh in sleep_habits):
+                    text = f"{text}\n\n😴 Nhắc ngủ sớm: Thói quen ngủ sớm hôm nay chưa được tick — thu xếp đi ngủ trước 22:45 nhé!"
+            finally:
+                conn_sl.close()
+        except Exception:
+            pass
+        # Sunday evening: append Weekly Life Score once per ISO week + trigger automatic encrypted backup
+        if now_vn.weekday() == 6:
+            iso_yr, iso_wk, _ = now_vn.date().isocalendar()
+            wk_key = f"{iso_yr}-W{iso_wk:02d}"
+            conn_w = get_db_connection()
+            try:
+                r_wk = conn_w.execute("SELECT value FROM settings WHERE key = 'tg_last_weekly_score'").fetchone()
+                if not (r_wk and str(r_wk["value"] or "").strip() == wk_key):
+                    from app.ai.life_score import compute_weekly_life_score, format_weekly_life_score_text
+                    ls_txt = format_weekly_life_score_text(compute_weekly_life_score(conn_w))
+                    text = f"{text}\n\n{ls_txt}"
+                    conn_w.execute(
+                        "INSERT INTO settings (key, value) VALUES ('tg_last_weekly_score', ?) ON CONFLICT(key) DO UPDATE SET value = excluded.value",
+                        (wk_key,),
+                    )
+                    conn_w.commit()
+            except Exception:
+                pass
+            finally:
+                conn_w.close()
+            try:
+                from app.main import export_sync_data
+                from app.routers.backup import run_encrypted_gdrive_backup
+                bk_res = await run_encrypted_gdrive_backup(export_sync_data)
+                if isinstance(bk_res, dict) and bk_res.get("ok"):
+                    text = f"{text}\n\n🔐 Sao lưu mã hóa cuối tuần: Đã tải lên Google Drive ({bk_res.get('filename', 'backup.enc')})."
+            except Exception as bk_err:
+                logger.debug(f"[WeeklyBackup] Skipped or failed: {bk_err}")
+    delivered = False
+    ev_markup = build_habits_checkin_keyboard() if target_key == "tg_last_evening_brief" else None
+    mood_markup = build_evening_mood_keyboard(today_iso) if target_key == "tg_last_evening_brief" else None
+    for cid in allowed:
+        if await send_telegram_message(cid, text, reply_markup=ev_markup):
+            delivered = True
+            if mood_markup:
+                await send_telegram_message(
+                    cid,
+                    "🌙 Hôm nay bạn cảm thấy thế nào? Chọn nhanh tâm trạng bên dưới để mình lưu vào Journal nhé:",
+                    reply_markup=mood_markup,
+                )
+
+    if delivered:
+        conn = get_db_connection()
+        try:
+            conn.execute(
+                "INSERT INTO settings (key, value) VALUES (?, ?) ON CONFLICT(key) DO UPDATE SET value = excluded.value",
+                (target_key, today_iso),
+            )
+            conn.commit()
+        finally:
+            conn.close()
+        return 1
+    return 0
+
+
+def _extract_birthdays_from_notes() -> List[Dict[str, Any]]:
+    """Parse DD/MM or DD/MM/YYYY birthdays stored in Notes / Memory."""
+    conn = get_db_connection()
+    try:
+        rows = conn.execute("SELECT title, content FROM notes").fetchall()
+    finally:
+        conn.close()
+
+    results: List[Dict[str, Any]] = []
+    seen = set()
+    date_re = re.compile(r"\b(\d{1,2})/(\d{1,2})(?:/(\d{4}))?\b")
+    bday_kws = ("sinh nhật", "sinh nhat", "birthday", "gia đình", "gia dinh", "🎂", "sn ")
+    for row in rows:
+        title_low = str(row["title"] or "").lower()
+        note_is_bday = any(k in title_low for k in bday_kws)
+        content = str(row["content"] or "")
+        for raw_line in content.splitlines():
+            line = raw_line.strip().lstrip("-•*").strip()
+            if not line:
+                continue
+            if not note_is_bday and not any(k in line.lower() for k in bday_kws):
+                continue
+            m = date_re.search(line)
+            if not m:
+                continue
+            day = int(m.group(1))
+            month = int(m.group(2))
+            year = int(m.group(3)) if m.group(3) else None
+            if not (1 <= month <= 12 and 1 <= day <= 31):
+                continue
+
+            # Clean label around the matched date
+            label = date_re.sub("", line).replace("()", "").strip(" :-–—•|,()")
+            label = re.sub(r"\s{2,}", " ", label).strip()
+            if not label:
+                label = str(row["title"] or "Người thân").strip()
+
+            key = (label.lower(), day, month)
+            if key in seen:
+                continue
+            seen.add(key)
+            results.append({"name": label, "day": day, "month": month, "year": year})
+    return results
+
+
+def _next_birthday_date(month: int, day: int, today_vn: datetime.date) -> datetime.date:
+    for yr in (today_vn.year, today_vn.year + 1):
+        try:
+            d = datetime.date(yr, month, day)
+        except ValueError:
+            # Handle Feb 29 on non-leap years
+            d = datetime.date(yr, 2, 28)
+        if d >= today_vn:
+            return d
+    return today_vn
+
+
+def build_birthdays_list() -> str:
+    today_vn = _get_vn_today()
+    items = _extract_birthdays_from_notes()
+    if not items:
+        return "Chưa tìm thấy ngày sinh nào trong Notes/Memory."
+
+    enriched = []
+    for it in items:
+        nb = _next_birthday_date(it["month"], it["day"], today_vn)
+        days_left = (nb - today_vn).days
+        enriched.append((days_left, nb, it))
+    enriched.sort(key=lambda x: x[0])
+
+    lines = ["🎂 Danh sách sinh nhật sắp tới:"]
+    for dl, nb, it in enriched[:15]:
+        age_txt = f" (tròn {nb.year - it['year']} tuổi)" if it.get("year") else ""
+        when_txt = "HÔM NAY 🎉" if dl == 0 else f"còn {dl} ngày"
+        lines.append(f"• {it['name']}: {it['day']:02d}/{it['month']:02d}{age_txt} — {when_txt}")
+    return "\n".join(lines)
+
+
+async def check_and_send_birthday_reminders() -> int:
+    """Send Telegram reminders 3 days before and on the exact day of family birthdays."""
+    token = _get_bot_token()
+    allowed = _get_allowed_chat_ids()
+    if not token or not allowed:
+        return 0
+
+    items = _extract_birthdays_from_notes()
+    if not items:
+        return 0
+
+    today_vn = _get_vn_today()
+    conn = get_db_connection()
+    c = conn.cursor()
+    row = c.execute("SELECT value FROM settings WHERE key = 'tg_notified_birthdays'").fetchone()
+    try:
+        notified_list: List[str] = json.loads(row["value"]) if (row and row["value"]) else []
+    except Exception:
+        notified_list = []
+    notified_set = set(notified_list)
+
+    sent_count = 0
+    for it in items:
+        nb = _next_birthday_date(it["month"], it["day"], today_vn)
+        days_left = (nb - today_vn).days
+        if days_left not in (3, 0):
+            continue
+
+        bkey = f"{it['name']}||{nb.isoformat()}||d{days_left}"
+        if bkey in notified_set:
+            continue
+
+        age_txt = f" (tròn {nb.year - it['year']} tuổi)" if it.get("year") else ""
+        if days_left == 0:
+            msg_text = f"🎂 Hôm nay ({nb.strftime('%d/%m/%Y')}) là sinh nhật của {it['name']}{age_txt}! Đừng quên gửi lời chúc nhé 🎉"
+        else:
+            msg_text = f"🎁 Nhắc trước 3 ngày: Sắp tới sinh nhật {it['name']}{age_txt} vào ngày {nb.strftime('%d/%m/%Y')}!"
+
+        delivered = False
+        for cid in allowed:
+            if await send_telegram_message(cid, msg_text):
+                delivered = True
+        if delivered:
+            notified_set.add(bkey)
+            notified_list.append(bkey)
+            sent_count += 1
+
+    if sent_count > 0:
+        trimmed = notified_list[-200:]
+        c.execute(
+            "INSERT INTO settings (key, value) VALUES ('tg_notified_birthdays', ?) "
+            "ON CONFLICT(key) DO UPDATE SET value = excluded.value",
+            (json.dumps(trimmed),),
+        )
+        conn.commit()
+    conn.close()
+    return sent_count
+
+
+def build_vocab_review_payload() -> Tuple[str, Optional[Dict[str, Any]]]:
+    today_iso = _get_vn_today().isoformat()
+    conn = get_db_connection()
+    try:
+        rows = conn.execute(
+            """
+            SELECT id, word, phonetic, meaning, example
+            FROM english_vocab
+            WHERE status != 'mastered' AND (next_review_date IS NULL OR next_review_date = '' OR next_review_date <= ?)
+            ORDER BY next_review_date ASC, date_added ASC
+            LIMIT 3
+            """,
+            (today_iso,),
+        ).fetchall()
+    finally:
+        conn.close()
+
+    if not rows:
+        return "📚 Hôm nay không có từ vựng nào đến hạn ôn tập!", None
+
+    lines = ["📚 Ôn tập từ vựng hôm nay (Spaced Repetition):"]
+    kb_rows = []
+    for r in rows:
+        ph = f" {r['phonetic']}" if r["phonetic"] else ""
+        lines.append(f"• {r['word']}{ph}: {r['meaning']}")
+        if r["example"]:
+            lines.append(f"  Ví dụ: {r['example']}")
+        w_short = str(r["word"])[:14]
+        kb_rows.append([
+            {"text": f"✓ Nhớ: {w_short}", "callback_data": f"vocabok:{r['id']}"},
+            {"text": f"↻ Ôn lại: {w_short}", "callback_data": f"vocabagain:{r['id']}"},
+        ])
+    return "\n".join(lines), {"inline_keyboard": kb_rows}
+
+
+async def check_and_send_vocab_review() -> int:
+    token = _get_bot_token()
+    allowed = _get_allowed_chat_ids()
+    if not token or not allowed:
+        return 0
+    now_vn = datetime.datetime.now(VN_TZ)
+    mins = now_vn.hour * 60 + now_vn.minute
+    if not (20 * 60 + 30 <= mins < 21 * 60 + 15):
+        return 0
+    today_iso = now_vn.date().isoformat()
+    conn = get_db_connection()
+    try:
+        row = conn.execute("SELECT value FROM settings WHERE key = 'tg_last_vocab_review'").fetchone()
+        if row and str(row["value"] or "").strip() == today_iso:
+            return 0
+    finally:
+        conn.close()
+
+    text, kb = build_vocab_review_payload()
+    if not kb:
+        return 0
+    delivered = False
+    for cid in allowed:
+        if await send_telegram_message(cid, text, reply_markup=kb):
+            delivered = True
+    if delivered:
+        conn = get_db_connection()
+        try:
+            conn.execute(
+                "INSERT INTO settings (key, value) VALUES ('tg_last_vocab_review', ?) ON CONFLICT(key) DO UPDATE SET value = excluded.value",
+                (today_iso,),
+            )
+            conn.commit()
+        finally:
+            conn.close()
+        return 1
+    return 0
+
+
+def build_hust_summary_text() -> str:
+    from app.routers.hust_academic import compute_hust_summary
+    conn = get_db_connection()
+    try:
+        data = compute_hust_summary(conn)
+    finally:
+        conn.close()
+
+    prof = data.get("profile", {})
+    m = data.get("metrics", {})
+    sems = data.get("semesters", [])
+    tgt = data.get("target_analysis", {})
+    retakes = data.get("retake_suggestions", [])
+    courses = data.get("courses", [])
+
+    lines = [
+        f"🎓 HUST Academic — {prof.get('program_name', 'K70 Cơ điện tử')}",
+    ]
+    if prof.get("student_name") or prof.get("student_id"):
+        lines.append(
+            f"👤 {prof.get('student_name', '')} | MSSV: {prof.get('student_id', '')} | Lớp: {prof.get('class_name', '')}".strip(" |")
+        )
+    if prof.get("student_email"):
+        lines.append(f"📧 {prof['student_email']}")
+    lines.extend([
+        f"• CPA hiện tại: {m.get('cpa', 0):.2f} ({m.get('classification', '')})",
+        f"• Tín chỉ tích lũy: {m.get('earned_credits', 0)}/{m.get('total_required_credits', 132)} TC | Đang học: {m.get('in_progress_credits', 0)} TC",
+        f"• GDTC: {m.get('gdtc_done', 0)}/{m.get('gdtc_required', 5)} môn | GDQP: {m.get('gdqp_done', 0)}/{m.get('gdqp_required', 4)} môn | Cảnh báo: {m.get('warning_level', 'Mức 0')}",
+    ])
+    sem_parts = [f"{s['semester']}: {s['gpa']:.2f} ({s['credits']}TC)" for s in sems if s.get("gpa") is not None]
+    if sem_parts:
+        lines.append("• GPA các kỳ: " + " | ".join(sem_parts))
+
+    need_cur = tgt.get("needed_gpa_current_term")
+    if need_cur is not None:
+        lines.append(f"🎯 Mục tiêu CPA {tgt.get('target_cpa', 3.2):.2f}: Cần GPA kỳ {prof.get('current_semester', '20261')} >= {need_cur:.2f} (hoặc TB {tgt.get('needed_gpa_remaining_all', 0):.2f} cho {m.get('remaining_credits', 0)} TC còn lại)")
+
+    if retakes:
+        top_r = retakes[0]
+        lines.append(f"💡 Gợi ý cải thiện: {top_r['code']} ({top_r['name']}, {top_r['current_grade']} {top_r['credits']}TC) -> nếu lên A, CPA tăng +{top_r['cpa_delta']:.2f} thành {top_r['if_A_cpa']:.2f}")
+
+    cur_sem = prof.get("current_semester", "20261")
+    cur_courses = [c for c in courses if c.get("status") == "in_progress" and c.get("semester") == cur_sem]
+    if cur_courses:
+        lines.append(f"\n📅 Môn đang học kỳ {cur_sem} ({len(cur_courses)} môn):")
+        for c in cur_courses:
+            sched = f" — {c['schedule_info']}" if c.get("schedule_info") else ""
+            lines.append(f"• {c['code']} {c['name']} ({c['credits']}TC){sched}")
+
+    return "\n".join(lines)
+
+
+def build_weekly_digest() -> str:
+    today_vn = _get_vn_today()
+    start_7d = (today_vn - datetime.timedelta(days=6)).isoformat()
+    today_iso = today_vn.isoformat()
+    next_7d = (today_vn + datetime.timedelta(days=7)).isoformat()
+    conn = get_db_connection()
+    try:
+        c = conn.cursor()
+        inc = float(c.execute("SELECT COALESCE(SUM(amount), 0) FROM transactions WHERE date >= ? AND date <= ? AND type = 'income' AND category != 'Refund / Excluded'", (start_7d, today_iso)).fetchone()[0] or 0)
+        ref = float(c.execute("SELECT COALESCE(SUM(amount), 0) FROM transactions WHERE date >= ? AND date <= ? AND type = 'income' AND category = 'Refund / Excluded'", (start_7d, today_iso)).fetchone()[0] or 0)
+        raw_exp = float(c.execute("SELECT COALESCE(SUM(amount), 0) FROM transactions WHERE date >= ? AND date <= ? AND type = 'expense'", (start_7d, today_iso)).fetchone()[0] or 0)
+        exp = max(0.0, raw_exp - ref)
+        top_cat = c.execute("SELECT category, SUM(amount) AS t FROM transactions WHERE date >= ? AND date <= ? AND type = 'expense' GROUP BY category ORDER BY t DESC LIMIT 1", (start_7d, today_iso)).fetchone()
+        hab_cnt = c.execute("SELECT COUNT(*) FROM habit_logs WHERE date >= ? AND date <= ? AND status = 1", (start_7d, today_iso)).fetchone()[0]
+        sp_cnt = c.execute("SELECT COUNT(*) FROM english_sessions WHERE date >= ? AND date <= ?", (start_7d, today_iso)).fetchone()[0]
+        cal_next = c.execute("SELECT COUNT(*) FROM calendar_events WHERE date > ? AND date <= ?", (today_iso, next_7d)).fetchone()[0]
+    finally:
+        conn.close()
+
+    top_str = f"{top_cat['category']} ({int(top_cat['t']):,}đ)" if top_cat else "Không có"
+    return "\n".join([
+        f"📊 Tổng kết tuần ({start_7d} -> {today_iso}):",
+        f"• Thu / Chi: +{int(inc):,}đ / -{int(exp):,}đ",
+        f"• Chi nhiều nhất: {top_str}",
+        f"• Thói quen: {hab_cnt} lượt check-in • Speaking: {sp_cnt} buổi",
+        f"• Lịch tuần tới: {cal_next} sự kiện đã đồng bộ",
+    ])
+
+
+async def check_and_send_weekly_digest() -> int:
+    token = _get_bot_token()
+    allowed = _get_allowed_chat_ids()
+    if not token or not allowed:
+        return 0
+    now_vn = datetime.datetime.now(VN_TZ)
+    if now_vn.weekday() != 6 or not (20 * 60 <= now_vn.hour * 60 + now_vn.minute < 21 * 60):
+        return 0
+    today_iso = now_vn.date().isoformat()
+    conn = get_db_connection()
+    try:
+        row = conn.execute("SELECT value FROM settings WHERE key = 'tg_last_weekly_digest'").fetchone()
+        if row and str(row["value"] or "").strip() == today_iso:
+            return 0
+    finally:
+        conn.close()
+
+    text = build_weekly_digest()
+    delivered = False
+    for cid in allowed:
+        if await send_telegram_message(cid, text):
+            delivered = True
+    if delivered:
+        conn = get_db_connection()
+        try:
+            conn.execute(
+                "INSERT INTO settings (key, value) VALUES ('tg_last_weekly_digest', ?) ON CONFLICT(key) DO UPDATE SET value = excluded.value",
+                (today_iso,),
+            )
+            conn.commit()
+        finally:
+            conn.close()
+        return 1
+    return 0
+
+
+async def check_and_send_important_gmail(dry_run: bool = False) -> str | int:
+    gw_url, _ = _get_gworkspace_config()
+    if not gw_url:
+        return "Gmail chưa kết nối." if dry_run else 0
+    res = await _call_gworkspace({"action": "gmail_recent", "query": "is:unread in:inbox", "limit": 10})
+    if not res.get("ok"):
+        return f"Lỗi đọc Gmail: {res.get('error')}" if dry_run else 0
+
+    kws = ("hust.edu.vn", "techcombank", "vietcombank", "sepay", "momo", "vnpay", "invoice", "receipt", "billing", "gia hạn", "thanh toán", "học phí")
+    msgs = [
+        m for m in (res.get("messages") or [])
+        if any(k in f"{m.get('from', '')} {m.get('subject', '')} {m.get('snippet', '')}".lower() for k in kws)
+    ]
+    if dry_run:
+        if not msgs:
+            return "📭 Không có email quan trọng chưa đọc (trường học / ngân hàng / hóa đơn)."
+        return "📬 Email quan trọng chưa đọc:\n" + "\n".join(f"• {m.get('from')}: {m.get('subject')}" for m in msgs[:6])
+
+    token = _get_bot_token()
+    allowed = _get_allowed_chat_ids()
+    if not token or not allowed or not msgs:
+        return 0
+
+    conn = get_db_connection()
+    try:
+        c = conn.cursor()
+        row = c.execute("SELECT value FROM settings WHERE key = 'tg_notified_gmail'").fetchone()
+        try:
+            seen = json.loads(row["value"]) if (row and row["value"]) else []
+        except Exception:
+            seen = []
+    finally:
+        conn.close()
+    seen_set = set(seen)
+
+    new_msgs = []
+    for m in msgs:
+        key = f"{m.get('date')}||{m.get('subject')}"
+        if key not in seen_set:
+            new_msgs.append((key, m))
+    if not new_msgs:
+        return 0
+
+    text = "📬 Email quan trọng mới:\n" + "\n".join(f"• {m.get('from')}\n  {m.get('subject')}" for _, m in new_msgs[:5])
+    delivered = False
+    for cid in allowed:
+        if await send_telegram_message(cid, text):
+            delivered = True
+    if delivered:
+        for k, _ in new_msgs:
+            seen.append(k)
+        conn = get_db_connection()
+        try:
+            conn.execute(
+                "INSERT INTO settings (key, value) VALUES ('tg_notified_gmail', ?) ON CONFLICT(key) DO UPDATE SET value = excluded.value",
+                (json.dumps(seen[-100:]),),
+            )
+            conn.commit()
+        finally:
+            conn.close()
+    return len(new_msgs) if delivered else 0
+
+
+async def check_and_send_debt_reminders() -> int:
+    token = _get_bot_token()
+    allowed = _get_allowed_chat_ids()
+    if not token or not allowed:
+        return 0
+    today_iso = _get_vn_today().isoformat()
+    conn = get_db_connection()
+    try:
+        rows = conn.execute(
+            "SELECT id, person, amount, direction, due_date, note FROM debts WHERE status = 'open' AND due_date != '' AND due_date <= ?",
+            (today_iso,),
+        ).fetchall()
+        row = conn.execute("SELECT value FROM settings WHERE key = 'tg_notified_debts'").fetchone()
+        try:
+            notified = json.loads(row["value"]) if (row and row["value"]) else []
+        except Exception:
+            notified = []
+        notified_set = set(notified)
+        sent = 0
+        for r in rows:
+            dkey = f"{r['id']}||{today_iso}"
+            if dkey in notified_set:
+                continue
+            verb = "nợ bạn" if r["direction"] == "owed_to_me" else "bạn cần trả"
+            msg = f"🤝 Nhắc khoản vay/mượn đến hạn ({r['due_date']}):\n• {r['person']} ({verb}): {int(float(r['amount'] or 0)):,} VND"
+            if r["note"]:
+                msg += f"\n• Ghi chú: {r['note']}"
+            ok = False
+            for cid in allowed:
+                if await send_telegram_message(cid, msg):
+                    ok = True
+            if ok:
+                notified.append(dkey)
+                notified_set.add(dkey)
+                sent += 1
+        if sent > 0:
+            conn.execute(
+                "INSERT INTO settings (key, value) VALUES ('tg_notified_debts', ?) ON CONFLICT(key) DO UPDATE SET value = excluded.value",
+                (json.dumps(notified[-100:]),),
+            )
+            conn.commit()
+        return sent
+    finally:
+        conn.close()
+
+
+async def check_and_send_quick_reminders() -> int:
+    """Send due chat-created quick reminders from telegram_reminders."""
+    token = _get_bot_token()
+    if not token:
+        return 0
+    now_tst = int(datetime.datetime.now(VN_TZ).timestamp())
+    conn = get_db_connection()
+    try:
+        rows = conn.execute(
+            "SELECT id, chat_id, content, remind_time_str FROM telegram_reminders WHERE status = 'pending' AND remind_at_tst <= ? ORDER BY remind_at_tst ASC LIMIT 20",
+            (now_tst,),
+        ).fetchall()
+        if not rows:
+            return 0
+        allowed = _get_allowed_chat_ids()
+        sent = 0
+        for r in rows:
+            target_cid = str(r["chat_id"] or "").strip() or (str(allowed[0]) if allowed else "")
+            if not target_cid:
+                continue
+            msg = f"⏰ Nhắc nhở ({r['remind_time_str'] or 'đến giờ'}):\n• {r['content']}"
+            if await send_telegram_message(target_cid, msg):
+                conn.execute("UPDATE telegram_reminders SET status = 'sent' WHERE id = ?", (r["id"],))
+                sent += 1
+        if sent > 0:
+            conn.commit()
+        return sent
+    except Exception as e:
+        logger.debug(f"[QuickReminders] Error: {e}")
+        return 0
+    finally:
+        conn.close()

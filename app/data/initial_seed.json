@@ -1,0 +1,405 @@
+{
+  "timestamp": "2026-11-06T17:11:52.771903",
+  "deleted_records": [
+    {
+      "table_name": "notes",
+      "record_uid": "Note of B",
+      "deleted_at": "2026-11-06 04:47:28"
+    },
+    {
+      "table_name": "todos",
+      "record_uid": "Todo of B||2026-11-06",
+      "deleted_at": "2026-11-06 04:47:28"
+    },
+    {
+      "table_name": "todos",
+      "record_uid": "Verify PC Edit Not Reset||2026-11-04",
+      "deleted_at": "2026-11-04 01:54:36"
+    },
+    {
+      "table_name": "todos",
+      "record_uid": "Created From Phone||2026-11-04",
+      "deleted_at": "2026-11-04 01:54:57"
+    },
+    {
+      "table_name": "todos",
+      "record_uid": "hoàn thành họa 1 4 trang đầu||2026-11-03",
+      "deleted_at": "2026-11-04 03:40:13"
+    },
+    {
+      "table_name": "todos",
+      "record_uid": "Test Sync Auto 123||2026-11-04",
+      "deleted_at": "2026-11-04 09:48:15"
+    },
+    {
+      "table_name": "habit_logs",
+      "record_uid": "15m reading book||2026-11-04",
+      "deleted_at": "2026-11-04 11:30:50"
+    },
+    {
+      "table_name": "habit_logs",
+      "record_uid": "10.000 steps||2026-11-04",
+      "deleted_at": "2026-11-04 11:31:44"
+    },
+    {
+      "table_name": "habit_logs",
+      "record_uid": "sleep before 22h45 (previous night)||2026-11-04",
+      "deleted_at": "2026-11-04 11:58:19"
+    },
+    {
+      "table_name": "todos",
+      "record_uid": "__TEST_TODO__||2026-11-06",
+      "deleted_at": "2026-11-06 01:57:27"
+    },
+    {
+      "table_name": "todos",
+      "record_uid": "__TEST_TODO_UPDATED__||2026-11-06",
+      "deleted_at": "2026-11-06 01:57:27"
+    },
+    {
+      "table_name": "habits",
+      "record_uid": "__TEST_HABIT__",
+      "deleted_at": "2026-11-06 01:57:27"
+    },
+    {
+      "table_name": "habits",
+      "record_uid": "__TEST_HABIT_UPDATED__",
+      "deleted_at": "2026-11-06 01:57:27"
+    },
+    {
+      "table_name": "notes",
+      "record_uid": "__TEST_NOTE__",
+      "deleted_at": "2026-11-06 01:57:27"
+    },
+    {
+      "table_name": "notes",
+      "record_uid": "__TEST_NOTE_UPDATED__",
+      "deleted_at": "2026-11-06 01:57:27"
+    },
+    {
+      "table_name": "transactions",
+      "record_uid": "2026-11-06||55000.0||expense||__TEST_EXPENSE__",
+      "deleted_at": "2026-11-06 01:57:47"
+    },
+    {
+      "table_name": "habits",
+      "record_uid": "Habit Test",
+      "deleted_at": "2026-11-06 02:05:43"
+    },
+    {
+      "table_name": "transactions",
+      "record_uid": "2026-11-05||2026.0||expense||- Chi tiêu siêu thị Winmart:",
+      "deleted_at": "2026-11-06 16:41:41"
+    },
+    {
+      "table_name": "transactions",
+      "record_uid": "2026-11-06||2026.0||expense||- Mua cafe sáng:",
+      "deleted_at": "2026-11-06 16:41:41"
+    }
+  ],
+  "transactions": [],
+  "todos": [],
+  "habits": [
+    {
+      "id": 6,
+      "name": "wake up before 6am",
+      "icon": "sparkles",
+      "color": "#3E5247",
+      "target_days": 7,
+      "streak": 4,
+      "best_streak": 4,
+      "created_at": "2026-11-02 13:30:29",
+      "updated_at": "2026-11-05 15:09:34"
+    },
+    {
+      "id": 7,
+      "name": "sleep before 22h45 (previous night)",
+      "icon": "sparkles",
+      "color": "#3E5247",
+      "target_days": 7,
+      "streak": 3,
+      "best_streak": 3,
+      "created_at": "2026-11-02 13:38:22",
+      "updated_at": "2026-11-06 01:23:24"
+    },
+    {
+      "id": 8,
+      "name": "10.000 steps",
+      "icon": "sparkles",
+      "color": "#3E5247",
+      "target_days": 7,
+      "streak": 0,
+      "best_streak": 1,
+      "created_at": "2026-11-02 13:38:45",
+      "updated_at": "2026-11-05 12:42:03"
+    },
+    {
+      "id": 9,
+      "name": "no fap",
+      "icon": "sparkles",
+      "color": "#3E5247",
+      "target_days": 7,
+      "streak": 3,
+      "best_streak": 3,
+      "created_at": "2026-11-02 13:39:01",
+      "updated_at": "2026-11-05 14:39:31"
+    },
+    {
+      "id": 10,
+      "name": "2 liters water",
+      "icon": "sparkles",
+      "color": "#3E5247",
+      "target_days": 7,
+      "streak": 4,
+      "best_streak": 4,
+      "created_at": "2026-11-02 13:42:10",
+      "updated_at": "2026-11-05 14:39:34"
+    },
+    {
+      "id": 11,
+      "name": "15m reading book",
+      "icon": "sparkles",
+      "color": "#3E5247",
+      "target_days": 7,
+      "streak": 1,
+      "best_streak": 1,
+      "created_at": "2026-11-02 15:18:22",
+      "updated_at": "2026-11-05 12:42:03"
+    },
+    {
+      "id": 19,
+      "name": "5m plank",
+      "icon": "sparkles",
+      "color": "#3E5247",
+      "target_days": 7,
+      "streak": 1,
+      "best_streak": 1,
+      "created_at": "2026-11-05 09:55:42",
+      "updated_at": "2026-11-05 14:39:37"
+    },
+    {
+      "id": 20,
+      "name": "keep diary",
+      "icon": "sparkles",
+      "color": "#3E5247",
+      "target_days": 7,
+      "streak": 0,
+      "best_streak": 0,
+      "created_at": "2026-11-05 09:57:37",
+      "updated_at": "2026-11-05 09:57:35"
+    }
+  ],
+  "habit_logs": [
+    {
+      "id": 6013,
+      "habit_id": 10,
+      "date": "2026-11-02",
+      "status": 1,
+      "created_at": "2026-11-04 01:53:22",
+      "habit_name": "2 liters water"
+    },
+    {
+      "id": 6014,
+      "habit_id": 6,
+      "date": "2026-11-02",
+      "status": 1,
+      "created_at": "2026-11-04 01:53:22",
+      "habit_name": "wake up before 6am"
+    },
+    {
+      "id": 6015,
+      "habit_id": 7,
+      "date": "2026-11-02",
+      "status": 1,
+      "created_at": "2026-11-04 01:53:22",
+      "habit_name": "sleep before 22h45 (previous night)"
+    },
+    {
+      "id": 6016,
+      "habit_id": 11,
+      "date": "2026-11-02",
+      "status": 1,
+      "created_at": "2026-11-04 01:53:22",
+      "habit_name": "15m reading book"
+    },
+    {
+      "id": 6017,
+      "habit_id": 6,
+      "date": "2026-11-03",
+      "status": 1,
+      "created_at": "2026-11-04 01:53:22",
+      "habit_name": "wake up before 6am"
+    },
+    {
+      "id": 6018,
+      "habit_id": 7,
+      "date": "2026-11-03",
+      "status": 1,
+      "created_at": "2026-11-04 01:53:22",
+      "habit_name": "sleep before 22h45 (previous night)"
+    },
+    {
+      "id": 6019,
+      "habit_id": 9,
+      "date": "2026-11-03",
+      "status": 1,
+      "created_at": "2026-11-04 01:53:22",
+      "habit_name": "no fap"
+    },
+    {
+      "id": 6020,
+      "habit_id": 10,
+      "date": "2026-11-03",
+      "status": 1,
+      "created_at": "2026-11-04 01:53:22",
+      "habit_name": "2 liters water"
+    },
+    {
+      "id": 45957,
+      "habit_id": 6,
+      "date": "2026-11-04",
+      "status": 1,
+      "created_at": "2026-11-04 11:30:37",
+      "habit_name": "wake up before 6am"
+    },
+    {
+      "id": 45960,
+      "habit_id": 9,
+      "date": "2026-11-04",
+      "status": 1,
+      "created_at": "2026-11-04 11:31:50",
+      "habit_name": "no fap"
+    },
+    {
+      "id": 46260,
+      "habit_id": 10,
+      "date": "2026-11-04",
+      "status": 1,
+      "created_at": "2026-11-04 11:58:32",
+      "habit_name": "2 liters water"
+    },
+    {
+      "id": 61915,
+      "habit_id": 11,
+      "date": "2026-11-05",
+      "status": 1,
+      "created_at": "2026-11-05 09:54:35",
+      "habit_name": "15m reading book"
+    },
+    {
+      "id": 62532,
+      "habit_id": 9,
+      "date": "2026-11-05",
+      "status": 1,
+      "created_at": "2026-11-05 14:39:31",
+      "habit_name": "no fap"
+    },
+    {
+      "id": 62593,
+      "habit_id": 10,
+      "date": "2026-11-05",
+      "status": 1,
+      "created_at": "2026-11-05 14:39:34",
+      "habit_name": "2 liters water"
+    },
+    {
+      "id": 62658,
+      "habit_id": 19,
+      "date": "2026-11-05",
+      "status": 1,
+      "created_at": "2026-11-05 14:39:37",
+      "habit_name": "5m plank"
+    },
+    {
+      "id": 63730,
+      "habit_id": 6,
+      "date": "2026-11-05",
+      "status": 1,
+      "created_at": "2026-11-05 15:09:34",
+      "habit_name": "wake up before 6am"
+    },
+    {
+      "id": 63795,
+      "habit_id": 7,
+      "date": "2026-11-05",
+      "status": 1,
+      "created_at": "2026-11-05 15:09:36",
+      "habit_name": "sleep before 22h45 (previous night)"
+    },
+    {
+      "id": 63881,
+      "habit_id": 6,
+      "date": "2026-11-06",
+      "status": 1,
+      "created_at": "2026-11-06 01:32:31",
+      "habit_name": "wake up before 6am"
+    }
+  ],
+  "journal_entries": [
+    {
+      "id": 1,
+      "date": "2026-11-02",
+      "title": "Khởi đầu mới với Hệ điều hành cá nhân All-in-One",
+      "content": "Hôm nay là một ngày nhiều năng lượng. Toàn bộ dữ liệu tài chính đã được dọn sang ổ D:\\Finance an toàn và ứng dụng bắt đầu được mở rộng thành một hệ thống cá nhân toàn diện gồm To-Do, Thói quen, Nhật ký và Ghi chú.",
+      "mood": "great",
+      "gratitude": "Biết ơn sức khỏe tốt, tinh thần tập trung và sự tiến bộ rõ rệt trong việc tự động hóa công việc.",
+      "improvement": "Cần duy trì việc uống nước đều đặn hơn trong lúc ngồi làm việc lâu.",
+      "created_at": "2026-11-02 13:12:24",
+      "updated_at": "2026-11-05 12:42:03"
+    },
+    {
+      "id": 2,
+      "date": "2026-11-03",
+      "title": "Khởi đầu mới với Hệ điều hành cá nhân All-in-One",
+      "content": "Hôm nay là một ngày nhiều năng lượng. Toàn bộ dữ liệu tài chính đã được dọn sang ổ D:\\Finance an toàn và ứng dụng bắt đầu được mở rộng thành một hệ thống cá nhân toàn diện gồm To-Do, Thói quen, Nhật ký và Ghi chú.",
+      "mood": "great",
+      "gratitude": "Biết ơn sức khỏe tốt, tinh thần tập trung và sự tiến bộ rõ rệt trong việc tự động hóa công việc.",
+      "improvement": "Cần duy trì việc uống nước đều đặn hơn trong lúc ngồi làm việc lâu.",
+      "created_at": "2026-11-03 03:35:21",
+      "updated_at": "2026-11-05 12:42:03"
+    }
+  ],
+  "notes": [
+    {
+      "id": 1,
+      "title": "Quy tắc 50/30/20 trong quản trị tài chính cá nhân",
+      "content": "• 50% Nhu cầu thiết yếu: Ăn uống, sinh hoạt, tiền nhà, hóa đơn.\n• 30% Mong muốn cá nhân: Mua sắm, giải trí, cà phê, du lịch.\n• 20% Tiết kiệm & Tích lũy: Quỹ khẩn cấp 3-6 tháng, quỹ đầu tư dài hạn.",
+      "category": "Tài chính",
+      "is_pinned": 1,
+      "color": "#FFF9F6",
+      "created_at": "2026-11-02 13:12:24",
+      "updated_at": "2026-11-05 12:42:03"
+    },
+    {
+      "id": 2,
+      "title": "Kỹ thuật Pomodoro tăng năng suất làm việc",
+      "content": "1. Chọn 1 công việc cụ thể cần hoàn thành.\n2. Bấm giờ 25 phút tập trung tuyệt đối, không đa nhiệm.\n3. Nghỉ giải lao ngắn 5 phút (vươn vai, uống nước).\n4. Cứ sau 4 chu kỳ Pomodoro thì nghỉ dài 15 - 30 phút.",
+      "category": "Công việc",
+      "is_pinned": 1,
+      "color": "#FFF9F6",
+      "created_at": "2026-11-02 13:12:24",
+      "updated_at": "2026-11-05 12:42:03"
+    },
+    {
+      "id": 3,
+      "title": "Danh sách sách phát triển bản thân quý 4",
+      "content": "1. Atomic Habits (Thay Đổi Tí Hon) - James Clear\n2. The Psychology of Money (Tâm Lý Học Về Tiền) - Morgan Housel\n3. Deep Work (Làm Ra Làm, Chơi Ra Chơi) - Cal Newport",
+      "category": "Học tập",
+      "is_pinned": 0,
+      "color": "#FFF9F6",
+      "created_at": "2026-11-02 13:12:24",
+      "updated_at": "2026-11-05 12:42:03"
+    },
+    {
+      "id": 5,
+      "title": "Ý tưởng phát triển hệ sinh thái Life OS",
+      "content": "• Tích hợp liên kết chéo: Việc cần làm có thể đính kèm khoản tiền dự chi trong mục Tài chính.\n• Báo cáo năng suất cá nhân tổng hợp vào cuối tuần (Weekly Review).",
+      "category": "Ý tưởng",
+      "is_pinned": 0,
+      "color": "#FFF9F6",
+      "created_at": "2026-11-03 03:35:21",
+      "updated_at": "2026-11-05 12:42:03"
+    }
+  ],
+  "statements": []
+}

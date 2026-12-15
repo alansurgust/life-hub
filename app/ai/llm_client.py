@@ -1,0 +1,387 @@
+from __future__ import annotations
+
+import asyncio
+import json
+import logging
+import os
+import re
+import time
+from typing import Any, Dict, List, Optional
+
+import httpx
+
+from app.config import get_setting
+
+logger = logging.getLogger("life_hub.llm_client")
+
+_SHARED_ASYNC_CLIENT: Optional[httpx.AsyncClient] = None
+_SHARED_SYNC_CLIENT: Optional[httpx.Client] = None
+
+DEFAULT_OPENROUTER_MODELS = (
+    "google/gemini-2.5-flash-lite",
+    "openai/gpt-4o-mini",
+    "google/gemini-2.5-flash",
+)
+
+
+def _get_async_client() -> httpx.AsyncClient:
+    global _SHARED_ASYNC_CLIENT
+    if _SHARED_ASYNC_CLIENT is None or _SHARED_ASYNC_CLIENT.is_closed:
+        _SHARED_ASYNC_CLIENT = httpx.AsyncClient(
+            timeout=httpx.Timeout(45.0, connect=10.0),
+            limits=httpx.Limits(max_connections=20, max_keepalive_connections=10),
+        )
+    return _SHARED_ASYNC_CLIENT
+
+
+def _get_sync_client() -> httpx.Client:
+    global _SHARED_SYNC_CLIENT
+    if _SHARED_SYNC_CLIENT is None or _SHARED_SYNC_CLIENT.is_closed:
+        _SHARED_SYNC_CLIENT = httpx.Client(
+            timeout=httpx.Timeout(45.0, connect=10.0),
+            limits=httpx.Limits(max_connections=20, max_keepalive_connections=10),
+        )
+    return _SHARED_SYNC_CLIENT
+
+
+def _parse_json_lenient(raw_text: str) -> Dict[str, Any]:
+    s = (raw_text or "").strip()
+    if s.startswith("```json"):
+        s = s[7:]
+    elif s.startswith("```"):
+        s = s[3:]
+    if s.endswith("```"):
+        s = s[:-3]
+    s = s.strip()
+    try:
+        parsed = json.loads(s, strict=False)
+        return parsed if isinstance(parsed, dict) else {"data": parsed}
+    except Exception:
+        decoder = json.JSONDecoder(strict=False)
+        for ch in ("{", "["):
+            idx = s.find(ch)
+            while idx != -1:
+                try:
+                    parsed, _ = decoder.raw_decode(s, idx)
+                    return parsed if isinstance(parsed, dict) else {"data": parsed}
+                except Exception:
+                    idx = s.find(ch, idx + 1)
+        m = re.search(r"\{.*\}", s, flags=re.DOTALL)
+        if m:
+            try:
+                parsed = json.loads(m.group(0), strict=False)
+                if isinstance(parsed, dict):
+                    return parsed
+            except Exception:
+                pass
+        raise
+
+
+def _resolve_candidate_models(model: str = "") -> List[str]:
+    primary = (model or get_setting("OPENROUTER_MODEL", "openrouter_model") or "google/gemini-2.5-flash-lite").strip()
+    if not primary:
+        primary = "google/gemini-2.5-flash-lite"
+    out: List[str] = []
+    for m in (primary, *DEFAULT_OPENROUTER_MODELS):
+        if m and m not in out:
+            out.append(m)
+    return out
+
+
+def call_openrouter_json_sync(
+    system_prompt: str,
+    user_prompt: str,
+    api_key: str = "",
+    model: str = "",
+    *,
+    feature: str = "general",
+    temperature: float = 0.4,
+    max_tokens: int = 2048,
+    json_mode: bool = True,
+) -> Dict[str, Any]:
+    """Unified sync OpenRouter JSON call with connection pooling, updated fallbacks, max_tokens & telemetry."""
+    key = (api_key or get_setting("OPENROUTER_API_KEY", "openrouter_api_key") or "").strip()
+    if not key:
+        raise RuntimeError("Thiếu OPENROUTER_API_KEY.")
+
+    candidates = _resolve_candidate_models(model)
+    client = _get_sync_client()
+    last_err = ""
+
+    for idx, target_model in enumerate(candidates):
+        t0 = time.monotonic()
+        payload: Dict[str, Any] = {
+            "model": target_model,
+            "temperature": temperature,
+            "max_tokens": max_tokens,
+            "messages": [
+                {"role": "system", "content": system_prompt},
+                {"role": "user", "content": user_prompt},
+            ],
+        }
+        if json_mode:
+            payload["response_format"] = {"type": "json_object"}
+        try:
+            res = client.post(
+                "https://openrouter.ai/api/v1/chat/completions",
+                headers={
+                    "Authorization": f"Bearer {key}",
+                    "Content-Type": "application/json",
+                    "HTTP-Referer": "https://surgust.io.vn",
+                    "X-Title": "Life Hub OS",
+                },
+                json=payload,
+            )
+            latency_ms = int((time.monotonic() - t0) * 1000)
+            if res.status_code == 200:
+                body = res.json()
+                usage = body.get("usage") or {}
+                logger.info(
+                    "[LLM] feature=%s model=%s prompt_tokens=%s completion_tokens=%s latency_ms=%d fallback=%s",
+                    feature,
+                    target_model,
+                    usage.get("prompt_tokens", 0),
+                    usage.get("completion_tokens", 0),
+                    latency_ms,
+                    idx > 0,
+                )
+                raw_text = (((body.get("choices") or [{}])[0]).get("message") or {}).get("content") or ""
+                return _parse_json_lenient(raw_text)
+
+            last_err = f"OpenRouter API lỗi HTTP {res.status_code}: {res.text[:200]}"
+            if res.status_code in (401, 402):
+                raise RuntimeError(last_err)
+            if res.status_code == 429:
+                retry_after = float(res.headers.get("Retry-After") or 1.0)
+                time.sleep(min(max(retry_after, 0.4), 2.5))
+            logger.warning(f"[LLM] feature={feature} model={target_model} HTTP {res.status_code} ({latency_ms}ms), trying fallback...")
+        except RuntimeError:
+            raise
+        except Exception as e:
+            last_err = f"OpenRouter error ({target_model}): {e}"
+            logger.warning(f"[LLM] feature={feature} {last_err}, trying fallback...")
+
+    raise RuntimeError(last_err or "Không có model OpenRouter khả dụng.")
+
+
+async def call_openrouter_json_async(
+    system_prompt: str,
+    user_prompt: str,
+    api_key: str = "",
+    model: str = "",
+    *,
+    feature: str = "general",
+    temperature: float = 0.4,
+    max_tokens: int = 2048,
+    json_mode: bool = True,
+) -> Dict[str, Any]:
+    """Unified async OpenRouter JSON call using shared httpx.AsyncClient with telemetry."""
+    key = (api_key or get_setting("OPENROUTER_API_KEY", "openrouter_api_key") or "").strip()
+    if not key:
+        raise RuntimeError("Thiếu OPENROUTER_API_KEY.")
+
+    candidates = _resolve_candidate_models(model)
+    client = _get_async_client()
+    last_err = ""
+
+    for idx, target_model in enumerate(candidates):
+        t0 = time.monotonic()
+        payload: Dict[str, Any] = {
+            "model": target_model,
+            "temperature": temperature,
+            "max_tokens": max_tokens,
+            "messages": [
+                {"role": "system", "content": system_prompt},
+                {"role": "user", "content": user_prompt},
+            ],
+        }
+        if json_mode:
+            payload["response_format"] = {"type": "json_object"}
+        try:
+            res = await client.post(
+                "https://openrouter.ai/api/v1/chat/completions",
+                headers={
+                    "Authorization": f"Bearer {key}",
+                    "Content-Type": "application/json",
+                    "HTTP-Referer": "https://surgust.io.vn",
+                    "X-Title": "Life Hub OS",
+                },
+                json=payload,
+            )
+            latency_ms = int((time.monotonic() - t0) * 1000)
+            if res.status_code == 200:
+                body = res.json()
+                usage = body.get("usage") or {}
+                logger.info(
+                    "[LLM] feature=%s model=%s prompt_tokens=%s completion_tokens=%s latency_ms=%d fallback=%s",
+                    feature,
+                    target_model,
+                    usage.get("prompt_tokens", 0),
+                    usage.get("completion_tokens", 0),
+                    latency_ms,
+                    idx > 0,
+                )
+                raw_text = (((body.get("choices") or [{}])[0]).get("message") or {}).get("content") or ""
+                return _parse_json_lenient(raw_text)
+
+            last_err = f"OpenRouter API lỗi HTTP {res.status_code}: {res.text[:200]}"
+            if res.status_code in (401, 402):
+                raise RuntimeError(last_err)
+            if res.status_code == 429:
+                retry_after = float(res.headers.get("Retry-After") or 1.0)
+                await asyncio.sleep(min(max(retry_after, 0.4), 2.5))
+            logger.warning(f"[LLM] feature={feature} model={target_model} HTTP {res.status_code} ({latency_ms}ms), trying fallback...")
+        except RuntimeError:
+            raise
+        except Exception as e:
+            last_err = f"OpenRouter error ({target_model}): {e}"
+            logger.warning(f"[LLM] feature={feature} {last_err}, trying fallback...")
+
+    raise RuntimeError(last_err or "Không có model OpenRouter khả dụng.")
+
+async def call_gemini_categorizer(
+    transactions: List[Dict[str, Any]],
+    categories: List[str],
+    api_key: str,
+    model: str = "gemini-2.5-flash"
+) -> List[Dict[str, Any]]:
+    """
+    Calls Google Gemini REST API directly with structured output prompt.
+    Batch processes multiple transactions to minimize API calls and latency.
+    """
+    if not api_key:
+        return []
+
+    url = f"https://generativelanguage.googleapis.com/v1beta/models/{model}:generateContent?key={api_key}"
+    
+    # Prepare batch payload
+    items_to_classify = [
+        {"id": t.get("id", idx), "description": t.get("description", ""), "amount": t.get("amount", 0), "type": t.get("type", "expense")}
+        for idx, t in enumerate(transactions)
+    ]
+
+    prompt = f"""Bạn là chuyên gia phân loại chi tiêu và tài chính cá nhân cho người dùng Việt Nam.
+Dưới đây là danh sách các giao dịch từ sao kê ngân hàng và danh sách các danh mục hợp lệ:
+
+DANH MỤC HỢP LỆ:
+{json.dumps(categories, ensure_ascii=False)}
+
+QUY TẮC PHÂN LOẠI:
+- Phân tích nội dung giao dịch (chú ý tên quán, dịch vụ, viết tắt tiếng Việt không dấu như: shopeefood, grab, be, winmart, highlands, tien dien, hoc phi, luong, v.v.).
+- Trả về kết quả dưới dạng JSON Array, mỗi phần tử gồm:
+  {{"id": <id>, "category": "<tên danh mục chính xác từ danh sách trên>", "confidence": <số từ 0.0 đến 1.0>}}
+
+GIAO DỊCH CẦN PHÂN LOẠI:
+{json.dumps(items_to_classify, ensure_ascii=False)}
+
+CHỈ TRẢ VỀ DUY NHẤT MẢNG JSON HỢP LỆ, KHÔNG KÈM GIẢI THÍCH HAY MARKDOWN.
+"""
+
+    payload = {
+        "contents": [
+            {
+                "parts": [{"text": prompt}]
+            }
+        ],
+        "generationConfig": {
+            "temperature": 0.1,
+            "responseMimeType": "application/json"
+        }
+    }
+
+    try:
+        client = _get_async_client()
+        resp = await client.post(url, json=payload)
+        if resp.status_code != 200:
+            logger.error(f"Gemini API error: {resp.status_code} - {resp.text}")
+            return []
+
+        data = resp.json()
+        text_resp = data["candidates"][0]["content"]["parts"][0]["text"]
+
+        # Clean possible markdown block
+        text_resp = text_resp.strip()
+        if text_resp.startswith("```json"):
+            text_resp = text_resp[7:]
+        if text_resp.startswith("```"):
+            text_resp = text_resp[3:]
+        if text_resp.endswith("```"):
+            text_resp = text_resp[:-3]
+
+        result_list = json.loads(text_resp.strip())
+        return result_list if isinstance(result_list, list) else []
+
+    except Exception as e:
+        logger.error(f"Failed to query Gemini API: {e}")
+        return []
+
+async def call_openai_categorizer(
+    transactions: List[Dict[str, Any]],
+    categories: List[str],
+    api_key: str,
+    base_url: str = "https://api.openai.com/v1",
+    model: str = "gpt-4o-mini"
+) -> List[Dict[str, Any]]:
+    """
+    Calls OpenAI / Ollama compatible endpoint for categorization.
+    """
+    items_to_classify = [
+        {"id": t.get("id", idx), "description": t.get("description", ""), "amount": t.get("amount", 0), "type": t.get("type", "expense")}
+        for idx, t in enumerate(transactions)
+    ]
+
+    prompt = f"""Bạn là trợ lý tài chính thông minh phân loại chi tiêu ngân hàng Việt Nam.
+Danh mục: {json.dumps(categories, ensure_ascii=False)}
+
+Hãy phân loại danh sách sau và trả về JSON Array [ {{"id": ..., "category": "...", "confidence": 0.9}} ]:
+{json.dumps(items_to_classify, ensure_ascii=False)}
+"""
+
+    headers = {
+        "Content-Type": "application/json",
+    }
+    if api_key:
+        headers["Authorization"] = f"Bearer {api_key}"
+
+    payload: Dict[str, Any] = {
+        "model": model,
+        "messages": [
+            {"role": "system", "content": "You are a Vietnamese financial categorization AI. Respond only in pure JSON."},
+            {"role": "user", "content": prompt}
+        ],
+        "temperature": 0.1,
+        "max_tokens": 2048,
+    }
+    if "gpt-4" in model:
+        payload["response_format"] = {"type": "json_object"}
+
+    try:
+        endpoint = f"{base_url.rstrip('/')}/chat/completions"
+        client = _get_async_client()
+        resp = await client.post(endpoint, headers=headers, json=payload)
+        if resp.status_code != 200:
+            logger.error(f"OpenAI error: {resp.status_code} - {resp.text}")
+            return []
+
+        data = resp.json()
+        content = data["choices"][0]["message"]["content"].strip()
+
+        # Clean markdown
+        if content.startswith("```json"):
+            content = content[7:]
+        if content.startswith("```"):
+            content = content[3:]
+        if content.endswith("```"):
+            content = content[:-3]
+
+        parsed = json.loads(content.strip())
+        if isinstance(parsed, list):
+            return parsed
+        elif isinstance(parsed, dict):
+            for val in parsed.values():
+                if isinstance(val, list):
+                    return val
+        return []
+    except Exception as e:
+        logger.error(f"Failed to query OpenAI API: {e}")
+        return []
