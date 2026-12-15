@@ -7,14 +7,19 @@ async function loadMonthlyBudgets() {
     : '';
   const q = monthVal ? `?month=${encodeURIComponent(monthVal)}` : '';
   try {
-    const res = await fetch(`/api/budgets${q}`);
-    if (!res.ok) return;
+    const res = await fetch(`/api/budgets${q}`, { credentials: 'same-origin' });
+    if (!res.ok) throw new Error(`HTTP ${res.status}`);
     const data = await res.json();
     const badge = document.getElementById('budgetsMonthBadge');
     if (badge && data.month) badge.textContent = data.month;
     renderMonthlyBudgets(data.items || []);
   } catch (e) {
     console.warn('[Budgets] Load error:', e);
+    if (typeof window.renderErrorRetry === 'function') {
+      window.renderErrorRetry(grid, 'Could not load budgets.', loadMonthlyBudgets);
+    } else {
+      grid.innerHTML = '<div class="text-xs text-[#D05D0A] py-2">Could not load budgets.</div>';
+    }
   }
 }
 
@@ -792,8 +797,8 @@ async function loadDebts() {
   const sumEl = document.getElementById('debtsSummaryRow') || document.getElementById('debtsSummaryText');
   if (!listEl) return;
   try {
-    const res = await fetch('/api/debts');
-    if (!res.ok) return;
+    const res = await fetch('/api/debts', { credentials: 'same-origin' });
+    if (!res.ok) throw new Error(`HTTP ${res.status}`);
     const data = await res.json();
     const s = data.summary || {};
     const fmt = (n) => `${Math.round(Number(n || 0)).toLocaleString('vi-VN')} ₫`;
@@ -827,6 +832,7 @@ async function loadDebts() {
     }).join('');
   } catch (e) {
     console.warn('[Debts] Load error:', e);
+    listEl.innerHTML = '<div class="text-xs text-[#D05D0A] py-2 sm:col-span-2 flex items-center justify-between gap-2"><span>Could not load debts.</span><button type="button" onclick="loadDebts()" class="px-2.5 py-1 rounded-lg bg-[#3E5247] text-[#FFF9F6] text-[11px] font-bold cursor-pointer">Retry</button></div>';
   }
 }
 
@@ -978,12 +984,20 @@ function _syncThemeColorMeta(isDark) {
   if (meta) meta.setAttribute('content', isDark ? '#0F1110' : '#ECEAE4');
 }
 
+function _syncSettingsThemeButton(isDark) {
+  const icon = document.getElementById('settingsThemeIcon');
+  const label = document.getElementById('settingsThemeLabel');
+  if (icon) icon.textContent = isDark ? '☀️' : '🌙';
+  if (label) label.textContent = isDark ? 'Light Mode' : 'Dark Mode';
+}
+
 function _applyThemeToggleDom() {
   const isDark = document.documentElement.classList.toggle('warm-dark');
   localStorage.setItem('lh_theme', isDark ? 'warm-dark' : 'light');
   _syncThemeColorMeta(isDark);
   const btn = document.getElementById('themeToggleBtn');
   if (btn) btn.textContent = isDark ? '☀️' : '🌙';
+  _syncSettingsThemeButton(isDark);
   window.dispatchEvent(new CustomEvent('lh:themechange', { detail: { isDark } }));
 }
 
@@ -1017,4 +1031,5 @@ document.addEventListener('DOMContentLoaded', () => {
   _syncThemeColorMeta(isDark);
   const btn = document.getElementById('themeToggleBtn');
   if (btn) btn.textContent = isDark ? '☀️' : '🌙';
+  _syncSettingsThemeButton(isDark);
 });

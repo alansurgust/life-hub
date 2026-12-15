@@ -49,8 +49,8 @@
             }
           },
           fontFamily: {
-            sans: ['"Plus Jakarta Sans"', '-apple-system', 'BlinkMacSystemFont', '"Segoe UI"', 'Roboto', '"Helvetica Neue"', 'Arial', 'sans-serif'],
-            serif: ['"Plus Jakarta Sans"', 'Georgia', 'Cambria', 'serif']
+            sans: ['-apple-system', 'BlinkMacSystemFont', '"SF Pro Display"', '"SF Pro Text"', '"Helvetica Neue"', 'Arial', 'sans-serif'],
+            serif: ['-apple-system', 'BlinkMacSystemFont', '"SF Pro Display"', '"SF Pro Text"', '"Helvetica Neue"', 'Arial', 'sans-serif']
           }
         }
       }
@@ -58,13 +58,13 @@
   </script>
   <script src="/static/vendor/chart.min.js"></script>
   <script>
-    window.APP_FONT_FAMILY = "'Plus Jakarta Sans', -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, 'Helvetica Neue', Arial, sans-serif";
+    window.APP_FONT_FAMILY = "-apple-system, BlinkMacSystemFont, 'SF Pro Display', 'SF Pro Text', 'Helvetica Neue', Arial, sans-serif";
     if (typeof Chart !== 'undefined' && Chart.defaults) {
       Chart.defaults.font.family = window.APP_FONT_FAMILY;
     }
   </script>
   <script src="/static/vendor/lucide.min.js"></script>
-  <link rel="stylesheet" href="/static/css/style.css?v=2.97.0">
+  <link rel="stylesheet" href="/static/css/style.css?v=2.98.0">
   <style>
     /* Video-Matched Dark Mode base & Zero-Flash PIN Prelock */
     html.warm-dark body { background-color: #0F1110 !important; color: #F4F5F3 !important; }
@@ -128,53 +128,57 @@
         <nav class="sidebar-nav-list flex flex-col items-center relative select-none">
           <div id="sidebarNavPill" class="hidden" aria-hidden="true"></div>
           <button onclick="switchLifeTab('dashboard')" id="navTabDashboard" data-tooltip="Overview" aria-label="Overview" class="sidebar-dock-btn sidebar-tab-active tap-spring">
-            <i data-lucide="layout-dashboard" class="w-4 h-4"></i>
+            <i data-lucide="home" class="w-[18px] h-[18px]"></i>
             <span class="hidden" id="sidebarDashBadge">Live</span>
           </button>
 
+          <div class="sidebar-dock-divider" aria-hidden="true"></div>
+
           <button onclick="switchLifeTab('finance')" id="navTabFinance" data-tooltip="Finance" aria-label="Finance" class="sidebar-dock-btn sidebar-tab-idle tap-spring">
-            <i data-lucide="wallet" class="w-4 h-4"></i>
+            <i data-lucide="wallet" class="w-[18px] h-[18px]"></i>
           </button>
 
           <button onclick="switchLifeTab('subscriptions')" id="navTabSubscriptions" data-tooltip="Subscriptions" aria-label="Subscriptions" class="sidebar-dock-btn sidebar-tab-idle tap-spring">
-            <i data-lucide="repeat" class="w-4 h-4"></i>
+            <i data-lucide="repeat" class="w-[18px] h-[18px]"></i>
           </button>
 
           <button onclick="switchLifeTab('calendar')" id="navTabCalendar" data-tooltip="Calendar" aria-label="Calendar" class="sidebar-dock-btn sidebar-tab-idle tap-spring">
-            <i data-lucide="calendar-days" class="w-4 h-4"></i>
+            <i data-lucide="calendar-days" class="w-[18px] h-[18px]"></i>
           </button>
 
           <button onclick="switchLifeTab('todos')" id="navTabTodos" data-tooltip="Planner" aria-label="Planner" class="sidebar-dock-btn sidebar-tab-idle tap-spring">
-            <i data-lucide="check-square" class="w-4 h-4"></i>
+            <i data-lucide="check-square" class="w-[18px] h-[18px]"></i>
             <span class="hidden" id="sidebarTodosBadge">0</span>
           </button>
 
           <button onclick="switchLifeTab('routes')" id="navTabRoutes" data-tooltip="Routes" aria-label="Routes" class="sidebar-dock-btn sidebar-tab-idle tap-spring">
-            <i data-lucide="map-pin" class="w-4 h-4"></i>
+            <i data-lucide="map-pin" class="w-[18px] h-[18px]"></i>
           </button>
 
           <button onclick="switchLifeTab('health')" id="navTabHealth" data-tooltip="Health" aria-label="Health" class="sidebar-dock-btn sidebar-tab-idle tap-spring">
-            <i data-lucide="heart-pulse" class="w-4 h-4"></i>
+            <i data-lucide="heart-pulse" class="w-[18px] h-[18px]"></i>
           </button>
 
           <button onclick="switchLifeTab('study')" id="navTabStudy" data-tooltip="HUST" aria-label="HUST" class="sidebar-dock-btn sidebar-tab-idle tap-spring">
-            <i data-lucide="graduation-cap" class="w-4 h-4"></i>
+            <i data-lucide="graduation-cap" class="w-[18px] h-[18px]"></i>
           </button>
 
           <button onclick="switchLifeTab('english')" id="navTabEnglish" data-tooltip="English" aria-label="English" class="sidebar-dock-btn sidebar-tab-idle tap-spring">
-            <i data-lucide="mic" class="w-4 h-4"></i>
+            <i data-lucide="mic" class="w-[18px] h-[18px]"></i>
           </button>
 
           <button onclick="switchLifeTab('journal')" id="navTabJournal" data-tooltip="Journal" aria-label="Journal" class="sidebar-dock-btn sidebar-tab-idle tap-spring">
-            <i data-lucide="book-open" class="w-4 h-4"></i>
+            <i data-lucide="book-open" class="w-[18px] h-[18px]"></i>
           </button>
 
+          <div class="sidebar-dock-divider" aria-hidden="true"></div>
+
           <button onclick="openSettingsModal()" id="sidebarSettingsBtn" data-tooltip="Settings" aria-label="Settings" class="sidebar-dock-btn sidebar-tab-idle tap-spring">
-            <i data-lucide="settings" class="w-4 h-4"></i>
+            <i data-lucide="settings" class="w-[18px] h-[18px]"></i>
           </button>
 
           <button id="sidebarLockBtn" onclick="lockAppNow()" data-tooltip="Lock App" aria-label="Lock App" class="hidden sidebar-dock-btn sidebar-tab-idle tap-spring">
-            <i data-lucide="lock" class="w-4 h-4"></i>
+            <i data-lucide="lock" class="w-[18px] h-[18px]"></i>
           </button>
         </nav>
       </div>
@@ -222,7 +226,7 @@
               <div class="relative">
                 <button onclick="toggleMonthDropdown(event)" id="monthDropdownBtn" class="h-8 flex items-center gap-1.5 px-3 text-xs font-bold text-[#352116] bg-[#FFF9F6] hover:bg-[#F2E4DC] border border-[#BABDB2] rounded-xl shadow-2xs transition cursor-pointer">
                   <i data-lucide="calendar" class="w-3.5 h-3.5 text-[#6F7C6B] shrink-0"></i>
-                  <span id="monthDropdownLabel" class="truncate max-w-[140px] sm:max-w-none">Oct 2026</span>
+                  <span id="monthDropdownLabel" class="truncate max-w-[140px] sm:max-w-none">Loading...</span>
                   <i data-lucide="chevron-down" class="w-3 h-3 text-[#9BA59D] shrink-0"></i>
                 </button>
 
@@ -323,21 +327,8 @@
               <i data-lucide="settings" class="w-4 h-4"></i>
             </button>
 
-            <!-- Live Realtime Sync Status: Desktop only -->
-            <button onclick="triggerCloudSyncNow()" id="liveSyncStatus" class="hidden md:flex w-9 h-9 rounded-xl items-center justify-center bg-[#FFF9F6] hover:bg-[#F2E4DC] border border-[#BABDB2] shadow-2xs shrink-0 select-none relative transition cursor-pointer" title="Real-time Sync: Connected & Ready">
-              <i data-lucide="cloud" id="liveSyncCloudIcon" class="w-4 h-4 text-[#6F7C6B] transition-transform"></i>
-              <span id="syncPulseDot" class="absolute top-1.5 right-1.5 w-2 h-2 rounded-full bg-emerald-500 transition-colors ring-1 ring-white"></span>
-            </button>
-
-
-
-            <!-- Studio Dark Mode Toggle -->
-            <button id="themeToggleBtn" onclick="toggleWarmDarkMode(event)" title="Toggle Dark Mode" class="w-9 h-9 rounded-xl bg-[#FFF9F6] hover:bg-[#F2E4DC] border border-[#BABDB2] flex items-center justify-center text-sm transition cursor-pointer shadow-2xs tap-spring">
-              🌙
-            </button>
-
-            <!-- Right-Side AI Chat Drawer Toggle (Bencho Eye Tracker) -->
-            <button id="aiChatToggleBtn" onclick="toggleAiChatDrawer()" title="AI Assistant" aria-label="AI Assistant" class="eyt-btn w-9 h-9 rounded-xl border border-[#BABDB2] flex items-center justify-center transition cursor-pointer shadow-2xs tap-spring shrink-0 overflow-hidden">
+            <!-- Right-Side AI Chat Drawer Toggle (Bencho Eye Tracker - Enlarged 2x) -->
+            <button id="aiChatToggleBtn" onclick="toggleAiChatDrawer()" title="Tiểu Cường — Trợ lý AI" aria-label="Tiểu Cường — Trợ lý AI" class="eyt-btn w-12 h-12 sm:w-16 sm:h-16 rounded-[18px] border border-[#BABDB2] flex items-center justify-center transition cursor-pointer shadow-xs tap-spring shrink-0 overflow-hidden">
               <svg class="eyt-ball w-full h-full" viewBox="0 0 100 100" aria-hidden="true">
                 <defs>
                   <clipPath id="aiEyeCubeClip">
@@ -576,61 +567,19 @@
         <!-- ================= SECTION 1: FINANCE ================= -->
         <section id="section-finance" class="hidden space-y-6">
 
-    <!-- KPI Metric Summary Cards (BoardUI Footer Variant - 3 Cards) -->
-    <div class="grid grid-cols-1 md:grid-cols-3 gap-4 sm:gap-5">
-
-      <!-- 1. Total Expense -->
-      <section class="bui-stat-card">
-        <div class="flex w-full items-start justify-between gap-2.5 p-2">
-          <span class="bui-stat-tile bui-stat-tile-orange">
-            <i data-lucide="arrow-up-right" class="w-5 h-5"></i>
-          </span>
-          <div class="bui-stat-hint-wrap">
-            <button type="button" onclick="this.parentElement.classList.toggle('is-open')" aria-label="About Expenses" class="w-5 h-5 rounded-full text-[#9BA09B] hover:text-[#352116] flex items-center justify-center transition cursor-pointer">
-              <i data-lucide="info" class="w-4 h-4"></i>
-            </button>
-            <div class="bui-stat-hint-tip" role="tooltip">Net spending this period after subtracting excluded refunds.</div>
+    <!-- KPI Metric Summary Card (Balance Only - Enlarged) -->
+    <div id="financeBalanceKpiWrap" class="grid grid-cols-1">
+      <section class="bui-stat-card bui-balance-hero">
+        <div class="flex w-full items-start justify-between gap-2.5 p-2 sm:p-3">
+          <div class="flex items-center gap-3">
+            <span class="bui-stat-tile bui-stat-tile-blue">
+              <i data-lucide="wallet" class="w-5 h-5"></i>
+            </span>
+            <div>
+              <p class="text-xs sm:text-sm font-semibold text-[#6F7C6B]">Net balance</p>
+              <p class="text-[11px] text-[#9BA59D] hidden sm:block">Current period cashflow</p>
+            </div>
           </div>
-        </div>
-        <div class="flex flex-col gap-0.5 px-2 pt-2.5 pb-3.5">
-          <p class="truncate text-xs font-semibold text-[#6F7C6B]">Total expenses</p>
-          <p id="cardTotalExpense" class="text-2xl sm:text-[26px] font-bold text-[#352116] tabular-nums tracking-tight whitespace-nowrap leading-tight">0 ₫</p>
-        </div>
-        <div class="bui-stat-band">
-          <p id="cardExpenseForecast" class="truncate text-xs text-[#6F7C6B] font-medium">From last month</p>
-          <span id="cardExpenseDeltaPill" class="bui-stat-delta bui-delta-neutral">0%</span>
-        </div>
-      </section>
-
-      <!-- 2. Total Income -->
-      <section class="bui-stat-card">
-        <div class="flex w-full items-start justify-between gap-2.5 p-2">
-          <span class="bui-stat-tile bui-stat-tile-emerald">
-            <i data-lucide="arrow-down-left" class="w-5 h-5"></i>
-          </span>
-          <div class="bui-stat-hint-wrap">
-            <button type="button" onclick="this.parentElement.classList.toggle('is-open')" aria-label="About Income" class="w-5 h-5 rounded-full text-[#9BA09B] hover:text-[#352116] flex items-center justify-center transition cursor-pointer">
-              <i data-lucide="info" class="w-4 h-4"></i>
-            </button>
-            <div class="bui-stat-hint-tip" role="tooltip">Total incoming funds received this period (excluding internal transfers).</div>
-          </div>
-        </div>
-        <div class="flex flex-col gap-0.5 px-2 pt-2.5 pb-3.5">
-          <p class="truncate text-xs font-semibold text-[#6F7C6B]">Total income</p>
-          <p id="cardTotalIncome" class="text-2xl sm:text-[26px] font-bold text-[#352116] tabular-nums tracking-tight whitespace-nowrap leading-tight">0 ₫</p>
-        </div>
-        <div class="bui-stat-band">
-          <p id="cardIncomeCount" class="truncate text-xs text-[#6F7C6B] font-medium">From last month</p>
-          <span id="cardIncomeDeltaPill" class="bui-stat-delta bui-delta-neutral">0%</span>
-        </div>
-      </section>
-
-      <!-- 3. Net Balance -->
-      <section class="bui-stat-card">
-        <div class="flex w-full items-start justify-between gap-2.5 p-2">
-          <span class="bui-stat-tile bui-stat-tile-blue">
-            <i data-lucide="wallet" class="w-5 h-5"></i>
-          </span>
           <div class="bui-stat-hint-wrap">
             <button type="button" onclick="this.parentElement.classList.toggle('is-open')" aria-label="About Balance" class="w-5 h-5 rounded-full text-[#9BA09B] hover:text-[#352116] flex items-center justify-center transition cursor-pointer">
               <i data-lucide="info" class="w-4 h-4"></i>
@@ -638,16 +587,14 @@
             <div class="bui-stat-hint-tip" role="tooltip">Net cashflow balance remaining after subtracting expenses from income.</div>
           </div>
         </div>
-        <div class="flex flex-col gap-0.5 px-2 pt-2.5 pb-3.5">
-          <p class="truncate text-xs font-semibold text-[#6F7C6B]">Net balance</p>
-          <p id="cardNetBalance" class="text-2xl sm:text-[26px] font-bold text-[#352116] tabular-nums tracking-tight whitespace-nowrap leading-tight">0 ₫</p>
+        <div class="px-2 sm:px-3 pt-1 pb-4">
+          <p id="cardNetBalance" class="text-3xl sm:text-[40px] font-bold text-[#352116] tabular-nums tracking-tight whitespace-nowrap leading-tight">0 ₫</p>
         </div>
         <div class="bui-stat-band">
-          <p id="cardBalanceCaption" class="truncate text-xs text-[#6F7C6B] font-medium">Savings rate</p>
+          <p id="cardBalanceCaption" class="truncate text-xs sm:text-sm text-[#6F7C6B] font-medium">Savings rate</p>
           <span id="cardSavingsDeltaPill" class="bui-stat-delta bui-delta-lime"><span id="cardSavingsRate">0%</span></span>
         </div>
       </section>
-
     </div>
 
     <!-- ================= CHARTS SECTION ================= -->
@@ -915,67 +862,108 @@
 
     <!-- ================= SECTION 2: PLANNER (Tasks & Habits) ================= -->
     <section id="section-todos" class="space-y-6 hidden">
-      <!-- Minimalist Segmented Pill Switcher (Tasks | Habits) -->
-      <div class="flex items-center justify-center -mt-1 mb-2">
-        <div class="inline-flex p-1 bg-[#F2E4DC] rounded-2xl border border-[#BABDB2] gap-1 shadow-2xs">
-          <button onclick="switchPlannerSubTab('todos')" id="subtabBtnTodos" class="flex items-center gap-1.5 px-4 py-1.5 rounded-xl text-xs font-bold transition cursor-pointer bg-[#FFF9F6] text-[#3E5247] shadow-2xs border border-[#BABDB2]/80">
-            <i data-lucide="check-square" class="w-3.5 h-3.5 text-[#6F7C6B]"></i>
-            <span>Tasks</span>
-          </button>
-          <button onclick="switchPlannerSubTab('habits')" id="subtabBtnHabits" class="flex items-center gap-1.5 px-4 py-1.5 rounded-xl text-xs font-medium transition cursor-pointer text-[#6F7C6B] hover:text-[#352116]">
-            <i data-lucide="flame" class="w-3.5 h-3.5"></i>
-            <span>Habits</span>
-          </button>
+      <!-- Top 4-Card KPI Row: Card 1 = Tasks/Habits Switcher, Cards 2-4 = Active Mode KPIs -->
+      <div class="grid grid-cols-1 lg:grid-cols-4 gap-4 sm:gap-5">
+        <!-- Card 1: View Switcher (Tasks | Habits) -->
+        <div class="bg-[#FFF9F6] p-5 sm:p-6 rounded-2xl border border-[#BABDB2] shadow-2xs card-hover flex flex-col justify-between gap-3">
+          <div class="flex items-center justify-between">
+            <span class="text-xs font-bold text-[#6F7C6B] uppercase tracking-wider">Planner</span>
+            <div class="w-9 h-9 rounded-full pastel-sage flex items-center justify-center">
+              <i data-lucide="layers" class="w-4 h-4"></i>
+            </div>
+          </div>
+          <div class="grid grid-cols-2 gap-1.5 p-1 bg-[#F2E4DC] rounded-2xl border border-[#BABDB2]/80">
+            <button onclick="switchPlannerSubTab('todos')" id="subtabBtnTodos" class="flex items-center justify-center gap-1.5 px-3 py-2 rounded-xl text-xs font-bold transition cursor-pointer bg-[#FFF9F6] text-[#3E5247] shadow-2xs border border-[#BABDB2]/80">
+              <i data-lucide="check-square" class="w-3.5 h-3.5 text-[#6F7C6B]"></i>
+              <span>Tasks</span>
+            </button>
+            <button onclick="switchPlannerSubTab('habits')" id="subtabBtnHabits" class="flex items-center justify-center gap-1.5 px-3 py-2 rounded-xl text-xs font-medium transition cursor-pointer text-[#6F7C6B] hover:text-[#352116]">
+              <i data-lucide="flame" class="w-3.5 h-3.5"></i>
+              <span>Habits</span>
+            </button>
+          </div>
+        </div>
+
+        <!-- Cards 2-4 (Tasks Mode KPIs) -->
+        <div id="plannerTodosKpis" class="lg:col-span-3 grid grid-cols-1 md:grid-cols-3 gap-4 sm:gap-5">
+          <!-- Today Completion -->
+          <div class="bg-[#FFF9F6] p-5 sm:p-6 rounded-2xl border border-[#BABDB2] shadow-2xs card-hover flex flex-col justify-between">
+            <div class="flex items-center justify-between mb-3">
+              <span class="text-xs font-bold text-[#6F7C6B] uppercase tracking-wider">Completion</span>
+              <div class="w-10 h-10 rounded-full pastel-mint flex items-center justify-center">
+                <i data-lucide="check-circle-2" class="w-5 h-5"></i>
+              </div>
+            </div>
+            <div class="text-2xl sm:text-[28px] font-extrabold text-[#352116] tabular-nums tracking-tight my-1" id="todoKpiTodayRate">0%</div>
+            <div class="mt-3 space-y-1.5">
+              <div class="flex items-center justify-between text-xs text-[#6F7C6B] font-semibold">
+                <span id="todoKpiTodayCount">0 / 0 today</span>
+              </div>
+              <div class="w-full bg-[#F2E4DC] rounded-full h-1.5 overflow-hidden">
+                <div id="todoKpiProgressBar" class="bg-[#526F5D] h-1.5 rounded-full transition-all duration-500" style="width: 0%"></div>
+              </div>
+            </div>
+          </div>
+
+          <!-- Urgent Tasks -->
+          <div class="bg-[#FFF9F6] p-5 sm:p-6 rounded-2xl border border-[#BABDB2] shadow-2xs card-hover flex flex-col justify-between">
+            <div class="flex items-center justify-between mb-3">
+              <span class="text-xs font-bold text-[#6F7C6B] uppercase tracking-wider">Urgent</span>
+              <div class="w-10 h-10 rounded-full pastel-coral flex items-center justify-center">
+                <i data-lucide="alert-circle" class="w-5 h-5"></i>
+              </div>
+            </div>
+            <div class="text-2xl sm:text-[28px] font-extrabold text-[#C25E3A] tabular-nums tracking-tight my-1" id="todoKpiUrgentCount">0</div>
+          </div>
+
+          <!-- Week Completed Velocity -->
+          <div class="bg-[#FFF9F6] p-5 sm:p-6 rounded-2xl border border-[#BABDB2] shadow-2xs card-hover flex flex-col justify-between">
+            <div class="flex items-center justify-between mb-3">
+              <span class="text-xs font-bold text-[#6F7C6B] uppercase tracking-wider">7d Done</span>
+              <div class="w-10 h-10 rounded-full pastel-amber flex items-center justify-center">
+                <i data-lucide="trending-up" class="w-5 h-5"></i>
+              </div>
+            </div>
+            <div class="text-2xl sm:text-[28px] font-extrabold text-[#352116] tabular-nums tracking-tight my-1" id="todoKpiWeekDone">0</div>
+          </div>
+        </div>
+
+        <!-- Cards 2-4 (Habits Mode KPIs) -->
+        <div id="plannerHabitsKpis" class="lg:col-span-3 grid grid-cols-1 md:grid-cols-3 gap-4 sm:gap-5 hidden">
+          <div class="bg-[#FFF9F6] p-5 sm:p-6 rounded-2xl border border-[#BABDB2] shadow-2xs card-hover flex flex-col justify-between">
+            <div class="flex items-center justify-between mb-3">
+              <span class="text-xs font-bold text-[#6F7C6B] uppercase tracking-wider">Best Streak</span>
+              <div class="w-10 h-10 rounded-full pastel-amber flex items-center justify-center">
+                <i data-lucide="flame" class="w-5 h-5"></i>
+              </div>
+            </div>
+            <div class="text-2xl sm:text-[28px] font-extrabold text-[#352116] tabular-nums tracking-tight my-1" id="habitKpiMaxStreak">0 days</div>
+          </div>
+
+          <div class="bg-[#FFF9F6] p-5 sm:p-6 rounded-2xl border border-[#BABDB2] shadow-2xs card-hover flex flex-col justify-between">
+            <div class="flex items-center justify-between mb-3">
+              <span class="text-xs font-bold text-[#6F7C6B] uppercase tracking-wider">Today</span>
+              <div class="w-10 h-10 rounded-full pastel-mint flex items-center justify-center">
+                <i data-lucide="calendar-check" class="w-5 h-5"></i>
+              </div>
+            </div>
+            <div class="text-2xl sm:text-[28px] font-extrabold text-[#352116] tabular-nums tracking-tight my-1" id="habitKpiTodayDone">0 / 0</div>
+          </div>
+
+          <div class="bg-[#FFF9F6] p-5 sm:p-6 rounded-2xl border border-[#BABDB2] shadow-2xs card-hover flex flex-col justify-between">
+            <div class="flex items-center justify-between mb-3">
+              <span class="text-xs font-bold text-[#6F7C6B] uppercase tracking-wider">7d Rate</span>
+              <div class="w-10 h-10 rounded-full pastel-olive flex items-center justify-center">
+                <i data-lucide="activity" class="w-5 h-5"></i>
+              </div>
+            </div>
+            <div class="text-2xl sm:text-[28px] font-extrabold text-[#352116] tabular-nums tracking-tight my-1" id="habitKpiConsistency">0%</div>
+          </div>
         </div>
       </div>
 
       <!-- SUB-VIEW 1: TODOS (Tasks) -->
       <div id="plannerTodosView" class="space-y-6">
-      <!-- 3 KPI Cards -->
-      <div class="grid grid-cols-1 md:grid-cols-3 gap-4 sm:gap-5">
-        <!-- Today Completion -->
-        <div class="bg-[#FFF9F6] p-5 sm:p-6 rounded-2xl border border-[#BABDB2] shadow-2xs card-hover flex flex-col justify-between">
-          <div class="flex items-center justify-between mb-3">
-            <span class="text-xs font-bold text-[#6F7C6B] uppercase tracking-wider">Completion</span>
-            <div class="w-10 h-10 rounded-full pastel-mint flex items-center justify-center">
-              <i data-lucide="check-circle-2" class="w-5 h-5"></i>
-            </div>
-          </div>
-          <div class="text-2xl sm:text-[28px] font-extrabold text-[#352116] tabular-nums tracking-tight my-1" id="todoKpiTodayRate">0%</div>
-          <div class="mt-3 space-y-1.5">
-            <div class="flex items-center justify-between text-xs text-[#6F7C6B] font-semibold">
-              <span id="todoKpiTodayCount">0 / 0 today</span>
-            </div>
-            <div class="w-full bg-[#F2E4DC] rounded-full h-1.5 overflow-hidden">
-              <div id="todoKpiProgressBar" class="bg-[#526F5D] h-1.5 rounded-full transition-all duration-500" style="width: 0%"></div>
-            </div>
-          </div>
-        </div>
-
-        <!-- Urgent Tasks -->
-        <div class="bg-[#FFF9F6] p-5 sm:p-6 rounded-2xl border border-[#BABDB2] shadow-2xs card-hover flex flex-col justify-between">
-          <div class="flex items-center justify-between mb-3">
-            <span class="text-xs font-bold text-[#6F7C6B] uppercase tracking-wider">Urgent</span>
-            <div class="w-10 h-10 rounded-full pastel-coral flex items-center justify-center">
-              <i data-lucide="alert-circle" class="w-5 h-5"></i>
-            </div>
-          </div>
-          <div class="text-2xl sm:text-[28px] font-extrabold text-[#C25E3A] tabular-nums tracking-tight my-1" id="todoKpiUrgentCount">0</div>
-          
-        </div>
-
-        <!-- Week Completed Velocity -->
-        <div class="bg-[#FFF9F6] p-5 sm:p-6 rounded-2xl border border-[#BABDB2] shadow-2xs card-hover flex flex-col justify-between">
-          <div class="flex items-center justify-between mb-3">
-            <span class="text-xs font-bold text-[#6F7C6B] uppercase tracking-wider">7d Done</span>
-            <div class="w-10 h-10 rounded-full pastel-amber flex items-center justify-center">
-              <i data-lucide="trending-up" class="w-5 h-5"></i>
-            </div>
-          </div>
-          <div class="text-2xl sm:text-[28px] font-extrabold text-[#352116] tabular-nums tracking-tight my-1" id="todoKpiWeekDone">0</div>
-          
-        </div>
-      </div>
 
       <!-- Tracking Charts Section (Chart.js) -->
       <div class="grid grid-cols-1 lg:grid-cols-12 gap-4">
@@ -1049,41 +1037,6 @@
 
       <!-- SUB-VIEW 2: HABITS -->
       <div id="plannerHabitsView" class="space-y-6 hidden">
-      <!-- 3 KPI Cards -->
-      <div class="grid grid-cols-1 md:grid-cols-3 gap-4 sm:gap-5">
-        <div class="bg-[#FFF9F6] p-5 sm:p-6 rounded-2xl border border-[#BABDB2] shadow-2xs card-hover flex flex-col justify-between">
-          <div class="flex items-center justify-between mb-3">
-            <span class="text-xs font-bold text-[#6F7C6B] uppercase tracking-wider">Best Streak</span>
-            <div class="w-10 h-10 rounded-full pastel-amber flex items-center justify-center">
-              <i data-lucide="flame" class="w-5 h-5"></i>
-            </div>
-          </div>
-          <div class="text-2xl sm:text-[28px] font-extrabold text-[#352116] tabular-nums tracking-tight my-1" id="habitKpiMaxStreak">0 days</div>
-          
-        </div>
-
-        <div class="bg-[#FFF9F6] p-5 sm:p-6 rounded-2xl border border-[#BABDB2] shadow-2xs card-hover flex flex-col justify-between">
-          <div class="flex items-center justify-between mb-3">
-            <span class="text-xs font-bold text-[#6F7C6B] uppercase tracking-wider">Today</span>
-            <div class="w-10 h-10 rounded-full pastel-mint flex items-center justify-center">
-              <i data-lucide="calendar-check" class="w-5 h-5"></i>
-            </div>
-          </div>
-          <div class="text-2xl sm:text-[28px] font-extrabold text-[#352116] tabular-nums tracking-tight my-1" id="habitKpiTodayDone">0 / 0</div>
-          
-        </div>
-
-        <div class="bg-[#FFF9F6] p-5 sm:p-6 rounded-2xl border border-[#BABDB2] shadow-2xs card-hover flex flex-col justify-between">
-          <div class="flex items-center justify-between mb-3">
-            <span class="text-xs font-bold text-[#6F7C6B] uppercase tracking-wider">7d Rate</span>
-            <div class="w-10 h-10 rounded-full pastel-olive flex items-center justify-center">
-              <i data-lucide="activity" class="w-5 h-5"></i>
-            </div>
-          </div>
-          <div class="text-2xl sm:text-[28px] font-extrabold text-[#352116] tabular-nums tracking-tight my-1" id="habitKpiConsistency">0%</div>
-          
-        </div>
-      </div>
 
       <!-- BoardUI Contributions Card: Daily Habit Completions Heat Grid -->
       <div id="habitContribCardMount" class="w-full"></div>
@@ -1557,22 +1510,25 @@
         </div>
       </div>
 
-      <!-- 7-Day Health History -->
+      <!-- 7-Day Health History (Clean Compact View) -->
       <div class="bg-[#FFF9F6] p-5 rounded-2xl border border-[#BABDB2] shadow-2xs space-y-3">
-        <h3 class="text-sm font-extrabold text-[#352116]">Recent Health History</h3>
+        <div class="flex items-center justify-between gap-2">
+          <h3 class="text-sm font-extrabold text-[#352116]">Recent Health History</h3>
+          <button type="button" id="healthHistoryExpandBtn" onclick="toggleHealthHistoryExpand()" class="hidden px-2.5 py-1 rounded-xl text-[11px] font-semibold text-[#6F7C6B] hover:text-[#352116] hover:bg-[#F2E4DC] transition cursor-pointer">Show all</button>
+        </div>
         <div class="overflow-x-auto">
           <table class="w-full text-xs text-left border-collapse">
             <thead>
-              <tr class="border-b border-[#BABDB2] text-[#6F7C6B]">
-                <th class="py-2 pr-3 font-bold">Date</th>
-                <th class="py-2 pr-3 font-bold">Score</th>
-                <th class="py-2 pr-3 font-bold">Steps</th>
-                <th class="py-2 pr-3 font-bold">Sleep</th>
-                <th class="py-2 pr-3 font-bold">Heart Rate</th>
-                <th class="py-2 font-bold">Calories</th>
+              <tr class="border-b border-[#BABDB2]/70 text-[11px] text-[#6F7C6B]">
+                <th class="py-2 pr-3 font-semibold">Date</th>
+                <th class="py-2 pr-3 font-semibold">Score</th>
+                <th class="py-2 pr-3 font-semibold">Steps</th>
+                <th class="py-2 pr-3 font-semibold">Sleep</th>
+                <th class="py-2 pr-3 font-semibold">HR</th>
+                <th class="py-2 font-semibold text-right">Calories</th>
               </tr>
             </thead>
-            <tbody id="healthHistoryTableBody" class="divide-y divide-[#BABDB2]/40 text-[#352116]">
+            <tbody id="healthHistoryTableBody" class="divide-y divide-[#BABDB2]/30 text-[#352116] tabular-nums">
               <tr><td colspan="6" class="py-3 text-[#9BA59D]">Loading...</td></tr>
             </tbody>
           </table>
@@ -2220,11 +2176,15 @@
   <aside id="aiChatDrawer" class="ai-chat-drawer" aria-label="AI Assistant">
     <div class="shrink-0 flex items-center justify-between gap-2 px-4 py-3.5 border-b border-[#BABDB2]/70">
       <div class="flex items-center gap-2.5 min-w-0">
-        <div class="w-8 h-8 rounded-full hero-forest-card flex items-center justify-center shrink-0">
-          <i data-lucide="sparkles" class="w-4 h-4"></i>
+        <div class="w-9 h-9 rounded-xl border border-[#BABDB2] bg-[#FFFFFF] flex items-center justify-center shrink-0 shadow-2xs overflow-hidden ai-static-eye-cube" aria-hidden="true">
+          <svg class="w-full h-full block" viewBox="0 0 100 100">
+            <rect x="0" y="0" width="100" height="100" rx="24" ry="24" fill="currentColor" class="text-[#FFFFFF] dark:text-[#262626]" />
+            <rect x="31.75" y="38.75" width="13.5" height="22.5" rx="6.75" class="ai-static-eye-pupil" />
+            <rect x="54.75" y="38.75" width="13.5" height="22.5" rx="6.75" class="ai-static-eye-pupil" />
+          </svg>
         </div>
         <div class="min-w-0">
-          <div class="text-sm font-extrabold text-[#352116] truncate leading-tight">Life Hub AI</div>
+          <div class="text-sm font-extrabold text-[#352116] truncate leading-tight">Tiểu Cường</div>
           <div class="text-[10px] font-semibold text-[#526F5D] leading-tight">Connected</div>
         </div>
       </div>
@@ -2370,6 +2330,10 @@
 
         <!-- Cloud Sync & Danger Zone -->
         <div class="pt-2 border-t border-[#BABDB2]/60 flex items-center justify-between gap-2 flex-wrap">
+          <button type="button" id="settingsThemeToggleBtn" onclick="toggleWarmDarkMode(event)" class="px-3 py-1.5 text-xs font-bold rounded-xl bg-[#F2E4DC] text-[#352116] border border-[#BABDB2] hover:bg-[#E7D8CE] transition flex items-center gap-1.5 cursor-pointer">
+            <span id="settingsThemeIcon">🌙</span>
+            <span id="settingsThemeLabel">Dark Mode</span>
+          </button>
           <button type="button" onclick="triggerCloudSyncNow()" class="px-3 py-1.5 text-xs font-bold rounded-xl bg-[#F2E4DC] text-[#3E5247] hover:bg-[#E7D8CE] transition flex items-center gap-1.5 cursor-pointer">
             <i data-lucide="cloud" class="w-3.5 h-3.5"></i>
             <span>Sync Cloud Gist</span>
@@ -2989,19 +2953,19 @@
   <!-- Application Logic -->
   <script src="/static/js/context_meter.js?v=1.0.0"></script>
   <script src="/static/js/bencho_otp.js?v=1.0.2"></script>
-  <script src="/static/js/app.js?v=3.9.8"></script>
-  <script src="/static/js/life_hub.js?v=3.13.0"></script>
+  <script src="/static/js/app.js?v=3.9.9"></script>
+  <script src="/static/js/life_hub.js?v=3.14.0"></script>
   <script src="/static/js/realtime_sync.js?v=1.0.0"></script>
-  <script src="/static/js/calendar_budgets.js?v=3.9.0"></script>
+  <script src="/static/js/calendar_budgets.js?v=3.9.1"></script>
   <script src="/static/js/hust_academic.js?v=3.9.2"></script>
   <script src="/static/js/location_tracker.js?v=1.0.5"></script>
   <script src="/static/js/journal_timeline.js?v=1.0.0"></script>
   <script src="/static/js/exam_countdown.js?v=1.0.1"></script>
-  <script src="/static/js/health_sync.js?v=2.5.4"></script>
+  <script src="/static/js/health_sync.js?v=2.5.5"></script>
   <script src="/static/js/english_tracker.js?v=3.6.3"></script>
   <script src="/static/js/system_health.js"></script>
   <script src="/static/js/overview_bootstrap.js"></script>
-  <script src="/static/js/ai_chat_drawer.js?v=1.0.2"></script>
+  <script src="/static/js/ai_chat_drawer.js?v=1.0.3"></script>
   <script>
     if ('serviceWorker' in navigator) {
       window.addEventListener('load', () => {

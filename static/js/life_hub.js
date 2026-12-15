@@ -1,6 +1,6 @@
 
 // Global App Font Family matching Vintage Editorial System
-const APP_FONT_FAMILY = "'Plus Jakarta Sans', -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, 'Helvetica Neue', Arial, sans-serif";
+const APP_FONT_FAMILY = "-apple-system, BlinkMacSystemFont, 'SF Pro Display', 'SF Pro Text', 'Helvetica Neue', Arial, sans-serif";
 if (typeof Chart !== 'undefined' && Chart.defaults) {
   Chart.defaults.font.family = APP_FONT_FAMILY;
 }
@@ -60,21 +60,21 @@ function _renderSidebarWaveSvg(notchY) {
   const sbRect = sidebar.getBoundingClientRect();
   const inRect = inner.getBoundingClientRect();
   const H = Math.max(200, Math.round(sbRect.height || window.innerHeight));
-  const W = Math.max(60, Math.round(sbRect.width || 62));
+  const W = Math.max(70, Math.round(sbRect.width || 74));
   if (sbRect.width < 10) return;
 
   svg.setAttribute('viewBox', `0 0 ${W} ${H}`);
 
-  // Capsule bounds relative to #appSidebar (cx = 33, width = 42, r = 21)
+  // Capsule bounds relative to #appSidebar (cx = 37, width = 50, r = 25)
   const xL = 12;
-  const xR = 54;
-  const r = 21;
-  const R = 22;
+  const xR = 62;
+  const r = 25;
+  const R = 25;
   const rf = 12;
-  const fdx = 60 - (xR - rf); // 18px
-  const dy = Math.sqrt((R + rf) * (R + rf) - fdx * fdx); // 28.844px
+  const fdx = 68 - (xR - rf); // 18px
+  const dy = Math.sqrt((R + rf) * (R + rf) - fdx * fdx); // 32.326px
   const ratio = R / (R + rf);
-  const txL = (60 - fdx * ratio).toFixed(2);
+  const txL = (68 - fdx * ratio).toFixed(2);
   const tyOff = dy * ratio;
 
   const topY = Math.max(6, inRect.top - sbRect.top);
@@ -539,12 +539,125 @@ function renderUiverseCheckboxHtml({ checked = false, onchange = '', title = '',
 
 const habitToggleLock = new Set();
 const todoToggleLock = new Set();
+const _habitSyncQueues = new Map();
 
-async function toggleHabitLogWithFeedback(event, habitId, date) {
+function _recomputeHabitMetricsAndPatchDom(habitId, dateStr) {
+  const data = lifeState.lastHabitsData || lifeState.lastHabitData;
+  if (!data || !Array.isArray(data.habits)) return null;
+  const h = data.habits.find((x) => x.id === habitId);
+  if (!h) return null;
+
+  const daysInMonth = data.days_in_month || 30;
+  const todayStr = data.today_str || getLocalTodayIso();
+  const ws = (h.month_days || []).find((d) => d.date === dateStr);
+  const prevDone = ws ? Boolean(ws.completed) : Boolean(h.completed_today);
+  const nextDone = !prevDone;
+  const delta = nextDone ? 1 : -1;
+
+  if (ws) ws.completed = nextDone;
+  if (dateStr === todayStr) h.completed_today = nextDone;
+  h.month_completed_count = Math.max(0, (Number(h.month_completed_count) || 0) + delta);
+  h.streak = Math.max(0, (Number(h.streak) || 0) + delta);
+  h.best_streak = Math.max(Number(h.best_streak) || 0, h.streak);
+
+  if (data.chart && data.chart.daily_counts && typeof data.chart.daily_counts === 'object') {
+    data.chart.daily_counts[dateStr] = Math.max(0, (Number(data.chart.daily_counts[dateStr]) || 0) + delta);
+  }
+  if (data.chart && Array.isArray(data.chart.completed) && Array.isArray(h.month_days)) {
+    const dayIdx = h.month_days.findIndex((d) => d.date === dateStr);
+    if (dayIdx >= 0 && dayIdx < data.chart.completed.length) {
+      data.chart.completed[dayIdx] = Math.max(0, (Number(data.chart.completed[dayIdx]) || 0) + delta);
+    }
+  }
+
+  // Synchronously update KPIs (0ms UI responsiveness)
+  let doneToday = 0;
+  let totalChecks = 0;
+  const possibleChecks = data.habits.length * daysInMonth;
+  data.habits.forEach((item) => {
+    if (item.completed_today) doneToday++;
+    totalChecks += (Number(item.month_completed_count) || 0);
+  });
+  const consistencyRate = possibleChecks > 0 ? Math.round((totalChecks / possibleChecks) * 100) : 0;
+
+  let maxStreak = 0;
+  if (data.chart && Array.isArray(data.chart.completed) && data.habits.length > 0) {
+    let curRun = 0;
+    data.chart.completed.forEach((cnt) => {
+      if ((cnt / data.habits.length) >= 0.75) {
+        curRun++;
+        if (curRun > maxStreak) maxStreak = curRun;
+      } else {
+        curRun = 0;
+      }
+    });
+    data.discipline_max_streak = maxStreak;
+  } else {
+    maxStreak = typeof data.discipline_max_streak === 'number' ? data.discipline_max_streak : 0;
+  }
+
+  const maxStreakElem = document.getElementById('habitKpiMaxStreak');
+  const todayDoneElem = document.getElementById('habitKpiTodayDone');
+  const consistencyElem = document.getElementById('habitKpiConsistency');
+  if (maxStreakElem) maxStreakElem.textContent = `${maxStreak} days`;
+  if (todayDoneElem) todayDoneElem.textContent = `${doneToday} / ${data.habits.length}`;
+  if (consistencyElem) {
+    consistencyElem.dataset.animValue = String(consistencyRate);
+    consistencyElem.textContent = `${consistencyRate}%`;
+  }
+
+  // Patch the specific Habit Card DOM without replacing the animated checkbox element
+  const card = document.getElementById(`habitCard_${habitId}`);
+  if (card) {
+    const rate = Math.round(((h.month_completed_count || 0) / daysInMonth) * 100);
+    const progCountEl = card.querySelector(`[data-habit-progress-count="${habitId}"]`);
+    const progPctEl = card.querySelector(`[data-habit-progress-pct="${habitId}"]`);
+    const progBarEl = card.querySelector(`[data-habit-progress-bar="${habitId}"]`);
+    const streakEl = card.querySelector(`[data-habit-streak="${habitId}"]`);
+    const bestEl = card.querySelector(`[data-habit-best="${habitId}"]`);
+    const monthSummaryEl = card.querySelector(`[data-habit-month-summary="${habitId}"]`);
+    if (progCountEl) progCountEl.textContent = `${h.month_completed_count || 0} / ${daysInMonth}`;
+    if (progPctEl) progPctEl.textContent = `${rate}%`;
+    if (progBarEl) progBarEl.style.width = `${rate}%`;
+    if (streakEl) streakEl.innerHTML = `<i data-lucide="flame" class="w-3.5 h-3.5 fill-[#D05D0A]"></i> ${h.streak} day streak`;
+    if (bestEl) bestEl.textContent = `Best: ${h.best_streak} days`;
+    if (monthSummaryEl) monthSummaryEl.textContent = `${h.month_completed_count || 0}/${daysInMonth} days`;
+
+    if (dateStr === todayStr) {
+      const cbx = card.querySelector('input[type="checkbox"]');
+      if (cbx && cbx.checked !== nextDone) cbx.checked = nextDone;
+      const lblWrap = cbx ? cbx.closest('.uiverse-cbx-wrap') : null;
+      if (lblWrap) {
+        const textSpan = lblWrap.querySelector('span:last-child');
+        if (textSpan) textSpan.textContent = nextDone ? 'Done today' : 'Check in';
+        lblWrap.classList.toggle('text-[#3E5247]', nextDone);
+        lblWrap.classList.toggle('text-[#6F7C6B]', !nextDone);
+      }
+      const weekBtn = card.querySelector(`[data-habit-week-btn="${habitId}_${dateStr}"]`);
+      if (weekBtn) {
+        weekBtn.className = `flex flex-col items-center justify-center py-1 px-0.5 rounded-xl ${nextDone ? 'bg-[#6F7C6B] text-white shadow-2xs' : 'border-2 border-[#6F7C6B] bg-[#FFF9F6] text-[#6F7C6B]'} cursor-pointer transition select-none hover:scale-105 active:scale-95`;
+        const iconEl = weekBtn.querySelector('svg, i[data-lucide]');
+        if (iconEl) iconEl.outerHTML = `<i data-lucide="${nextDone ? 'check' : 'plus'}" class="w-3 h-3 mt-0.5 stroke-[2.5]"></i>`;
+      }
+      const monthBtn = card.querySelector(`[data-habit-month-btn="${habitId}_${dateStr}"]`);
+      if (monthBtn) {
+        monthBtn.className = `flex items-center justify-center rounded-lg ${nextDone ? 'bg-[#6F7C6B] text-white shadow-2xs' : 'border border-[#6F7C6B] bg-[#FFF9F6] text-[#6F7C6B] hover:border-[#3E5247]'} cursor-pointer select-none h-6 text-[10px] font-bold transition`;
+        const iconEl = monthBtn.querySelector('svg, i[data-lucide]');
+        if (iconEl) iconEl.outerHTML = nextDone ? '<i data-lucide="check" class="w-2.5 h-2.5 ml-0.5 stroke-[3]"></i>' : '<i data-lucide="plus" class="w-2.5 h-2.5 ml-0.5 opacity-70"></i>';
+      }
+      if (window.lucide) lucide.createIcons({ root: card });
+    }
+  }
+
+  // Re-render BoardUI Contributions heatmap immediately
+  if (data.chart) {
+    renderHabitAreaChart(data.chart, data);
+  }
+  return { prevDone, nextDone };
+}
+
+function toggleHabitLogWithFeedback(event, habitId, date) {
   const lockKey = `${habitId}_${date}`;
-  if (habitToggleLock.has(lockKey)) return;
-  habitToggleLock.add(lockKey);
-
   const btn = event ? event.currentTarget : null;
   triggerHaptic([20, 30, 40]);
   playTickSound();
@@ -553,18 +666,28 @@ async function toggleHabitLogWithFeedback(event, habitId, date) {
     triggerDopamineCheck(btn, event?.clientX, event?.clientY);
   }
 
-  try {
-    await Promise.all([
-      toggleHabitLog(habitId, date),
-      new Promise((r) => setTimeout(r, 380)),
-    ]);
-  } catch (err) {
-    showToast(err.message, 'error');
-  } finally {
-    setTimeout(() => {
-      habitToggleLock.delete(lockKey);
-    }, 280);
-  }
+  // Apply optimistic update synchronously at 0ms
+  const snap = _recomputeHabitMetricsAndPatchDom(habitId, date);
+
+  // Serialize network POSTs per habit+date so rapid taps settle cleanly without dropping clicks
+  const prevChain = _habitSyncQueues.get(lockKey) || Promise.resolve();
+  const nextChain = prevChain.then(async () => {
+    try {
+      await toggleHabitLog(habitId, date, { skipReload: true });
+    } catch (err) {
+      // Revert optimistic state on error
+      if (snap) _recomputeHabitMetricsAndPatchDom(habitId, date);
+      loadHabits();
+    } finally {
+      if (_habitSyncQueues.get(lockKey) === nextChain) {
+        _habitSyncQueues.delete(lockKey);
+        if (typeof window.invalidateBootstrapCache === 'function') window.invalidateBootstrapCache();
+        loadDashboard();
+      }
+    }
+  });
+  _habitSyncQueues.set(lockKey, nextChain);
+  return nextChain;
 }
 
 async function toggleTodoWithFeedback(event, id) {
@@ -578,14 +701,11 @@ async function toggleTodoWithFeedback(event, id) {
   playTickSound();
 
   try {
-    await new Promise((r) => setTimeout(r, 360));
     await toggleTodo(id);
   } catch (err) {
     showToast(err.message, 'error');
   } finally {
-    setTimeout(() => {
-      todoToggleLock.delete(id);
-    }, 280);
+    todoToggleLock.delete(id);
   }
 }
 
@@ -676,6 +796,8 @@ function switchPlannerSubTab(sub) {
   lifeState.plannerSubTab = target;
   const tView = document.getElementById('plannerTodosView');
   const hView = document.getElementById('plannerHabitsView');
+  const tKpis = document.getElementById('plannerTodosKpis');
+  const hKpis = document.getElementById('plannerHabitsKpis');
   const tBtn = document.getElementById('subtabBtnTodos');
   const hBtn = document.getElementById('subtabBtnHabits');
   const btnNewTodo = document.getElementById('headerBtnNewTodo');
@@ -686,8 +808,10 @@ function switchPlannerSubTab(sub) {
   if (target === 'todos') {
     if (tView) tView.classList.remove('hidden');
     if (hView) hView.classList.add('hidden');
-    if (tBtn) tBtn.className = 'flex items-center gap-1.5 px-4 py-1.5 rounded-xl text-xs font-bold transition cursor-pointer bg-[#FFF9F6] text-[#3E5247] shadow-2xs border border-[#BABDB2]/80';
-    if (hBtn) hBtn.className = 'flex items-center gap-1.5 px-4 py-1.5 rounded-xl text-xs font-medium transition cursor-pointer text-[#6F7C6B] hover:text-[#352116]';
+    if (tKpis) tKpis.classList.remove('hidden');
+    if (hKpis) hKpis.classList.add('hidden');
+    if (tBtn) tBtn.className = 'flex items-center justify-center gap-1.5 px-3 py-2 rounded-xl text-xs font-bold transition cursor-pointer bg-[#FFF9F6] text-[#3E5247] shadow-2xs border border-[#BABDB2]/80';
+    if (hBtn) hBtn.className = 'flex items-center justify-center gap-1.5 px-3 py-2 rounded-xl text-xs font-medium transition cursor-pointer text-[#6F7C6B] hover:text-[#352116]';
     if (btnNewTodo) {
       btnNewTodo.classList.remove('hidden');
       btnNewTodo.classList.add('md:inline-flex');
@@ -707,8 +831,10 @@ function switchPlannerSubTab(sub) {
   } else {
     if (tView) tView.classList.add('hidden');
     if (hView) hView.classList.remove('hidden');
-    if (hBtn) hBtn.className = 'flex items-center gap-1.5 px-4 py-1.5 rounded-xl text-xs font-bold transition cursor-pointer bg-[#FFF9F6] text-[#3E5247] shadow-2xs border border-[#BABDB2]/80';
-    if (tBtn) tBtn.className = 'flex items-center gap-1.5 px-4 py-1.5 rounded-xl text-xs font-medium transition cursor-pointer text-[#6F7C6B] hover:text-[#352116]';
+    if (tKpis) tKpis.classList.add('hidden');
+    if (hKpis) hKpis.classList.remove('hidden');
+    if (hBtn) hBtn.className = 'flex items-center justify-center gap-1.5 px-3 py-2 rounded-xl text-xs font-bold transition cursor-pointer bg-[#FFF9F6] text-[#3E5247] shadow-2xs border border-[#BABDB2]/80';
+    if (tBtn) tBtn.className = 'flex items-center justify-center gap-1.5 px-3 py-2 rounded-xl text-xs font-medium transition cursor-pointer text-[#6F7C6B] hover:text-[#352116]';
     if (btnNewTodo) {
       btnNewTodo.classList.remove('md:inline-flex');
       btnNewTodo.classList.add('hidden');
@@ -839,6 +965,11 @@ function switchLifeTab(tabName) {
   // Pre-fetch active tab data with immediate skeleton fallback
   if (tabName === 'dashboard') {
     loadDashboard();
+  } else if (tabName === 'finance') {
+    if (typeof window.ensureFinanceLoaded === 'function') {
+      const needsLoad = (typeof state === 'undefined') || !state.financeLoaded;
+      window.ensureFinanceLoaded(needsLoad);
+    }
   } else if (tabName === 'subscriptions') {
     loadSubscriptions();
   } else if (tabName === 'calendar') {
@@ -2408,7 +2539,7 @@ function renderHabits(data) {
 
       if (isToday) {
         return `
-          <button onclick="toggleHabitLogWithFeedback(event, ${h.id}, '${ws.date}')" class="flex items-center justify-center rounded-lg ${isDone ? 'bg-[#6F7C6B] text-white shadow-2xs' : 'border border-[#6F7C6B] bg-[#FFF9F6] text-[#6F7C6B] hover:border-[#3E5247]'} cursor-pointer select-none h-6 text-[10px] font-bold transition" title="Today (${ws.day}): Click to ${isDone ? 'undo' : 'check in'}">
+          <button data-habit-month-btn="${h.id}_${ws.date}" onclick="toggleHabitLogWithFeedback(event, ${h.id}, '${ws.date}')" class="flex items-center justify-center rounded-lg ${isDone ? 'bg-[#6F7C6B] text-white shadow-2xs' : 'border border-[#6F7C6B] bg-[#FFF9F6] text-[#6F7C6B] hover:border-[#3E5247]'} cursor-pointer select-none h-6 text-[10px] font-bold transition" title="Today (${ws.day}): Click to ${isDone ? 'undo' : 'check in'}">
             <span>${ws.day}</span>
             ${isDone ? '<i data-lucide="check" class="w-2.5 h-2.5 ml-0.5 stroke-[3]"></i>' : '<i data-lucide="plus" class="w-2.5 h-2.5 ml-0.5 opacity-70"></i>'}
           </button>
@@ -2464,7 +2595,7 @@ function renderHabits(data) {
 
       if (isToday) {
         return `
-          <button onclick="toggleHabitLogWithFeedback(event, ${h.id}, '${ws.date}')" 
+          <button data-habit-week-btn="${h.id}_${ws.date}" onclick="toggleHabitLogWithFeedback(event, ${h.id}, '${ws.date}')" 
                class="flex flex-col items-center justify-center py-1 px-0.5 rounded-xl ${isDone ? 'bg-[#6F7C6B] text-white shadow-2xs' : 'border-2 border-[#6F7C6B] bg-[#FFF9F6] text-[#6F7C6B]'} cursor-pointer transition select-none hover:scale-105 active:scale-95" 
                title="Today (${ws.day}): Click to ${isDone ? 'undo' : 'check in'}">
             <span class="text-[10px] uppercase font-bold opacity-80">${wdName}</span>
@@ -2507,7 +2638,7 @@ function renderHabits(data) {
     const completedRate = Math.round(((h.month_completed_count || 0) / daysInMonth) * 100);
 
     return `
-      <div class="p-4 sm:p-5 rounded-2xl bg-[#FFF9F6] border border-[#BABDB2] hover:border-[#6F7C6B] transition shadow-xs flex flex-col md:flex-row md:items-start justify-between gap-4 sm:gap-6">
+      <div id="habitCard_${h.id}" class="p-4 sm:p-5 rounded-2xl bg-[#FFF9F6] border border-[#BABDB2] hover:border-[#6F7C6B] transition shadow-xs flex flex-col md:flex-row md:items-start justify-between gap-4 sm:gap-6">
         <!-- Habit Metadata & Details: Generous room for titles -->
         <div class="flex items-start gap-3.5 sm:gap-4 flex-1 min-w-0">
           <div class="w-10 h-10 sm:w-11 sm:h-11 rounded-2xl flex items-center justify-center bg-[#FCEEED] border border-[#BABDB2] text-[#D05D0A] shrink-0 mt-0.5">
@@ -2528,20 +2659,20 @@ function renderHabits(data) {
 
             <!-- Streak & Record Badges -->
             <div class="flex items-center gap-2 flex-wrap">
-              <span class="inline-flex items-center gap-1 text-xs font-bold text-[#D05D0A] bg-[#FCF0E3] px-2.5 py-0.5 rounded-full border border-[#BABDB2]">
+              <span data-habit-streak="${h.id}" class="inline-flex items-center gap-1 text-xs font-bold text-[#D05D0A] bg-[#FCF0E3] px-2.5 py-0.5 rounded-full border border-[#BABDB2]">
                 <i data-lucide="flame" class="w-3.5 h-3.5 fill-[#D05D0A]"></i> ${h.streak} day streak
               </span>
-              <span class="text-xs text-[#6F7C6B]">Best: ${h.best_streak} days</span>
+              <span data-habit-best="${h.id}" class="text-xs text-[#6F7C6B]">Best: ${h.best_streak} days</span>
             </div>
 
             <!-- Progress Bar -->
             <div class="space-y-1 pt-0.5 max-w-sm">
               <div class="flex items-center justify-between text-xs font-semibold text-[#6F7C6B]">
-                <span class="flex items-center gap-1.5"><i data-lucide="calendar-check" class="w-3.5 h-3.5"></i> Progress: <strong>${h.month_completed_count || 0} / ${daysInMonth}</strong> days</span>
-                <span>${completedRate}%</span>
+                <span class="flex items-center gap-1.5"><i data-lucide="calendar-check" class="w-3.5 h-3.5"></i> Progress: <strong data-habit-progress-count="${h.id}">${h.month_completed_count || 0} / ${daysInMonth}</strong> days</span>
+                <span data-habit-progress-pct="${h.id}">${completedRate}%</span>
               </div>
               <div class="h-1.5 w-full bg-[#F2E4DC] rounded-full overflow-hidden border border-[#BABDB2]/60">
-                <div class="h-full bg-[#6F7C6B] rounded-full transition-all duration-500" style="width: ${completedRate}%;"></div>
+                <div data-habit-progress-bar="${h.id}" class="h-full bg-[#6F7C6B] rounded-full transition-all duration-300" style="width: ${completedRate}%;"></div>
               </div>
             </div>
 
@@ -2580,7 +2711,7 @@ function renderHabits(data) {
           <div id="habitMonthGrid_${h.id}" class="hidden bg-[#FFF0E9] p-2.5 rounded-xl border border-[#BABDB2] shadow-2xs space-y-1.5 mt-1">
             <div class="flex items-center justify-between text-[10px] font-bold text-[#3E5247] pb-1 border-b border-[#BABDB2]/60">
               <span>Full month ${data.month_label}</span>
-              <span class="text-[#6F7C6B]">${h.month_completed_count || 0}/${daysInMonth} days</span>
+              <span data-habit-month-summary="${h.id}" class="text-[#6F7C6B]">${h.month_completed_count || 0}/${daysInMonth} days</span>
             </div>
             <div class="grid grid-cols-7 gap-1 text-center text-[9px] font-bold text-[#6F7C6B] uppercase tracking-wider">
               <span>T2</span><span>T3</span><span>T4</span><span>T5</span><span>T6</span><span>T7</span><span>CN</span>
@@ -2836,18 +2967,20 @@ function renderHabitAreaChart(chartData, fullData) {
   });
 }
 
-async function toggleHabitLog(habitId, date) {
+async function toggleHabitLog(habitId, date, opts = {}) {
   const isLocal = isLocalEnvironment();
   const habitObj = (lifeState.habits || []).find(h => h.id === habitId);
   const habitName = habitObj ? habitObj.name : '';
 
   try {
-    const res = await fetch(`/api/habits/${habitId}/toggle?date=${date}`, { method: 'POST' });
+    const res = await fetch(`/api/habits/${habitId}/toggle?date=${date}`, { method: 'POST', credentials: 'same-origin' });
     if (!res.ok) throw new Error('Failed to update habit');
     const resData = await res.json();
 
-    loadHabits();
-    loadDashboard();
+    if (!opts.skipReload) {
+      loadHabits();
+      loadDashboard();
+    }
 
     if (isLocal && habitName) {
       // Instant direct delta sync to Cloud Render (< 200ms)

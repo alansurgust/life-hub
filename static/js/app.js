@@ -623,8 +623,20 @@ document.addEventListener('DOMContentLoaded', async () => {
     window.dispatchEvent(new Event('app:unlocked'));
     if (_getInitialActiveTab() === 'finance') {
       window.ensureFinanceLoaded();
+    } else {
+      setTimeout(() => {
+        if (!state.financeLoaded && !state.financeBootPromise) window.ensureFinanceLoaded();
+      }, 900);
     }
   }
+});
+
+window.addEventListener('app:unlocked', () => {
+  setTimeout(() => {
+    if (!state.financeLoaded && !state.financeBootPromise && _getInitialActiveTab() !== 'finance') {
+      window.ensureFinanceLoaded();
+    }
+  }, 900);
 });
 
 function _getInitialActiveTab() {
@@ -636,16 +648,17 @@ function _getInitialActiveTab() {
 }
 
 window.ensureFinanceLoaded = async function (force = false) {
-  if (!force && state.financeLoaded) return;
+  if (!force && state.financeLoaded) return true;
   if (!force && state.financeBootPromise) return state.financeBootPromise;
   state.financeBootPromise = (async () => {
     try {
-      await Promise.allSettled([
+      const results = await Promise.allSettled([
         loadCategories(),
         loadSettings(),
         refreshDashboard()
       ]);
-      state.financeLoaded = true;
+      const overviewOk = results[2] && results[2].status === 'fulfilled' && Boolean(results[2].value);
+      state.financeLoaded = overviewOk;
       const finSec = document.getElementById('section-finance');
       if (state.financeChartsPending && finSec && !finSec.classList.contains('hidden')) {
         state.financeChartsPending = false;
@@ -654,6 +667,7 @@ window.ensureFinanceLoaded = async function (force = false) {
           if (typeof renderActiveTrendChart === 'function') renderActiveTrendChart();
         });
       }
+      return overviewOk;
     } finally {
       state.financeBootPromise = null;
     }
@@ -797,8 +811,8 @@ async function reloadAllData(silent = false) {
 }
 
 async function refreshDashboard() {
-  await loadOverview();
-  await Promise.all([
+  const overviewOk = await loadOverview();
+  await Promise.allSettled([
     renderCategoryPieChart(),
     renderActiveTrendChart(),
     loadDailyStats(),
@@ -806,6 +820,7 @@ async function refreshDashboard() {
     typeof loadMonthlyBudgets === 'function' ? loadMonthlyBudgets() : Promise.resolve(),
     typeof loadDebts === 'function' ? loadDebts() : Promise.resolve()
   ]);
+  return overviewOk;
 }
 
 // ----------------- VIEW MODE SWITCHER -----------------
@@ -1381,7 +1396,8 @@ async function loadOverview() {
       ? `?month=${encodeURIComponent(state.selectedMonth)}` 
       : (state.selectedMonth === 'all' ? '?month=all' : '');
     const url = `/api/stats/overview${monthParam}`;
-    const res = await fetch(url);
+    const res = await fetch(url, { credentials: 'same-origin' });
+    if (!res.ok) throw new Error(`HTTP ${res.status}`);
     const data = await res.json();
 
     state.availableMonths = data.available_months || [];
@@ -1468,9 +1484,9 @@ async function loadOverview() {
       if (typeof animateNumberValue === 'function') animateNumberValue(netElem, data.net_balance, 650, v => formatCurrency(v));
       else netElem.textContent = formatCurrency(data.net_balance);
       if (data.net_balance >= 0) {
-        netElem.className = 'text-2xl sm:text-[26px] font-bold text-[#352116] tabular-nums tracking-tight whitespace-nowrap leading-tight';
+        netElem.className = 'text-3xl sm:text-[40px] font-bold text-[#352116] tabular-nums tracking-tight whitespace-nowrap leading-tight';
       } else {
-        netElem.className = 'text-2xl sm:text-[26px] font-bold text-[#D05D0A] tabular-nums tracking-tight whitespace-nowrap leading-tight';
+        netElem.className = 'text-3xl sm:text-[40px] font-bold text-[#D05D0A] tabular-nums tracking-tight whitespace-nowrap leading-tight';
       }
     }
 
@@ -1504,8 +1520,14 @@ async function loadOverview() {
       }
     }
 
+    return true;
   } catch (err) {
     console.error('Failed to load overview', err);
+    const label = document.getElementById('monthDropdownLabel');
+    if (label && (!state.selectedMonth || label.textContent === 'Loading...')) {
+      label.textContent = 'Retry';
+    }
+    return false;
   }
 }
 

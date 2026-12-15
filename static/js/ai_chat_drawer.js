@@ -40,12 +40,16 @@
     }).join('');
 
     box.innerHTML = `
-      <div class="flex flex-col items-center text-center pt-5 pb-3 px-2 space-y-2.5">
-        <div class="w-11 h-11 rounded-2xl hero-forest-card flex items-center justify-center shadow-xs">
-          <i data-lucide="sparkles" class="w-5 h-5"></i>
+      <div class="flex flex-col items-center text-center pt-5 pb-3 px-2 space-y-2.5" data-ai-welcome="true">
+        <div class="w-12 h-12 rounded-2xl border border-[#BABDB2] bg-[#FFFFFF] flex items-center justify-center shadow-xs overflow-hidden ai-static-eye-cube" aria-hidden="true">
+          <svg class="w-full h-full block" viewBox="0 0 100 100">
+            <rect x="0" y="0" width="100" height="100" rx="24" ry="24" fill="currentColor" class="text-[#FFFFFF]" />
+            <rect x="31.75" y="38.75" width="13.5" height="22.5" rx="6.75" class="ai-static-eye-pupil" />
+            <rect x="54.75" y="38.75" width="13.5" height="22.5" rx="6.75" class="ai-static-eye-pupil" />
+          </svg>
         </div>
         <div>
-          <h4 class="text-sm font-extrabold text-[#352116]">Life Hub AI</h4>
+          <h4 class="text-sm font-extrabold text-[#352116]">Tiểu Cường</h4>
           <p class="text-[11px] text-[#6F7C6B] mt-0.5">Hỏi tài chính, lịch học, sức khỏe hoặc nhắn ghi chú nhanh.</p>
         </div>
       </div>

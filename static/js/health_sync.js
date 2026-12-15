@@ -1119,38 +1119,60 @@
       if (typeof window.loadHealthWorkouts === 'function') {
         window.loadHealthWorkouts();
       }
+      renderHealthHistoryTable();
 
-      const tbody = document.getElementById('healthHistoryTableBody');
-      if (tbody) {
-        if (!_healthHistory.length) {
-          tbody.innerHTML = '<tr><td colspan="6" class="py-3 text-[#9BA59D]">No health data yet.</td></tr>';
-        } else {
-          tbody.innerHTML = _healthHistory
-            .map((h) => {
-              const s = Number(h.steps || 0) > 0 ? Number(h.steps).toLocaleString('en-US') : '--';
-              const win = (h.bed_time || h.wake_time) ? ` (${h.bed_time || '--'}→${h.wake_time || '--'})` : '';
-              const slLabel = resolveEnglishSleepLabel(h);
-              const sl = (slLabel && slLabel !== '--') ? `${slLabel}${win}` : '--';
-              const hrMain = Number(h.resting_hr || h.avg_hr || 0);
-              const hrRange = (h.min_hr && h.max_hr) ? ` (${h.min_hr}–${h.max_hr})` : '';
-              const hrTxt = hrMain > 0 ? `${hrMain} bpm${hrRange}` : '--';
-              const cal = Math.round(Number(h.active_calories || 0));
-              const calTxt = cal > 0 ? `${cal.toLocaleString('en-US')} kcal` : '--';
-              const sc = h.daily_score ? `${h.daily_score.total}/100` : '--';
-              return `
-                <tr class="hover:bg-[#FFF0E9]/60 cursor-pointer" onclick="const sel=document.getElementById('dashHealthDateSelect'); if(sel){sel.value='${h.date}'; renderSelectedHealthDay();}">
-                  <td class="py-2 pr-3 font-bold">${h.date || '--'}</td>
-                  <td class="py-2 pr-3 font-extrabold text-[#3E5247]">${sc}</td>
-                  <td class="py-2 pr-3">${s}</td>
-                  <td class="py-2 pr-3">${sl}</td>
-                  <td class="py-2 pr-3">${hrTxt}</td>
-                  <td class="py-2">${calTxt}</td>
-                </tr>
-              `;
-            })
-            .join('');
-        }
-      }
+function renderHealthHistoryTable() {
+  const tbody = document.getElementById('healthHistoryTableBody');
+  const expandBtn = document.getElementById('healthHistoryExpandBtn');
+  if (!tbody) return;
+  if (!_healthHistory.length) {
+    tbody.innerHTML = '<tr><td colspan="6" class="py-3 text-[#9BA59D]">No health data yet.</td></tr>';
+    if (expandBtn) expandBtn.classList.add('hidden');
+    return;
+  }
+  const expanded = Boolean(window._healthHistoryExpanded);
+  const visibleRows = expanded ? _healthHistory : _healthHistory.slice(0, 7);
+  if (expandBtn) {
+    if (_healthHistory.length > 7) {
+      expandBtn.classList.remove('hidden');
+      expandBtn.textContent = expanded ? 'Show less' : `Show all (${_healthHistory.length})`;
+    } else {
+      expandBtn.classList.add('hidden');
+    }
+  }
+  tbody.innerHTML = visibleRows
+    .map((h) => {
+      const s = Number(h.steps || 0) > 0 ? Number(h.steps).toLocaleString('en-US') : '--';
+      const win = (h.bed_time || h.wake_time) ? `${h.bed_time || '--'} -> ${h.wake_time || '--'}` : '';
+      const slLabel = resolveEnglishSleepLabel(h);
+      const sl = (slLabel && slLabel !== '--') ? slLabel : '--';
+      const hrMain = Number(h.resting_hr || h.avg_hr || 0);
+      const hrRange = (h.min_hr && h.max_hr) ? `${h.min_hr}-${h.max_hr} bpm` : '';
+      const hrTxt = hrMain > 0 ? `${hrMain} bpm` : '--';
+      const cal = Math.round(Number(h.active_calories || 0));
+      const calTxt = cal > 0 ? `${cal.toLocaleString('en-US')} kcal` : '--';
+      const scVal = h.daily_score ? Number(h.daily_score.total || 0) : null;
+      const scHtml = scVal !== null
+        ? `<span class="inline-flex items-center px-2 py-0.5 rounded-full text-[11px] font-bold bg-[#EEF1ED] text-[#3E5247]">${scVal}</span>`
+        : '<span class="text-[#9BA59D]">--</span>';
+      return `
+        <tr class="hover:bg-[#F2E4DC]/50 cursor-pointer transition-colors" onclick="const sel=document.getElementById('dashHealthDateSelect'); if(sel){sel.value='${h.date}'; renderSelectedHealthDay();}">
+          <td class="py-2.5 pr-3 font-semibold text-[#111312] whitespace-nowrap">${h.date || '--'}</td>
+          <td class="py-2.5 pr-3">${scHtml}</td>
+          <td class="py-2.5 pr-3 text-[#352116]">${s}</td>
+          <td class="py-2.5 pr-3 text-[#352116]" title="${win}">${sl}</td>
+          <td class="py-2.5 pr-3 text-[#352116]" title="${hrRange}">${hrTxt}</td>
+          <td class="py-2.5 text-right text-[#6F7C6B]">${calTxt}</td>
+        </tr>
+      `;
+    })
+    .join('');
+}
+
+window.toggleHealthHistoryExpand = function () {
+  window._healthHistoryExpanded = !window._healthHistoryExpanded;
+  renderHealthHistoryTable();
+};
     } catch (e) {
       console.error('loadHealthSummary error:', e);
       kpiIds.forEach((id) => {
