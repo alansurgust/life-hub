@@ -3535,12 +3535,19 @@ def get_habits(month: Optional[str] = None):
         chart_labels.append(f"{d:02d}/{m_num:02d}")
         chart_completed.append(len(habits_by_date.get(d_str, ())))
 
+    daily_counts_map = {
+        str(r["date"]): int(r["cnt"] or 0)
+        for r in all_daily_counts
+        if r["date"]
+    }
+
     chart_data = {
         "labels": chart_labels,
         "completed": chart_completed,
         "total_habits": len(habits),
         "month_label": f"{calendar.month_abbr[m_num]} {year}",
-        "days_in_month": num_days
+        "days_in_month": num_days,
+        "daily_counts": daily_counts_map,
     }
 
     # Discipline Streak (>= 75% daily completion rate across all habits)

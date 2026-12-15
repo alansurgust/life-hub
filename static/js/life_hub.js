@@ -921,8 +921,10 @@ function switchLifeTab(tabName) {
     if (tabName === 'routes') {
       if (typeof window.initRoutesTab === 'function') window.initRoutesTab();
     } else if (tabName === 'todos') {
-      if (lifeState.plannerSubTab === 'habits' && habitCharts && habitCharts.area) {
-        habitCharts.area.resize();
+      if (lifeState.plannerSubTab === 'habits') {
+        if (lifeState.lastHabitsData && lifeState.lastHabitsData.chart) {
+          renderHabitAreaChart(lifeState.lastHabitsData.chart, lifeState.lastHabitsData);
+        }
       } else if (todoCharts) {
         if (todoCharts.velocity) todoCharts.velocity.resize();
       }
@@ -2365,12 +2367,13 @@ function renderHabits(data) {
   if (todayDoneElem) todayDoneElem.textContent = `${doneToday} / ${habits.length}`;
   if (consistencyElem) animateNumberValue(consistencyElem, consistencyRate, 650, v => `${Math.round(v)}%`);
 
-  // Render Area Chart (Biểu đồ miền xu hướng cả tháng)
+  lifeState.lastHabitsData = data;
+  // Render BoardUI Contributions Card
   if (data.chart) {
     const todoSec = document.getElementById('section-todos');
     const habView = document.getElementById('plannerHabitsView');
     if (todoSec && !todoSec.classList.contains('hidden') && habView && !habView.classList.contains('hidden')) {
-      renderHabitAreaChart(data.chart);
+      renderHabitAreaChart(data.chart, data);
     }
   }
 
@@ -2583,141 +2586,242 @@ function renderHabits(data) {
   if (window.lucide) lucide.createIcons({ root: document.getElementById(`section-${lifeState.currentTab || 'dashboard'}`) || document.body });
 }
 
-function renderHabitAreaChart(chartData) {
-  if (!chartData || !chartData.labels) return;
-  const canvas = document.getElementById('habitAreaChart');
-  if (!canvas) return;
+window.setHabitContribPeriod = function (weeks) {
+  lifeState.habitContribWeeks = Number(weeks) || 53;
+  try { localStorage.setItem('lh_habit_contrib_weeks', String(lifeState.habitContribWeeks)); } catch (_) {}
+  if (lifeState.lastHabitsData && lifeState.lastHabitsData.chart) {
+    renderHabitAreaChart(lifeState.lastHabitsData.chart, lifeState.lastHabitsData);
+  }
+};
+
+window.setHabitContribAccent = function (accent) {
+  lifeState.habitContribAccent = accent || 'emerald';
+  try { localStorage.setItem('lh_habit_contrib_accent', lifeState.habitContribAccent); } catch (_) {}
+  if (lifeState.lastHabitsData && lifeState.lastHabitsData.chart) {
+    renderHabitAreaChart(lifeState.lastHabitsData.chart, lifeState.lastHabitsData);
+  }
+};
+
+function _showHabitContribTooltip(cellEl) {
+  const tip = document.getElementById('habitContribTooltip');
+  if (!tip || !cellEl) return;
+  const text = cellEl.dataset.tip || '';
+  if (!text) return;
+  tip.textContent = text;
+  tip.classList.remove('hidden');
+  const rect = cellEl.getBoundingClientRect();
+  tip.style.left = `${Math.round(rect.left + rect.width / 2)}px`;
+  tip.style.top = `${Math.round(rect.top - 8)}px`;
+}
+
+function _hideHabitContribTooltip() {
+  document.getElementById('habitContribTooltip')?.classList.add('hidden');
+}
+
+function renderHabitAreaChart(chartData, fullData) {
+  if (!chartData) return;
+  const mount = document.getElementById('habitContribCardMount');
+  if (!mount) return;
 
   const todoSec = document.getElementById('section-todos');
   const habView = document.getElementById('plannerHabitsView');
   if ((todoSec && todoSec.classList.contains('hidden')) || (habView && habView.classList.contains('hidden'))) {
-    return; // Will be rendered when unhidden
+    return;
   }
 
-  const completed = chartData.completed || [];
-  const total = chartData.total_habits || 5;
-  const avg = completed.length > 0 ? (completed.reduce((a, b) => a + b, 0) / completed.length).toFixed(1) : 0;
-
-  const titleElem = document.getElementById('habitAreaChartTitle');
-  if (titleElem && chartData.month_label) {
-    titleElem.textContent = `Habit Completion Trend (${chartData.month_label})`;
-  }
-
-  const badgeText = document.getElementById('habitAvgBadgeText');
-  if (badgeText) {
-    badgeText.textContent = `Avg: ${avg}/${total} habits/day (${chartData.month_label})`;
-  }
-
-  // Destroy previous chart so canvas dimensions always measure correctly on mobile
   if (habitCharts.area) {
-    try {
-      habitCharts.area.destroy();
-    } catch (e) {}
+    try { habitCharts.area.destroy(); } catch (_) {}
     habitCharts.area = null;
   }
 
-  const habitTheme = typeof window.getChartThemeTokens === 'function' ? window.getChartThemeTokens() : null;
-  const ctx = canvas.getContext('2d');
-  const gradHeight = canvas.clientHeight || 180;
-  const gradient = ctx.createLinearGradient(0, 0, 0, gradHeight);
-  if (habitTheme && habitTheme.isDark) {
-    gradient.addColorStop(0, 'rgba(99, 146, 120, 0.28)');
-    gradient.addColorStop(0.65, 'rgba(99, 146, 120, 0.08)');
-    gradient.addColorStop(1, 'rgba(99, 146, 120, 0.0)');
-  } else {
-    gradient.addColorStop(0, 'rgba(82, 111, 93, 0.22)');
-    gradient.addColorStop(0.65, 'rgba(82, 111, 93, 0.06)');
-    gradient.addColorStop(1, 'rgba(82, 111, 93, 0.0)');
-  }
-  const lineCol = habitTheme ? habitTheme.catMint : '#526F5D';
-  habitCharts.area = new Chart(ctx, {
-    type: 'line',
-    data: {
-      labels: chartData.labels,
-      datasets: [
-        {
-          label: 'Completed habits',
-          data: completed,
-          fill: true,
-          backgroundColor: gradient,
-          borderColor: lineCol,
-          borderWidth: 2,
-          tension: 0.35,
-          pointBackgroundColor: habitTheme ? habitTheme.surface : '#FFFFFF',
-          pointBorderColor: lineCol,
-          pointBorderWidth: 2,
-          pointRadius: 3,
-          pointHoverRadius: 5.5,
-          pointHoverBackgroundColor: lineCol,
-          pointHoverBorderColor: habitTheme ? habitTheme.surface : '#FFFFFF',
-          pointHoverBorderWidth: 2
-        }
-      ]
-    },
-    options: {
-      responsive: true,
-      maintainAspectRatio: false,
-      resizeDelay: 100,
-      animation: {
-        duration: 550,
-        easing: 'easeOutQuart'
-      },
-      plugins: {
-        legend: {
-          display: false
-        },
-        tooltip: {
-          backgroundColor: habitTheme ? habitTheme.tooltipBg : '#3E5247',
-          titleColor: habitTheme ? habitTheme.tooltipTitle : '#FFF9F6',
-          bodyColor: habitTheme ? habitTheme.tooltipBody : '#FFF0E9',
-          borderColor: habitTheme ? habitTheme.tooltipBorder : '#BABDB2',
-          borderWidth: 1,
-          titleFont: { family: APP_FONT_FAMILY, size: 12, weight: 'bold' },
-          bodyFont: { family: APP_FONT_FAMILY, size: 12 },
-          padding: 10,
-          cornerRadius: 12,
-          displayColors: false,
-          callbacks: {
-            title: function(items) {
-              return `Day ${items[0].label} (${chartData.month_label})`;
-            },
-            label: function(context) {
-              const val = context.parsed.y;
-              const rate = total > 0 ? Math.round((val / total) * 100) : 0;
-              return `Completed: ${val}/${total} habits (${rate}%)`;
-            }
-          }
-        }
-      },
-      scales: {
-        x: {
-          grid: {
-            display: false
-          },
-          ticks: {
-            font: { family: APP_FONT_FAMILY, size: 10, weight: '600' },
-            color: habitTheme ? habitTheme.muted : '#6F7C6B',
-            maxRotation: 0,
-            autoSkip: true,
-            maxTicksLimit: 15
-          }
-        },
-        y: {
-          min: 0,
-          max: Math.max(total, ...completed) + 1,
-          grid: {
-            color: habitTheme ? habitTheme.gridAlpha : 'rgba(186, 189, 178, 0.35)',
-            borderDash: [3, 3]
-          },
-          ticks: {
-            stepSize: 1,
-            precision: 0,
-            font: { family: APP_FONT_FAMILY, size: 10 },
-            color: habitTheme ? habitTheme.muted : '#6F7C6B'
-          }
-        }
-      }
+  const dataRef = fullData || lifeState.lastHabitsData || {};
+  const habits = Array.isArray(dataRef.habits) ? dataRef.habits : [];
+  const totalHabits = Math.max(1, Number(chartData.total_habits) || habits.length || 1);
+  const dailyCounts = (chartData.daily_counts && typeof chartData.daily_counts === 'object') ? chartData.daily_counts : {};
+  const todayStr = dataRef.today_str || getLocalTodayIso();
+
+  let savedWeeks = 53;
+  let savedAccent = 'emerald';
+  try {
+    const w = parseInt(localStorage.getItem('lh_habit_contrib_weeks') || '53', 10);
+    if ([13, 26, 53].includes(w)) savedWeeks = w;
+    const a = localStorage.getItem('lh_habit_contrib_accent') || 'emerald';
+    if (['emerald', 'violet', 'blue', 'green', 'amber'].includes(a)) savedAccent = a;
+  } catch (_) {}
+
+  const weeksCount = lifeState.habitContribWeeks || savedWeeks;
+  const accent = lifeState.habitContribAccent || savedAccent;
+
+  // Build N x 7 Sunday-to-Saturday grid ending on the week containing todayStr
+  const [ty, tm, td] = todayStr.split('-').map(Number);
+  const todayDate = new Date(ty, (tm || 1) - 1, td || 1);
+  const todayDow = todayDate.getDay(); // 0=Sun..6=Sat
+  const endDate = new Date(todayDate);
+  endDate.setDate(todayDate.getDate() + (6 - todayDow));
+  const totalGridDays = weeksCount * 7;
+  const startDate = new Date(endDate);
+  startDate.setDate(endDate.getDate() - (totalGridDays - 1));
+
+  const cells = [];
+  let sumInWindow = 0;
+  let peakDay = 0;
+  let last30Sum = 0;
+  let prev30Sum = 0;
+
+  for (let i = 0; i < totalGridDays; i++) {
+    const d = new Date(startDate);
+    d.setDate(startDate.getDate() + i);
+    const iso = `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`;
+    const isFuture = iso > todayStr;
+    const cnt = isFuture ? 0 : (Number(dailyCounts[iso]) || 0);
+    if (!isFuture) {
+      sumInWindow += cnt;
+      if (cnt > peakDay) peakDay = cnt;
+      const diffDays = Math.round((todayDate - d) / 86400000);
+      if (diffDays >= 0 && diffDays < 30) last30Sum += cnt;
+      else if (diffDays >= 30 && diffDays < 60) prev30Sum += cnt;
     }
+    cells.push({
+      iso,
+      month: d.getMonth(),
+      day: d.getDate(),
+      weekIdx: Math.floor(i / 7),
+      cnt,
+      isFuture,
+    });
+  }
+
+  const maxRef = Math.max(totalHabits, peakDay, 1);
+  const monthNames = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec'];
+
+  // Month labels placed once per first week containing day <= 7 (spaced cleanly)
+  const monthLabels = [];
+  let lastWeekIdx = -4;
+  for (let w = 0; w < weeksCount; w++) {
+    const firstCell = cells[w * 7];
+    if (firstCell && firstCell.day <= 7 && (w - lastWeekIdx) >= 3) {
+      monthLabels.push({ weekIdx: w, label: monthNames[firstCell.month] });
+      lastWeekIdx = w;
+    }
+  }
+  if (!monthLabels.length && cells[0]) {
+    monthLabels.push({ weekIdx: 0, label: monthNames[cells[0].month] });
+  }
+
+  const completedThisMonth = chartData.completed || [];
+  const monthAvg = completedThisMonth.length > 0
+    ? (completedThisMonth.reduce((a, b) => a + b, 0) / completedThisMonth.length).toFixed(1)
+    : '0.0';
+  const doneToday = Number(dailyCounts[todayStr]) || 0;
+  const maxStreak = typeof dataRef.discipline_max_streak === 'number' ? dataRef.discipline_max_streak : 0;
+
+  let deltaText = '';
+  if (prev30Sum > 0) {
+    const pct = (((last30Sum - prev30Sum) / prev30Sum) * 100).toFixed(1).replace(/\.0$/, '');
+    deltaText = `${Number(pct) >= 0 ? '+' : ''}${pct}%`;
+  } else {
+    const rate = Math.round((doneToday / totalHabits) * 100);
+    deltaText = `${rate}% today`;
+  }
+
+  const periodBtn = (w, lbl) => {
+    const active = weeksCount === w;
+    return `<button type="button" onclick="setHabitContribPeriod(${w})" class="px-2.5 py-1 rounded-md text-xs transition cursor-pointer ${active ? 'font-bold text-[#352116] bg-[#FFF9F6] shadow-2xs' : 'font-medium text-[#6F7C6B] hover:text-[#352116]'}">${lbl}</button>`;
+  };
+
+  const accentDot = (key, hex) => {
+    const active = accent === key;
+    return `<button type="button" onclick="setHabitContribAccent('${key}')" title="Palette: ${key}" aria-label="${key}" class="w-3.5 h-3.5 rounded-full transition cursor-pointer ${active ? 'ring-2 ring-offset-1 ring-[#352116] scale-110' : 'opacity-65 hover:opacity-100'}" style="background-color:${hex};"></button>`;
+  };
+
+  const cellsHtml = cells.map((c) => {
+    const tier = c.cnt <= 0 ? 0 : Math.min(5, Math.max(1, Math.ceil((c.cnt / maxRef) * 5)));
+    const dateLabel = `${monthNames[c.month]} ${c.day}`;
+    const tipText = c.isFuture
+      ? `Upcoming: ${dateLabel}`
+      : (c.cnt === 0 ? `No habits on ${dateLabel}` : `${c.cnt} ${c.cnt === 1 ? 'habit' : 'habits'} completed on ${dateLabel}`);
+    const safeTip = String(tipText).replace(/&/g, '&amp;').replace(/"/g, '&quot;');
+    return `<button type="button" class="bui-contrib-cell${c.isFuture ? ' is-future' : ''}" data-tier="${tier}" data-tip="${safeTip}" aria-label="${safeTip}"></button>`;
+  }).join('');
+
+  const monthRowHtml = monthLabels.map((m) =>
+    `<span style="grid-column-start:${m.weekIdx + 1};">${m.label}</span>`
+  ).join('');
+
+  const periodLabel = weeksCount === 53 ? 'this year' : (weeksCount === 26 ? 'last 6 months' : 'last 3 months');
+
+  mount.innerHTML = `
+    <section class="bui-contrib-card">
+      <div class="flex flex-wrap items-start justify-between gap-3">
+        <div class="flex flex-col gap-0.5">
+          <span class="text-sm font-medium text-[#6F7C6B]">Habit completions ${periodLabel}</span>
+          <div class="flex items-center gap-2.5">
+            <span class="text-2xl sm:text-[26px] font-semibold tracking-tight text-[#352116] tabular-nums leading-tight">${sumInWindow.toLocaleString('en-US')}</span>
+            <span class="bui-contrib-delta">${deltaText}</span>
+          </div>
+        </div>
+        <div class="flex items-center gap-1.5 pt-1" aria-label="Color palette">
+          ${accentDot('emerald', '#00BB7F')}
+          ${accentDot('violet', '#8D54FF')}
+          ${accentDot('blue', '#3080FF')}
+          ${accentDot('green', '#00C758')}
+          ${accentDot('amber', '#F99C00')}
+        </div>
+      </div>
+
+      <div class="grid grid-cols-2 sm:grid-cols-4 gap-2">
+        <div class="bui-contrib-sub">
+          <div class="text-sm sm:text-base font-bold text-[#352116] tabular-nums">${doneToday} / ${totalHabits}</div>
+          <div class="text-xs font-medium text-[#6F7C6B] mt-0.5">Today's check-ins</div>
+        </div>
+        <div class="bui-contrib-sub">
+          <div class="text-sm sm:text-base font-bold text-[#352116] tabular-nums">${peakDay} habits</div>
+          <div class="text-xs font-medium text-[#6F7C6B] mt-0.5">Best single day</div>
+        </div>
+        <div class="bui-contrib-sub">
+          <div class="text-sm sm:text-base font-bold text-[#352116] tabular-nums">${monthAvg} / day</div>
+          <div class="text-xs font-medium text-[#6F7C6B] mt-0.5">Monthly average</div>
+        </div>
+        <div class="bui-contrib-sub">
+          <div class="text-sm sm:text-base font-bold text-[#352116] tabular-nums">${maxStreak} days</div>
+          <div class="text-xs font-medium text-[#6F7C6B] mt-0.5">Top streak</div>
+        </div>
+      </div>
+
+      <div class="flex items-center justify-between gap-2">
+        <span class="text-sm font-medium text-[#737373]">Activity</span>
+        <div class="flex items-center gap-0.5" role="radiogroup" aria-label="Activity period">
+          ${periodBtn(13, '3M')}
+          ${periodBtn(26, '6M')}
+          ${periodBtn(53, 'Year')}
+        </div>
+      </div>
+
+      <div class="overflow-x-auto sm:overflow-visible pb-0.5">
+        <div class="flex w-max sm:w-full flex-col gap-1.5">
+          <div
+            class="bui-contrib-grid"
+            data-accent="${accent}"
+            style="grid-template-columns: repeat(${weeksCount}, minmax(12px, 1fr));"
+            onpointerleave="_hideHabitContribTooltip()"
+          >
+            ${cellsHtml}
+          </div>
+          <div
+            class="grid gap-[4px] text-[11px] font-medium text-[#A1A1A1]"
+            style="grid-template-columns: repeat(${weeksCount}, minmax(12px, 1fr));"
+          >
+            ${monthRowHtml}
+          </div>
+        </div>
+      </div>
+    </section>
+  `;
+
+  mount.querySelectorAll('.bui-contrib-cell').forEach((cellEl) => {
+    cellEl.addEventListener('pointerenter', () => _showHabitContribTooltip(cellEl));
+    cellEl.addEventListener('focus', () => _showHabitContribTooltip(cellEl));
+    cellEl.addEventListener('blur', _hideHabitContribTooltip);
   });
 }
 
@@ -3585,9 +3689,6 @@ window.addEventListener('lh:themechange', () => {
   if (typeof window.applyThemeToChart !== 'function') return;
   if (typeof todoCharts !== 'undefined') {
     if (todoCharts.velocity) window.applyThemeToChart(todoCharts.velocity, { alphaGrid: true, subtleY: true });
-  }
-  if (typeof habitCharts !== 'undefined' && habitCharts.area) {
-    window.applyThemeToChart(habitCharts.area, { alphaGrid: true, pointSurface: true });
   }
 });
 

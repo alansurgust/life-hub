@@ -1249,6 +1249,175 @@ html.warm-dark .bui-delta-neutral { background-color: #2B302D; color: #9CA39E; }
   transform: translateY(0);
 }
 
+/* ==========================================================================
+   BOARDUI CONTRIBUTIONS CARD (Habits 53-Week Heat Grid)
+   ========================================================================== */
+.bui-contrib-card {
+  display: flex;
+  flex-direction: column;
+  gap: 16px;
+  border-radius: 20px;
+  padding: 16px;
+  background-color: var(--soft-surface-muted);
+  border: 1px solid var(--soft-border);
+  overflow: hidden;
+}
+
+html.warm-dark .bui-contrib-card {
+  background-color: #171717;
+  border-color: rgba(244, 245, 243, 0.08);
+}
+
+.bui-contrib-delta {
+  display: inline-flex;
+  align-items: center;
+  border-radius: 6px;
+  padding: 2px 6px;
+  font-size: 12px;
+  line-height: 16px;
+  font-weight: 600;
+  font-variant-numeric: tabular-nums;
+  background-color: #D8F999;
+  color: #3D6300;
+}
+
+html.warm-dark .bui-contrib-delta {
+  background-color: rgba(25, 46, 3, 0.72);
+  color: #80CD00;
+}
+
+.bui-contrib-sub {
+  border-radius: 10px;
+  padding: 10px 12px;
+  background-color: var(--soft-surface);
+  box-shadow: 0 1px 1px rgba(0, 0, 0, 0.05);
+}
+
+html.warm-dark .bui-contrib-sub {
+  background-color: rgba(38, 38, 38, 0.72);
+  box-shadow: 0 1px 1px rgba(0, 0, 0, 0.2);
+}
+
+.bui-contrib-grid {
+  display: grid;
+  grid-auto-flow: column;
+  grid-template-rows: repeat(7, minmax(0, 1fr));
+  gap: 4px;
+}
+
+.bui-contrib-cell {
+  width: 100%;
+  aspect-ratio: 1 / 1;
+  border-radius: 3px;
+  border: none;
+  padding: 0;
+  cursor: pointer;
+  background-color: #D4D4D4;
+  transition: transform 110ms ease, filter 110ms ease;
+}
+
+.bui-contrib-cell:hover {
+  transform: scale(1.16);
+  filter: brightness(0.95);
+}
+
+html.warm-dark .bui-contrib-cell {
+  background-color: #262626;
+}
+
+.bui-contrib-cell.is-future {
+  opacity: 0.35;
+  cursor: default;
+}
+
+/* 9 Exact BoardUI Palettes (Light Mode 1..5) */
+.bui-contrib-grid[data-accent="emerald"] .bui-contrib-cell[data-tier="1"] { background-color: #A4F4CF; }
+.bui-contrib-grid[data-accent="emerald"] .bui-contrib-cell[data-tier="2"] { background-color: #00D294; }
+.bui-contrib-grid[data-accent="emerald"] .bui-contrib-cell[data-tier="3"] { background-color: #00BB7F; }
+.bui-contrib-grid[data-accent="emerald"] .bui-contrib-cell[data-tier="4"] { background-color: #009767; }
+.bui-contrib-grid[data-accent="emerald"] .bui-contrib-cell[data-tier="5"] { background-color: #007956; }
+
+.bui-contrib-grid[data-accent="green"] .bui-contrib-cell[data-tier="1"] { background-color: #B9F8CF; }
+.bui-contrib-grid[data-accent="green"] .bui-contrib-cell[data-tier="2"] { background-color: #05DF72; }
+.bui-contrib-grid[data-accent="green"] .bui-contrib-cell[data-tier="3"] { background-color: #00C758; }
+.bui-contrib-grid[data-accent="green"] .bui-contrib-cell[data-tier="4"] { background-color: #00A544; }
+.bui-contrib-grid[data-accent="green"] .bui-contrib-cell[data-tier="5"] { background-color: #008138; }
+
+.bui-contrib-grid[data-accent="violet"] .bui-contrib-cell[data-tier="1"] { background-color: #DDD6FF; }
+.bui-contrib-grid[data-accent="violet"] .bui-contrib-cell[data-tier="2"] { background-color: #A685FF; }
+.bui-contrib-grid[data-accent="violet"] .bui-contrib-cell[data-tier="3"] { background-color: #8D54FF; }
+.bui-contrib-grid[data-accent="violet"] .bui-contrib-cell[data-tier="4"] { background-color: #7F22FE; }
+.bui-contrib-grid[data-accent="violet"] .bui-contrib-cell[data-tier="5"] { background-color: #7008E7; }
+
+.bui-contrib-grid[data-accent="blue"] .bui-contrib-cell[data-tier="1"] { background-color: #BEDBFF; }
+.bui-contrib-grid[data-accent="blue"] .bui-contrib-cell[data-tier="2"] { background-color: #3392FF; }
+.bui-contrib-grid[data-accent="blue"] .bui-contrib-cell[data-tier="3"] { background-color: #3080FF; }
+.bui-contrib-grid[data-accent="blue"] .bui-contrib-cell[data-tier="4"] { background-color: #155DFC; }
+.bui-contrib-grid[data-accent="blue"] .bui-contrib-cell[data-tier="5"] { background-color: #1447E6; }
+
+.bui-contrib-grid[data-accent="amber"] .bui-contrib-cell[data-tier="1"] { background-color: #FEE685; }
+.bui-contrib-grid[data-accent="amber"] .bui-contrib-cell[data-tier="2"] { background-color: #FCBB00; }
+.bui-contrib-grid[data-accent="amber"] .bui-contrib-cell[data-tier="3"] { background-color: #F99C00; }
+.bui-contrib-grid[data-accent="amber"] .bui-contrib-cell[data-tier="4"] { background-color: #DD7400; }
+.bui-contrib-grid[data-accent="amber"] .bui-contrib-cell[data-tier="5"] { background-color: #B75000; }
+
+/* Dark Mode Intensity Steps */
+html.warm-dark .bui-contrib-grid[data-accent="emerald"] .bui-contrib-cell[data-tier="1"] { background-color: #002C22; }
+html.warm-dark .bui-contrib-grid[data-accent="emerald"] .bui-contrib-cell[data-tier="2"] { background-color: #005F46; }
+html.warm-dark .bui-contrib-grid[data-accent="emerald"] .bui-contrib-cell[data-tier="3"] { background-color: #007956; }
+html.warm-dark .bui-contrib-grid[data-accent="emerald"] .bui-contrib-cell[data-tier="4"] { background-color: #009767; }
+html.warm-dark .bui-contrib-grid[data-accent="emerald"] .bui-contrib-cell[data-tier="5"] { background-color: #00BB7F; }
+
+html.warm-dark .bui-contrib-grid[data-accent="green"] .bui-contrib-cell[data-tier="1"] { background-color: #032E15; }
+html.warm-dark .bui-contrib-grid[data-accent="green"] .bui-contrib-cell[data-tier="2"] { background-color: #016630; }
+html.warm-dark .bui-contrib-grid[data-accent="green"] .bui-contrib-cell[data-tier="3"] { background-color: #008138; }
+html.warm-dark .bui-contrib-grid[data-accent="green"] .bui-contrib-cell[data-tier="4"] { background-color: #00A544; }
+html.warm-dark .bui-contrib-grid[data-accent="green"] .bui-contrib-cell[data-tier="5"] { background-color: #00C758; }
+
+html.warm-dark .bui-contrib-grid[data-accent="violet"] .bui-contrib-cell[data-tier="1"] { background-color: #2F0D68; }
+html.warm-dark .bui-contrib-grid[data-accent="violet"] .bui-contrib-cell[data-tier="2"] { background-color: #5D0EC0; }
+html.warm-dark .bui-contrib-grid[data-accent="violet"] .bui-contrib-cell[data-tier="3"] { background-color: #7008E7; }
+html.warm-dark .bui-contrib-grid[data-accent="violet"] .bui-contrib-cell[data-tier="4"] { background-color: #7F22FE; }
+html.warm-dark .bui-contrib-grid[data-accent="violet"] .bui-contrib-cell[data-tier="5"] { background-color: #8D54FF; }
+
+html.warm-dark .bui-contrib-grid[data-accent="blue"] .bui-contrib-cell[data-tier="1"] { background-color: #162456; }
+html.warm-dark .bui-contrib-grid[data-accent="blue"] .bui-contrib-cell[data-tier="2"] { background-color: #193CB8; }
+html.warm-dark .bui-contrib-grid[data-accent="blue"] .bui-contrib-cell[data-tier="3"] { background-color: #1447E6; }
+html.warm-dark .bui-contrib-grid[data-accent="blue"] .bui-contrib-cell[data-tier="4"] { background-color: #155DFC; }
+html.warm-dark .bui-contrib-grid[data-accent="blue"] .bui-contrib-cell[data-tier="5"] { background-color: #3080FF; }
+
+html.warm-dark .bui-contrib-grid[data-accent="amber"] .bui-contrib-cell[data-tier="1"] { background-color: #461901; }
+html.warm-dark .bui-contrib-grid[data-accent="amber"] .bui-contrib-cell[data-tier="2"] { background-color: #953D00; }
+html.warm-dark .bui-contrib-grid[data-accent="amber"] .bui-contrib-cell[data-tier="3"] { background-color: #B75000; }
+html.warm-dark .bui-contrib-grid[data-accent="amber"] .bui-contrib-cell[data-tier="4"] { background-color: #DD7400; }
+html.warm-dark .bui-contrib-grid[data-accent="amber"] .bui-contrib-cell[data-tier="5"] { background-color: #F99C00; }
+
+.bui-contrib-tooltip {
+  position: fixed;
+  z-index: 1060;
+  pointer-events: none;
+  max-width: 240px;
+  border-radius: 8px;
+  border: 1px solid #EBEBEB;
+  background-color: #FFFFFF;
+  color: #0A0A0A;
+  padding: 5px 10px;
+  font-size: 12px;
+  line-height: 16px;
+  font-weight: 500;
+  white-space: nowrap;
+  box-shadow: 0 1px 1px rgba(0, 0, 0, 0.04), 0 4px 10px rgba(0, 0, 0, 0.06);
+  transform: translate(-50%, -100%);
+  transition: opacity 140ms ease-out;
+}
+
+html.warm-dark .bui-contrib-tooltip {
+  border-color: #404040;
+  background-color: #262626;
+  color: #FAFAFA;
+  box-shadow: 0 2px 10px rgba(0, 0, 0, 0.35);
+}
+
 /* Soft Pill Sidebar Hover Tooltip (Aligned Straight Right of Icon) */
 .sidebar-hover-pill-tooltip {
   position: fixed;
