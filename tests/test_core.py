@@ -2410,6 +2410,66 @@ class TestLifeHubCore(unittest.TestCase):
                 self.assertEqual(out_date, "2026-12-13")
                 self.assertEqual(captured_dates, ["2026-12-13"])
 
+    def test_web_ai_chat_endpoints(self):
+        import tempfile
+        from unittest.mock import patch
+        from fastapi.testclient import TestClient
+        import app.database as db_mod
+        import app.main as main_mod
+        import app.ai.telegram_bot as tg_mod
+
+        with tempfile.TemporaryDirectory() as tmp_dir:
+            db_path = os.path.join(tmp_dir, "web_ai_chat.db")
+            orig_db_path = db_mod.DB_PATH
+            try:
+                db_mod.DB_PATH = db_path
+                db_mod.init_db()
+            finally:
+                db_mod.DB_PATH = orig_db_path
+
+            def _conn():
+                conn = sqlite3.connect(db_path, check_same_thread=False)
+                conn.row_factory = sqlite3.Row
+                return conn
+
+            client = TestClient(main_mod.app)
+
+            async def _fake_handle(chat_id: str, text: str):
+                tg_mod._append_chat_history(chat_id, text, f"Echo: {text}")
+                return (f"Echo: {text}", False, [], [])
+
+            with (
+                patch.object(main_mod, "get_db_connection", side_effect=_conn),
+                patch.object(db_mod, "get_db_connection", side_effect=_conn),
+                patch.object(tg_mod, "get_db_connection", side_effect=_conn),
+                patch.dict(os.environ, {"APP_PIN": ""}, clear=False),
+                patch("app.ai.telegram_bot._handle_ai_message", side_effect=_fake_handle),
+                patch("app.ai.places_search.is_place_search_query", return_value=False),
+            ):
+                main_mod.cache_invalidate("auth:")
+
+                r_empty = client.post("/api/ai/chat", json={"message": "   "})
+                self.assertEqual(r_empty.status_code, 400)
+
+                r_post = client.post("/api/ai/chat", json={"message": "Check chi tiêu tuần này"})
+                self.assertEqual(r_post.status_code, 200, r_post.text)
+                body = r_post.json()
+                self.assertEqual(body["reply"], "Echo: Check chi tiêu tuần này")
+                self.assertFalse(body["mutated"])
+
+                r_hist = client.get("/api/ai/chat/history?limit=10")
+                self.assertEqual(r_hist.status_code, 200, r_hist.text)
+                msgs = r_hist.json().get("messages", [])
+                self.assertEqual(len(msgs), 1)
+                self.assertEqual(msgs[0]["user_text"], "Check chi tiêu tuần này")
+
+                r_del = client.delete("/api/ai/chat/history")
+                self.assertEqual(r_del.status_code, 200, r_del.text)
+                self.assertEqual(r_del.json().get("status"), "cleared")
+
+                r_hist_after = client.get("/api/ai/chat/history")
+                self.assertEqual(r_hist_after.json().get("messages"), [])
+
 
 if __name__ == "__main__":
     unittest.main()

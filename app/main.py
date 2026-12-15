@@ -1932,6 +1932,79 @@ async def categorize_pending():
     count = await asyncio.to_thread(_apply_updates)
     return {"status": "success", "updated_count": count}
 
+
+# ----------------- WEB AI ASSISTANT CHAT APIS -----------------
+
+WEB_AI_CHAT_ID = "web_ui"
+
+
+class WebAiChatRequest(BaseModel):
+    message: str
+
+
+@app.get("/api/ai/chat/history")
+def get_web_ai_chat_history(limit: int = 30):
+    safe_limit = max(1, min(int(limit or 30), 60))
+    conn = get_db_connection()
+    try:
+        rows = conn.execute(
+            "SELECT id, user_text, bot_reply, created_at FROM telegram_chat_history WHERE chat_id = ? ORDER BY id DESC LIMIT ?",
+            (WEB_AI_CHAT_ID, safe_limit),
+        ).fetchall()
+        items = [dict(r) for r in reversed(rows)]
+        return {"messages": items}
+    finally:
+        conn.close()
+
+
+@app.delete("/api/ai/chat/history")
+def clear_web_ai_chat_history():
+    conn = get_db_connection()
+    try:
+        conn.execute("DELETE FROM telegram_chat_history WHERE chat_id = ?", (WEB_AI_CHAT_ID,))
+        conn.commit()
+    finally:
+        conn.close()
+    try:
+        from app.ai.telegram_bot import _CHAT_HISTORY
+        _CHAT_HISTORY.pop(WEB_AI_CHAT_ID, None)
+    except Exception:
+        pass
+    return {"status": "cleared"}
+
+
+@app.post("/api/ai/chat")
+async def post_web_ai_chat(payload: WebAiChatRequest):
+    text = (payload.message or "").strip()
+    if not text:
+        raise HTTPException(status_code=400, detail="Message cannot be empty")
+    if len(text) > 4000:
+        raise HTTPException(status_code=400, detail="Message is too long")
+
+    from app.ai.places_search import is_place_search_query, search_and_format_places_for_telegram
+    from app.ai.telegram_bot import _handle_ai_message, _append_chat_history
+
+    if is_place_search_query(text):
+        reply = await search_and_format_places_for_telegram(text)
+        await asyncio.to_thread(_append_chat_history, WEB_AI_CHAT_ID, text, reply)
+        return {"reply": reply, "mutated": False, "created_expenses": [], "created_todos": []}
+
+    reply, mutated, created_expenses, created_todos = await _handle_ai_message(WEB_AI_CHAT_ID, text)
+    if mutated:
+        sync_manager.broadcast({
+            "event": "data_changed",
+            "tab": "all",
+            "action": "ai_chat",
+            "timestamp": datetime.datetime.now().isoformat(),
+        })
+    return {
+        "reply": reply,
+        "mutated": bool(mutated),
+        "created_expenses": created_expenses or [],
+        "created_todos": created_todos or [],
+    }
+
+
 # ----------------- SETTINGS & CATEGORIES & RULES APIS -----------------
 
 @app.get("/api/categories")
