@@ -1778,6 +1778,13 @@ function renderTodoStats(stats) {
 
   if (urgentElem) urgentElem.textContent = stats.urgent_count;
   if (weekElem) weekElem.textContent = `${stats.week_completed} tasks`;
+  const catCountElem = document.getElementById('todoKpiCategoryCount');
+  if (catCountElem) {
+    const catKeys = stats.by_category ? Object.keys(stats.by_category).filter(k => (stats.by_category[k] || 0) > 0) : [];
+    const fallbackCats = new Set((lifeState.todos || []).filter(t => t.status !== 'completed').map(t => t.category || 'Other'));
+    const cnt = catKeys.length || fallbackCats.size || 0;
+    catCountElem.textContent = `${cnt} active`;
+  }
 }
 
 function renderTodoCharts(stats) {
@@ -2454,6 +2461,23 @@ function jumpHabitCurrentMonth() {
   loadHabits();
 }
 
+function _resolveHabitIcon(habit) {
+  const name = String((habit && habit.name) || '').toLowerCase();
+  if (/wake|morning|sáng|dậy|sunrise/.test(name)) return 'sunrise';
+  if (/sleep|ngủ|bed|night|tối/.test(name)) return 'moon';
+  if (/step|walk|run|chạy|bộ/.test(name)) return 'footprints';
+  if (/water|nước|drink|uống|liter|lit/.test(name)) return 'droplets';
+  if (/plank|gym|workout|tập|pushup|exercise/.test(name)) return 'dumbbell';
+  if (/journal|nhật ký|write|viết|diary/.test(name)) return 'book-open';
+  if (/read|đọc|book|sách|study|học/.test(name)) return 'book';
+  if (/pill|thuốc|vitamin|med/.test(name)) return 'pill';
+  if (/english|speak|nói|tiếng anh/.test(name)) return 'mic';
+  if (/meditat|thiền|breath|thở/.test(name)) return 'wind';
+  const raw = String((habit && habit.icon) || '').trim();
+  if (raw && raw !== 'flame' && raw !== 'sparkles') return raw;
+  return 'check-circle-2';
+}
+
 function renderHabits(data) {
   const container = document.getElementById('habitListContainer');
   const maxStreakElem = document.getElementById('habitKpiMaxStreak');
@@ -2646,13 +2670,14 @@ function renderHabits(data) {
     }).join('');
 
     const completedRate = Math.round(((h.month_completed_count || 0) / daysInMonth) * 100);
+    const resolvedIcon = _resolveHabitIcon(h);
 
     return `
       <div id="habitCard_${h.id}" class="p-4 sm:p-5 rounded-2xl bg-[#FFF9F6] border border-[#BABDB2] hover:border-[#6F7C6B] transition shadow-xs flex flex-col md:flex-row md:items-start justify-between gap-4 sm:gap-6">
         <!-- Habit Metadata & Details: Generous room for titles -->
         <div class="flex items-start gap-3.5 sm:gap-4 flex-1 min-w-0">
           <div class="w-10 h-10 sm:w-11 sm:h-11 rounded-2xl flex items-center justify-center bg-[#FCEEED] border border-[#BABDB2] text-[#D05D0A] shrink-0 mt-0.5">
-            <i data-lucide="${h.icon || 'sparkles'}" class="w-5 h-5"></i>
+            <i data-lucide="${resolvedIcon}" class="w-5 h-5"></i>
           </div>
           <div class="space-y-2 flex-1 min-w-0">
             <div class="flex items-start justify-between gap-2">
@@ -2912,32 +2937,6 @@ function renderHabitAreaChart(chartData, fullData) {
             <span class="bui-contrib-delta">${deltaText}</span>
           </div>
         </div>
-        <div class="flex items-center gap-1.5 pt-1" aria-label="Color palette">
-          ${accentDot('emerald', '#00BB7F')}
-          ${accentDot('violet', '#8D54FF')}
-          ${accentDot('blue', '#3080FF')}
-          ${accentDot('green', '#00C758')}
-          ${accentDot('amber', '#F99C00')}
-        </div>
-      </div>
-
-      <div class="grid grid-cols-2 sm:grid-cols-4 gap-2">
-        <div class="bui-contrib-sub">
-          <div class="text-sm sm:text-base font-bold text-[#352116] tabular-nums">${doneToday} / ${totalHabits}</div>
-          <div class="text-xs font-medium text-[#6F7C6B] mt-0.5">Today's check-ins</div>
-        </div>
-        <div class="bui-contrib-sub">
-          <div class="text-sm sm:text-base font-bold text-[#352116] tabular-nums">${peakDay} habits</div>
-          <div class="text-xs font-medium text-[#6F7C6B] mt-0.5">Best single day</div>
-        </div>
-        <div class="bui-contrib-sub">
-          <div class="text-sm sm:text-base font-bold text-[#352116] tabular-nums">${monthAvg} / day</div>
-          <div class="text-xs font-medium text-[#6F7C6B] mt-0.5">Monthly average</div>
-        </div>
-        <div class="bui-contrib-sub">
-          <div class="text-sm sm:text-base font-bold text-[#352116] tabular-nums">${maxStreak} days</div>
-          <div class="text-xs font-medium text-[#6F7C6B] mt-0.5">Top streak</div>
-        </div>
       </div>
 
       <div class="flex items-center justify-between gap-2">
@@ -2953,7 +2952,7 @@ function renderHabitAreaChart(chartData, fullData) {
         <div class="flex w-max sm:w-full flex-col gap-1.5">
           <div
             class="bui-contrib-grid"
-            data-accent="${accent}"
+            data-accent="mono"
             style="grid-template-columns: repeat(${weeksCount}, minmax(12px, 1fr));"
             onpointerleave="_hideHabitContribTooltip()"
           >

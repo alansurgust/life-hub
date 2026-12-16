@@ -1207,20 +1207,20 @@ function switchChartTab(tab) {
   const subtitle = document.getElementById('trendChartHeaderSubtitle');
 
   if (tab === 'weekly') {
-    if (btnWeekly) btnWeekly.className = 'px-2.5 py-1 rounded-lg font-bold bg-[#FFF9F6] text-[#352116] shadow-2xs transition';
-    if (btnMonthly) btnMonthly.className = 'px-2.5 py-1 rounded-lg font-semibold text-[#6F7C6B] hover:text-[#352116] transition';
+    if (btnWeekly) btnWeekly.className = 'px-2.5 py-1 rounded-lg font-bold bg-[#FFF9F6] text-[#352116] shadow-2xs transition cursor-pointer';
+    if (btnMonthly) btnMonthly.className = 'px-2.5 py-1 rounded-lg font-semibold text-[#6F7C6B] hover:text-[#352116] transition cursor-pointer';
     if (cWeekly) cWeekly.classList.remove('hidden');
     if (cMonthly) cMonthly.classList.add('hidden');
-    if (title) title.textContent = 'Weekly Spending Progress';
-    if (subtitle) subtitle.textContent = 'Weekly income & expense pace this month';
+    if (title) title.textContent = 'Cashflow';
+    if (subtitle) subtitle.textContent = 'Daily income & expense across the month';
     renderWeeklyChart();
   } else {
-    if (btnWeekly) btnWeekly.className = 'px-2.5 py-1 rounded-lg font-semibold text-[#6F7C6B] hover:text-[#352116] transition';
-    if (btnMonthly) btnMonthly.className = 'px-2.5 py-1 rounded-lg font-bold bg-[#FFF9F6] text-[#352116] shadow-2xs transition';
+    if (btnWeekly) btnWeekly.className = 'px-2.5 py-1 rounded-lg font-semibold text-[#6F7C6B] hover:text-[#352116] transition cursor-pointer';
+    if (btnMonthly) btnMonthly.className = 'px-2.5 py-1 rounded-lg font-bold bg-[#FFF9F6] text-[#352116] shadow-2xs transition cursor-pointer';
     if (cWeekly) cWeekly.classList.add('hidden');
     if (cMonthly) cMonthly.classList.remove('hidden');
-    if (title) title.textContent = 'Monthly Income & Expense Trend';
-    if (subtitle) subtitle.textContent = 'Compare net savings and cashflow across months';
+    if (title) title.textContent = 'Cashflow';
+    if (subtitle) subtitle.textContent = 'Monthly income & expense across the year';
     renderMonthlyChart();
   }
 }
@@ -1525,6 +1525,14 @@ async function loadOverview() {
       el.innerHTML = `${glyph}<span>${text}</span>`;
     };
 
+    const formatMillionDelta = (val, signPrefix = '') => {
+      const n = Number(val) || 0;
+      const absM = Math.abs(n) / 1000000;
+      const numStr = absM >= 10 ? absM.toFixed(1) : absM.toFixed(2).replace(/0$/, '').replace(/\.$/, '');
+      const sign = signPrefix || (n >= 0 ? '+' : '-');
+      return `${sign}${numStr.replace('.', ',')} triệu`;
+    };
+
     // Update KPI Card Numbers with Animate-UI Rolling Numbers
     const expEl = document.getElementById('cardTotalExpense');
     if (expEl) {
@@ -1533,11 +1541,7 @@ async function loadOverview() {
     }
     const forecastEl = document.getElementById('cardExpenseForecast');
     if (forecastEl) {
-      if (data.expense_mom_pct !== null && data.expense_mom_pct !== undefined) {
-        forecastEl.textContent = data.forecast_expense ? `Est. ${formatCurrency(data.forecast_expense)}` : 'From last month';
-      } else {
-        forecastEl.textContent = `${data.total_transactions || 0} transactions`;
-      }
+      forecastEl.textContent = formatMillionDelta(data.total_expense, '-');
     }
     renderBuiDeltaPill(document.getElementById('cardExpenseDeltaPill'), data.expense_mom_pct, { invertGood: true, fallbackText: '0%' });
 
@@ -1548,7 +1552,7 @@ async function loadOverview() {
     }
     const incCaptionEl = document.getElementById('cardIncomeCount');
     if (incCaptionEl) {
-      incCaptionEl.textContent = (data.income_mom_pct !== null && data.income_mom_pct !== undefined) ? 'From last month' : 'Monthly inflow';
+      incCaptionEl.textContent = formatMillionDelta(data.total_income, '+');
     }
     renderBuiDeltaPill(document.getElementById('cardIncomeDeltaPill'), data.income_mom_pct, { invertGood: false, fallbackText: '0%' });
 
@@ -1557,20 +1561,21 @@ async function loadOverview() {
       if (typeof animateNumberValue === 'function') animateNumberValue(netElem, data.net_balance, 650, v => formatCurrency(v));
       else netElem.textContent = formatCurrency(data.net_balance);
       if (data.net_balance >= 0) {
-        netElem.className = 'text-3xl sm:text-[40px] font-bold text-[#352116] tabular-nums tracking-tight whitespace-nowrap leading-tight';
+        netElem.className = 'text-2xl sm:text-3xl font-bold text-[#352116] tabular-nums tracking-tight whitespace-nowrap leading-tight';
       } else {
-        netElem.className = 'text-3xl sm:text-[40px] font-bold text-[#D05D0A] tabular-nums tracking-tight whitespace-nowrap leading-tight';
+        netElem.className = 'text-2xl sm:text-3xl font-bold text-[#C25E3A] tabular-nums tracking-tight whitespace-nowrap leading-tight';
       }
     }
 
     const rate = Math.max(-999, Math.min(100, Math.round(data.savings_rate || 0)));
     const balCaptionEl = document.getElementById('cardBalanceCaption');
     const balDeltaPill = document.getElementById('cardSavingsDeltaPill');
+    if (balCaptionEl) {
+      balCaptionEl.textContent = formatMillionDelta(data.net_balance);
+    }
     if (data.balance_mom_pct !== null && data.balance_mom_pct !== undefined) {
-      if (balCaptionEl) balCaptionEl.textContent = `Savings ${rate}% • Last mo`;
       renderBuiDeltaPill(balDeltaPill, data.balance_mom_pct, { invertGood: false, fallbackText: `${rate}%` });
     } else {
-      if (balCaptionEl) balCaptionEl.textContent = 'Savings rate';
       renderBuiDeltaPill(balDeltaPill, rate, { invertGood: false, fallbackText: `${rate}%` });
     }
     if (!window._buiHintOutsideBound) {
@@ -1706,16 +1711,137 @@ async function renderCategoryPieChart() {
   }
 }
 
-// 2. Weekly Bar Chart
+// 2. Bencho-Style Diverging Stacked Bars Helper (Income Up / Expense Down)
+function renderCashflowStackedBars(hostEl, items, axisLabels) {
+  if (!hostEl) return;
+  hostEl.innerHTML = '';
+
+  const maxVal = Math.max(
+    1,
+    ...items.map((it) => Math.max(Number(it.income || 0), Number(it.expense || 0)))
+  );
+
+  const wrap = document.createElement('div');
+  wrap.className = 'bencho-sb-wrap';
+
+  const plot = document.createElement('div');
+  plot.className = 'bencho-sb-plot';
+
+  const zeroLine = document.createElement('div');
+  zeroLine.className = 'bencho-sb-zero-line';
+  plot.appendChild(zeroLine);
+
+  const tooltip = document.createElement('div');
+  tooltip.className = 'bencho-sb-tooltip';
+  wrap.appendChild(tooltip);
+
+  const MAX_SEGMENTS = 8;
+  const buildSegments = (val, kind) => {
+    const num = Number(val || 0);
+    if (num <= 0) {
+      const stub = document.createElement('div');
+      stub.className = 'bencho-sb-stub';
+      return [stub];
+    }
+    const ratio = Math.min(1, num / maxVal);
+    const segCount = Math.max(1, Math.round(ratio * MAX_SEGMENTS));
+    const segPct = Math.max(8, Math.round((ratio * 92) / segCount));
+    const nodes = [];
+    for (let i = 0; i < segCount; i++) {
+      const seg = document.createElement('div');
+      seg.className = `bencho-sb-seg ${kind === 'inc' ? 'bencho-sb-seg-inc' : 'bencho-sb-seg-exp'}${i % 2 === 1 ? ' is-alt' : ''}`;
+      seg.style.height = `${segPct}%`;
+      seg.style.animationDelay = `${Math.min(280, i * 24)}ms`;
+      nodes.push(seg);
+    }
+    return nodes;
+  };
+
+  items.forEach((item, idx) => {
+    const col = document.createElement('div');
+    col.className = 'bencho-sb-col';
+    col.setAttribute('data-idx', String(idx));
+
+    const topHalf = document.createElement('div');
+    topHalf.className = 'bencho-sb-half bencho-sb-half-top';
+    buildSegments(item.income, 'inc').forEach((n) => topHalf.appendChild(n));
+
+    const botHalf = document.createElement('div');
+    botHalf.className = 'bencho-sb-half bencho-sb-half-bot';
+    buildSegments(item.expense, 'exp').forEach((n) => botHalf.appendChild(n));
+
+    col.appendChild(topHalf);
+    col.appendChild(botHalf);
+
+    const showTip = () => {
+      plot.classList.add('has-hover');
+      plot.querySelectorAll('.bencho-sb-col.is-active').forEach((el) => el.classList.remove('is-active'));
+      col.classList.add('is-active');
+
+      const inc = Number(item.income || 0);
+      const exp = Number(item.expense || 0);
+      const net = inc - exp;
+      const netStr = (net >= 0 ? '+' : '-') + formatCurrency(Math.abs(net));
+      tooltip.innerHTML = `
+        <div class="font-bold text-white mb-1">${escapeHtml(item.fullLabel || item.label)}</div>
+        <div class="flex items-center justify-between gap-3 text-[11px]">
+          <span class="inline-flex items-center gap-1.5 text-[#D8EBE4]"><span class="w-1.5 h-1.5 rounded-full bg-[#7EA38C]"></span>Income</span>
+          <span class="font-bold tabular-nums">${formatCurrency(inc)}</span>
+        </div>
+        <div class="flex items-center justify-between gap-3 text-[11px] mt-0.5">
+          <span class="inline-flex items-center gap-1.5 text-[#F6DDD4]"><span class="w-1.5 h-1.5 rounded-full bg-[#D69878]"></span>Expense</span>
+          <span class="font-bold tabular-nums">${formatCurrency(exp)}</span>
+        </div>
+        <div class="border-t border-white/15 mt-1 pt-1 flex items-center justify-between gap-3 text-[11px]">
+          <span class="text-white/70">Net</span>
+          <span class="font-extrabold tabular-nums">${netStr}</span>
+        </div>
+      `;
+
+      const colRect = col.getBoundingClientRect();
+      const wrapRect = wrap.getBoundingClientRect();
+      const centerX = colRect.left - wrapRect.left + colRect.width / 2;
+      const tipW = 166;
+      const leftPx = centerX + tipW + 14 > wrapRect.width
+        ? Math.max(4, centerX - tipW - 10)
+        : Math.min(wrapRect.width - tipW - 4, centerX + 10);
+      tooltip.style.left = `${Math.round(leftPx)}px`;
+      tooltip.classList.add('is-visible');
+    };
+
+    col.addEventListener('mouseenter', showTip);
+    col.addEventListener('click', showTip);
+    plot.appendChild(col);
+  });
+
+  plot.addEventListener('mouseleave', () => {
+    plot.classList.remove('has-hover');
+    plot.querySelectorAll('.bencho-sb-col.is-active').forEach((el) => el.classList.remove('is-active'));
+    tooltip.classList.remove('is-visible');
+  });
+
+  const axis = document.createElement('div');
+  axis.className = 'bencho-sb-axis';
+  (axisLabels || []).forEach((lbl) => {
+    const span = document.createElement('span');
+    span.textContent = lbl;
+    axis.appendChild(span);
+  });
+
+  wrap.appendChild(plot);
+  wrap.appendChild(axis);
+  hostEl.appendChild(wrap);
+}
+
+// 2. Month Cashflow (All Days in Selected Month)
 async function renderWeeklyChart() {
   const sec = document.getElementById('section-finance');
   if (sec && sec.classList.contains('hidden')) {
     state.financeChartsPending = true;
     return;
   }
-  const canvas = document.getElementById('weeklyBarChart');
-  if (!canvas) return;
-  const ctx = canvas.getContext('2d');
+  const hostEl = document.getElementById('cashflowMonthStackedHost');
+  if (!hostEl) return;
   const noDataEl = document.getElementById('weeklyNoData');
 
   try {
@@ -1723,144 +1849,56 @@ async function renderWeeklyChart() {
     const ctrl = new AbortController();
     _chartControllers.weekly = ctrl;
     const seq = ++_chartSeq.weekly;
-    const monthVal = state.selectedMonth || '';
-    const res = await window.apiFetch(`/api/stats/weekly?month=${encodeURIComponent(monthVal)}`, { signal: ctrl.signal });
+    const monthVal = state.selectedMonth && state.selectedMonth !== 'all'
+      ? state.selectedMonth
+      : new Date().toISOString().slice(0, 7);
+    const res = await window.apiFetch(`/api/stats/daily?month=${encodeURIComponent(monthVal)}`, { signal: ctrl.signal });
     const data = await res.json();
     if (seq !== _chartSeq.weekly) return;
-    const weeks = Array.isArray(data) ? data : (data.weeks || []);
 
-    if (!weeks || weeks.length === 0) {
-      noDataEl.classList.remove('hidden');
-      if (charts.weekly) { charts.weekly.destroy(); charts.weekly = null; }
-      return;
+    const targetMonth = data.month || monthVal;
+    const [yrStr, moStr] = targetMonth.split('-');
+    const yr = parseInt(yrStr, 10) || new Date().getFullYear();
+    const mo = parseInt(moStr, 10) || (new Date().getMonth() + 1);
+    const daysInMonth = new Date(yr, mo, 0).getDate();
+    const daysMap = data.days || {};
+
+    const items = [];
+    for (let d = 1; d <= daysInMonth; d++) {
+      const dd = String(d).padStart(2, '0');
+      const iso = `${yr}-${String(mo).padStart(2, '0')}-${dd}`;
+      const entry = daysMap[iso] || {};
+      items.push({
+        label: String(d),
+        fullLabel: `${dd}/${String(mo).padStart(2, '0')}/${yr}`,
+        income: Number(entry.income || 0),
+        expense: Number(entry.expense || 0),
+      });
     }
 
-    noDataEl.classList.add('hidden');
-
-    const labels = weeks.map(w => w.week_label || w.label || w.week);
-    const expenses = weeks.map(w => w.expense);
-    const incomes = weeks.map(w => w.income);
-    const theme = window.getChartThemeTokens();
-
-    if (charts.weekly) {
-      charts.weekly.destroy();
-      charts.weekly = null;
-    }
-
-    charts.weekly = new Chart(ctx, {
-      type: 'bar',
-      data: {
-        labels: labels,
-        datasets: [
-          {
-            label: 'Expense',
-            data: expenses,
-            backgroundColor: theme.isDark ? '#E07D5A' : '#C25E3A',
-            borderRadius: 6,
-            maxBarThickness: 32,
-            barPercentage: 0.7,
-            categoryPercentage: 0.65,
-            pointStyle: 'circle'
-          },
-          {
-            label: 'Income',
-            data: incomes,
-            backgroundColor: theme.accentPrimary,
-            borderRadius: 6,
-            maxBarThickness: 32,
-            barPercentage: 0.7,
-            categoryPercentage: 0.65,
-            pointStyle: 'circle'
-          }
-        ]
-      },
-      options: {
-        responsive: true,
-        maintainAspectRatio: false,
-        interaction: {
-          mode: 'index',
-          intersect: false
-        },
-        animations: {
-          x: false,
-          width: false,
-          y: {
-            type: 'number',
-            easing: 'easeOutQuart',
-            duration: 520,
-            from: (ctx) => {
-              if (ctx.type === 'data') {
-                const y = ctx.chart.scales.y;
-                return y ? y.getPixelForValue(0) : 0;
-              }
-            },
-            delay(ctx) {
-              if (ctx.type !== 'data') return 0;
-              return ctx.index * 60 + ctx.datasetIndex * 30;
-            }
-          }
-        },
-        plugins: {
-          legend: { display: false },
-          tooltip: {
-            backgroundColor: theme.tooltipBg,
-            titleColor: theme.tooltipTitle,
-            bodyColor: theme.tooltipBody,
-            borderColor: theme.tooltipBorder,
-            borderWidth: 1,
-            padding: 10,
-            cornerRadius: 8,
-            usePointStyle: true,
-            boxWidth: 8,
-            boxHeight: 8,
-            callbacks: {
-              title: (items) => {
-                const idx = items?.[0]?.dataIndex ?? 0;
-                const w = weeks[idx];
-                return w?.week_range ? `${w.week_label} (${w.week_range})` : (items?.[0]?.label || '');
-              },
-              label: (ctx) => ` ${ctx.dataset.label}: ${formatCurrency(ctx.raw)}`
-            }
-          }
-        },
-        scales: {
-          x: {
-            grid: { display: false },
-            ticks: { color: theme.muted, font: { size: 11 } }
-          },
-          y: {
-            grid: { color: theme.grid },
-            ticks: {
-              color: theme.muted,
-              font: { size: 11 },
-              callback: (val) => {
-                if (val >= 1000000) return (val / 1000000).toFixed(1) + 'M';
-                if (val >= 1000) return (val / 1000).toFixed(0) + 'k';
-                return val;
-              }
-            }
-          }
-        }
-      }
-    });
-
+    if (noDataEl) noDataEl.classList.add('hidden');
+    if (charts.weekly) { charts.weekly.destroy(); charts.weekly = null; }
+    renderCashflowStackedBars(hostEl, items, [
+      `01/${String(mo).padStart(2, '0')}`,
+      `10/${String(mo).padStart(2, '0')}`,
+      `20/${String(mo).padStart(2, '0')}`,
+      `${daysInMonth}/${String(mo).padStart(2, '0')}`,
+    ]);
   } catch (err) {
     if (err && err.name === 'AbortError') return;
-    console.error('Failed to render weekly chart', err);
-    if (charts.weekly) { charts.weekly.destroy(); charts.weekly = null; }
+    console.error('Failed to render month cashflow', err);
   }
 }
 
-// 3. Monthly Trend Chart
+// 3. Year Cashflow (12 Months of Selected Year)
 async function renderMonthlyChart() {
   const sec = document.getElementById('section-finance');
   if (sec && sec.classList.contains('hidden')) {
     state.financeChartsPending = true;
     return;
   }
-  const canvas = document.getElementById('monthlyTrendChart');
-  if (!canvas) return;
-  const ctx = canvas.getContext('2d');
+  const hostEl = document.getElementById('cashflowYearStackedHost');
+  if (!hostEl) return;
   const noDataEl = document.getElementById('monthlyNoData');
   const summaryEl = document.getElementById('monthlySummaryText');
 
@@ -1875,12 +1913,12 @@ async function renderMonthlyChart() {
     const months = Array.isArray(data) ? data : (data.months || []);
 
     if (!months || months.length === 0) {
-      noDataEl.classList.remove('hidden');
-      if (charts.monthly) { charts.monthly.destroy(); charts.monthly = null; }
+      if (noDataEl) noDataEl.classList.remove('hidden');
+      hostEl.innerHTML = '';
       return;
     }
 
-    noDataEl.classList.add('hidden');
+    if (noDataEl) noDataEl.classList.add('hidden');
 
     const mNames = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec'];
     const selectedYearMatch = String(state.selectedMonth || '').match(/^(\d{4})-/);
@@ -1889,130 +1927,35 @@ async function renderMonthlyChart() {
     const targetYear = selectedYearMatch ? selectedYearMatch[1] : (fallbackYearMatch ? fallbackYearMatch[1] : String(new Date().getFullYear()));
 
     const monthMap = {};
-    months.forEach(m => {
+    months.forEach((m) => {
       if (m && m.month) monthMap[String(m.month)] = m;
     });
 
     const fullMonths = [];
+    let totalNet = 0;
     for (let m = 1; m <= 12; m++) {
       const key = `${targetYear}-${String(m).padStart(2, '0')}`;
       const existing = monthMap[key];
+      const inc = existing ? Number(existing.income || 0) : 0;
+      const exp = existing ? Number(existing.expense || 0) : 0;
+      totalNet += (inc - exp);
       fullMonths.push({
-        month: key,
-        label: `${mNames[m - 1]} '${targetYear.slice(2)}`,
-        expense: existing ? Number(existing.expense || 0) : 0,
-        income: existing ? Number(existing.income || 0) : 0
+        label: mNames[m - 1],
+        fullLabel: `${mNames[m - 1]} ${targetYear}`,
+        income: inc,
+        expense: exp,
       });
     }
 
-    const labels = fullMonths.map(m => m.label);
-    const expenses = fullMonths.map(m => m.expense);
-    const incomes = fullMonths.map(m => m.income);
-
-    let totalNet = 0;
-    fullMonths.forEach(m => totalNet += (m.income - m.expense));
     if (summaryEl) {
       summaryEl.textContent = `Net balance (${targetYear}): ${formatCurrency(totalNet)}`;
     }
 
     if (charts.monthly) { charts.monthly.destroy(); charts.monthly = null; }
-    const theme = window.getChartThemeTokens();
-
-    charts.monthly = new Chart(ctx, {
-      type: 'bar',
-      data: {
-        labels: labels,
-        datasets: [
-          {
-            label: 'Expense',
-            data: expenses,
-            backgroundColor: theme.isDark ? '#E07D5A' : '#C25E3A',
-            borderRadius: 6,
-            maxBarThickness: 28,
-            barPercentage: 0.75,
-            categoryPercentage: 0.7,
-            pointStyle: 'circle'
-          },
-          {
-            label: 'Income',
-            data: incomes,
-            backgroundColor: theme.accentPrimary,
-            borderRadius: 6,
-            maxBarThickness: 28,
-            barPercentage: 0.75,
-            categoryPercentage: 0.7,
-            pointStyle: 'circle'
-          }
-        ]
-      },
-      options: {
-        responsive: true,
-        maintainAspectRatio: false,
-        interaction: {
-          mode: 'index',
-          intersect: false
-        },
-        animations: {
-          x: false,
-          width: false,
-          y: {
-            type: 'number',
-            easing: 'easeOutQuart',
-            duration: 520,
-            from: (ctx) => {
-              if (ctx.type === 'data') {
-                const y = ctx.chart.scales.y;
-                return y ? y.getPixelForValue(0) : 0;
-              }
-            },
-            delay(ctx) {
-              if (ctx.type !== 'data') return 0;
-              return ctx.index * 60 + ctx.datasetIndex * 30;
-            }
-          }
-        },
-        plugins: {
-          legend: { display: false },
-          tooltip: {
-            backgroundColor: theme.tooltipBg,
-            titleColor: theme.tooltipTitle,
-            bodyColor: theme.tooltipBody,
-            borderColor: theme.tooltipBorder,
-            borderWidth: 1,
-            padding: 10,
-            cornerRadius: 8,
-            usePointStyle: true,
-            boxWidth: 8,
-            boxHeight: 8,
-            callbacks: {
-              title: (items) => items?.[0]?.label || '',
-              label: (ctx) => ` ${ctx.dataset.label}: ${formatCurrency(ctx.raw)}`
-            }
-          }
-        },
-        scales: {
-          x: {
-            grid: { display: false },
-            ticks: { color: theme.muted, font: { size: 11 } }
-          },
-          y: {
-            grid: { color: theme.grid },
-            ticks: {
-              color: theme.muted,
-              font: { size: 11 },
-              callback: (val) => {
-                if (val >= 1000000) return (val / 1000000).toFixed(1) + 'M';
-                if (val >= 1000) return (val / 1000).toFixed(0) + 'k';
-                return val;
-              }
-            }
-          }
-        }
-      }
-    });
-
+    renderCashflowStackedBars(hostEl, fullMonths, ['Jan', 'Apr', 'Jul', 'Oct', 'Dec']);
   } catch (err) {
-    console.error('Failed to render monthly chart', err);
+    if (err && err.name === 'AbortError') return;
+    console.error('Failed to render year cashflow', err);
   }
 }
 

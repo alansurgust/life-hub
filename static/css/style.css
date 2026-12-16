@@ -137,8 +137,10 @@ html.warm-dark {
 }
 
 @layer base {
+  html, body, button, input, select, textarea {
+    font-family: 'Inter', 'Segoe UI', system-ui, -apple-system, sans-serif;
+  }
   body {
-    font-family: -apple-system, BlinkMacSystemFont, "SF Pro Display", "SF Pro Text", "Helvetica Neue", Arial, sans-serif;
     background-color: var(--soft-bg);
     color: var(--soft-text);
     -webkit-font-smoothing: antialiased;
@@ -469,7 +471,7 @@ html.warm-dark textarea:focus {
 
 /* Typography Utilities */
 .font-serif-vintage {
-  font-family: -apple-system, BlinkMacSystemFont, "SF Pro Display", "SF Pro Text", "Helvetica Neue", Arial, sans-serif;
+  font-family: 'Inter', 'Segoe UI', system-ui, -apple-system, sans-serif;
   letter-spacing: -0.022em;
 }
 
@@ -907,7 +909,7 @@ html, body {
 
   /* Locked Fixed Two-Column Calendar Layout (Zero Outer Scroll & Zero Shifting) */
   body.calendar-locked-view #mainScrollArea {
-    overflow: hidden !important;
+    overflow-y: auto !important;
     height: 100% !important;
   }
   body.calendar-locked-view #mainScrollArea > main {
@@ -977,7 +979,7 @@ html.warm-dark .bui-cal-tray {
   display: flex;
   flex-direction: column;
   height: 100%;
-  min-height: 88px;
+  min-height: 108px;
   border-radius: 12px;
   background-color: var(--soft-surface);
   box-shadow: 0 1px 2px rgba(17, 19, 18, 0.045), 0 0 0 1px rgba(17, 19, 18, 0.04);
@@ -1338,6 +1340,20 @@ html.warm-dark .bui-contrib-cell {
 }
 
 /* 9 Exact BoardUI Palettes (Light Mode 1..5) */
+.bui-contrib-grid[data-accent="mono"] .bui-contrib-cell[data-tier="0"] { background-color: #FFFFFF; box-shadow: inset 0 0 0 1px rgba(17,19,18,0.08); }
+.bui-contrib-grid[data-accent="mono"] .bui-contrib-cell[data-tier="1"] { background-color: #D4D4D8; }
+.bui-contrib-grid[data-accent="mono"] .bui-contrib-cell[data-tier="2"] { background-color: #A1A1AA; }
+.bui-contrib-grid[data-accent="mono"] .bui-contrib-cell[data-tier="3"] { background-color: #52525B; }
+.bui-contrib-grid[data-accent="mono"] .bui-contrib-cell[data-tier="4"] { background-color: #27272A; }
+.bui-contrib-grid[data-accent="mono"] .bui-contrib-cell[data-tier="5"] { background-color: #09090B; }
+
+html.warm-dark .bui-contrib-grid[data-accent="mono"] .bui-contrib-cell[data-tier="0"] { background-color: #1A1C1B; box-shadow: inset 0 0 0 1px rgba(244,245,243,0.08); }
+html.warm-dark .bui-contrib-grid[data-accent="mono"] .bui-contrib-cell[data-tier="1"] { background-color: #3F3F46; }
+html.warm-dark .bui-contrib-grid[data-accent="mono"] .bui-contrib-cell[data-tier="2"] { background-color: #71717A; }
+html.warm-dark .bui-contrib-grid[data-accent="mono"] .bui-contrib-cell[data-tier="3"] { background-color: #A1A1AA; }
+html.warm-dark .bui-contrib-grid[data-accent="mono"] .bui-contrib-cell[data-tier="4"] { background-color: #D4D4D8; }
+html.warm-dark .bui-contrib-grid[data-accent="mono"] .bui-contrib-cell[data-tier="5"] { background-color: #FAFAFA; }
+
 .bui-contrib-grid[data-accent="emerald"] .bui-contrib-cell[data-tier="1"] { background-color: #A4F4CF; }
 .bui-contrib-grid[data-accent="emerald"] .bui-contrib-cell[data-tier="2"] { background-color: #00D294; }
 .bui-contrib-grid[data-accent="emerald"] .bui-contrib-cell[data-tier="3"] { background-color: #00BB7F; }
@@ -2485,4 +2501,180 @@ html.warm-dark .otp {
   ::view-transition-new(root) {
     animation: none !important;
   }
+}
+
+
+/* ==========================================================================
+   BENCHO STACKED BARS (Cashflow Month / Year Diverging Segmented Chart)
+   ========================================================================== */
+.bencho-sb-wrap {
+  position: relative;
+  width: 100%;
+  height: 100%;
+  display: flex;
+  flex-direction: column;
+  justify-content: space-between;
+  user-select: none;
+}
+
+.bencho-sb-plot {
+  position: relative;
+  flex: 1;
+  min-height: 0;
+  display: flex;
+  align-items: stretch;
+  gap: 5px;
+  padding: 6px 2px 4px;
+}
+
+.bencho-sb-zero-line {
+  position: absolute;
+  left: 0;
+  right: 0;
+  top: 50%;
+  height: 1px;
+  background: rgba(17, 19, 18, 0.1);
+  pointer-events: none;
+}
+html.warm-dark .bencho-sb-zero-line {
+  background: rgba(244, 245, 243, 0.14);
+}
+
+.bencho-sb-col {
+  position: relative;
+  flex: 1;
+  min-width: 0;
+  height: 100%;
+  display: flex;
+  flex-direction: column;
+  cursor: pointer;
+  border-radius: 6px;
+  transition: opacity 0.16s ease, transform 0.16s ease;
+}
+
+.bencho-sb-plot.has-hover .bencho-sb-col:not(.is-active) {
+  opacity: 0.45;
+}
+
+.bencho-sb-col.is-active {
+  z-index: 2;
+}
+
+.bencho-sb-col.is-active::after {
+  content: '';
+  position: absolute;
+  inset: -2px -2px;
+  border-radius: 8px;
+  border: 1.5px solid rgba(17, 19, 18, 0.28);
+  background: rgba(17, 19, 18, 0.03);
+  pointer-events: none;
+}
+html.warm-dark .bencho-sb-col.is-active::after {
+  border-color: rgba(244, 245, 243, 0.35);
+  background: rgba(244, 245, 243, 0.05);
+}
+
+.bencho-sb-half {
+  flex: 1;
+  min-height: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  padding: 3px 1px;
+}
+
+.bencho-sb-half-top {
+  justify-content: flex-end;
+}
+
+.bencho-sb-half-bot {
+  justify-content: flex-start;
+}
+
+.bencho-sb-seg {
+  width: 100%;
+  border-radius: 3px;
+  min-height: 4px;
+  transition: transform 0.22s cubic-bezier(0.22, 1, 0.36, 1), opacity 0.2s ease;
+  animation: benchoSegGrow 0.32s cubic-bezier(0.22, 1, 0.36, 1) backwards;
+}
+
+.bencho-sb-seg-inc {
+  background: #526F5D;
+}
+.bencho-sb-seg-inc.is-alt {
+  background: #7EA38C;
+}
+html.warm-dark .bencho-sb-seg-inc {
+  background: #6EA184;
+}
+html.warm-dark .bencho-sb-seg-inc.is-alt {
+  background: #8CBCA0;
+}
+
+.bencho-sb-seg-exp {
+  background: #C25E3A;
+}
+.bencho-sb-seg-exp.is-alt {
+  background: #D69878;
+}
+html.warm-dark .bencho-sb-seg-exp {
+  background: #D97A57;
+}
+html.warm-dark .bencho-sb-seg-exp.is-alt {
+  background: #E2A88B;
+}
+
+.bencho-sb-stub {
+  width: 100%;
+  height: 3px;
+  border-radius: 2px;
+  background: rgba(17, 19, 18, 0.09);
+}
+html.warm-dark .bencho-sb-stub {
+  background: rgba(244, 245, 243, 0.12);
+}
+
+@keyframes benchoSegGrow {
+  from {
+    transform: scaleY(0.15);
+    opacity: 0;
+  }
+  to {
+    transform: scaleY(1);
+    opacity: 1;
+  }
+}
+
+.bencho-sb-axis {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  padding: 4px 2px 0;
+  font-size: 10px;
+  font-weight: 600;
+  color: var(--soft-text-muted);
+}
+
+.bencho-sb-tooltip {
+  position: absolute;
+  top: 8px;
+  z-index: 20;
+  pointer-events: none;
+  min-width: 158px;
+  padding: 8px 10px;
+  border-radius: 12px;
+  background: rgba(24, 26, 25, 0.94);
+  color: #F8F7F4;
+  font-size: 11px;
+  box-shadow: 0 10px 24px rgba(0, 0, 0, 0.22);
+  backdrop-filter: blur(8px);
+  opacity: 0;
+  transform: translateY(3px);
+  transition: opacity 0.14s ease, transform 0.14s ease, left 0.1s ease;
+}
+
+.bencho-sb-tooltip.is-visible {
+  opacity: 1;
+  transform: translateY(0);
 }

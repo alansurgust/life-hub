@@ -494,13 +494,7 @@ function renderUnifiedCalendar() {
             ? (isHoliday ? 'text-xs font-semibold text-[#065F46]' : 'text-xs font-semibold text-[#352116]')
             : 'text-xs font-medium text-[#9BA09B]');
 
-        const MAX_CHIPS = 3;
-        const hiddenCnt = Math.max(0, dayEvents.length - MAX_CHIPS);
-        const visibleEvs = dayEvents.slice(0, MAX_CHIPS);
-        const moreHtml = hiddenCnt > 0
-          ? `<div class="text-[10px] sm:text-[11px] font-medium text-[#6F7C6B] px-1 leading-tight">+${hiddenCnt} more</div>`
-          : '';
-        const chipsHtml = visibleEvs.map(ev => {
+        const chipsHtml = dayEvents.map(ev => {
           const st = _calBadgeStyle(ev.source);
           const shortT = _calShortTime(ev.time);
           return `<button type="button" onclick="openCalEventPopover('${_calEsc(ev.id)}', this, event)" class="bui-cal-chip ${st.buiChip}" title="${_calEsc(ev.title)}"><span class="truncate">${_calEsc(ev.title)}</span>${shortT ? `<span class="bui-cal-chip-time hidden sm:inline">${_calEsc(shortT)}</span>` : ''}</button>`;
@@ -511,8 +505,7 @@ function renderUnifiedCalendar() {
             <div class="pt-1.5 ps-2 flex items-center justify-between shrink-0">
               <span class="${numCls}">${dayNum}</span>
             </div>
-            <div class="mt-auto flex flex-col gap-[4px] px-1.5 pb-1.5 overflow-hidden">
-              ${moreHtml}
+            <div class="flex-1 min-h-0 flex flex-col gap-[4px] px-1.5 pb-1.5 pt-1 overflow-y-auto">
               ${chipsHtml}
             </div>
           </div>
