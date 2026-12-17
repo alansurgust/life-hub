@@ -131,11 +131,13 @@
   }
 
   function _safeSwitchTab(tab, opts) {
-    if (typeof window.switchTab === 'function') {
+    if (typeof window.switchLifeTab === 'function') {
+      window.switchLifeTab(tab);
+    } else if (typeof window.switchTab === 'function') {
       window.switchTab(tab);
     }
     if (opts?.subPlanner && typeof window.switchPlannerSubTab === 'function') {
-      setTimeout(() => window.switchPlannerSubTab(opts.subPlanner), 30);
+      setTimeout(() => window.switchPlannerSubTab(opts.subPlanner), 40);
     }
   }
 
@@ -229,6 +231,7 @@
       // Navigation
       { id: 'nav-dash', group: 'Navigate', icon: 'home', label: 'Overview Dashboard', hint: 'Tab', keywords: 'overview home dashboard tong quan', run: () => _safeSwitchTab('dashboard') },
       { id: 'nav-fin', group: 'Navigate', icon: 'wallet', label: 'Finance & Cashflow', hint: 'Tab', keywords: 'finance money budget debt tai chinh chi tieu', run: () => _safeSwitchTab('finance') },
+      { id: 'nav-subs', group: 'Navigate', icon: 'repeat', label: 'Subscriptions', hint: 'Tab', keywords: 'subscriptions recurring bills goi dang ky', run: () => _safeSwitchTab('subscriptions') },
       { id: 'nav-cal', group: 'Navigate', icon: 'calendar-days', label: 'XCalendar (Schedule / Week / Month)', hint: 'Tab', keywords: 'calendar schedule day 3day week month lich', run: () => _safeSwitchTab('calendar') },
       { id: 'nav-todos', group: 'Navigate', icon: 'list-todo', label: 'Planner — Tasks', hint: 'Tab', keywords: 'planner tasks todo viec can lam', run: () => _safeSwitchTab('todos', { subPlanner: 'todos' }) },
       { id: 'nav-habits', group: 'Navigate', icon: 'flame', label: 'Planner — Habits', hint: 'Tab', keywords: 'planner habits streak thoi quen', run: () => _safeSwitchTab('todos', { subPlanner: 'habits' }) },
