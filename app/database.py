@@ -8,7 +8,7 @@ import time
 from typing import Any, Dict, List, Optional, Tuple
 
 
-CURRENT_SCHEMA_VERSION = "2026-12-15-v7"
+CURRENT_SCHEMA_VERSION = "2026-12-17-v8"
 
 _TTL_CACHE_MAXSIZE = 256
 _TTL_CACHE: "collections.OrderedDict[str, Tuple[float, Any]]" = collections.OrderedDict()
@@ -503,6 +503,7 @@ def init_db():
             category TEXT NOT NULL,
             description TEXT NOT NULL,
             raw_description TEXT,
+            note TEXT DEFAULT '',
             ref_no TEXT,
             balance REAL,
             ai_confidence REAL DEFAULT 0.8,
@@ -1107,6 +1108,13 @@ def init_db():
         hw_cols = _get_cols("health_workouts")
         if hw_cols and "streams_json" not in hw_cols:
             cursor.execute("ALTER TABLE health_workouts ADD COLUMN streams_json TEXT DEFAULT ''")
+    except Exception:
+        pass
+
+    try:
+        tx_cols = _get_cols("transactions")
+        if tx_cols and "note" not in tx_cols:
+            cursor.execute("ALTER TABLE transactions ADD COLUMN note TEXT DEFAULT ''")
     except Exception:
         pass
 

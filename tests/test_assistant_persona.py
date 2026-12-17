@@ -77,6 +77,7 @@ def _build_full_test_db() -> sqlite3.Connection:
             amount REAL NOT NULL,
             category TEXT NOT NULL,
             description TEXT DEFAULT '',
+            note TEXT DEFAULT '',
             raw_description TEXT DEFAULT '',
             ai_confidence REAL DEFAULT 1.0,
             is_manual_category INTEGER DEFAULT 0,

@@ -1601,13 +1601,14 @@ def update_transaction(trans_id: int, item: TransactionUpdate):
     new_type = item.type if item.type is not None else current["type"]
     new_category = item.category if item.category is not None else current["category"]
     new_desc = item.description if item.description is not None else current["description"]
+    new_note = item.note if item.note is not None else (current["note"] if "note" in current.keys() else "")
     is_manual = item.is_manual_category if item.is_manual_category is not None else current["is_manual_category"]
 
     c.execute("""
         UPDATE transactions
-        SET date = ?, month = ?, week = ?, amount = ?, type = ?, category = ?, description = ?, is_manual_category = ?, ai_confidence = 1.0, updated_at = CURRENT_TIMESTAMP
+        SET date = ?, month = ?, week = ?, amount = ?, type = ?, category = ?, description = ?, note = ?, is_manual_category = ?, ai_confidence = 1.0, updated_at = CURRENT_TIMESTAMP
         WHERE id = ?
-    """, (date_iso, month_iso, week_iso, new_amount, new_type, new_category, new_desc, is_manual, trans_id))
+    """, (date_iso, month_iso, week_iso, new_amount, new_type, new_category, new_desc, new_note, is_manual, trans_id))
     conn.commit()
     conn.close()
 
@@ -1617,6 +1618,29 @@ def update_transaction(trans_id: int, item: TransactionUpdate):
 
     sync_manager.broadcast({"event": "data_changed", "tab": "finance", "action": "update", "id": trans_id, "timestamp": datetime.datetime.now().isoformat()})
     return {"status": "success"}
+
+
+class TransactionNoteUpdate(BaseModel):
+    note: str = ""
+
+
+@app.patch("/api/transactions/{trans_id}/note")
+def update_transaction_note(trans_id: int, payload: TransactionNoteUpdate):
+    conn = get_db_connection()
+    c = conn.cursor()
+    c.execute("SELECT id FROM transactions WHERE id = ?", (trans_id,))
+    if not c.fetchone():
+        conn.close()
+        raise HTTPException(status_code=404, detail="Transaction not found")
+    clean_note = str(payload.note or "").strip()[:300]
+    c.execute(
+        "UPDATE transactions SET note = ?, updated_at = CURRENT_TIMESTAMP WHERE id = ?",
+        (clean_note, trans_id),
+    )
+    conn.commit()
+    conn.close()
+    sync_manager.broadcast({"event": "data_changed", "tab": "finance", "action": "update", "id": trans_id, "timestamp": datetime.datetime.now().isoformat()})
+    return {"status": "success", "id": trans_id, "note": clean_note}
 
 @app.put("/api/transactions/{trans_id}/category")
 def update_transaction_category(trans_id: int, payload: CategoryUpdate):
@@ -3283,8 +3307,8 @@ def generate_weekly_ai_review():
             ("SELECT date, pronunciation, vocabulary, grammar, fluency FROM english_sessions WHERE date >= ? AND date <= ?", (prev_7d_start, today_str)),
         ]
 
-        if hasattr(conn, "execute_batch"):
-            res_sets = conn.execute_batch(stmts)
+        if hasattr(conn, "execute_batch_results"):
+            res_sets = conn.execute_batch_results(stmts)
         else:
             res_sets = [c.execute(sql, p).fetchall() for sql, p in stmts]
 

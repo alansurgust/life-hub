@@ -637,19 +637,16 @@ function _recomputeHabitMetricsAndPatchDom(habitId, dateStr) {
         lblWrap.classList.toggle('text-[#3E5247]', nextDone);
         lblWrap.classList.toggle('text-[#6F7C6B]', !nextDone);
       }
-      const weekBtn = card.querySelector(`[data-habit-week-btn="${habitId}_${dateStr}"]`);
-      if (weekBtn) {
-        weekBtn.className = `flex flex-col items-center justify-center py-1 px-0.5 rounded-xl ${nextDone ? 'bg-[#6F7C6B] text-white shadow-2xs' : 'border-2 border-[#6F7C6B] bg-[#FFF9F6] text-[#6F7C6B]'} cursor-pointer transition select-none hover:scale-105 active:scale-95`;
-        const iconEl = weekBtn.querySelector('svg, i[data-lucide]');
-        if (iconEl) iconEl.outerHTML = `<i data-lucide="${nextDone ? 'check' : 'plus'}" class="w-3 h-3 mt-0.5 stroke-[2.5]"></i>`;
-      }
-      const monthBtn = card.querySelector(`[data-habit-month-btn="${habitId}_${dateStr}"]`);
-      if (monthBtn) {
-        monthBtn.className = `flex items-center justify-center rounded-lg ${nextDone ? 'bg-[#6F7C6B] text-white shadow-2xs' : 'border border-[#6F7C6B] bg-[#FFF9F6] text-[#6F7C6B] hover:border-[#3E5247]'} cursor-pointer select-none h-6 text-[10px] font-bold transition`;
-        const iconEl = monthBtn.querySelector('svg, i[data-lucide]');
-        if (iconEl) iconEl.outerHTML = nextDone ? '<i data-lucide="check" class="w-2.5 h-2.5 ml-0.5 stroke-[3]"></i>' : '<i data-lucide="plus" class="w-2.5 h-2.5 ml-0.5 opacity-70"></i>';
-      }
       if (window.lucide) lucide.createIcons({ root: card });
+    }
+    const monthBtn = card.querySelector(`[data-habit-month-btn="${habitId}_${dateStr}"]`);
+    if (monthBtn) {
+      const isTodayCell = dateStr === todayStr;
+      monthBtn.className = nextDone
+        ? 'aspect-square w-full rounded-[4px] bg-[#18181B] text-white border border-[#18181B] flex items-center justify-center text-[10px] font-bold cursor-pointer select-none transition hover:opacity-85'
+        : isTodayCell
+          ? 'aspect-square w-full rounded-[4px] bg-white text-[#18181B] border-2 border-[#18181B] flex items-center justify-center text-[10px] font-extrabold cursor-pointer select-none transition hover:bg-[#F4F3EF]'
+          : 'aspect-square w-full rounded-[4px] bg-white text-[#9BA59D] border border-[#E4E4E7] flex items-center justify-center text-[10px] font-medium cursor-pointer select-none transition hover:border-[#18181B] hover:text-[#18181B]';
     }
   }
 
@@ -836,7 +833,7 @@ function switchPlannerSubTab(sub) {
     if (tView) tView.classList.add('hidden');
     if (hView) hView.classList.remove('hidden');
     if (tKpis) tKpis.classList.add('hidden');
-    if (hKpis) hKpis.classList.remove('hidden');
+    if (hKpis) hKpis.classList.add('hidden');
     if (hBtn) hBtn.className = 'flex items-center justify-center gap-1.5 px-3 py-2 rounded-xl text-xs font-bold transition cursor-pointer bg-[#FFF9F6] text-[#3E5247] shadow-2xs border border-[#BABDB2]/80';
     if (tBtn) tBtn.className = 'flex items-center justify-center gap-1.5 px-3 py-2 rounded-xl text-xs font-medium transition cursor-pointer text-[#6F7C6B] hover:text-[#352116]';
     if (btnNewTodo) {
@@ -1197,7 +1194,7 @@ function _renderBootstrapExamCountdown(exams, todayIso) {
     listEl.innerHTML = '<div class="text-xs text-[#9BA59D] py-2">Chưa có lịch thi nào được đồng bộ.</div>';
     return true;
   }
-  listEl.innerHTML = enriched.slice(0, 5).map((ex) => {
+  listEl.innerHTML = enriched.map((ex) => {
     const dParts = String(ex.date || '').split('-');
     const dShort = dParts.length === 3 ? `${dParts[2]}/${dParts[1]}` : ex.date;
     const loc = ex.location ? ` • ${escapeHtml(ex.location)}` : '';
@@ -2562,127 +2559,44 @@ function renderHabits(data) {
     // 1. Generate empty padding cells for 1st day offset in full month
     let paddingCells = '';
     for (let p = 0; p < firstWeekday; p++) {
-      paddingCells += '<div class="h-6"></div>';
+      paddingCells += '<div class="aspect-square w-full"></div>';
     }
 
-    // 2. Generate Full Month Calendar Day Cells
+    // 2. Generate Inline Always-Visible Square Month Calendar Cells (Monochrome heatmap style)
     const daysCells = (h.month_days || []).map(ws => {
       const isDone = ws.completed;
       const isToday = ws.is_today;
       const isPast = ws.is_past;
 
-      if (isToday) {
-        return `
-          <button data-habit-month-btn="${h.id}_${ws.date}" onclick="toggleHabitLogWithFeedback(event, ${h.id}, '${ws.date}')" class="flex items-center justify-center rounded-lg ${isDone ? 'bg-[#6F7C6B] text-white shadow-2xs' : 'border border-[#6F7C6B] bg-[#FFF9F6] text-[#6F7C6B] hover:border-[#3E5247]'} cursor-pointer select-none h-6 text-[10px] font-bold transition" title="Today (${ws.day}): Click to ${isDone ? 'undo' : 'check in'}">
-            <span>${ws.day}</span>
-            ${isDone ? '<i data-lucide="check" class="w-2.5 h-2.5 ml-0.5 stroke-[3]"></i>' : '<i data-lucide="plus" class="w-2.5 h-2.5 ml-0.5 opacity-70"></i>'}
-          </button>
-        `;
-      } else if (isPast) {
-        if (isDone) {
-          return `
-            <div class="flex items-center justify-center rounded-lg bg-[#6F7C6B] text-white shadow-2xs select-none transition h-6 text-[10px] font-bold" title="Day ${ws.day}: Completed">
-              <span>${ws.day}</span>
-            </div>
-          `;
-        } else {
-          return `
-            <div class="flex items-center justify-center rounded-lg bg-[#FFF0E9]/60 text-[#9BA59D] select-none h-6 text-[10px] font-medium" title="Day ${ws.day}: Incomplete">
-              <span>${ws.day}</span>
-            </div>
-          `;
-        }
-      } else {
-        return `
-          <div class="flex items-center justify-center rounded-lg bg-transparent text-[#BABDB2]/60 select-none h-6 text-[10px]">
-            <span>${ws.day}</span>
-          </div>
-        `;
+      if (isToday || isPast) {
+        const cls = isDone
+          ? 'aspect-square w-full rounded-[4px] bg-[#18181B] text-white border border-[#18181B] flex items-center justify-center text-[10px] font-bold cursor-pointer select-none transition hover:opacity-85'
+          : isToday
+            ? 'aspect-square w-full rounded-[4px] bg-white text-[#18181B] border-2 border-[#18181B] flex items-center justify-center text-[10px] font-extrabold cursor-pointer select-none transition hover:bg-[#F4F3EF]'
+            : 'aspect-square w-full rounded-[4px] bg-white text-[#9BA59D] border border-[#E4E4E7] flex items-center justify-center text-[10px] font-medium cursor-pointer select-none transition hover:border-[#18181B] hover:text-[#18181B]';
+        const title = isToday
+          ? `Today (${ws.day}): Click to ${isDone ? 'undo' : 'check in'}`
+          : `Day ${ws.day}: ${isDone ? 'Completed' : 'Incomplete'} (click to toggle)`;
+        return `<button type="button" data-habit-month-btn="${h.id}_${ws.date}" onclick="toggleHabitLogWithFeedback(event, ${h.id}, '${ws.date}')" class="${cls}" title="${title}"><span>${ws.day}</span></button>`;
       }
-    }).join('');
 
-    // 3. Generate 7-Day Rolling Mini-Grid (Monday to Sunday of active week, or rolling 7 days)
-    const monthDaysList = h.month_days || [];
-    let weekDays = [];
-    const todayIdx = monthDaysList.findIndex(d => d.is_today);
-    if (todayIdx !== -1) {
-      const todayObj = monthDaysList[todayIdx];
-      const wd = typeof todayObj.weekday === 'number' ? todayObj.weekday : 0;
-      const startIdx = todayIdx - wd;
-      if (startIdx >= 0 && startIdx + 7 <= monthDaysList.length) {
-        weekDays = monthDaysList.slice(startIdx, startIdx + 7);
-      } else if (startIdx < 0) {
-        weekDays = monthDaysList.slice(0, Math.min(7, monthDaysList.length));
-      } else {
-        weekDays = monthDaysList.slice(Math.max(0, monthDaysList.length - 7));
-      }
-    } else {
-      weekDays = monthDaysList.slice(0, Math.min(7, monthDaysList.length));
-    }
-
-    const weekdayNames = ['T2', 'T3', 'T4', 'T5', 'T6', 'T7', 'CN'];
-    const miniWeekStrip = weekDays.map((ws, wIdx) => {
-      const isDone = ws.completed;
-      const isToday = ws.is_today;
-      const isPast = ws.is_past;
-      const wdName = weekdayNames[ws.weekday !== undefined ? ws.weekday : (wIdx % 7)];
-
-      if (isToday) {
-        return `
-          <button data-habit-week-btn="${h.id}_${ws.date}" onclick="toggleHabitLogWithFeedback(event, ${h.id}, '${ws.date}')" 
-               class="flex flex-col items-center justify-center py-1 px-0.5 rounded-xl ${isDone ? 'bg-[#6F7C6B] text-white shadow-2xs' : 'border-2 border-[#6F7C6B] bg-[#FFF9F6] text-[#6F7C6B]'} cursor-pointer transition select-none hover:scale-105 active:scale-95" 
-               title="Today (${ws.day}): Click to ${isDone ? 'undo' : 'check in'}">
-            <span class="text-[10px] uppercase font-bold opacity-80">${wdName}</span>
-            <span class="text-xs font-extrabold mt-0.5">${ws.day}</span>
-            <i data-lucide="${isDone ? 'check' : 'plus'}" class="w-3 h-3 mt-0.5 stroke-[2.5]"></i>
-          </button>
-        `;
-      } else if (isPast) {
-        if (isDone) {
-          return `
-            <div class="flex flex-col items-center justify-center py-1 px-0.5 rounded-xl bg-[#6F7C6B] text-white shadow-2xs select-none transition" 
-                 title="Day ${ws.day}: Done">
-              <span class="text-[10px] uppercase font-bold opacity-80">${wdName}</span>
-              <span class="text-xs font-bold mt-0.5">${ws.day}</span>
-              <i data-lucide="check" class="w-3 h-3 mt-0.5 stroke-[2.5]"></i>
-            </div>
-          `;
-        } else {
-          return `
-            <div class="flex flex-col items-center justify-center py-1 px-0.5 rounded-xl bg-[#FFF0E9] text-[#6F7C6B] select-none border border-[#BABDB2]/60" 
-                 title="Day ${ws.day}: Not done">
-              <span class="text-[10px] uppercase font-semibold">${wdName}</span>
-              <span class="text-xs font-semibold mt-0.5">${ws.day}</span>
-              <span class="w-1.5 h-1.5 rounded-full bg-[#BABDB2] mt-1"></span>
-            </div>
-          `;
-        }
-      } else {
-        return `
-          <div class="flex flex-col items-center justify-center py-1 px-0.5 rounded-xl bg-transparent text-[#BABDB2] select-none" 
-               title="Day ${ws.day}">
-            <span class="text-[10px] uppercase font-medium">${wdName}</span>
-            <span class="text-xs font-medium mt-0.5">${ws.day}</span>
-            <span class="w-1 h-1 rounded-full bg-[#BABDB2]/40 mt-1"></span>
-          </div>
-        `;
-      }
+      return `<div class="aspect-square w-full rounded-[4px] bg-transparent text-[#BABDB2]/55 flex items-center justify-center text-[10px] select-none" title="Day ${ws.day}"><span>${ws.day}</span></div>`;
     }).join('');
 
     const completedRate = Math.round(((h.month_completed_count || 0) / daysInMonth) * 100);
     const resolvedIcon = _resolveHabitIcon(h);
 
     return `
-      <div id="habitCard_${h.id}" class="p-4 sm:p-5 rounded-2xl bg-[#FFF9F6] border border-[#BABDB2] hover:border-[#6F7C6B] transition shadow-xs flex flex-col md:flex-row md:items-start justify-between gap-4 sm:gap-6">
-        <!-- Habit Metadata & Details: Generous room for titles -->
-        <div class="flex items-start gap-3.5 sm:gap-4 flex-1 min-w-0">
-          <div class="w-10 h-10 sm:w-11 sm:h-11 rounded-2xl flex items-center justify-center bg-[#FCEEED] border border-[#BABDB2] text-[#D05D0A] shrink-0 mt-0.5">
+      <div id="habitCard_${h.id}" class="p-4 sm:p-5 rounded-2xl bg-[#FFF9F6] border border-[#BABDB2] hover:border-[#6F7C6B] transition shadow-xs flex flex-col sm:flex-row sm:items-center justify-between gap-4">
+        <!-- Habit Metadata & Details -->
+        <div class="flex items-start gap-3 flex-1 min-w-0">
+          <div class="w-10 h-10 rounded-2xl flex items-center justify-center bg-[#FCEEED] border border-[#BABDB2] text-[#D05D0A] shrink-0 mt-0.5">
             <i data-lucide="${resolvedIcon}" class="w-5 h-5"></i>
           </div>
           <div class="space-y-2 flex-1 min-w-0">
             <div class="flex items-start justify-between gap-2">
-              <h4 onclick="editHabit(${h.id})" class="font-bold text-base sm:text-lg text-[#352116] hover:text-[#6F7C6B] cursor-pointer transition break-words leading-snug" title="Click to rename habit">${escapeHtml(h.name)}</h4>
-              <div class="flex items-center gap-1 shrink-0 pt-0.5">
+              <h4 onclick="editHabit(${h.id})" class="font-bold text-base text-[#352116] hover:text-[#6F7C6B] cursor-pointer transition break-words leading-snug" title="Click to rename habit">${escapeHtml(h.name)}</h4>
+              <div class="flex items-center gap-0.5 shrink-0 pt-0.5">
                 <button onclick="editHabit(${h.id})" class="p-1 text-[#9BA59D] hover:text-[#6F7C6B] hover:bg-[#EEF1ED] rounded-lg transition cursor-pointer" title="Edit habit">
                   <i data-lucide="edit-3" class="w-3.5 h-3.5"></i>
                 </button>
@@ -2701,9 +2615,9 @@ function renderHabits(data) {
             </div>
 
             <!-- Progress Bar -->
-            <div class="space-y-1 pt-0.5 max-w-sm">
+            <div class="space-y-1 pt-0.5">
               <div class="flex items-center justify-between text-xs font-semibold text-[#6F7C6B]">
-                <span class="flex items-center gap-1.5"><i data-lucide="calendar-check" class="w-3.5 h-3.5"></i> Progress: <strong data-habit-progress-count="${h.id}">${h.month_completed_count || 0} / ${daysInMonth}</strong> days</span>
+                <span class="flex items-center gap-1.5"><i data-lucide="calendar-check" class="w-3.5 h-3.5"></i> <strong data-habit-progress-count="${h.id}">${h.month_completed_count || 0} / ${daysInMonth}</strong></span>
                 <span data-habit-progress-pct="${h.id}">${completedRate}%</span>
               </div>
               <div class="h-1.5 w-full bg-[#F2E4DC] rounded-full overflow-hidden border border-[#BABDB2]/60">
@@ -2716,7 +2630,7 @@ function renderHabits(data) {
               ${renderUiverseCheckboxHtml({
                 checked: Boolean(h.completed_today),
                 onchange: `toggleHabitLogWithFeedback(event, ${h.id}, '${todayStr}')`,
-                size: '1.2em',
+                size: '1.15em',
                 labelText: h.completed_today ? 'Done today' : 'Check in',
                 wrapClass: `text-xs font-bold ${h.completed_today ? 'text-[#3E5247]' : 'text-[#6F7C6B]'}`
               })}
@@ -2724,37 +2638,18 @@ function renderHabits(data) {
           </div>
         </div>
 
-        <!-- 7-Day Rolling Mini-Grid & Collapsible Monthly Calendar -->
-        <div class="w-full md:w-[280px] lg:w-[300px] shrink-0 flex flex-col justify-between gap-2 self-start">
-          <!-- Mini Grid Header -->
-          <div class="flex items-center justify-between pb-0.5">
-            <span class="text-[11px] font-bold text-[#3E5247] flex items-center gap-1">
-              <i data-lucide="calendar" class="w-3.5 h-3.5 text-[#6F7C6B]"></i> Last 7 days
-            </span>
-            <button onclick="toggleHabitMonthView(${h.id})" class="inline-flex items-center gap-1 text-[11px] font-bold text-[#6F7C6B] hover:text-[#3E5247] bg-[#F2E4DC] hover:bg-[#BABDB2] px-2 py-0.5 rounded-lg border border-[#BABDB2] transition cursor-pointer">
-              <span id="habitMonthToggleText_${h.id}">Month Grid</span>
-              <i data-lucide="chevron-down" id="habitMonthChevron_${h.id}" class="w-3 h-3 transition-transform"></i>
-            </button>
+        <!-- Inline Always-Visible Square Month Calendar Grid (No outer box border) -->
+        <div class="w-full sm:w-[196px] shrink-0 flex flex-col gap-1 self-center sm:self-start">
+          <div class="flex items-center justify-between text-[10px] font-bold text-[#6F7C6B] pb-0.5">
+            <span class="text-[#352116]">${data.month_label}</span>
+            <span data-habit-month-summary="${h.id}" class="tabular-nums">${h.month_completed_count || 0}/${daysInMonth}</span>
           </div>
-
-          <!-- 7-Day Mini-Grid (Compact 1-row) -->
-          <div class="grid grid-cols-7 gap-1 bg-[#FFF0E9] p-1.5 rounded-xl border border-[#BABDB2]">
-            ${miniWeekStrip}
+          <div class="grid grid-cols-7 gap-1 text-center text-[9px] font-bold text-[#6F7C6B] uppercase tracking-wider">
+            <span>T2</span><span>T3</span><span>T4</span><span>T5</span><span>T6</span><span>T7</span><span>CN</span>
           </div>
-
-          <!-- Expandable Full Month Calendar Grid (Hidden by default) -->
-          <div id="habitMonthGrid_${h.id}" class="hidden bg-[#FFF0E9] p-2.5 rounded-xl border border-[#BABDB2] shadow-2xs space-y-1.5 mt-1">
-            <div class="flex items-center justify-between text-[10px] font-bold text-[#3E5247] pb-1 border-b border-[#BABDB2]/60">
-              <span>Full month ${data.month_label}</span>
-              <span data-habit-month-summary="${h.id}" class="text-[#6F7C6B]">${h.month_completed_count || 0}/${daysInMonth} days</span>
-            </div>
-            <div class="grid grid-cols-7 gap-1 text-center text-[9px] font-bold text-[#6F7C6B] uppercase tracking-wider">
-              <span>T2</span><span>T3</span><span>T4</span><span>T5</span><span>T6</span><span>T7</span><span>CN</span>
-            </div>
-            <div class="grid grid-cols-7 gap-1">
-              ${paddingCells}
-              ${daysCells}
-            </div>
+          <div class="grid grid-cols-7 gap-1">
+            ${paddingCells}
+            ${daysCells}
           </div>
         </div>
       </div>

@@ -2579,8 +2579,7 @@ html.warm-dark .bencho-sb-col.is-active::after {
   min-height: 0;
   display: flex;
   flex-direction: column;
-  gap: 2px;
-  padding: 3px 1px;
+  padding: 2px 1px;
 }
 
 .bencho-sb-half-top {
@@ -2593,36 +2592,25 @@ html.warm-dark .bencho-sb-col.is-active::after {
 
 .bencho-sb-seg {
   width: 100%;
-  border-radius: 3px;
   min-height: 4px;
   transition: transform 0.22s cubic-bezier(0.22, 1, 0.36, 1), opacity 0.2s ease;
   animation: benchoSegGrow 0.32s cubic-bezier(0.22, 1, 0.36, 1) backwards;
 }
 
 .bencho-sb-seg-inc {
-  background: #526F5D;
-}
-.bencho-sb-seg-inc.is-alt {
-  background: #7EA38C;
+  background: #2F5E45;
+  border-radius: 4px 4px 0 0;
 }
 html.warm-dark .bencho-sb-seg-inc {
-  background: #6EA184;
-}
-html.warm-dark .bencho-sb-seg-inc.is-alt {
-  background: #8CBCA0;
+  background: #4F8F6D;
 }
 
 .bencho-sb-seg-exp {
-  background: #C25E3A;
-}
-.bencho-sb-seg-exp.is-alt {
-  background: #D69878;
+  background: #C23B2B;
+  border-radius: 0 0 4px 4px;
 }
 html.warm-dark .bencho-sb-seg-exp {
-  background: #D97A57;
-}
-html.warm-dark .bencho-sb-seg-exp.is-alt {
-  background: #E2A88B;
+  background: #DC5A4A;
 }
 
 .bencho-sb-stub {

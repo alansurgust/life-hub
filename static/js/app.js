@@ -1525,12 +1525,10 @@ async function loadOverview() {
       el.innerHTML = `${glyph}<span>${text}</span>`;
     };
 
-    const formatMillionDelta = (val, signPrefix = '') => {
+    const formatSignedVnd = (val, signPrefix = '') => {
       const n = Number(val) || 0;
-      const absM = Math.abs(n) / 1000000;
-      const numStr = absM >= 10 ? absM.toFixed(1) : absM.toFixed(2).replace(/0$/, '').replace(/\.$/, '');
       const sign = signPrefix || (n >= 0 ? '+' : '-');
-      return `${sign}${numStr.replace('.', ',')} triệu`;
+      return `${sign}${formatCurrency(Math.abs(n))}`;
     };
 
     // Update KPI Card Numbers with Animate-UI Rolling Numbers
@@ -1541,7 +1539,7 @@ async function loadOverview() {
     }
     const forecastEl = document.getElementById('cardExpenseForecast');
     if (forecastEl) {
-      forecastEl.textContent = formatMillionDelta(data.total_expense, '-');
+      forecastEl.textContent = formatSignedVnd(data.total_expense, '-');
     }
     renderBuiDeltaPill(document.getElementById('cardExpenseDeltaPill'), data.expense_mom_pct, { invertGood: true, fallbackText: '0%' });
 
@@ -1552,7 +1550,7 @@ async function loadOverview() {
     }
     const incCaptionEl = document.getElementById('cardIncomeCount');
     if (incCaptionEl) {
-      incCaptionEl.textContent = formatMillionDelta(data.total_income, '+');
+      incCaptionEl.textContent = formatSignedVnd(data.total_income, '+');
     }
     renderBuiDeltaPill(document.getElementById('cardIncomeDeltaPill'), data.income_mom_pct, { invertGood: false, fallbackText: '0%' });
 
@@ -1571,7 +1569,7 @@ async function loadOverview() {
     const balCaptionEl = document.getElementById('cardBalanceCaption');
     const balDeltaPill = document.getElementById('cardSavingsDeltaPill');
     if (balCaptionEl) {
-      balCaptionEl.textContent = formatMillionDelta(data.net_balance);
+      balCaptionEl.textContent = formatSignedVnd(data.net_balance);
     }
     if (data.balance_mom_pct !== null && data.balance_mom_pct !== undefined) {
       renderBuiDeltaPill(balDeltaPill, data.balance_mom_pct, { invertGood: false, fallbackText: `${rate}%` });
@@ -1700,8 +1698,7 @@ async function renderCategoryPieChart() {
         windowTotal: showIncomeRoom ? incomeWindow : totalSpent,
         restSubtitle: showIncomeRoom ? `of ${fmtMoney(incomeWindow)} income` : `total · ${totalCount} items`,
         formatValue: fmtMoney,
-        toggleButtonId: 'financeCtxModeBtn',
-        storageKey: 'lh_ctx_mode_finance',
+        forceMode: 'bar',
         emptyText: 'No expense data',
         onItemClick: filterByCat,
       });
@@ -1735,7 +1732,6 @@ function renderCashflowStackedBars(hostEl, items, axisLabels) {
   tooltip.className = 'bencho-sb-tooltip';
   wrap.appendChild(tooltip);
 
-  const MAX_SEGMENTS = 8;
   const buildSegments = (val, kind) => {
     const num = Number(val || 0);
     if (num <= 0) {
@@ -1744,17 +1740,11 @@ function renderCashflowStackedBars(hostEl, items, axisLabels) {
       return [stub];
     }
     const ratio = Math.min(1, num / maxVal);
-    const segCount = Math.max(1, Math.round(ratio * MAX_SEGMENTS));
-    const segPct = Math.max(8, Math.round((ratio * 92) / segCount));
-    const nodes = [];
-    for (let i = 0; i < segCount; i++) {
-      const seg = document.createElement('div');
-      seg.className = `bencho-sb-seg ${kind === 'inc' ? 'bencho-sb-seg-inc' : 'bencho-sb-seg-exp'}${i % 2 === 1 ? ' is-alt' : ''}`;
-      seg.style.height = `${segPct}%`;
-      seg.style.animationDelay = `${Math.min(280, i * 24)}ms`;
-      nodes.push(seg);
-    }
-    return nodes;
+    const heightPct = Math.max(6, Math.round(ratio * 96));
+    const seg = document.createElement('div');
+    seg.className = `bencho-sb-seg ${kind === 'inc' ? 'bencho-sb-seg-inc' : 'bencho-sb-seg-exp'}`;
+    seg.style.height = `${heightPct}%`;
+    return [seg];
   };
 
   items.forEach((item, idx) => {
@@ -2015,7 +2005,7 @@ function renderFinanceCalendar(monthStr) {
 
   let html = '';
   for (let i = 0; i < startOffset; i++) {
-    html += '<div class="h-12 rounded-xl bg-transparent"></div>';
+    html += '<div class="aspect-square rounded-lg bg-transparent"></div>';
   }
 
   for (let d = 1; d <= daysInMonth; d++) {
@@ -2060,39 +2050,23 @@ function renderFinanceCalendar(monthStr) {
     }
 
     const expText = dayExp > 0
-      ? `<span class="text-[9px] font-bold ${isDark ? 'text-white/95' : 'text-[#C25E3A]'} leading-none">-${formatCompactMoney(dayExp)}</span>`
+      ? `<span class="text-[8px] font-bold ${isDark ? 'text-white/95' : 'text-[#C25E3A]'} leading-none truncate">-${formatCompactMoney(dayExp)}</span>`
       : '';
     const incDot = info && info.income > 0
-      ? `<span class="w-1.5 h-1.5 rounded-full ${isDark ? 'bg-[#A7D7B8]' : 'bg-[#526F5D]'}"></span>`
+      ? `<span class="w-1 h-1 rounded-full ${isDark ? 'bg-[#A7D7B8]' : 'bg-[#526F5D]'}"></span>`
       : '';
 
     html += `
-      <button type="button" onclick="selectFinanceDate('${dateKey}')" ${inlineStyle} class="h-12 rounded-xl border p-1 flex flex-col items-center justify-between transition cursor-pointer ${cellClass}">
-        <div class="w-full flex items-center justify-between px-0.5">
-          <span class="text-[11px] font-bold leading-none">${d}</span>
+      <button type="button" onclick="selectFinanceDate('${dateKey}')" ${inlineStyle} class="w-full aspect-square rounded-lg border p-1 flex flex-col items-center justify-between transition cursor-pointer ${cellClass}">
+        <div class="w-full flex items-center justify-between">
+          <span class="text-[10px] font-bold leading-none">${d}</span>
           ${incDot}
         </div>
-        <div class="w-full text-center truncate">${expText || (info && info.count > 0 ? `<span class="text-[9px] opacity-70">${info.count} tx</span>` : '')}</div>
+        <div class="w-full text-center truncate">${expText}</div>
       </button>
     `;
   }
   grid.innerHTML = html;
-
-  if (sumEl) {
-    if (state.selectedDate) {
-      const info = state.dailyStats[state.selectedDate] || { expense: 0, income: 0, count: 0 };
-      sumEl.innerHTML = `
-        <span class="font-bold text-[#352116]">${formatDate(state.selectedDate)} (${info.count} txns)</span>
-        <span class="flex items-center gap-2 font-bold tabular-nums">
-          <span class="text-[#D05D0A]">-${formatMoney(info.expense)}₫</span>
-          <span class="text-[#6F7C6B]">+${formatMoney(info.income)}₫</span>
-        </span>
-      `;
-    } else {
-      const activeDays = Object.keys(state.dailyStats).length;
-      sumEl.innerHTML = `<span>${activeDays} active days</span><span class="font-semibold text-[#526F5D]">Select day</span>`;
-    }
-  }
 }
 
 function selectFinanceDate(dateStr) {
@@ -2183,6 +2157,7 @@ async function loadTransactions() {
           if (tsPart) timeStr = tsPart.slice(0, 5);
         }
 
+        const safeNote = t.note ? escapeHtml(t.note) : '';
         const tr = document.createElement('tr');
         tr.className = 'hover:bg-[#FFF0E9]/70 transition group';
         tr.innerHTML = `
@@ -2190,15 +2165,16 @@ async function loadTransactions() {
             <div>${formatDate(t.date)}</div>
             ${timeStr ? `<div class="text-[10px] text-[#6F7C6B]/80 font-normal">${timeStr}</div>` : ''}
           </td>
-          <td class="py-2.5 px-2 sm:px-3 align-top">
-            <div class="font-bold text-[#352116] text-xs whitespace-normal break-words leading-snug line-clamp-3" title="${escapeHtml(t.raw_description || t.description)}">
+          <td class="py-2.5 px-2 sm:px-3 align-top min-w-0">
+            <div class="font-bold text-[#352116] text-xs whitespace-normal break-words leading-snug line-clamp-2" title="${escapeHtml(t.raw_description || t.description)}">
               ${escapeHtml(t.description || t.raw_description)}
             </div>
-            ${t.raw_description && t.raw_description !== t.description ? `
-              <div class="text-[10px] text-[#6F7C6B] whitespace-normal break-words leading-snug line-clamp-2 mt-0.5" title="${escapeHtml(t.raw_description)}">
-                ${escapeHtml(t.raw_description)}
-              </div>
-            ` : ''}
+            <div class="mt-0.5 flex items-center gap-1.5">
+              <button type="button" onclick="editTransactionNote(${t.id}, ${JSON.stringify(t.note || '').replace(/"/g, '&quot;')})" class="inline-flex items-center gap-1 text-[11px] leading-snug rounded-md px-1.5 py-0.5 transition cursor-pointer ${safeNote ? 'bg-[#EEF1ED] text-[#3E5247] font-semibold' : 'text-[#9BA59D] hover:text-[#352116] hover:bg-[#F2E4DC]/60'}" title="Click to add or edit note">
+                <i data-lucide="sticky-note" class="w-3 h-3 shrink-0"></i>
+                <span class="break-words text-left">${safeNote || 'Add note...'}</span>
+              </button>
+            </div>
             <div class="sm:hidden mt-1.5">
               <button type="button" onclick="openCardCategoryPicker(event, ${t.id}, 'table')" class="inline-flex items-center gap-1 max-w-full bg-[#FFF0E9] border border-[#BABDB2] rounded-lg px-2 py-0.5 text-[10px] font-semibold text-[#352116] cursor-pointer">
                 <span class="w-2 h-2 rounded-full shrink-0" style="background-color: ${catColor}"></span>
@@ -2270,10 +2246,47 @@ async function toggleRefundTransaction(transId, isCurrentlyRefund) {
       body: JSON.stringify({ category: newCategory })
     });
     if (!res.ok) throw new Error('Failed to update transaction');
-    showToast(isCurrentlyRefund ? 'Restored to Total Income' : 'Marked as Refund (excluded from Income, kept in Net Balance)', 'success');
+    showToast(isCurrentlyRefund ? 'Restored to Total Income' : 'Marked as Refund (excluded from Income, keep in Net Balance)', 'success');
     await loadFinanceData();
   } catch (err) {
     showToast(err.message, 'error');
+  }
+}
+
+async function editTransactionNote(transId, currentNote = '') {
+  let nextNote = null;
+  if (typeof window.openFormModal === 'function') {
+    const formRes = await window.openFormModal({
+      title: 'Transaction Note',
+      submitText: 'Save Note',
+      fields: [
+        {
+          name: 'note',
+          label: 'Note (e.g. Uống ở An, trả tiền nhóm...)',
+          type: 'text',
+          value: currentNote || '',
+          placeholder: 'Enter note...'
+        }
+      ]
+    });
+    if (!formRes) return;
+    nextNote = formRes.note ?? '';
+  } else {
+    const val = window.prompt('Enter transaction note:', currentNote || '');
+    if (val === null) return;
+    nextNote = val;
+  }
+  try {
+    const res = await fetch(`/api/transactions/${transId}/note`, {
+      method: 'PATCH',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ note: String(nextNote || '').trim() })
+    });
+    if (!res.ok) throw new Error('Failed to save note');
+    showToast('Transaction note saved', 'success');
+    await loadTransactions();
+  } catch (err) {
+    showToast(err.message || 'Could not save note', 'error');
   }
 }
 

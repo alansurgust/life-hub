@@ -258,15 +258,16 @@ def _execute_bot_actions(
                 date_raw = str(act.get("date") or today_str).strip() or today_str
                 date_iso, month_iso, week_iso = _tb.parse_vietnamese_date(date_raw)
                 desc = str(act.get("description") or cat).strip()
+                note_val = str(act.get("note") or "").strip()[:300]
                 created_at_vn = f"{date_iso} {datetime.datetime.now(_tb.VN_TZ).strftime('%H:%M:%S')}"
                 c.execute(
                     """
                     INSERT INTO transactions (
-                        date, month, week, type, amount, category, description, raw_description,
+                        date, month, week, type, amount, category, description, raw_description, note,
                         ai_confidence, is_manual_category, created_at, updated_at
-                    ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, 1.0, 1, ?, CURRENT_TIMESTAMP)
+                    ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, 1.0, 1, ?, CURRENT_TIMESTAMP)
                     """,
-                    (date_iso, month_iso, week_iso, tx_type, amt, cat, desc, desc, created_at_vn),
+                    (date_iso, month_iso, week_iso, tx_type, amt, cat, desc, desc, note_val, created_at_vn),
                 )
                 tx_id = c.lastrowid
                 mutated = True
@@ -476,15 +477,18 @@ def _execute_bot_actions(
                 if new_cat not in _tb.VALID_FINANCE_CATEGORIES:
                     new_cat = str(target_tx["category"] or "Other")
                 new_desc = str(act.get("description") or target_tx["description"] or "").strip()
+                existing_note = target_tx["note"] if "note" in target_tx.keys() else ""
+                new_note = str(act.get("note")).strip()[:300] if act.get("note") is not None else str(existing_note or "")
                 new_type = str(act.get("tx_type") or target_tx["type"] or "expense").strip().lower()
                 if new_type not in ("expense", "income"):
                     new_type = str(target_tx["type"] or "expense")
                 c.execute(
-                    "UPDATE transactions SET amount = ?, category = ?, description = ?, type = ?, is_manual_category = 1, updated_at = CURRENT_TIMESTAMP WHERE id = ?",
-                    (new_amt, new_cat, new_desc, new_type, target_tx["id"]),
+                    "UPDATE transactions SET amount = ?, category = ?, description = ?, note = ?, type = ?, is_manual_category = 1, updated_at = CURRENT_TIMESTAMP WHERE id = ?",
+                    (new_amt, new_cat, new_desc, new_note, new_type, target_tx["id"]),
                 )
                 mutated = True
-                notes_out.append(f"✓ Đã sửa giao dịch #{target_tx['id']}: {int(new_amt):,} VND ({new_cat}) - {new_desc}")
+                note_sfx = f" [Note: {new_note}]" if new_note else ""
+                notes_out.append(f"✓ Đã sửa giao dịch #{target_tx['id']}: {int(new_amt):,} VND ({new_cat}) - {new_desc}{note_sfx}")
                 _push_undo({"op": "restore_transaction", "id": int(target_tx["id"]), "old": old_tx_snap, "label": f"Giao dịch #{target_tx['id']}"})
 
             elif atype == "delete_transaction":

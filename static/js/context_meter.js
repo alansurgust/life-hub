@@ -339,11 +339,13 @@
       if (!state) {
         state = {
           root: el,
-          mode: config.initialMode || defaultMode,
+          mode: config.forceMode || config.initialMode || defaultMode,
           waveParity: false,
           hotId: null,
         };
         _states.set(el, state);
+      } else if (config.forceMode) {
+        state.mode = config.forceMode;
       }
 
       state.items = sortedItems;

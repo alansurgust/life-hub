@@ -67,7 +67,7 @@
     }
   </script>
   <script src="/static/vendor/lucide.min.js"></script>
-  <link rel="stylesheet" href="/static/css/style.css?v=2.99.0">
+  <link rel="stylesheet" href="/static/css/style.css?v=2.101.0">
   <style>
     /* Video-Matched Dark Mode base & Zero-Flash PIN Prelock */
     html.warm-dark body { background-color: #0F1110 !important; color: #F4F5F3 !important; }
@@ -286,18 +286,20 @@
               </button>
             </div>
 
-            <!-- 5. Calendar Tab Controls (3-Part Header: Month Switcher + Today + Month/Week) -->
+            <!-- 5. Calendar Tab Controls (Google Calendar Style: < Date > | Today | View Dropdown) -->
             <div id="headerCalendarControls" class="hidden flex items-center gap-2 flex-wrap sm:flex-nowrap">
-              <!-- BoardUI Month Switcher with Inline Jump-to-Date Popover -->
+              <button type="button" onclick="goCalendarToday()" class="bui-cal-ctrl-btn px-3 text-xs font-semibold cursor-pointer shrink-0 whitespace-nowrap">Today</button>
+
+              <!-- Stepper + Title -->
               <div class="relative" id="calMonthSwitcherWrap">
-                <div class="bui-cal-ctrl-btn flex items-center gap-1 px-2 min-w-[176px] sm:min-w-[198px]">
-                  <button type="button" onclick="changeCalendarMonth(-1)" class="w-6 h-6 rounded-md flex items-center justify-center text-[#352116] hover:bg-[#EAE8E2] cursor-pointer shrink-0" title="Previous month">
+                <div class="bui-cal-ctrl-btn flex items-center gap-1 px-2 min-w-[172px] sm:min-w-[196px]">
+                  <button type="button" onclick="changeCalendarStep(-1)" class="w-6 h-6 rounded-md flex items-center justify-center text-[#352116] hover:bg-[#EAE8E2] cursor-pointer shrink-0" title="Previous">
                     <i data-lucide="chevron-left" class="w-3.5 h-3.5"></i>
                   </button>
                   <button type="button" id="calSwitcherCenterBtn" onclick="toggleCalJumpMenu()" class="flex-1 text-center text-xs font-bold text-[#352116] truncate px-1 py-1 rounded-md hover:bg-[#EAE8E2] cursor-pointer" title="Jump to date">
                     <span id="calSwitcherMonthText">December 2026</span>
                   </button>
-                  <button type="button" onclick="changeCalendarMonth(1)" class="w-6 h-6 rounded-md flex items-center justify-center text-[#352116] hover:bg-[#EAE8E2] cursor-pointer shrink-0" title="Next month">
+                  <button type="button" onclick="changeCalendarStep(1)" class="w-6 h-6 rounded-md flex items-center justify-center text-[#352116] hover:bg-[#EAE8E2] cursor-pointer shrink-0" title="Next">
                     <i data-lucide="chevron-right" class="w-3.5 h-3.5"></i>
                   </button>
                 </div>
@@ -309,11 +311,18 @@
                 </div>
               </div>
 
-              <button type="button" onclick="goCalendarToday()" class="bui-cal-ctrl-btn px-3 text-xs font-semibold cursor-pointer shrink-0 whitespace-nowrap">Today</button>
-
-              <div class="inline-flex rounded-xl bg-[#F2E4DC] p-0.5 border border-[#BABDB2] shrink-0">
-                <button id="calViewBtn_month" onclick="setCalendarViewMode('month')" class="px-2.5 py-1 rounded-lg text-[11px] font-bold bg-[#352116] text-[#FFF9F6] transition cursor-pointer whitespace-nowrap">Month</button>
-                <button id="calViewBtn_week" onclick="setCalendarViewMode('week')" class="px-2.5 py-1 rounded-lg text-[11px] font-bold text-[#6F7C6B] hover:text-[#352116] transition cursor-pointer whitespace-nowrap">Week</button>
+              <!-- View Mode Dropdown (Day | Week | Month | Year) -->
+              <div class="relative shrink-0" id="calViewDropdownWrap">
+                <button type="button" id="calViewDropdownBtn" onclick="toggleCalViewDropdown()" class="bui-cal-ctrl-btn inline-flex items-center gap-1.5 px-3 text-xs font-bold text-[#352116] cursor-pointer whitespace-nowrap">
+                  <span id="calViewModeLabel">Month</span>
+                  <i data-lucide="chevron-down" class="w-3.5 h-3.5 text-[#6F7C6B]"></i>
+                </button>
+                <div id="calViewDropdownMenu" class="bui-cal-dropdown hidden right-0 w-[144px] py-1" role="menu">
+                  <button type="button" onclick="setCalendarViewMode('day')" data-cal-view="day" class="w-full flex items-center justify-between px-3 py-1.5 rounded-lg text-xs font-semibold text-[#352116] hover:bg-[#EAE8E2] cursor-pointer"><span>Day</span><span class="text-[10px] text-[#9BA09B]">D</span></button>
+                  <button type="button" onclick="setCalendarViewMode('week')" data-cal-view="week" class="w-full flex items-center justify-between px-3 py-1.5 rounded-lg text-xs font-semibold text-[#352116] hover:bg-[#EAE8E2] cursor-pointer"><span>Week</span><span class="text-[10px] text-[#9BA09B]">W</span></button>
+                  <button type="button" onclick="setCalendarViewMode('month')" data-cal-view="month" class="w-full flex items-center justify-between px-3 py-1.5 rounded-lg text-xs font-bold bg-[#EAE8E2] text-[#352116] cursor-pointer"><span>Month</span><span class="text-[10px] text-[#9BA09B]">M</span></button>
+                  <button type="button" onclick="setCalendarViewMode('year')" data-cal-view="year" class="w-full flex items-center justify-between px-3 py-1.5 rounded-lg text-xs font-semibold text-[#352116] hover:bg-[#EAE8E2] cursor-pointer"><span>Year</span><span class="text-[10px] text-[#9BA09B]">Y</span></button>
+                </div>
               </div>
             </div>
 
@@ -384,19 +393,14 @@
         <!-- ================= SECTION 0: DASHBOARD / OVERVIEW ================= -->
         <section id="section-dashboard" class="space-y-6">
 
-          <!-- 1. Hero Greeting & 5 Color-Coded Pulse Cards -->
+          <!-- 1. Hero Greeting & 5 Pulse Cards -->
           <div class="bg-[#FFF9F6] p-5 sm:p-6 rounded-3xl border border-[#BABDB2] shadow-xs relative overflow-hidden">
             <div class="relative z-10 flex flex-col xl:flex-row xl:items-center xl:justify-between gap-5">
-              <div class="flex flex-col justify-between gap-2 xl:max-w-[300px] shrink-0">
-                <div class="flex items-center gap-2.5 flex-wrap">
-                  <h2 class="text-2xl sm:text-[26px] font-extrabold text-[#352116] tracking-tight leading-tight" id="dashHeroGreeting">Welcome back</h2>
-                  <span class="inline-flex items-center gap-1.5 px-2.5 py-0.5 rounded-full bg-[#F4F3EF] text-[#6E726E] text-[11px] font-bold">
-                    <span class="w-1.5 h-1.5 rounded-full bg-[#526F5D] animate-pulse"></span>
-                    <span id="dashHeroDate">Monday, 11/02/2026</span>
-                  </span>
-                </div>
-                <p class="text-xs text-[#6E726E] leading-relaxed italic" id="dashHeroQuote"></p>
-                <div class="pt-1">
+              <div class="flex flex-col justify-between gap-1.5 xl:max-w-[300px] shrink-0">
+                <span class="text-xs font-semibold text-[#6E726E] tracking-tight" id="dashHeroDate">Monday, 11/02/2026</span>
+                <h2 class="text-2xl sm:text-[28px] font-extrabold text-[#352116] tracking-tight leading-tight" id="dashHeroGreeting">Welcome back</h2>
+                <p class="text-xs text-[#6E726E] leading-relaxed italic mt-0.5" id="dashHeroQuote"></p>
+                <div class="pt-1.5">
                   <button type="button" id="dashWeeklyReviewBtn" onclick="generateWeeklyAiReview()" class="soft-cta-btn inline-flex items-center gap-1.5 px-3 py-1.5 rounded-full text-xs font-bold shadow-2xs transition cursor-pointer tap-spring">
                     <i data-lucide="sparkles" class="w-3.5 h-3.5"></i>
                     <span>AI Review</span>
@@ -404,54 +408,39 @@
                 </div>
               </div>
 
-              <!-- 5 Quick Pulse Metric Pills (Distinct Pastel Accents) -->
+              <!-- 5 Quick Pulse Metric Pills (Clean, No Icons, Larger Typography) -->
               <div class="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-5 gap-3 flex-1 min-w-0">
                 <!-- Finance pulse -->
-                <div role="button" tabindex="0" onkeydown="if(event.key==='Enter'||event.key===' '){event.preventDefault();this.click();}" onclick="switchLifeTab('finance')" class="bg-[#F4F3EF] hover:bg-white p-4 min-h-[92px] rounded-2xl border border-transparent hover:border-[#BABDB2] cursor-pointer transition flex flex-col justify-between min-w-0">
-                  <div class="flex items-center justify-between text-xs font-bold text-[#6F7C6B]">
-                    <span>Balance</span>
-                    <span class="w-7 h-7 rounded-full pastel-mint flex items-center justify-center shrink-0"><i data-lucide="wallet" class="w-3.5 h-3.5"></i></span>
-                  </div>
-                  <div class="text-base sm:text-lg font-extrabold text-[#352116] mt-2 whitespace-nowrap tabular-nums" id="dashPulseBalance">0 ₫</div>
+                <div role="button" tabindex="0" onkeydown="if(event.key==='Enter'||event.key===' '){event.preventDefault();this.click();}" onclick="switchLifeTab('finance')" class="bg-[#F4F3EF] hover:bg-white p-4 min-h-[100px] rounded-2xl border border-transparent hover:border-[#BABDB2] cursor-pointer transition flex flex-col justify-between min-w-0">
+                  <div class="text-sm font-bold text-[#6F7C6B]">Balance</div>
+                  <div class="text-lg sm:text-xl font-extrabold text-[#352116] mt-2 whitespace-nowrap tabular-nums" id="dashPulseBalance">0 ₫</div>
                   <span id="dashPulseExpenseSub" class="hidden"></span>
                 </div>
 
                 <!-- Todos pulse -->
-                <div role="button" tabindex="0" onkeydown="if(event.key==='Enter'||event.key===' '){event.preventDefault();this.click();}" onclick="switchLifeTab('todos')" class="bg-[#F4F3EF] hover:bg-white p-4 min-h-[92px] rounded-2xl border border-transparent hover:border-[#BABDB2] cursor-pointer transition flex flex-col justify-between min-w-0">
-                  <div class="flex items-center justify-between text-xs font-bold text-[#6F7C6B]">
-                    <span>Tasks</span>
-                    <span class="w-7 h-7 rounded-full pastel-blue flex items-center justify-center shrink-0"><i data-lucide="check-square" class="w-3.5 h-3.5"></i></span>
-                  </div>
-                  <div class="text-base sm:text-lg font-extrabold text-[#352116] mt-2 whitespace-nowrap tabular-nums" id="dashPulseTodos">0 pending</div>
+                <div role="button" tabindex="0" onkeydown="if(event.key==='Enter'||event.key===' '){event.preventDefault();this.click();}" onclick="switchLifeTab('todos')" class="bg-[#F4F3EF] hover:bg-white p-4 min-h-[100px] rounded-2xl border border-transparent hover:border-[#BABDB2] cursor-pointer transition flex flex-col justify-between min-w-0">
+                  <div class="text-sm font-bold text-[#6F7C6B]">Tasks</div>
+                  <div class="text-lg sm:text-xl font-extrabold text-[#352116] mt-2 whitespace-nowrap tabular-nums" id="dashPulseTodos">0 pending</div>
                   <span class="hidden" id="dashPulseTodosSub">0% completed</span>
                 </div>
 
                 <!-- Habits pulse -->
-                <div role="button" tabindex="0" onkeydown="if(event.key==='Enter'||event.key===' '){event.preventDefault();this.click();}" onclick="switchLifeTab('habits')" class="bg-[#F4F3EF] hover:bg-white p-4 min-h-[92px] rounded-2xl border border-transparent hover:border-[#BABDB2] cursor-pointer transition flex flex-col justify-between min-w-0">
-                  <div class="flex items-center justify-between text-xs font-bold text-[#6F7C6B]">
-                    <span>Habits</span>
-                    <span class="w-7 h-7 rounded-full pastel-olive flex items-center justify-center shrink-0"><i data-lucide="flame" class="w-3.5 h-3.5"></i></span>
-                  </div>
-                  <div class="text-base sm:text-lg font-extrabold text-[#352116] mt-2 whitespace-nowrap tabular-nums" id="dashPulseHabits">0/0 done</div>
+                <div role="button" tabindex="0" onkeydown="if(event.key==='Enter'||event.key===' '){event.preventDefault();this.click();}" onclick="switchLifeTab('habits')" class="bg-[#F4F3EF] hover:bg-white p-4 min-h-[100px] rounded-2xl border border-transparent hover:border-[#BABDB2] cursor-pointer transition flex flex-col justify-between min-w-0">
+                  <div class="text-sm font-bold text-[#6F7C6B]">Habits</div>
+                  <div class="text-lg sm:text-xl font-extrabold text-[#352116] mt-2 whitespace-nowrap tabular-nums" id="dashPulseHabits">0/0 done</div>
                   <span class="hidden" id="dashPulseHabitsSub">Current streak</span>
                 </div>
 
                 <!-- Mood pulse -->
-                <div role="button" tabindex="0" onkeydown="if(event.key==='Enter'||event.key===' '){event.preventDefault();this.click();}" onclick="switchLifeTab('journal')" class="bg-[#F4F3EF] hover:bg-white p-4 min-h-[92px] rounded-2xl border border-transparent hover:border-[#BABDB2] cursor-pointer transition flex flex-col justify-between min-w-0">
-                  <div class="flex items-center justify-between text-xs font-bold text-[#6F7C6B]">
-                    <span>Mood</span>
-                    <span class="w-7 h-7 rounded-full pastel-amber flex items-center justify-center shrink-0"><i data-lucide="smile" class="w-3.5 h-3.5"></i></span>
-                  </div>
-                  <div class="text-base sm:text-lg font-extrabold text-[#352116] mt-2 whitespace-nowrap" id="dashPulseMood">Great</div>
+                <div role="button" tabindex="0" onkeydown="if(event.key==='Enter'||event.key===' '){event.preventDefault();this.click();}" onclick="switchLifeTab('journal')" class="bg-[#F4F3EF] hover:bg-white p-4 min-h-[100px] rounded-2xl border border-transparent hover:border-[#BABDB2] cursor-pointer transition flex flex-col justify-between min-w-0">
+                  <div class="text-sm font-bold text-[#6F7C6B]">Mood</div>
+                  <div class="text-lg sm:text-xl font-extrabold text-[#352116] mt-2 whitespace-nowrap" id="dashPulseMood">Great</div>
                 </div>
 
                 <!-- Speaking pulse -->
-                <div role="button" tabindex="0" onkeydown="if(event.key==='Enter'||event.key===' '){event.preventDefault();this.click();}" onclick="switchLifeTab('english')" class="col-span-2 sm:col-span-1 bg-[#F4F3EF] hover:bg-white p-4 min-h-[92px] rounded-2xl border border-transparent hover:border-[#BABDB2] cursor-pointer transition flex flex-col justify-between min-w-0">
-                  <div class="flex items-center justify-between text-xs font-bold text-[#6F7C6B]">
-                    <span>Speaking</span>
-                    <span class="w-7 h-7 rounded-full pastel-lavender flex items-center justify-center shrink-0"><i data-lucide="mic" class="w-3.5 h-3.5"></i></span>
-                  </div>
-                  <div class="text-base sm:text-lg font-extrabold text-[#352116] mt-2 whitespace-nowrap tabular-nums" id="dashPulseSpeaking">0/1 today</div>
+                <div role="button" tabindex="0" onkeydown="if(event.key==='Enter'||event.key===' '){event.preventDefault();this.click();}" onclick="switchLifeTab('english')" class="col-span-2 sm:col-span-1 bg-[#F4F3EF] hover:bg-white p-4 min-h-[100px] rounded-2xl border border-transparent hover:border-[#BABDB2] cursor-pointer transition flex flex-col justify-between min-w-0">
+                  <div class="text-sm font-bold text-[#6F7C6B]">Speaking</div>
+                  <div class="text-lg sm:text-xl font-extrabold text-[#352116] mt-2 whitespace-nowrap tabular-nums" id="dashPulseSpeaking">0/1 today</div>
                   <span class="hidden" id="dashPulseSpeakingSub">Tap to practice</span>
                 </div>
               </div>
@@ -650,7 +639,6 @@
               <h3 class="font-extrabold text-base text-[#352116] tracking-tight">Breakdown</h3>
               <span class="hidden text-[11px] px-2.5 py-0.5 rounded-full bg-[#F2E4DC] text-[#6F7C6B] font-semibold border border-[#BABDB2]" id="pieChartMonthLabel">This month</span>
             </div>
-            <button type="button" id="financeCtxModeBtn" class="ctx-act shrink-0">Field</button>
           </div>
 
           <!-- Bencho Context Meter Container -->
@@ -726,82 +714,63 @@
 
     </div>
 
-    <!-- ================= MONTHLY BUDGETS CARD ================= -->
-    <div id="monthlyBudgetsCard" class="bg-[#FFF9F6] p-5 rounded-2xl border border-[#BABDB2] shadow-2xs space-y-3">
-      <div class="flex flex-wrap items-center justify-between gap-2 border-b border-[#BABDB2]/70 pb-3">
-        <div class="flex items-center gap-2.5">
-          <div class="w-8 h-8 rounded-full pastel-amber flex items-center justify-center">
-            <i data-lucide="gauge" class="w-4 h-4"></i>
-          </div>
-          <div>
-            <h3 class="font-extrabold text-sm sm:text-base text-[#352116] tracking-tight">Budgets</h3>
-          </div>
+    <!-- ================= BUDGETS & DEBTS (50/50 SPLIT) ================= -->
+    <div class="grid grid-cols-1 lg:grid-cols-2 gap-4 items-stretch">
+      <!-- Left Half: Compact Single-Line Monthly Budgets -->
+      <div id="monthlyBudgetsCard" class="bg-[#FFF9F6] p-5 rounded-2xl border border-[#BABDB2] shadow-2xs space-y-3">
+        <div class="flex items-center justify-between gap-2 border-b border-[#BABDB2]/70 pb-2.5">
+          <h3 class="font-extrabold text-sm sm:text-base text-[#352116] tracking-tight">Budgets</h3>
+          <span id="budgetsMonthBadge" class="hidden text-[11px] px-2.5 py-0.5 rounded-full bg-[#F2E4DC] text-[#6F7C6B] font-semibold border border-[#BABDB2]">This month</span>
         </div>
-        <span id="budgetsMonthBadge" class="hidden text-[11px] px-2.5 py-0.5 rounded-full bg-[#F2E4DC] text-[#6F7C6B] font-semibold border border-[#BABDB2]">This month</span>
+        <div id="monthlyBudgetsGrid" class="space-y-2">
+          <div class="text-xs text-[#6F7C6B] py-2">Loading...</div>
+        </div>
       </div>
-      <div id="monthlyBudgetsGrid" class="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-3">
-        <div class="text-xs text-[#6F7C6B] py-2">Loading...</div>
-      </div>
-    </div>
 
-    <!-- Debts & Split Tracker Card -->
-    <div id="debtsCard" class="bg-[#FFF9F6] border border-[#BABDB2] rounded-3xl p-5 shadow-xs space-y-3">
-      <div class="flex flex-wrap items-center justify-between gap-2">
-        <div class="flex items-center gap-2.5">
-          <div class="w-8 h-8 rounded-full pastel-rose flex items-center justify-center">
-            <i data-lucide="hand-coins" class="w-4 h-4"></i>
+      <!-- Right Half: Debts & Split Tracker -->
+      <div id="debtsCard" class="bg-[#FFF9F6] border border-[#BABDB2] rounded-2xl p-5 shadow-2xs space-y-3 flex flex-col justify-between">
+        <div class="space-y-3">
+          <div class="flex flex-wrap items-center justify-between gap-2 border-b border-[#BABDB2]/70 pb-2.5">
+            <h3 class="text-sm sm:text-base font-extrabold text-[#352116] tracking-tight">Debts</h3>
+            <button onclick="openAddDebtPrompt()" class="px-3 py-1 rounded-xl bg-[#352116] text-[#FFF9F6] text-xs font-bold hover:opacity-90 transition cursor-pointer">+ Add Debt</button>
           </div>
-          <h3 class="text-sm font-extrabold text-[#352116]">Debts</h3>
+          <div id="debtsSummaryRow" class="flex flex-wrap gap-3 text-xs font-bold text-[#6F7C6B]"></div>
+          <div id="debtsList" class="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
+            <div class="text-xs text-[#6F7C6B] py-2 sm:col-span-2">Loading...</div>
+          </div>
         </div>
-        <button onclick="openAddDebtPrompt()" class="px-3 py-1.5 rounded-xl bg-[#352116] text-[#FFF9F6] text-xs font-bold hover:opacity-90 transition cursor-pointer">+ Add Debt</button>
-      </div>
-      <div id="debtsSummaryRow" class="flex flex-wrap gap-3 text-xs font-bold"></div>
-      <div id="debtsList" class="grid grid-cols-1 sm:grid-cols-2 gap-3">
-        <div class="text-xs text-[#6F7C6B] py-2 sm:col-span-2">Loading...</div>
       </div>
     </div>
 
     <!-- ================= CALENDAR + SINGLE TRANSACTION TABLE LAYOUT ================= -->
     <div class="grid grid-cols-1 lg:grid-cols-12 gap-5 items-start">
 
-      <!-- LEFT (1/3): INTERACTIVE DAILY CALENDAR -->
-      <div id="financeCalendarCard" class="lg:col-span-4 lg:sticky lg:top-[4.75rem] bg-[#FFF9F6] rounded-2xl border border-[#BABDB2] shadow-2xs p-4 sm:p-5 space-y-3.5">
-        <div class="flex items-center justify-between border-b border-[#BABDB2]/70 pb-3">
-          <div class="flex items-center gap-2">
-            <div class="w-8 h-8 rounded-full pastel-blue flex items-center justify-center">
-              <i data-lucide="calendar-days" class="w-4 h-4"></i>
-            </div>
-            <div>
-              <h3 class="font-extrabold text-sm text-[#352116] tracking-tight">Calendar</h3>
-              <p id="calendarMonthLabel" class="text-[11px] font-semibold text-[#6F7C6B]">--</p>
-            </div>
-          </div>
+      <!-- LEFT (3/12): COMPACT SQUARE DAILY CALENDAR -->
+      <div id="financeCalendarCard" class="lg:col-span-3 lg:sticky lg:top-[4.75rem] bg-[#FFF9F6] rounded-2xl border border-[#BABDB2] shadow-2xs p-4 space-y-2.5">
+        <div class="flex items-center justify-between pb-1">
+          <h3 class="font-extrabold text-sm text-[#352116] tracking-tight">Calendar</h3>
+          <span id="calendarMonthLabel" class="hidden"></span>
         </div>
 
         <!-- Weekday Headers (Mon -> Sun) -->
-        <div class="grid grid-cols-7 gap-1 text-center text-[10px] font-extrabold text-[#6F7C6B] uppercase tracking-wider">
-          <div class="py-1">Mon</div>
-          <div class="py-1">Tue</div>
-          <div class="py-1">Wed</div>
-          <div class="py-1">Thu</div>
-          <div class="py-1">Fri</div>
-          <div class="py-1 text-[#6F7C6B]">Sat</div>
-          <div class="py-1 text-[#6F7C6B]">Sun</div>
+        <div class="grid grid-cols-7 gap-1 text-center text-[10px] font-bold text-[#6F7C6B] uppercase">
+          <div class="py-0.5">M</div>
+          <div class="py-0.5">T</div>
+          <div class="py-0.5">W</div>
+          <div class="py-0.5">T</div>
+          <div class="py-0.5">F</div>
+          <div class="py-0.5">S</div>
+          <div class="py-0.5">S</div>
         </div>
 
         <!-- Dynamic Calendar Grid -->
         <div id="financeCalendarGrid" class="grid grid-cols-7 gap-1">
           <!-- Populated via app.js -->
         </div>
-
-        <!-- Selected Day Summary Footer -->
-        <div id="calendarSelectedSummary" class="pt-2.5 border-t border-[#BABDB2]/60 flex items-center justify-between text-[11px] text-[#6F7C6B]">
-          <span>Pick a day to filter transactions</span>
-        </div>
       </div>
 
-      <!-- RIGHT (2/3): SINGLE TRANSACTION TABLE VIEW -->
-      <div id="tableViewContainer" class="lg:col-span-8 bg-[#FFF9F6] rounded-2xl border border-[#BABDB2] shadow-2xs overflow-hidden">
+      <!-- RIGHT (9/12): SINGLE TRANSACTION TABLE VIEW -->
+      <div id="tableViewContainer" class="lg:col-span-9 bg-[#FFF9F6] rounded-2xl border border-[#BABDB2] shadow-2xs overflow-hidden">
 
         <!-- Table Controls Header -->
         <div class="p-4 border-b border-[#BABDB2] flex flex-col gap-3">
@@ -856,15 +825,15 @@
         </div>
 
         <!-- Table Body Container -->
-        <div class="overflow-x-auto">
+        <div class="w-full overflow-hidden">
           <table class="w-full table-fixed text-left text-xs border-collapse">
             <thead>
               <tr class="bg-[#FFF0E9] border-b border-[#BABDB2] text-[#6F7C6B] font-bold uppercase tracking-wider text-[10px]">
-                <th class="py-2.5 px-2 sm:px-3 w-[74px] sm:w-[82px]">Time</th>
-                <th class="py-2.5 px-2 sm:px-3">Description</th>
-                <th class="py-2.5 px-2 w-[132px] xl:w-[152px] hidden sm:table-cell">Category</th>
-                <th class="py-2.5 px-2 sm:px-3 text-right w-[96px] sm:w-[112px]">Amount</th>
-                <th class="py-2.5 px-1 text-center w-[32px] sm:w-[36px]"></th>
+                <th class="py-2.5 px-2 sm:px-3 w-[68px]">Time</th>
+                <th class="py-2.5 px-2 sm:px-3">Description & Note</th>
+                <th class="py-2.5 px-2 w-[124px] hidden sm:table-cell">Category</th>
+                <th class="py-2.5 px-2 sm:px-3 text-right w-[94px]">Amount</th>
+                <th class="py-2.5 px-1 text-center w-[48px]"></th>
               </tr>
             </thead>
             <tbody id="transactionTableBody" class="divide-y divide-[#F2E4DC]">
@@ -963,20 +932,18 @@
             <div class="text-2xl sm:text-[28px] font-extrabold text-[#352116] tabular-nums tracking-tight my-1" id="todoKpiWeekDone">0</div>
           </div>
 
-          <!-- Categories Summary -->
-          <div class="bg-[#FFF9F6] p-5 sm:p-6 rounded-2xl border border-[#BABDB2] shadow-2xs card-hover flex flex-col justify-between">
-            <div class="flex items-center justify-between mb-3">
-              <span class="text-xs font-bold text-[#6F7C6B] uppercase tracking-wider">Category</span>
-              <div class="w-10 h-10 rounded-full pastel-sage flex items-center justify-center">
-                <i data-lucide="layers" class="w-5 h-5"></i>
-              </div>
+          <!-- Categories Context Meter (4th KPI slot) -->
+          <div class="bg-[#FFF9F6] p-4 sm:p-5 rounded-2xl border border-[#BABDB2] shadow-2xs card-hover flex flex-col justify-between">
+            <div class="flex items-center justify-between gap-2 mb-1">
+              <span class="text-xs font-bold text-[#6F7C6B] uppercase tracking-wider">Categories</span>
+              <button type="button" id="todoCtxModeBtn" class="ctx-act shrink-0 text-[11px]">Field</button>
             </div>
-            <div class="text-2xl sm:text-[28px] font-extrabold text-[#352116] tabular-nums tracking-tight my-1" id="todoKpiCategoryCount">3 active</div>
+            <div id="todoCategoryMeter" class="ctx-meter flex-1 flex flex-col justify-center"></div>
           </div>
         </div>
 
-        <!-- Cards (Habits Mode KPIs) -->
-        <div id="plannerHabitsKpis" class="grid grid-cols-1 md:grid-cols-3 gap-4 sm:gap-5 hidden">
+        <!-- Cards (Habits Mode KPIs - hidden per v2.101.0 layout) -->
+        <div id="plannerHabitsKpis" class="hidden">
           <div class="bg-[#FFF9F6] p-5 sm:p-6 rounded-2xl border border-[#BABDB2] shadow-2xs card-hover flex flex-col justify-between">
             <div class="flex items-center justify-between mb-3">
               <span class="text-xs font-bold text-[#6F7C6B] uppercase tracking-wider">Best Streak</span>
@@ -1013,27 +980,15 @@
       <div id="plannerTodosView" class="space-y-6">
 
       <!-- Tracking Charts Section (Chart.js) -->
-      <div class="grid grid-cols-1 lg:grid-cols-12 gap-4">
-        <!-- Bar Chart: 7-day velocity -->
-        <div class="lg:col-span-8 bg-[#FFF9F6] p-5 rounded-2xl border border-[#BABDB2] shadow-2xs flex flex-col justify-between">
-          <div class="flex items-center justify-between mb-2 flex-wrap gap-2">
-            <div class="flex items-center gap-2">
-              <h3 class="font-extrabold text-base text-[#352116] tracking-tight">Progress</h3>
-              <span class="text-[10px] font-bold text-[#6F7C6B] bg-[#F2E4DC] px-2 py-0.5 rounded-lg border border-[#BABDB2]">7 days</span>
-            </div>
-          </div>
-          <div class="relative h-64 mt-2">
-            <canvas id="todoVelocityChart"></canvas>
+      <div class="bg-[#FFF9F6] p-5 rounded-2xl border border-[#BABDB2] shadow-2xs flex flex-col justify-between">
+        <div class="flex items-center justify-between mb-2 flex-wrap gap-2">
+          <div class="flex items-center gap-2">
+            <h3 class="font-extrabold text-base text-[#352116] tracking-tight">Progress</h3>
+            <span class="text-[10px] font-bold text-[#6F7C6B] bg-[#F2E4DC] px-2 py-0.5 rounded-lg border border-[#BABDB2]">7 days</span>
           </div>
         </div>
-
-        <!-- Context Meter: Category breakdown -->
-        <div class="lg:col-span-4 bg-[#FFF9F6] p-5 rounded-2xl border border-[#BABDB2] shadow-2xs flex flex-col justify-between">
-          <div class="flex items-center justify-between gap-2 mb-1">
-            <h3 class="font-extrabold text-base text-[#352116] tracking-tight">Categories</h3>
-            <button type="button" id="todoCtxModeBtn" class="ctx-act shrink-0">Field</button>
-          </div>
-          <div id="todoCategoryMeter" class="ctx-meter flex-1 flex flex-col justify-center"></div>
+        <div class="relative h-64 mt-2">
+          <canvas id="todoVelocityChart"></canvas>
         </div>
       </div>
 
@@ -1097,7 +1052,7 @@
       </div>
 
       <!-- Habit Cards Container -->
-      <div id="habitListContainer" class="space-y-4">
+      <div id="habitListContainer" class="grid grid-cols-1 lg:grid-cols-2 gap-4">
         <!-- Rendered via life_hub.js -->
       </div>
       </div>
@@ -1812,38 +1767,52 @@
       <div id="subscriptionsGrid" class="grid grid-cols-1 md:grid-cols-2 gap-4"></div>
     </section>
 
-    <!-- ================= SECTION 3C: UNIFIED LIFE CALENDAR ================= -->
+    <!-- ================= SECTION 3C: UNIFIED LIFE CALENDAR (GOOGLE CALENDAR STYLE) ================= -->
     <section id="section-calendar" class="hidden space-y-4">
-      <div id="calendarSplitLayout" class="grid grid-cols-1 md:grid-cols-12 gap-5 items-stretch h-full min-h-0">
-        <!-- Left 8 cols: BoardUI Calendar Header + Month Grid (Fixed Height & Position) -->
-        <div id="calendarLeftPanel" class="calendar-locked-panel md:col-span-8 bg-[#FFF9F6] rounded-3xl border border-[#BABDB2] p-4 sm:p-5 shadow-2xs flex flex-col gap-3 h-full min-h-0 overflow-hidden">
+      <div id="calendarSplitLayout" class="flex flex-col md:flex-row gap-4 items-stretch h-full min-h-0">
+        <!-- Left Compact Sidebar: + Create + Mini Month Calendar -->
+        <aside id="calendarSidebarPanel" class="w-full md:w-[228px] shrink-0 bg-[#FFF9F6] rounded-3xl border border-[#BABDB2] p-4 shadow-2xs flex flex-col gap-4">
+          <button type="button" onclick="openCalendarEventModal(calState.selectedDate)" class="soft-cta-btn w-full inline-flex items-center justify-center gap-2 px-4 py-2.5 rounded-2xl text-xs font-bold shadow-xs cursor-pointer tap-spring">
+            <i data-lucide="plus" class="w-4 h-4"></i>
+            <span>Create</span>
+          </button>
+
+          <div class="space-y-2">
+            <div class="flex items-center justify-between px-1">
+              <span id="calSidebarMiniTitle" class="text-xs font-extrabold text-[#352116]">December 2026</span>
+              <div class="flex items-center gap-0.5">
+                <button type="button" onclick="changeCalendarMonth(-1)" class="w-6 h-6 rounded-md flex items-center justify-center text-[#6F7C6B] hover:bg-[#EAE8E2] hover:text-[#352116] cursor-pointer" title="Previous month">
+                  <i data-lucide="chevron-left" class="w-3.5 h-3.5"></i>
+                </button>
+                <button type="button" onclick="changeCalendarMonth(1)" class="w-6 h-6 rounded-md flex items-center justify-center text-[#6F7C6B] hover:bg-[#EAE8E2] hover:text-[#352116] cursor-pointer" title="Next month">
+                  <i data-lucide="chevron-right" class="w-3.5 h-3.5"></i>
+                </button>
+              </div>
+            </div>
+            <div class="grid grid-cols-7 gap-0.5 text-center text-[10px] font-bold text-[#6F7C6B]">
+              <span>M</span><span>T</span><span>W</span><span>T</span><span>F</span><span>S</span><span>S</span>
+            </div>
+            <div id="calSidebarMiniGrid" class="grid grid-cols-7 gap-0.5 text-center"></div>
+          </div>
+        </aside>
+
+        <!-- Main Full-Width Google Calendar Canvas (Month / Week / Day / Year) -->
+        <div id="calendarLeftPanel" class="calendar-locked-panel flex-1 min-w-0 bg-[#FFF9F6] rounded-3xl border border-[#BABDB2] p-4 sm:p-5 shadow-2xs flex flex-col gap-3 h-full min-h-0 overflow-hidden">
           <header class="shrink-0 flex flex-wrap items-center justify-between gap-2 pb-1">
             <div class="flex items-center gap-2 min-w-0">
               <h3 id="calMonthTitle" class="text-lg sm:text-xl font-extrabold text-[#352116] tracking-tight whitespace-nowrap truncate">December 2026</h3>
             </div>
           </header>
 
-          <!-- Sunken BoardUI Month Tray -->
+          <!-- Sunken Calendar Canvas -->
           <div class="bui-cal-tray flex-1 min-h-0 flex flex-col gap-2 overflow-hidden">
-            <div id="calMonthHeaderRow" class="shrink-0 grid grid-cols-7 gap-2 text-center text-xs font-medium text-[#6F7C6B] py-0.5">
+            <div id="calMonthHeaderRow" class="shrink-0 grid grid-cols-7 gap-1.5 text-center text-xs font-semibold text-[#6F7C6B] py-0.5">
               <div>Mon</div><div>Tue</div><div>Wed</div><div>Thu</div><div>Fri</div><div>Sat</div><div>Sun</div>
             </div>
-            <div id="unifiedCalendarGrid" class="calendar-locked-scroll grid grid-cols-7 gap-2 flex-1 min-h-0 overflow-y-auto" style="grid-auto-rows: minmax(96px, 1fr);"></div>
+            <div id="unifiedCalendarGrid" class="calendar-locked-scroll grid grid-cols-7 gap-1.5 flex-1 min-h-0 overflow-y-auto" style="grid-auto-rows: minmax(108px, 1fr);"></div>
             <div id="unifiedCalendarWeekGrid" class="calendar-locked-scroll hidden flex-1 min-h-0 overflow-auto"></div>
-          </div>
-        </div>
-
-        <!-- Right 4 cols: Selected Day (Fixed Height & Position) -->
-        <div id="calendarRightPanel" class="calendar-locked-panel md:col-span-4 flex flex-col h-full min-h-0 overflow-hidden">
-          <div class="bg-[#FFF9F6] rounded-2xl border border-[#BABDB2] p-5 shadow-2xs flex flex-col gap-3 flex-1 h-full min-h-0 overflow-hidden">
-            <div class="flex items-center justify-between gap-2 border-b border-[#BABDB2]/70 pb-3 shrink-0">
-              <div class="min-w-0">
-                <div class="text-xs font-bold text-[#6F7C6B] uppercase tracking-wider">Selected Day</div>
-                <h4 id="calSelectedDateLabel" class="text-lg font-extrabold text-[#352116] truncate">Today</h4>
-              </div>
-              <button type="button" onclick="openCalendarEventModal(calState.selectedDate)" class="soft-cta-btn px-3.5 py-2 rounded-xl text-xs sm:text-sm font-bold cursor-pointer shrink-0 whitespace-nowrap">+ Add</button>
-            </div>
-            <div id="calSelectedDayList" class="calendar-locked-scroll space-y-2.5 flex-1 min-h-0 overflow-y-auto pr-1"></div>
+            <div id="unifiedCalendarDayGrid" class="calendar-locked-scroll hidden flex-1 min-h-0 overflow-auto"></div>
+            <div id="unifiedCalendarYearGrid" class="calendar-locked-scroll hidden flex-1 min-h-0 overflow-auto"></div>
           </div>
         </div>
       </div>
@@ -2929,12 +2898,12 @@
   <div id="toastContainer" role="status" aria-live="polite" class="fixed top-4 right-4 z-[1200] flex flex-col gap-2 pointer-events-none max-w-sm"></div>
 
   <!-- Application Logic -->
-  <script src="/static/js/context_meter.js?v=1.0.0"></script>
+  <script src="/static/js/context_meter.js?v=2.101.0"></script>
   <script src="/static/js/bencho_otp.js?v=1.0.2"></script>
-  <script src="/static/js/app.js?v=3.10.0"></script>
-  <script src="/static/js/life_hub.js?v=3.14.2"></script>
+  <script src="/static/js/app.js?v=2.101.0"></script>
+  <script src="/static/js/life_hub.js?v=2.101.0"></script>
   <script src="/static/js/realtime_sync.js?v=1.0.0"></script>
-  <script src="/static/js/calendar_budgets.js?v=3.9.2"></script>
+  <script src="/static/js/calendar_budgets.js?v=2.101.0"></script>
   <script src="/static/js/hust_academic.js?v=3.9.2"></script>
   <script src="/static/js/location_tracker.js?v=1.0.5"></script>
   <script src="/static/js/journal_timeline.js?v=1.0.0"></script>

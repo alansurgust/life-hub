@@ -8,6 +8,7 @@ class TransactionCreate(BaseModel):
     category: str
     description: str
     raw_description: Optional[str] = None
+    note: Optional[str] = None
     ref_no: Optional[str] = None
 
 class TransactionUpdate(BaseModel):
@@ -16,6 +17,7 @@ class TransactionUpdate(BaseModel):
     type: Optional[str] = None
     category: Optional[str] = None
     description: Optional[str] = None
+    note: Optional[str] = None
     is_manual_category: Optional[int] = 1
 
 class SettingsUpdate(BaseModel):
