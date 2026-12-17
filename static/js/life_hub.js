@@ -296,7 +296,7 @@ function triggerDopamineCheck(element, x, y) {
 function initRippleEffects() {
   document.addEventListener('pointerdown', (e) => {
     const target = e.target.closest('button, .tap-spring, [role="button"]');
-    if (!target) return;
+    if (!target || target.hasAttribute('data-no-ripple')) return;
 
     const rect = target.getBoundingClientRect();
     const circle = document.createElement('span');

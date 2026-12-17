@@ -928,7 +928,8 @@ html, body {
     display: flex !important;
     flex-direction: column !important;
   }
-  body.calendar-locked-view #calendarSplitLayout {
+  body.calendar-locked-view #calendarSplitLayout,
+  body.calendar-locked-view #xcalShell {
     flex: 1 1 0% !important;
     min-height: 0 !important;
     height: 100% !important;
@@ -1048,16 +1049,17 @@ html.warm-dark .bui-cal-cell-muted:hover {
 
 .bui-cal-chip {
   display: flex;
+  flex-shrink: 0;
   align-items: center;
   justify-content: space-between;
   gap: 4px;
   width: 100%;
   min-width: 0;
-  padding: 2.5px 6px;
+  padding: 1.5px 5px;
   border-radius: 6px;
   border: none;
-  font-size: 11px;
-  line-height: 15px;
+  font-size: 10.5px;
+  line-height: 14px;
   font-weight: 600;
   text-align: left;
   cursor: pointer;
@@ -1145,6 +1147,366 @@ html.warm-dark .bui-chip-emerald { background-color: #022C22; color: #6EE7B7; }
 html.warm-dark .bui-cal-popover,
 html.warm-dark .bui-cal-dropdown {
   background-color: #1A1D1B;
+}
+
+/* ==========================================================================
+   XCALENDAR MATERIAL 3 EXPRESSIVE SYSTEM (Debanshu777/XCalendar Port)
+   ========================================================================== */
+.xcal-shell {
+  position: relative;
+  display: flex;
+  flex-direction: column;
+  flex: 1 1 0%;
+  min-height: 580px;
+  border-radius: 26px;
+  background-color: var(--soft-surface);
+  border: 1px solid var(--soft-border-strong);
+  box-shadow: var(--soft-shadow-xs);
+  overflow: hidden;
+}
+
+html.warm-dark .xcal-shell {
+  background-color: #16181A;
+  border-color: rgba(255, 255, 255, 0.08);
+}
+
+.xcal-topbar {
+  background-color: var(--soft-surface);
+  border-bottom: 1px solid rgba(53, 33, 22, 0.06);
+}
+
+html.warm-dark .xcal-topbar {
+  background-color: #1B1D20;
+  border-bottom-color: rgba(255, 255, 255, 0.07);
+}
+
+.xcal-month-drawer {
+  background-color: #F6F2EA;
+  border-bottom: 1px solid rgba(53, 33, 22, 0.08);
+  transition: all 220ms cubic-bezier(0.22, 1, 0.36, 1);
+}
+
+html.warm-dark .xcal-month-drawer {
+  background-color: #1E2124;
+  border-bottom-color: rgba(255, 255, 255, 0.08);
+}
+
+.xcal-grid-surface {
+  background-color: #EFECE6;
+}
+
+html.warm-dark .xcal-grid-surface {
+  background-color: #121416;
+}
+
+/* Month View: XCalendar Outer-Rounded (16px) / Inner (8px) Day Tiles */
+.xcal-month-grid {
+  display: grid;
+  grid-template-columns: repeat(7, minmax(0, 1fr));
+  gap: 3px;
+}
+
+.xcal-month-cell {
+  position: relative;
+  display: flex;
+  flex-direction: column;
+  min-height: 92px;
+  border-radius: 8px;
+  background-color: #FFFDFB;
+  padding: 5px 5px 5px;
+  overflow: hidden;
+  cursor: pointer;
+  transition: background-color 140ms ease, box-shadow 140ms ease;
+}
+
+.xcal-month-cell.xcal-tl { border-top-left-radius: 16px; }
+.xcal-month-cell.xcal-tr { border-top-right-radius: 16px; }
+.xcal-month-cell.xcal-bl { border-bottom-left-radius: 16px; }
+.xcal-month-cell.xcal-br { border-bottom-right-radius: 16px; }
+
+.xcal-month-cell:hover {
+  background-color: #F7F3EC;
+}
+
+.xcal-month-cell.is-muted {
+  background-color: #F6F3ED;
+  opacity: 0.72;
+}
+
+.xcal-month-cell.is-muted:hover {
+  opacity: 0.92;
+}
+
+.xcal-month-cell.is-selected {
+  box-shadow: inset 0 0 0 2px #3E5247;
+}
+
+.xcal-month-cell.is-holiday {
+  background-color: #EAF4EF;
+}
+
+html.warm-dark .xcal-month-cell {
+  background-color: #202326;
+}
+
+html.warm-dark .xcal-month-cell:hover {
+  background-color: #282B30;
+}
+
+html.warm-dark .xcal-month-cell.is-muted {
+  background-color: #181A1C;
+}
+
+html.warm-dark .xcal-month-cell.is-selected {
+  box-shadow: inset 0 0 0 2px #A8C7FA;
+}
+
+html.warm-dark .xcal-month-cell.is-holiday {
+  background-color: #152923;
+}
+
+/* 9-Sided Expressive Scalloped Cookie Today Badge */
+.xcal-today-cookie {
+  position: relative;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 28px;
+  height: 28px;
+  color: #FFFFFF;
+  font-weight: 800;
+  font-size: 11px;
+  line-height: 1;
+  user-select: none;
+  flex-shrink: 0;
+}
+
+.xcal-month-cell .xcal-today-cookie {
+  width: 24px;
+  height: 24px;
+  font-size: 10.5px;
+}
+
+.xcal-today-cookie svg {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  fill: #3E5247;
+}
+
+.xcal-today-cookie span {
+  position: relative;
+  z-index: 1;
+}
+
+html.warm-dark .xcal-today-cookie {
+  color: #062E6F;
+}
+
+html.warm-dark .xcal-today-cookie svg {
+  fill: #A8C7FA;
+}
+
+/* Time-Grid (Day, 3-Day, Week): XCalendar Rounded Individual Hour Cells */
+.xcal-hour-cell {
+  border-radius: 8px;
+  background-color: #FFFDFB;
+  transition: background-color 120ms ease;
+}
+
+.xcal-hour-cell:hover {
+  background-color: #F4EFE6;
+}
+
+html.warm-dark .xcal-hour-cell {
+  background-color: #222528;
+}
+
+html.warm-dark .xcal-hour-cell:hover {
+  background-color: #2A2E33;
+}
+
+.xcal-timed-event {
+  position: absolute !important;
+  border-radius: 8px;
+  padding: 4px 7px;
+  overflow: hidden;
+  text-align: left;
+  cursor: pointer;
+  border-left: 3px solid currentColor;
+  box-shadow: 0 1px 3px rgba(0, 0, 0, 0.08);
+  transition: filter 140ms ease, transform 120ms ease;
+}
+
+.xcal-timed-event:hover {
+  filter: brightness(0.95);
+  z-index: 32 !important;
+}
+
+.xcal-time-sticky-hdr {
+  position: sticky;
+  top: 0;
+  z-index: 35;
+  background-color: #EFECE6;
+}
+
+html.warm-dark .xcal-time-sticky-hdr {
+  background-color: #121416;
+}
+
+.xcal-now-line {
+  pointer-events: none;
+  position: absolute;
+  left: 0;
+  right: 0;
+  display: flex;
+  align-items: center;
+  z-index: 30;
+}
+
+.xcal-scroll-pad {
+  padding-bottom: 72px !important;
+}
+
+/* Schedule View Banner & Cards */
+.xcal-month-banner {
+  position: relative;
+  height: 136px;
+  border-radius: 18px;
+  overflow: hidden;
+}
+
+.xcal-schedule-card {
+  border-radius: 12px;
+  padding: 10px 14px;
+  text-align: left;
+  cursor: pointer;
+  transition: filter 140ms ease, transform 120ms ease;
+}
+
+.xcal-schedule-card:hover {
+  filter: brightness(0.97);
+}
+
+/* Floating Bottom Navigation Pill Bar + Detached Circular FAB */
+.xcal-bottom-dock {
+  position: absolute;
+  left: 0;
+  right: 0;
+  bottom: 10px;
+  z-index: 45;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 10px;
+  padding: 0 14px;
+  pointer-events: none;
+}
+
+.xcal-bottom-nav {
+  pointer-events: auto;
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  padding: 5px 6px;
+  border-radius: 9999px;
+  background: rgba(255, 253, 251, 0.90);
+  backdrop-filter: blur(18px);
+  -webkit-backdrop-filter: blur(18px);
+  border: 1px solid rgba(53, 33, 22, 0.12);
+  box-shadow: 0 10px 28px rgba(32, 24, 18, 0.14);
+}
+
+html.warm-dark .xcal-bottom-nav {
+  background: rgba(34, 37, 42, 0.90);
+  border-color: rgba(255, 255, 255, 0.10);
+  box-shadow: 0 12px 32px rgba(0, 0, 0, 0.45);
+}
+
+.xcal-nav-btn {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 2px;
+  min-width: 68px;
+  height: 46px;
+  padding: 0 12px;
+  border-radius: 9999px;
+  color: #5F6368;
+  font-size: 11px;
+  font-weight: 700;
+  cursor: pointer;
+  transition: background-color 180ms ease, color 180ms ease, transform 120ms ease;
+}
+
+.xcal-nav-btn:hover {
+  background-color: rgba(62, 82, 71, 0.08);
+  color: #352116;
+}
+
+.xcal-nav-btn.is-active {
+  background-color: #DCE7E0;
+  color: #203329;
+}
+
+html.warm-dark .xcal-nav-btn {
+  color: #9AA0A6;
+}
+
+html.warm-dark .xcal-nav-btn:hover {
+  background-color: rgba(255, 255, 255, 0.07);
+  color: #E8EAED;
+}
+
+html.warm-dark .xcal-nav-btn.is-active {
+  background-color: #394457;
+  color: #D3E3FD;
+}
+
+.xcal-fab {
+  pointer-events: auto;
+  width: 52px;
+  height: 52px;
+  border-radius: 9999px;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  background-color: #3E5247;
+  color: #FFFFFF;
+  box-shadow: 0 8px 22px rgba(62, 82, 71, 0.34);
+  cursor: pointer;
+  transition: transform 160ms cubic-bezier(0.22, 1, 0.36, 1), filter 160ms ease;
+  flex-shrink: 0;
+}
+
+.xcal-fab:hover {
+  filter: brightness(1.06);
+  transform: scale(1.04);
+}
+
+.xcal-fab:active {
+  transform: scale(0.95);
+}
+
+html.warm-dark .xcal-fab {
+  background-color: #A8C7FA;
+  color: #062E6F;
+  box-shadow: 0 10px 26px rgba(0, 0, 0, 0.45);
+}
+
+@media (max-width: 639px) {
+  .xcal-nav-btn {
+    min-width: 52px;
+    padding: 0 8px;
+    font-size: 10px;
+    height: 42px;
+  }
+  .xcal-fab {
+    width: 46px;
+    height: 46px;
+  }
 }
 
 /* ==========================================================================

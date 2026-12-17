@@ -1,28 +1,18 @@
-# THÔNG TIN PHIÊN BẢN 2.101.0 (Life Hub OS)
-**Mã phiên bản (SemVer):** `v2.101.0`  
-**Cấp độ thay đổi:** `MINOR` — Đại tu giao diện 4 tab (Overview, Finance, Calendar kiểu Google Calendar, Planner) & tính năng Ghi chú giao dịch  
-**Thời gian tạo:** 2026-12-17 20:36:00  
-**Tiêu đề:** Bố cục Google Calendar (Day/Week/Month/Year), tinh gọn Overview/Finance/Planner và sửa Weekly AI Review + Transaction Notes
+# THÔNG TIN PHIÊN BẢN 2.102.0 (Life Hub OS)
+**Mã phiên bản (SemVer):** `v2.102.0`  
+**Cấp độ thay đổi:** `MINOR` — Tái thiết kế toàn bộ tab Lịch (`#calendar`) theo phong cách Material 3 Expressive của `Debanshu777/XCalendar`  
+**Thời gian tạo:** 2026-12-17 21:20:00  
+**Tiêu đề:** Giao diện XCalendar Material 3 Expressive (`Schedule` / `Day` / `3 Day` / `Week` / `Month`) với thanh điều hướng pill nổi, huy hiệu Today 9 cánh & thuật toán xếp cột sự kiện
 
 ---
 
 ## 🛠️ Chi tiết kỹ thuật & Thay đổi
-- **Backend & Database (`app/database.py`, `app/models.py`, `app/main.py`, `app/ai/telegram_actions.py`):**
-  - Thêm cột `note TEXT DEFAULT ''` vào bảng `transactions` (kèm migration an toàn `CURRENT_SCHEMA_VERSION = "2026-12-17-v8"`).
-  - Bổ sung endpoint `PATCH /api/transactions/{trans_id}/note`, hỗ trợ trường `note` trong `PUT /api/transactions/{trans_id}` và action `add_transaction`/`edit_transaction` của AI/Telegram.
-  - Sửa lỗi `KeyError: 0` trong `POST /api/dashboard/weekly-review` khi chạy trên Turso bằng `execute_batch_results`.
-- **Overview (`static/index.html`, `static/js/life_hub.js`):**
-  - Đưa ngày tháng (`#dashHeroDate`) lên trên lời chào như văn bản thuần (bỏ pill/dot), gỡ bỏ icon pastel trên 5 thẻ Pulse và phóng to cỡ chữ hiển thị.
-  - Gỡ giới hạn `.slice(0, 5)` ở `Exam Countdown` để hiển thị đầy đủ tất cả kỳ thi sắp tới.
-- **Finance (`static/index.html`, `static/css/style.css`, `static/js/context_meter.js`, `static/js/app.js`, `static/js/calendar_budgets.js`):**
-  - Chuẩn hóa 3 thẻ KPI dùng định dạng VND có dấu chính xác (`+8.459.977 ₫`, `-6.526.379 ₫`, ...).
-  - Gỡ nút chuyển `Field | Bar` ở thẻ Breakdown (khóa cố định chế độ `Bar`).
-  - Cập nhật biểu đồ **Cashflow** (`Month` & `Year`) hiển thị một khối đặc màu xanh lá (thu) và đỏ (chi) cân đối cho từng cột.
-  - Đặt **Monthly Budgets** (dạng thanh tiến độ 1 dòng không cần cuộn) và **Debts** song song 50/50.
-  - Thu gọn **Mini Calendar** thành ô vuông gọn (bỏ dòng tổng kết chân lịch), loại bỏ thanh cuộn ngang bảng **Transactions** và hỗ trợ bấm xem/sửa **Note** trực tiếp trên từng giao dịch.
-- **Calendar (`static/index.html`, `static/js/calendar_budgets.js`):**
-  - Tái thiết kế theo phong cách Google Calendar với sidebar trái (`+ Create` + lịch tháng thu gọn bấm lọc ngày), cụm điều hướng trên header (`Today`, `< Title >`, dropdown `Day | Week | Month | Year` cùng phím tắt `D`/`W`/`M`/`Y`).
-  - Bổ sung chế độ xem **Day** theo giờ, **Week** theo giờ, **Month** toàn chiều rộng (2–3 event chip + nút `+X more` mở popover chi tiết, bấm vào số ngày để nhảy sang chế độ Day), và lưới 12 tháng **Year**.
-- **Planner (`static/index.html`, `static/js/life_hub.js`):**
-  - **Tasks:** Đưa `Categories Context Meter` (`#todoCategoryMeter`) lên thay thẻ KPI thứ 4 và mở rộng biểu đồ `Progress (7 days)` tràn toàn bộ chiều ngang.
-  - **Habits:** Ẩn 3 thẻ KPI đầu trang, chia `#habitListContainer` thành lưới 2 cột và thay thanh `Last 7 days` / dropdown `Month Grid` bằng lưới lịch tháng ô vuông đen-trắng hiển thị sẵn cạnh mỗi thói quen (bấm trực tiếp từng ngày để check-in/bỏ tick).
+- **XCalendar TopAppBar & Navigation (`static/index.html`, `static/css/style.css`, `static/js/calendar_budgets.js`):**
+  - Thanh TopAppBar tích hợp bộ chọn tháng bấm xổ lịch mini nội tuyến (`#xcalMonthDrawer`), ô tìm kiếm trực tiếp (`#xcalSearchInput`), nút lọc nguồn & đồng bộ Google Calendar trên header, và **huy hiệu Today 9 cánh (`MaterialShapes.Cookie9Sided` SVG)**.
+  - Thanh điều hướng pill nổi kính mờ ở đáy (`.xcal-bottom-nav` gồm `Schedule | Day | 3 Day | Week | Month`) kèm nút `+` nổi tách rời (`.xcal-fab`) và phím tắt (`S`, `D`, `3`, `W`, `M`, `T`, `/`).
+- **5 Chế độ xem XCalendar (`static/js/calendar_budgets.js`):**
+  - **Month:** Lưới bo góc ngoài `16px` / trong `8px`, huy hiệu Today 9 cánh, chip ngày lễ giữ chiều cao chuẩn, giới hạn thông minh `+X more` không bị cắt chữ và tự động chừa khoảng trống trên thanh pill đáy.
+  - **Schedule:** Banner minh họa theo từng tháng (thành phố theo mùa), phân nhóm theo tuần (`14 – 20 DEC`), cột ngày trái + danh sách thẻ sự kiện bo tròn pastel kèm thanh màu nguồn.
+  - **Day / 3 Day / Week:** Lưới giờ dạng các khối ô bo góc riêng biệt (`.xcal-hour-cell`), thuật toán xếp cột sự kiện trùng giờ (`_xcalLayoutDayEvents` tham chiếu `EventLayout.kt` của XCalendar), vạch chỉ giờ hiện tại màu đỏ (`.xcal-now-line`) và bấm trực tiếp vào ô giờ để tạo sự kiện nhanh.
+- **Sửa lỗi tương tác (`static/js/life_hub.js`, `static/css/style.css`, `static/js/calendar_budgets.js`):**
+  - Thêm `data-no-ripple="true"` trên chip và thẻ giờ để hiệu ứng gợn sóng toàn cục không làm lệch `position: absolute` của sự kiện khi bấm mở popover chi tiết.
