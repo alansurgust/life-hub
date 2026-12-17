@@ -39,12 +39,12 @@ function renderMonthlyBudgets(items) {
       ? `<span class="text-[#352116] font-bold">${fmtNum(b.spent)}</span><span class="text-[#9BA59D]"> / ${fmtNum(b.monthly_limit)} ₫</span>`
       : `<span class="text-[#352116] font-bold">${fmtNum(b.spent)}</span><span class="text-[#9BA59D]"> / Set limit</span>`;
     return `
-      <div role="button" tabindex="0" data-budget-cat="${_calEsc(b.category)}" data-budget-limit="${Number(b.monthly_limit) || 0}" class="flex items-center gap-2.5 py-1.5 px-2 rounded-xl hover:bg-[#F2E4DC]/60 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#3E5247] cursor-pointer transition">
-        <span class="text-xs font-bold text-[#352116] w-[112px] sm:w-[130px] shrink-0 truncate" title="${_calEsc(b.category)}">${_calEsc(b.category)}</span>
-        <div class="flex-1 h-1.5 rounded-full bg-[#E6DDD6] overflow-hidden min-w-[60px]">
+      <div role="button" tabindex="0" data-budget-cat="${_calEsc(b.category)}" data-budget-limit="${Number(b.monthly_limit) || 0}" class="items-center py-1.5 px-2 rounded-xl hover:bg-[#F2E4DC]/60 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#3E5247] cursor-pointer transition" style="grid-column: 1 / -1; display: grid; grid-template-columns: subgrid; column-gap: inherit;">
+        <span class="text-xs font-bold text-[#352116] truncate" title="${_calEsc(b.category)}">${_calEsc(b.category)}</span>
+        <div class="w-full h-1.5 rounded-full bg-[#E6DDD6] overflow-hidden">
           <div class="h-full rounded-full transition-all duration-500" style="width: ${hasLimit ? pct : 0}%; background-color: ${barColor}"></div>
         </div>
-        <span class="text-[11px] tabular-nums whitespace-nowrap text-right shrink-0">${ratioHtml}</span>
+        <span class="text-[11px] tabular-nums whitespace-nowrap text-right">${ratioHtml}</span>
       </div>
     `;
   }).join('');

@@ -79,6 +79,28 @@
   /* Radial View Transition Origin */
   --theme-wave-x: 92vw;
   --theme-wave-y: 28px;
+
+  /* shadcn/ui Semantic Design Tokens (Light Warm Stone + Forest Sage) */
+  --background: #ECEAE4;
+  --foreground: #111312;
+  --card: #FFFFFF;
+  --card-foreground: #111312;
+  --popover: #FFFFFF;
+  --popover-foreground: #111312;
+  --primary: #3E5247;
+  --primary-foreground: #FFFFFF;
+  --secondary: #F4F3EF;
+  --secondary-foreground: #111312;
+  --muted: #EAE8E2;
+  --muted-foreground: #6E726E;
+  --accent: #E2ECE6;
+  --accent-foreground: #203329;
+  --destructive: #C23B2B;
+  --destructive-foreground: #FFFFFF;
+  --border: rgba(17, 19, 18, 0.12);
+  --input: rgba(17, 19, 18, 0.14);
+  --ring: #526F5D;
+  --radius: 0.75rem;
 }
 
 html.warm-dark {
@@ -134,6 +156,27 @@ html.warm-dark {
   --soft-shadow-sm: 0 2px 8px rgba(0, 0, 0, 0.38), 0 1px 2px rgba(0, 0, 0, 0.25);
   --soft-shadow-md: 0 10px 28px rgba(0, 0, 0, 0.5), 0 2px 6px rgba(0, 0, 0, 0.3);
   --soft-shadow-lg: 0 22px 48px rgba(0, 0, 0, 0.68);
+
+  /* shadcn/ui Semantic Design Tokens (Obsidian Warm Dark) */
+  --background: #0F1110;
+  --foreground: #F4F5F3;
+  --card: #181B19;
+  --card-foreground: #F4F5F3;
+  --popover: #1D211F;
+  --popover-foreground: #F4F5F3;
+  --primary: #639278;
+  --primary-foreground: #0D1410;
+  --secondary: #222624;
+  --secondary-foreground: #F4F5F3;
+  --muted: #222624;
+  --muted-foreground: #9CA39E;
+  --accent: #27332C;
+  --accent-foreground: #DCEFE4;
+  --destructive: #E07D5A;
+  --destructive-foreground: #140D0B;
+  --border: rgba(244, 245, 243, 0.11);
+  --input: rgba(244, 245, 243, 0.14);
+  --ring: #639278;
 }
 
 @layer base {
@@ -3027,4 +3070,249 @@ html.warm-dark .bencho-sb-stub {
 .bencho-sb-tooltip.is-visible {
   opacity: 1;
   transform: translateY(0);
+}
+
+/* ==========================================================================
+   SHADCN/UI PRIMITIVES (Tokens, Command Palette Cmd+K, DataTable, Sonner)
+   ========================================================================== */
+.sc-kbd {
+  display: inline-flex;
+  align-items: center;
+  gap: 2px;
+  height: 20px;
+  padding: 0 5px;
+  border-radius: 5px;
+  border: 1px solid var(--border);
+  background: var(--secondary);
+  color: var(--muted-foreground);
+  font-family: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace;
+  font-size: 10px;
+  font-weight: 600;
+  line-height: 1;
+  user-select: none;
+}
+
+.sc-cmd-trigger {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  height: 34px;
+  padding: 0 10px;
+  border-radius: 10px;
+  border: 1px solid var(--border);
+  background: var(--card);
+  color: var(--muted-foreground);
+  font-size: 12px;
+  font-weight: 500;
+  cursor: pointer;
+  transition: border-color 140ms ease, background-color 140ms ease, color 140ms ease, box-shadow 140ms ease;
+}
+
+.sc-cmd-trigger:hover {
+  background: var(--secondary);
+  color: var(--foreground);
+  border-color: var(--soft-border-strong);
+}
+
+.sc-cmd-trigger:focus-visible {
+  outline: none;
+  box-shadow: 0 0 0 2px var(--ring);
+}
+
+/* Command Palette Dialog */
+.sc-cmd-overlay {
+  position: fixed;
+  inset: 0;
+  z-index: 1300;
+  display: flex;
+  align-items: flex-start;
+  justify-content: center;
+  padding: 10vh 16px 16px;
+  background: rgba(15, 17, 16, 0.45);
+  backdrop-filter: blur(4px);
+}
+
+.sc-cmd-panel {
+  width: 100%;
+  max-width: 540px;
+  border-radius: 14px;
+  border: 1px solid var(--border);
+  background: var(--popover);
+  color: var(--popover-foreground);
+  box-shadow: 0 20px 50px -12px rgba(0, 0, 0, 0.28);
+  overflow: hidden;
+  animation: scCmdIn 150ms cubic-bezier(0.16, 1, 0.3, 1);
+}
+
+@keyframes scCmdIn {
+  from { opacity: 0; transform: scale(0.97) translateY(-6px); }
+  to { opacity: 1; transform: scale(1) translateY(0); }
+}
+
+.sc-cmd-input-wrap {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  padding: 0 14px;
+  height: 48px;
+  border-bottom: 1px solid var(--border);
+}
+
+.sc-cmd-input {
+  flex: 1;
+  min-width: 0;
+  background: transparent !important;
+  border: none !important;
+  outline: none !important;
+  box-shadow: none !important;
+  color: var(--popover-foreground);
+  font-size: 13.5px;
+  font-weight: 500;
+}
+
+.sc-cmd-input::placeholder {
+  color: var(--muted-foreground);
+}
+
+.sc-cmd-list {
+  max-height: 360px;
+  overflow-y: auto;
+  padding: 6px;
+}
+
+.sc-cmd-group-label {
+  padding: 6px 10px 4px;
+  font-size: 11px;
+  font-weight: 600;
+  color: var(--muted-foreground);
+  letter-spacing: 0.02em;
+}
+
+.sc-cmd-item {
+  width: 100%;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  padding: 8px 10px;
+  border-radius: 8px;
+  text-align: left;
+  font-size: 13px;
+  font-weight: 500;
+  color: var(--popover-foreground);
+  cursor: pointer;
+  transition: background-color 100ms ease, color 100ms ease;
+}
+
+.sc-cmd-item:hover,
+.sc-cmd-item[data-active="true"] {
+  background: var(--accent);
+  color: var(--accent-foreground);
+}
+
+.sc-cmd-item-sub {
+  font-size: 11px;
+  color: var(--muted-foreground);
+}
+
+.sc-cmd-footer {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  padding: 8px 12px;
+  border-top: 1px solid var(--border);
+  background: var(--secondary);
+  font-size: 11px;
+  color: var(--muted-foreground);
+}
+
+/* Sonner Stacked Toasts */
+.sc-toast {
+  pointer-events: auto;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  min-width: 260px;
+  max-width: 360px;
+  padding: 11px 14px;
+  border-radius: 12px;
+  border: 1px solid var(--border);
+  background: var(--popover);
+  color: var(--popover-foreground);
+  box-shadow: 0 10px 26px -6px rgba(0, 0, 0, 0.16), 0 2px 6px rgba(0, 0, 0, 0.06);
+  font-size: 12.5px;
+  font-weight: 500;
+  animation: scToastIn 180ms cubic-bezier(0.16, 1, 0.3, 1);
+  transition: opacity 200ms ease, transform 200ms ease;
+}
+
+@keyframes scToastIn {
+  from { opacity: 0; transform: translateY(-8px) scale(0.97); }
+  to { opacity: 1; transform: translateY(0) scale(1); }
+}
+
+.sc-toast-dot {
+  width: 8px;
+  height: 8px;
+  border-radius: 9999px;
+  flex-shrink: 0;
+}
+
+.sc-toast-success .sc-toast-dot { background: #2D6A4F; }
+.sc-toast-error .sc-toast-dot { background: #C23B2B; }
+.sc-toast-info .sc-toast-dot { background: #3B6B9B; }
+
+/* Shadcn DataTable Controls */
+.sc-dt-pill-group {
+  display: inline-flex;
+  align-items: center;
+  gap: 2px;
+  padding: 3px;
+  border-radius: 10px;
+  border: 1px solid var(--border);
+  background: var(--secondary);
+}
+
+.sc-dt-pill {
+  padding: 4px 9px;
+  border-radius: 7px;
+  font-size: 11px;
+  font-weight: 600;
+  color: var(--muted-foreground);
+  cursor: pointer;
+  transition: background-color 120ms ease, color 120ms ease, box-shadow 120ms ease;
+  white-space: nowrap;
+}
+
+.sc-dt-pill:hover {
+  color: var(--foreground);
+}
+
+.sc-dt-pill.is-active {
+  background: var(--card);
+  color: var(--foreground);
+  box-shadow: 0 1px 2px rgba(0, 0, 0, 0.08);
+}
+
+.sc-dt-sort-btn {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  padding: 2px 4px;
+  margin: -2px -4px;
+  border-radius: 6px;
+  font-weight: 700;
+  text-transform: uppercase;
+  letter-spacing: 0.04em;
+  color: var(--muted-foreground);
+  cursor: pointer;
+  transition: background-color 120ms ease, color 120ms ease;
+}
+
+.sc-dt-sort-btn:hover,
+.sc-dt-sort-btn.is-sorted {
+  color: var(--foreground);
+  background: var(--muted);
 }

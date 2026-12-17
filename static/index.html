@@ -67,7 +67,7 @@
     }
   </script>
   <script src="/static/vendor/lucide.min.js"></script>
-  <link rel="stylesheet" href="/static/css/style.css?v=2.102.2">
+  <link rel="stylesheet" href="/static/css/style.css?v=2.103.0">
   <style>
     /* Video-Matched Dark Mode base & Zero-Flash PIN Prelock */
     html.warm-dark body { background-color: #0F1110 !important; color: #F4F5F3 !important; }
@@ -213,6 +213,12 @@
 
           <!-- Dynamic Controls based on active tab -->
           <div class="flex items-center gap-1.5 sm:gap-2 shrink-0">
+            <!-- Global Command Palette Trigger (shadcn Cmd+K) -->
+            <button type="button" onclick="openCommandPalette()" class="sc-cmd-trigger" title="Command Palette (Ctrl+K)">
+              <i data-lucide="search" class="w-3.5 h-3.5 shrink-0"></i>
+              <span class="hidden lg:inline">Quick jump...</span>
+              <span class="sc-kbd">Ctrl K</span>
+            </button>
             
             <!-- 0. Dashboard Tab Controls -->
             <div id="headerDashboardControls" class="hidden flex items-center gap-2">
@@ -715,7 +721,7 @@
           <h3 class="font-extrabold text-sm sm:text-base text-[#352116] tracking-tight">Budgets</h3>
           <span id="budgetsMonthBadge" class="hidden text-[11px] px-2.5 py-0.5 rounded-full bg-[#F2E4DC] text-[#6F7C6B] font-semibold border border-[#BABDB2]">This month</span>
         </div>
-        <div id="monthlyBudgetsGrid" class="space-y-2">
+        <div id="monthlyBudgetsGrid" class="grid gap-y-0.5 gap-x-3" style="grid-template-columns: minmax(116px, max-content) minmax(64px, 1fr) max-content;">
           <div class="text-xs text-[#6F7C6B] py-2">Loading...</div>
         </div>
       </div>
@@ -794,16 +800,22 @@
             </div>
           </div>
 
-          <!-- Filter Controls -->
+          <!-- Filter Controls (shadcn DataTable Toolbar) -->
           <div class="flex flex-wrap items-center gap-2">
             <!-- Instant Search Box -->
             <div class="relative flex-1 min-w-[160px]">
               <i data-lucide="search" class="w-3.5 h-3.5 text-[#9BA59D] absolute left-3 top-1/2 -translate-y-1/2"></i>
-              <input type="text" id="searchInput" oninput="onSearchChange()" placeholder="Search description..." class="w-full pl-9 pr-3 py-1.5 text-xs bg-[#FFF0E9] rounded-xl border border-[#BABDB2] focus:bg-[#FFF9F6] focus:border-[#6F7C6B] text-[#352116] outline-none transition">
+              <input type="text" id="searchInput" oninput="onSearchChange()" placeholder="Search description or note..." class="w-full pl-9 pr-3 py-1.5 text-xs bg-[#FFF0E9] rounded-xl border border-[#BABDB2] focus:bg-[#FFF9F6] focus:border-[#6F7C6B] text-[#352116] outline-none transition">
             </div>
 
-            <!-- Type filter -->
-            <select id="typeFilter" onchange="onFilterChange()" class="py-1.5 px-2.5 text-xs bg-[#FFF0E9] rounded-xl border border-[#BABDB2] font-semibold text-[#352116] outline-none cursor-pointer">
+            <!-- Faceted Type Pills -->
+            <div class="sc-dt-pill-group shrink-0" role="group" aria-label="Transaction type filter">
+              <button type="button" data-tx-type-pill="all" onclick="setQuickTypeFilter('all')" class="sc-dt-pill is-active">All</button>
+              <button type="button" data-tx-type-pill="expense" onclick="setQuickTypeFilter('expense')" class="sc-dt-pill">Expense</button>
+              <button type="button" data-tx-type-pill="income" onclick="setQuickTypeFilter('income')" class="sc-dt-pill">Income</button>
+              <button type="button" data-tx-type-pill="transfer" onclick="setQuickTypeFilter('transfer')" class="sc-dt-pill">Transfer</button>
+            </div>
+            <select id="typeFilter" onchange="onFilterChange()" class="hidden" aria-hidden="true">
               <option value="all">All types</option>
               <option value="expense">Expense</option>
               <option value="income">Income</option>
@@ -814,6 +826,11 @@
             <select id="categoryFilter" onchange="onFilterChange()" class="py-1.5 px-2.5 text-xs bg-[#FFF0E9] rounded-xl border border-[#BABDB2] font-semibold text-[#352116] outline-none cursor-pointer">
               <option value="all">All categories</option>
             </select>
+
+            <!-- Reset Filters -->
+            <button type="button" id="txResetFiltersBtn" onclick="resetTransactionFilters()" class="hidden px-2.5 py-1.5 text-xs font-semibold rounded-xl border border-[#BABDB2] text-[#6F7C6B] hover:text-[#352116] hover:bg-[#F2E4DC]/70 cursor-pointer transition">
+              Reset ✕
+            </button>
           </div>
         </div>
 
@@ -822,10 +839,18 @@
           <table class="w-full table-fixed text-left text-xs border-collapse">
             <thead>
               <tr class="bg-[#FFF0E9] border-b border-[#BABDB2] text-[#6F7C6B] font-bold uppercase tracking-wider text-[10px]">
-                <th class="py-2.5 px-2 sm:px-3 w-[68px]">Time</th>
-                <th class="py-2.5 px-2 sm:px-3">Description & Note</th>
-                <th class="py-2.5 px-2 w-[124px] hidden sm:table-cell">Category</th>
-                <th class="py-2.5 px-2 sm:px-3 text-right w-[94px]">Amount</th>
+                <th class="py-2.5 px-2 sm:px-3 w-[74px]">
+                  <button type="button" data-tx-sort="date" onclick="setTransactionSort('date')" class="sc-dt-sort-btn is-sorted">Time <span data-sort-arrow>↓</span></button>
+                </th>
+                <th class="py-2.5 px-2 sm:px-3">
+                  <button type="button" data-tx-sort="description" onclick="setTransactionSort('description')" class="sc-dt-sort-btn">Description &amp; Note <span data-sort-arrow>↕</span></button>
+                </th>
+                <th class="py-2.5 px-2 w-[124px] hidden sm:table-cell">
+                  <button type="button" data-tx-sort="category" onclick="setTransactionSort('category')" class="sc-dt-sort-btn">Category <span data-sort-arrow>↕</span></button>
+                </th>
+                <th class="py-2.5 px-2 sm:px-3 text-right w-[100px]">
+                  <button type="button" data-tx-sort="amount" onclick="setTransactionSort('amount')" class="sc-dt-sort-btn ml-auto">Amount <span data-sort-arrow>↕</span></button>
+                </th>
                 <th class="py-2.5 px-1 text-center w-[48px]"></th>
               </tr>
             </thead>
@@ -2947,10 +2972,11 @@
   <!-- Application Logic -->
   <script src="/static/js/context_meter.js?v=2.101.0"></script>
   <script src="/static/js/bencho_otp.js?v=1.0.2"></script>
-  <script src="/static/js/app.js?v=2.101.0"></script>
+  <script src="/static/js/app.js?v=2.103.0"></script>
+  <script src="/static/js/shadcn_ui.js?v=2.103.0"></script>
   <script src="/static/js/life_hub.js?v=2.102.2"></script>
   <script src="/static/js/realtime_sync.js?v=1.0.0"></script>
-  <script src="/static/js/calendar_budgets.js?v=2.102.2"></script>
+  <script src="/static/js/calendar_budgets.js?v=2.102.3"></script>
   <script src="/static/js/hust_academic.js?v=3.9.2"></script>
   <script src="/static/js/location_tracker.js?v=1.0.5"></script>
   <script src="/static/js/journal_timeline.js?v=1.0.0"></script>

@@ -1481,6 +1481,8 @@ def get_transactions(
     category: Optional[str] = Query(None),
     type: Optional[str] = Query(None),
     search: Optional[str] = Query(None),
+    sort_by: Optional[str] = Query("date"),
+    sort_dir: Optional[str] = Query("desc"),
     limit: int = 100,
     offset: int = 0
 ):
@@ -1506,11 +1508,25 @@ def get_transactions(
         filters.append("t.type = ?")
         params.append(type)
     if search:
-        filters.append("(t.description LIKE ? OR t.raw_description LIKE ? OR t.ref_no LIKE ?)")
+        filters.append("(t.description LIKE ? OR t.raw_description LIKE ? OR t.ref_no LIKE ? OR COALESCE(t.note, '') LIKE ?)")
         s_pat = f"%{search}%"
-        params.extend([s_pat, s_pat, s_pat])
+        params.extend([s_pat, s_pat, s_pat, s_pat])
 
     where_str = ("WHERE " + " AND ".join(filters)) if filters else ""
+
+    sort_col_map = {
+        "date": "t.date",
+        "description": "LOWER(COALESCE(NULLIF(t.description, ''), t.raw_description))",
+        "category": "LOWER(t.category)",
+        "amount": "t.amount",
+    }
+    sort_col = sort_col_map.get(str(sort_by or "date").lower(), "t.date")
+    sort_direction = "ASC" if str(sort_dir or "desc").lower() == "asc" else "DESC"
+    order_clause = (
+        f"{sort_col} {sort_direction}, t.created_at DESC, t.id DESC"
+        if sort_col == "t.date"
+        else f"{sort_col} {sort_direction}, t.date DESC, t.id DESC"
+    )
 
     # Count total
     c.execute(f"SELECT COUNT(*) FROM transactions t {where_str}", params)
@@ -1521,6 +1537,7 @@ def get_transactions(
         SELECT 
             t.id, t.statement_id, t.date, t.month, t.week, t.type,
             t.amount, t.category, t.description, t.raw_description,
+            COALESCE(t.note, '') as note,
             t.ref_no, t.balance, t.ai_confidence, t.is_manual_category,
             t.created_at,
             COALESCE(c.color, '#6F7C6B') as color,
@@ -1528,7 +1545,7 @@ def get_transactions(
         FROM transactions t
         LEFT JOIN categories c ON t.category = c.name
         {where_str}
-        ORDER BY t.date DESC, t.created_at DESC, t.id DESC
+        ORDER BY {order_clause}
         LIMIT ? OFFSET ?
     """
     c.execute(query, params + [limit, offset])

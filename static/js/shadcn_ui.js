@@ -1,0 +1,479 @@
+// ==========================================================================
+// SHADCN/UI PRIMITIVES FOR LIFE HUB OS (Zero-Build Vanilla Port)
+// 1) Command Palette (Ctrl+K / Cmd+K)
+// 2) Sonner Stacked Toasts
+// 3) Shadcn Chart.js Defaults & Tooltip Polisher
+// ==========================================================================
+
+(function () {
+  function _esc(s) {
+    return String(s || '')
+      .replace(/&/g, '&amp;')
+      .replace(/</g, '&lt;')
+      .replace(/>/g, '&gt;')
+      .replace(/"/g, '&quot;');
+  }
+
+  // ---------------- 1. SONNER STACKED TOASTS ----------------
+  function showSonnerToast(message, type = 'info') {
+    const container = document.getElementById('toastContainer');
+    if (!container) return;
+
+    while (container.children.length >= 4) {
+      container.firstElementChild?.remove();
+    }
+
+    const kind = (type === 'success' || type === 'error') ? type : 'info';
+    const toast = document.createElement('div');
+    toast.className = `sc-toast sc-toast-${kind}`;
+    toast.setAttribute('role', 'status');
+
+    const left = document.createElement('div');
+    left.className = 'flex items-center gap-2.5 min-w-0';
+
+    const dot = document.createElement('span');
+    dot.className = 'sc-toast-dot';
+
+    const text = document.createElement('span');
+    text.className = 'leading-snug break-words';
+    text.textContent = String(message ?? '');
+
+    left.appendChild(dot);
+    left.appendChild(text);
+
+    const closeBtn = document.createElement('button');
+    closeBtn.type = 'button';
+    closeBtn.className = 'text-xs opacity-60 hover:opacity-100 px-1 cursor-pointer shrink-0';
+    closeBtn.textContent = '✕';
+    closeBtn.setAttribute('aria-label', 'Dismiss');
+
+    const dismiss = () => {
+      toast.style.opacity = '0';
+      toast.style.transform = 'translateY(-6px)';
+      setTimeout(() => toast.remove(), 180);
+    };
+    closeBtn.addEventListener('click', dismiss);
+
+    toast.appendChild(left);
+    toast.appendChild(closeBtn);
+    container.appendChild(toast);
+
+    setTimeout(dismiss, 3600);
+  }
+
+  window.__scShowToast = showSonnerToast;
+  window.showToast = showSonnerToast;
+
+  // ---------------- 2. SHADCN CHART.JS DEFAULTS ----------------
+  function applyShadcnChartDefaults() {
+    if (typeof Chart === 'undefined' || !Chart.defaults) return;
+    const t = typeof window.getChartThemeTokens === 'function' ? window.getChartThemeTokens() : null;
+
+    if (window.APP_FONT_FAMILY) {
+      Chart.defaults.font.family = window.APP_FONT_FAMILY;
+    }
+    Chart.defaults.font.size = 11;
+    if (t) Chart.defaults.color = t.muted;
+
+    const tip = Chart.defaults.plugins?.tooltip;
+    if (tip) {
+      tip.cornerRadius = 10;
+      tip.padding = 10;
+      tip.borderWidth = 1;
+      tip.displayColors = true;
+      tip.usePointStyle = true;
+      tip.boxWidth = 8;
+      tip.boxHeight = 8;
+      tip.titleMarginBottom = 4;
+      tip.titleFont = { family: window.APP_FONT_FAMILY || 'Inter, sans-serif', size: 12, weight: '700' };
+      tip.bodyFont = { family: window.APP_FONT_FAMILY || 'Inter, sans-serif', size: 11.5, weight: '500' };
+      if (t) {
+        tip.backgroundColor = t.tooltipBg;
+        tip.titleColor = t.tooltipTitle;
+        tip.bodyColor = t.tooltipBody;
+        tip.borderColor = t.tooltipBorder;
+      }
+    }
+
+    if (Chart.defaults.elements?.bar) {
+      Chart.defaults.elements.bar.borderRadius = 6;
+    }
+
+    // Re-apply tooltip styling to active Chart instances on theme toggle
+    if (Chart.instances && t) {
+      const list = typeof Chart.instances.values === 'function'
+        ? Array.from(Chart.instances.values())
+        : Object.values(Chart.instances);
+      list.forEach((chart) => {
+        if (!chart?.options) return;
+        if (typeof window.applyThemeToChart === 'function') {
+          window.applyThemeToChart(chart);
+        }
+      });
+    }
+  }
+
+  window.initShadcnChartDefaults = applyShadcnChartDefaults;
+  window.addEventListener('lh:themechange', applyShadcnChartDefaults);
+
+  // ---------------- 3. COMMAND PALETTE (CTRL+K / CMD+K) ----------------
+  const _cmdState = {
+    open: false,
+    query: '',
+    activeIndex: 0,
+    items: [],
+  };
+
+  function _isPinLocked() {
+    if (document.documentElement.classList.contains('pin-prelocked')) return true;
+    const pinOv = document.getElementById('pinLockOverlay');
+    return Boolean(pinOv && !pinOv.classList.contains('hidden'));
+  }
+
+  function _safeSwitchTab(tab, opts) {
+    if (typeof window.switchTab === 'function') {
+      window.switchTab(tab);
+    }
+    if (opts?.subPlanner && typeof window.switchPlannerSubTab === 'function') {
+      setTimeout(() => window.switchPlannerSubTab(opts.subPlanner), 30);
+    }
+  }
+
+  function _buildStaticCommands() {
+    const isDark = document.documentElement.classList.contains('warm-dark');
+    return [
+      // Quick Actions
+      {
+        id: 'act-tx',
+        group: 'Quick Actions',
+        icon: 'plus-circle',
+        label: 'Add Transaction',
+        hint: 'Finance',
+        keywords: 'add expense income chi tieu thu nhap giao dich',
+        run: () => {
+          _safeSwitchTab('finance');
+          if (typeof window.openAddTransactionModal === 'function') window.openAddTransactionModal();
+        },
+      },
+      {
+        id: 'act-event',
+        group: 'Quick Actions',
+        icon: 'calendar-plus',
+        label: 'Add Calendar Event',
+        hint: 'Calendar',
+        keywords: 'add event schedule lich hen google calendar',
+        run: () => {
+          _safeSwitchTab('calendar');
+          if (typeof window.openCalendarEventModal === 'function') {
+            window.openCalendarEventModal(window.calState?.selectedDate);
+          }
+        },
+      },
+      {
+        id: 'act-task',
+        group: 'Quick Actions',
+        icon: 'check-square',
+        label: 'Quick Add Task',
+        hint: 'Planner',
+        keywords: 'add todo task viec can lam planner',
+        run: () => {
+          _safeSwitchTab('todos', { subPlanner: 'todos' });
+          setTimeout(() => document.getElementById('quickTodoTitle')?.focus(), 80);
+        },
+      },
+      {
+        id: 'act-english',
+        group: 'Quick Actions',
+        icon: 'mic',
+        label: 'Log Speaking Session',
+        hint: 'English',
+        keywords: 'log english speaking practice noi tieng anh',
+        run: () => {
+          _safeSwitchTab('english');
+          if (typeof window.openEnglishSessionModal === 'function') window.openEnglishSessionModal();
+        },
+      },
+      {
+        id: 'act-theme',
+        group: 'Quick Actions',
+        icon: isDark ? 'sun' : 'moon',
+        label: isDark ? 'Switch to Light Mode' : 'Switch to Dark Mode',
+        hint: 'Theme',
+        keywords: 'dark light mode theme giao dien sang toi',
+        run: () => {
+          if (typeof window.toggleWarmDarkMode === 'function') window.toggleWarmDarkMode();
+        },
+      },
+      {
+        id: 'act-sync-gcal',
+        group: 'Quick Actions',
+        icon: 'refresh-cw',
+        label: 'Sync Google Calendar',
+        hint: 'Sync',
+        keywords: 'sync google calendar dong bo lich',
+        run: () => {
+          if (typeof window.syncCalendarNow === 'function') window.syncCalendarNow();
+        },
+      },
+      {
+        id: 'act-settings',
+        group: 'Quick Actions',
+        icon: 'settings',
+        label: 'Open Settings',
+        hint: 'System',
+        keywords: 'settings pin api backup cau hinh',
+        run: () => {
+          if (typeof window.openSettingsModal === 'function') window.openSettingsModal();
+        },
+      },
+      // Navigation
+      { id: 'nav-dash', group: 'Navigate', icon: 'home', label: 'Overview Dashboard', hint: 'Tab', keywords: 'overview home dashboard tong quan', run: () => _safeSwitchTab('dashboard') },
+      { id: 'nav-fin', group: 'Navigate', icon: 'wallet', label: 'Finance & Cashflow', hint: 'Tab', keywords: 'finance money budget debt tai chinh chi tieu', run: () => _safeSwitchTab('finance') },
+      { id: 'nav-cal', group: 'Navigate', icon: 'calendar-days', label: 'XCalendar (Schedule / Week / Month)', hint: 'Tab', keywords: 'calendar schedule day 3day week month lich', run: () => _safeSwitchTab('calendar') },
+      { id: 'nav-todos', group: 'Navigate', icon: 'list-todo', label: 'Planner — Tasks', hint: 'Tab', keywords: 'planner tasks todo viec can lam', run: () => _safeSwitchTab('todos', { subPlanner: 'todos' }) },
+      { id: 'nav-habits', group: 'Navigate', icon: 'flame', label: 'Planner — Habits', hint: 'Tab', keywords: 'planner habits streak thoi quen', run: () => _safeSwitchTab('todos', { subPlanner: 'habits' }) },
+      { id: 'nav-routes', group: 'Navigate', icon: 'navigation', label: 'Routes & Commute', hint: 'Tab', keywords: 'routes bus commute map di chuyen tuyen duong', run: () => _safeSwitchTab('routes') },
+      { id: 'nav-health', group: 'Navigate', icon: 'heart-pulse', label: 'Health & Sleep', hint: 'Tab', keywords: 'health sleep heart steps mi band suc khoe giac ngu', run: () => _safeSwitchTab('health') },
+      { id: 'nav-study', group: 'Navigate', icon: 'graduation-cap', label: 'HUST Academic & Exams', hint: 'Tab', keywords: 'hust study gpa exams lich thi hoc tap', run: () => _safeSwitchTab('study') },
+      { id: 'nav-eng', group: 'Navigate', icon: 'languages', label: 'English Speaking Tracker', hint: 'Tab', keywords: 'english vocab flashcards speaking tieng anh', run: () => _safeSwitchTab('english') },
+      { id: 'nav-journal', group: 'Navigate', icon: 'book-open', label: 'Daily Journal Timeline', hint: 'Tab', keywords: 'journal diary notes nhat ky', run: () => _safeSwitchTab('journal') },
+    ];
+  }
+
+  function _buildDynamicSearchHits(q) {
+    const hits = [];
+    const ql = q.toLowerCase();
+
+    // 1) Loaded Transactions
+    const txs = (window.state && Array.isArray(window.state.lastItems)) ? window.state.lastItems : [];
+    txs.forEach((t) => {
+      const hay = `${t.description || ''} ${t.raw_description || ''} ${t.note || ''} ${t.category || ''}`.toLowerCase();
+      if (hay.includes(ql)) {
+        hits.push({
+          id: `tx-${t.id}`,
+          group: 'Transactions',
+          icon: 'receipt',
+          label: t.description || t.raw_description || 'Transaction',
+          hint: `${t.date || ''} • ${Math.round(Number(t.amount || 0)).toLocaleString('vi-VN')} ₫`,
+          run: () => {
+            _safeSwitchTab('finance');
+            const inp = document.getElementById('searchInput');
+            if (inp) {
+              inp.value = t.description || t.raw_description || '';
+              if (typeof window.onSearchChange === 'function') window.onSearchChange();
+            }
+          },
+        });
+      }
+    });
+
+    // 2) Loaded Tasks
+    const todos = (window.lifeState && Array.isArray(window.lifeState.todos)) ? window.lifeState.todos : [];
+    todos.forEach((td) => {
+      if (`${td.title || ''} ${td.category || ''}`.toLowerCase().includes(ql)) {
+        hits.push({
+          id: `todo-${td.id}`,
+          group: 'Tasks',
+          icon: 'check-circle-2',
+          label: td.title || 'Task',
+          hint: td.due_date || td.category || 'Task',
+          run: () => _safeSwitchTab('todos', { subPlanner: 'todos' }),
+        });
+      }
+    });
+
+    // 3) Loaded Calendar Events
+    const calEvs = (window.calState && Array.isArray(window.calState.events)) ? window.calState.events : [];
+    calEvs.forEach((ev) => {
+      if (`${ev.title || ''} ${ev.location || ''}`.toLowerCase().includes(ql)) {
+        hits.push({
+          id: `cal-${ev.id}`,
+          group: 'Calendar Events',
+          icon: 'calendar',
+          label: ev.title || 'Event',
+          hint: `${ev.date || ''} ${ev.time ? '• ' + ev.time : ''}`,
+          run: () => {
+            _safeSwitchTab('calendar');
+            if (typeof window.jumpToSearchResult === 'function') {
+              setTimeout(() => window.jumpToSearchResult(ev.id, ev.date), 80);
+            }
+          },
+        });
+      }
+    });
+
+    return hits.slice(0, 8);
+  }
+
+  function _filterCommands(q) {
+    const trimmed = String(q || '').trim().toLowerCase();
+    const base = _buildStaticCommands();
+    if (!trimmed) return base;
+
+    const staticMatches = base.filter((item) => {
+      const hay = `${item.label} ${item.hint || ''} ${item.keywords || ''}`.toLowerCase();
+      return hay.includes(trimmed);
+    });
+    const dynamicMatches = _buildDynamicSearchHits(trimmed);
+    return [...staticMatches, ...dynamicMatches];
+  }
+
+  function _ensureCommandDom() {
+    let overlay = document.getElementById('scCommandOverlay');
+    if (overlay) return overlay;
+
+    overlay = document.createElement('div');
+    overlay.id = 'scCommandOverlay';
+    overlay.className = 'sc-cmd-overlay hidden';
+    overlay.setAttribute('role', 'dialog');
+    overlay.setAttribute('aria-modal', 'true');
+    overlay.setAttribute('aria-label', 'Command Palette');
+    overlay.innerHTML = `
+      <div class="sc-cmd-panel" onclick="event.stopPropagation()">
+        <div class="sc-cmd-input-wrap">
+          <i data-lucide="search" class="w-4 h-4 text-[var(--muted-foreground)] shrink-0"></i>
+          <input id="scCommandInput" type="text" class="sc-cmd-input" placeholder="Type a command or search tabs, tasks, events..." autocomplete="off">
+          <span class="sc-kbd">ESC</span>
+        </div>
+        <div id="scCommandList" class="sc-cmd-list"></div>
+        <div class="sc-cmd-footer">
+          <div class="flex items-center gap-2">
+            <span class="sc-kbd">↑↓</span><span>Navigate</span>
+            <span class="sc-kbd">↵</span><span>Run</span>
+          </div>
+          <span>Life Hub Command</span>
+        </div>
+      </div>
+    `;
+    overlay.addEventListener('click', () => window.closeCommandPalette());
+    document.body.appendChild(overlay);
+
+    const input = document.getElementById('scCommandInput');
+    if (input) {
+      input.addEventListener('input', (e) => {
+        _cmdState.query = e.target.value;
+        _cmdState.activeIndex = 0;
+        _renderCommandList();
+      });
+      input.addEventListener('keydown', (e) => {
+        if (e.key === 'ArrowDown') {
+          e.preventDefault();
+          if (_cmdState.items.length) {
+            _cmdState.activeIndex = (_cmdState.activeIndex + 1) % _cmdState.items.length;
+            _syncCommandActive();
+          }
+        } else if (e.key === 'ArrowUp') {
+          e.preventDefault();
+          if (_cmdState.items.length) {
+            _cmdState.activeIndex = (_cmdState.activeIndex - 1 + _cmdState.items.length) % _cmdState.items.length;
+            _syncCommandActive();
+          }
+        } else if (e.key === 'Enter') {
+          e.preventDefault();
+          const chosen = _cmdState.items[_cmdState.activeIndex];
+          if (chosen) _executeCommandItem(chosen);
+        } else if (e.key === 'Escape') {
+          e.preventDefault();
+          window.closeCommandPalette();
+        }
+      });
+    }
+    return overlay;
+  }
+
+  function _syncCommandActive() {
+    const listEl = document.getElementById('scCommandList');
+    if (!listEl) return;
+    const btns = listEl.querySelectorAll('[data-cmd-idx]');
+    btns.forEach((b) => {
+      const idx = Number(b.getAttribute('data-cmd-idx'));
+      const active = idx === _cmdState.activeIndex;
+      b.setAttribute('data-active', active ? 'true' : 'false');
+      if (active) b.scrollIntoView({ block: 'nearest' });
+    });
+  }
+
+  function _executeCommandItem(item) {
+    window.closeCommandPalette();
+    if (item && typeof item.run === 'function') {
+      item.run();
+    }
+  }
+
+  function _renderCommandList() {
+    const listEl = document.getElementById('scCommandList');
+    if (!listEl) return;
+    const items = _filterCommands(_cmdState.query);
+    _cmdState.items = items;
+    if (_cmdState.activeIndex >= items.length) _cmdState.activeIndex = 0;
+
+    if (!items.length) {
+      listEl.innerHTML = `<div class="py-8 text-center text-xs text-[var(--muted-foreground)]">No results found for "${_esc(_cmdState.query)}".</div>`;
+      return;
+    }
+
+    const grouped = new Map();
+    items.forEach((it, idx) => {
+      if (!grouped.has(it.group)) grouped.set(it.group, []);
+      grouped.get(it.group).push({ it, idx });
+    });
+
+    let html = '';
+    for (const [groupName, entries] of grouped.entries()) {
+      html += `<div class="sc-cmd-group-label">${_esc(groupName)}</div>`;
+      html += entries.map(({ it, idx }) => `
+        <button type="button" data-no-ripple="true" data-cmd-idx="${idx}" data-active="${idx === _cmdState.activeIndex ? 'true' : 'false'}" class="sc-cmd-item">
+          <span class="flex items-center gap-2.5 min-w-0">
+            <i data-lucide="${_esc(it.icon || 'chevron-right')}" class="w-4 h-4 text-[var(--muted-foreground)] shrink-0"></i>
+            <span class="truncate">${_esc(it.label)}</span>
+          </span>
+          ${it.hint ? `<span class="sc-cmd-item-sub shrink-0">${_esc(it.hint)}</span>` : ''}
+        </button>
+      `).join('');
+    }
+    listEl.innerHTML = html;
+
+    listEl.querySelectorAll('[data-cmd-idx]').forEach((btn) => {
+      btn.addEventListener('click', () => {
+        const idx = Number(btn.getAttribute('data-cmd-idx'));
+        _executeCommandItem(_cmdState.items[idx]);
+      });
+    });
+
+    if (window.lucide) window.lucide.createIcons({ root: listEl });
+  }
+
+  window.openCommandPalette = function () {
+    if (_isPinLocked()) return;
+    const overlay = _ensureCommandDom();
+    _cmdState.open = true;
+    _cmdState.query = '';
+    _cmdState.activeIndex = 0;
+    overlay.classList.remove('hidden');
+    const inp = document.getElementById('scCommandInput');
+    if (inp) {
+      inp.value = '';
+      setTimeout(() => inp.focus(), 10);
+    }
+    _renderCommandList();
+    if (window.lucide) window.lucide.createIcons({ root: overlay });
+  };
+
+  window.closeCommandPalette = function () {
+    const overlay = document.getElementById('scCommandOverlay');
+    if (overlay) overlay.classList.add('hidden');
+    _cmdState.open = false;
+  };
+
+  document.addEventListener('keydown', (e) => {
+    if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 'k') {
+      e.preventDefault();
+      if (_cmdState.open) window.closeCommandPalette();
+      else window.openCommandPalette();
+    }
+  });
+
+  document.addEventListener('DOMContentLoaded', () => {
+    applyShadcnChartDefaults();
+  });
+})();

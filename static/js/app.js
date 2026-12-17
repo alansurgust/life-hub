@@ -20,6 +20,9 @@ let state = {
   currentPage: 1,
   pageSize: 25,
   totalTransactions: 0,
+  sortBy: 'date',
+  sortDir: 'desc',
+  lastItems: [],
   categories: [],
   selectedFile: null,
   activeChartTab: 'weekly',
@@ -103,6 +106,7 @@ window.getChartThemeTokens = function () {
       catRose: '#C97E99',
       catTeal: '#5CA8AE'
     };
+  window.state = state;
   }
   return {
     isDark: false,
@@ -134,6 +138,7 @@ window.getChartThemeTokens = function () {
     catRose: '#9B536D',
     catTeal: '#2E7A80'
   };
+  window.state = state;
 };
 
 // Video-Matched Distinct 8-Hue Category Color Mapping
@@ -155,6 +160,7 @@ window.getCategorySoftColor = function (categoryName, idx = 0) {
     'Other': '#6E726E',
     'Refund / Excluded': '#9CA39E'
   };
+  window.state = state;
   const mapDark = {
     'Health': '#639278',
     'Food': '#D8A85B',
@@ -169,6 +175,7 @@ window.getCategorySoftColor = function (categoryName, idx = 0) {
     'Other': '#9CA39E',
     'Refund / Excluded': '#6E7470'
   };
+  window.state = state;
   const map = isDark ? mapDark : mapLight;
   if (categoryName && map[categoryName]) return map[categoryName];
   const steps = isDark ? darkSteps : lightSteps;
@@ -295,6 +302,10 @@ function escapeHtml(text) {
 }
 
 function showToast(message, type = 'info') {
+  if (typeof window.__scShowToast === 'function') {
+    window.__scShowToast(message, type);
+    return;
+  }
   const container = document.getElementById('toastContainer');
   if (!container) return;
 
@@ -363,6 +374,7 @@ document.addEventListener('DOMContentLoaded', async () => {
       first.focus();
     }
   };
+  window.state = state;
   document.addEventListener('keydown', _trapModalTab);
 
   window.openAppModal = function (id) {
@@ -384,6 +396,7 @@ document.addEventListener('DOMContentLoaded', async () => {
       if (firstInput && typeof firstInput.focus === 'function') firstInput.focus();
     }, 30);
   };
+  window.state = state;
 
   window.closeAppModal = function (id) {
     const el = document.getElementById(id);
@@ -401,6 +414,7 @@ document.addEventListener('DOMContentLoaded', async () => {
       setTimeout(() => { try { prev.focus(); } catch (_) {} }, 50);
     }
   };
+  window.state = state;
 
   ALL_APP_MODAL_IDS.forEach((id) => {
     const modal = document.getElementById(id);
@@ -495,6 +509,7 @@ document.addEventListener('DOMContentLoaded', async () => {
         }
         resolve(val);
       };
+  window.state = state;
 
       cancelBtn.addEventListener('click', () => finish(false));
       okBtn.addEventListener('click', () => finish(true));
@@ -503,6 +518,7 @@ document.addEventListener('DOMContentLoaded', async () => {
       setTimeout(() => okBtn.focus(), 30);
     });
   };
+  window.state = state;
 
   window.openFormModal = function (opts = {}) {
     const title = opts.title || 'Enter Details';
@@ -611,6 +627,7 @@ document.addEventListener('DOMContentLoaded', async () => {
         }
         resolve(val);
       };
+  window.state = state;
 
       cancelBtn.addEventListener('click', () => finish(null));
       overlay.addEventListener('click', (e) => { if (e.target === overlay) finish(null); });
@@ -628,6 +645,7 @@ document.addEventListener('DOMContentLoaded', async () => {
       }
     });
   };
+  window.state = state;
 
   window.renderErrorRetry = function (container, msg, retryFn) {
     const el = typeof container === 'string' ? document.getElementById(container) : container;
@@ -649,6 +667,7 @@ document.addEventListener('DOMContentLoaded', async () => {
     box.appendChild(btn);
     el.appendChild(box);
   };
+  window.state = state;
 
   // Close dropdowns on outside click
   document.addEventListener('click', (e) => {
@@ -833,6 +852,7 @@ async function submitPinLogin(e, explicitPin) {
         await window.ensureFinanceLoaded(true);
       }
     };
+  window.state = state;
 
     if (window.PinOtpUI) {
       window.PinOtpUI.markAccepted(finalizeUnlock);
@@ -1524,12 +1544,14 @@ async function loadOverview() {
       el.className = `bui-stat-delta ${colorCls}`;
       el.innerHTML = `${glyph}<span>${text}</span>`;
     };
+  window.state = state;
 
     const formatSignedVnd = (val, signPrefix = '') => {
       const n = Number(val) || 0;
       const sign = signPrefix || (n >= 0 ? '+' : '-');
       return `${sign}${formatCurrency(Math.abs(n))}`;
     };
+  window.state = state;
 
     // Update KPI Card Numbers with Animate-UI Rolling Numbers
     const expEl = document.getElementById('cardTotalExpense');
@@ -1647,6 +1669,7 @@ async function renderCategoryPieChart() {
       state.currentPage = 1;
       loadTransactions();
     };
+  window.state = state;
 
     const sortedBreakdown = [...breakdown].sort((a, b) => (Number(b.amount) || 0) - (Number(a.amount) || 0));
     const totalSpent = sortedBreakdown.reduce((s, it) => s + (Number(it.amount) || 0), 0);
@@ -1663,9 +1686,11 @@ async function renderCategoryPieChart() {
         row.onpointerenter = () => {
           if (window.ContextMeterUI) window.ContextMeterUI.highlight(meterEl, item.category);
         };
+  window.state = state;
         row.onpointerleave = () => {
           if (window.ContextMeterUI) window.ContextMeterUI.highlight(meterEl, null);
         };
+  window.state = state;
         row.innerHTML = `
           <div class="flex items-center gap-2 truncate">
             <span class="w-2.5 h-2.5 rounded-[3px] shrink-0" style="background-color: ${dotColor}"></span>
@@ -1687,6 +1712,7 @@ async function renderCategoryPieChart() {
         color: dotColor,
         subLabel: `${item.percentage}%`,
       };
+  window.state = state;
     });
 
     if (window.ContextMeterUI) {
@@ -1746,6 +1772,7 @@ function renderCashflowStackedBars(hostEl, items, axisLabels) {
     seg.style.height = `${heightPct}%`;
     return [seg];
   };
+  window.state = state;
 
   items.forEach((item, idx) => {
     const col = document.createElement('div');
@@ -1798,6 +1825,7 @@ function renderCashflowStackedBars(hostEl, items, axisLabels) {
       tooltip.style.left = `${Math.round(leftPx)}px`;
       tooltip.classList.add('is-visible');
     };
+  window.state = state;
 
     col.addEventListener('mouseenter', showTip);
     col.addEventListener('click', showTip);
@@ -2101,11 +2129,17 @@ async function loadTransactions() {
   if (state.searchQuery) {
     url += `&search=${encodeURIComponent(state.searchQuery)}`;
   }
+  if (state.sortBy) {
+    url += `&sort_by=${encodeURIComponent(state.sortBy)}&sort_dir=${encodeURIComponent(state.sortDir || 'desc')}`;
+  }
+  _syncTxSortIndicators();
+  _syncTxToolbarState();
 
   try {
     const res = await window.apiFetch(url);
     const data = await res.json();
     const items = data.items || data.transactions || [];
+    state.lastItems = items;
 
     state.totalTransactions = data.total || items.length;
     if (countBadge) countBadge.textContent = `${state.totalTransactions} items`;
@@ -2311,8 +2345,78 @@ function onFilterChange() {
   const catFilter = document.getElementById('categoryFilter');
   if (typeFilter) state.selectedType = typeFilter.value;
   if (catFilter) state.selectedCategory = catFilter.value;
+  _syncTxToolbarState();
   state.currentPage = 1;
   loadTransactions();
+}
+
+function setQuickTypeFilter(type) {
+  state.selectedType = type || 'all';
+  const typeFilter = document.getElementById('typeFilter');
+  if (typeFilter) typeFilter.value = state.selectedType;
+  _syncTxToolbarState();
+  state.currentPage = 1;
+  loadTransactions();
+}
+
+function setTransactionSort(col) {
+  if (state.sortBy === col) {
+    state.sortDir = state.sortDir === 'asc' ? 'desc' : 'asc';
+  } else {
+    state.sortBy = col;
+    state.sortDir = (col === 'amount' || col === 'date') ? 'desc' : 'asc';
+  }
+  state.currentPage = 1;
+  loadTransactions();
+}
+
+function resetTransactionFilters() {
+  state.selectedType = 'all';
+  state.selectedCategory = 'all';
+  state.searchQuery = '';
+  state.selectedDate = null;
+  state.sortBy = 'date';
+  state.sortDir = 'desc';
+  const tf = document.getElementById('typeFilter');
+  const cf = document.getElementById('categoryFilter');
+  const si = document.getElementById('searchInput');
+  if (tf) tf.value = 'all';
+  if (cf) cf.value = 'all';
+  if (si) si.value = '';
+  renderFinanceCalendar(state.selectedMonth);
+  _syncTxToolbarState();
+  state.currentPage = 1;
+  loadTransactions();
+}
+
+function _syncTxSortIndicators() {
+  document.querySelectorAll('[data-tx-sort]').forEach((btn) => {
+    const col = btn.getAttribute('data-tx-sort');
+    const active = col === state.sortBy;
+    btn.classList.toggle('is-sorted', active);
+    const arrow = btn.querySelector('[data-sort-arrow]');
+    if (arrow) {
+      arrow.textContent = active ? (state.sortDir === 'asc' ? '↑' : '↓') : '↕';
+    }
+  });
+}
+
+function _syncTxToolbarState() {
+  document.querySelectorAll('[data-tx-type-pill]').forEach((btn) => {
+    btn.classList.toggle('is-active', btn.getAttribute('data-tx-type-pill') === (state.selectedType || 'all'));
+  });
+  const resetBtn = document.getElementById('txResetFiltersBtn');
+  if (resetBtn) {
+    const hasFilter = Boolean(
+      (state.selectedType && state.selectedType !== 'all') ||
+      (state.selectedCategory && state.selectedCategory !== 'all') ||
+      (state.searchQuery && state.searchQuery.trim()) ||
+      state.selectedDate ||
+      state.sortBy !== 'date' ||
+      state.sortDir !== 'desc'
+    );
+    resetBtn.classList.toggle('hidden', !hasFilter);
+  }
 }
 
 let searchDebounce = null;
