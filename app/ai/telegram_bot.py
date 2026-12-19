@@ -357,6 +357,14 @@ async def notify_new_todo_to_telegram(todo_id: int, title: str, due_date: str, d
     for cid in allowed:
         if await send_telegram_message(cid, msg_text, reply_markup=kb):
             sent += 1
+            try:
+                _append_chat_history(
+                    str(cid),
+                    "[Biến động số dư SePay]",
+                    f"[TX #{tx_id}] {header} | Nội dung: {description} | Ngày: {date_iso} | Phân loại: {category}",
+                )
+            except Exception:
+                pass
     return sent
 
 
@@ -437,6 +445,14 @@ async def notify_new_transaction_to_telegram(
     for cid in allowed:
         if await send_telegram_message(cid, msg_text, reply_markup=kb):
             sent += 1
+            try:
+                _append_chat_history(
+                    str(cid),
+                    "[Biến động số dư SePay]",
+                    f"[TX #{tx_id}] {header} | Nội dung: {description} | Ngày: {date_iso} | Phân loại: {category}",
+                )
+            except Exception:
+                pass
     return sent
 
 
@@ -1019,7 +1035,7 @@ def _is_broad_intent(user_text: str) -> bool:
     return bool(_BROAD_INTENT_RE.search((user_text or "").strip()))
 
 
-def _load_ai_context(user_text: str = "") -> Dict[str, Any]:
+def _load_ai_context(user_text: str = "", history_text: str = "") -> Dict[str, Any]:
     today = _get_vn_today()
     today_str = today.isoformat()
     month_str = today.strftime("%Y-%m")
@@ -1035,6 +1051,16 @@ def _load_ai_context(user_text: str = "") -> Dict[str, Any]:
     load_hust = load_all or _has_hust_intent(text_clean)
     load_commute = load_all or _has_commute_intent(text_clean)
     load_tasks = load_all or _has_tasks_intent(text_clean)
+    # Follow-up messages ("những gì mà nhiều thế", "chi tiết", "lưu vào phần...") often carry no standalone keyword:
+    # inherit intent from recent conversation history so the LLM doesn't lose context mid-thread.
+    if not load_all and history_text and not any((load_finance, load_schedule, load_health, load_hust, load_commute, load_tasks)):
+        combined_hist = f"{text_clean}\n{history_text}"
+        load_finance = _has_finance_intent(combined_hist)
+        load_schedule = _has_schedule_intent(combined_hist)
+        load_health = _has_health_intent(combined_hist)
+        load_hust = _has_hust_intent(combined_hist)
+        load_commute = _has_commute_intent(combined_hist)
+        load_tasks = _has_tasks_intent(combined_hist)
 
     conn = get_db_connection()
     c = conn.cursor()
@@ -1215,16 +1241,33 @@ def _load_ai_context(user_text: str = "") -> Dict[str, Any]:
     today_income = 0.0
     today_expense_by_category: List[Dict[str, Any]] = []
     if load_finance:
-        c.execute(
-            """
-            SELECT date, type, amount, category, description
-            FROM transactions
-            WHERE date = ?
-            ORDER BY id DESC LIMIT 30
-            """,
-            (today_str,),
-        )
-        today_transactions = [dict(r) for r in c.fetchall()]
+        try:
+            c.execute(
+                """
+                SELECT id, date, type, amount, category, description, COALESCE(note, '') AS note, created_at
+                FROM transactions
+                WHERE date = ?
+                ORDER BY id DESC LIMIT 30
+                """,
+                (today_str,),
+            )
+            today_transactions = []
+            for r in c.fetchall():
+                item = dict(r)
+                raw_ca = str(item.pop("created_at", "") or "")
+                item["time"] = raw_ca[11:16] if len(raw_ca) >= 16 else ""
+                today_transactions.append(item)
+        except Exception:
+            c.execute(
+                """
+                SELECT id, date, type, amount, category, description
+                FROM transactions
+                WHERE date = ?
+                ORDER BY id DESC LIMIT 30
+                """,
+                (today_str,),
+            )
+            today_transactions = [dict(r) for r in c.fetchall()]
         today_raw_exp = sum(float(t["amount"] or 0) for t in today_transactions if t["type"] == "expense")
         today_ref = sum(float(t["amount"] or 0) for t in today_transactions if t["type"] == "income" and t["category"] == "Refund / Excluded")
         today_expense = max(0.0, today_raw_exp - today_ref)
@@ -1427,17 +1470,35 @@ def _load_ai_context(user_text: str = "") -> Dict[str, Any]:
     }
     finance_summary = ""
     if load_finance:
-        c.execute(
-            """
-            SELECT date, type, amount, category, description,
-                   CASE WHEN category = 'Refund / Excluded' THEN 1 ELSE 0 END AS is_refund
-            FROM transactions
-            WHERE month = ?
-            ORDER BY date DESC, id DESC
-            """,
-            (month_str,),
-        )
-        month_transactions = [dict(r) for r in c.fetchall()]
+        try:
+            c.execute(
+                """
+                SELECT id, date, type, amount, category, description, COALESCE(note, '') AS note, created_at,
+                       CASE WHEN category = 'Refund / Excluded' THEN 1 ELSE 0 END AS is_refund
+                FROM transactions
+                WHERE month = ?
+                ORDER BY date DESC, id DESC
+                """,
+                (month_str,),
+            )
+            month_transactions = []
+            for r in c.fetchall():
+                item = dict(r)
+                raw_ca = str(item.pop("created_at", "") or "")
+                item["time"] = raw_ca[11:16] if len(raw_ca) >= 16 else ""
+                month_transactions.append(item)
+        except Exception:
+            c.execute(
+                """
+                SELECT id, date, type, amount, category, description,
+                       CASE WHEN category = 'Refund / Excluded' THEN 1 ELSE 0 END AS is_refund
+                FROM transactions
+                WHERE month = ?
+                ORDER BY date DESC, id DESC
+                """,
+                (month_str,),
+            )
+            month_transactions = [dict(r) for r in c.fetchall()]
         recent_transactions = month_transactions[:15]
 
         try:
@@ -1879,7 +1940,9 @@ async def _handle_ai_message(chat_id: str, text: str) -> Tuple[str, bool, List[D
             [],
         )
 
-    ctx = await asyncio.to_thread(_load_ai_context, user_text=text)
+    history = _load_chat_history(str(chat_id), limit=8)
+    history_str = "\n".join(f"User: {u}\nAssistant: {a}" for u, a in history) if history else "None"
+    ctx = await asyncio.to_thread(_load_ai_context, user_text=text, history_text=history_str if history else "")
     gw_url, _ = _get_gworkspace_config()
     cal_events_ctx: Any = "Not connected"
     gmail_ctx: Any = "Not connected"
@@ -1920,16 +1983,16 @@ async def _handle_ai_message(chat_id: str, text: str) -> Tuple[str, bool, List[D
         "Return ONLY valid JSON: {\"reply\": \"...\", \"actions\": [...]}.\n"
         "Supported action objects:\n"
         "- {\"type\": \"add_todo\", \"title\": \"...\", \"due_date\": \"YYYY-MM-DD\", \"priority\": \"normal|high|urgent|low\", \"category\": \"Study|Work|Health|Personal|Finance\"}\n"
-        "- {\"type\": \"update_todo\", \"todo_id\": 123, \"category\": \"Study|Work|Health|Personal|Finance\", \"new_title\": \"...\", \"due_date\": \"YYYY-MM-DD\", \"priority\": \"normal|high|urgent|low\"}\n"
-        "- {\"type\": \"complete_todo\", \"todo_id\": 123, \"title\": \"optional fuzzy title if id unknown\"}\n"
-        "- {\"type\": \"delete_todo\", \"todo_id\": 123, \"title\": \"optional fuzzy title if id unknown\"}\n"
-        "- {\"type\": \"checkin_habit\", \"habit_id\": 5}\n"
-        "- {\"type\": \"uncheck_habit\", \"habit_id\": 5, \"habit_name\": \"optional fuzzy name\"}\n"
+        "- {\"type\": \"update_todo\", \"todo_id\": \"<real_id>\", \"category\": \"Study|Work|Health|Personal|Finance\", \"new_title\": \"...\", \"due_date\": \"YYYY-MM-DD\", \"priority\": \"normal|high|urgent|low\"}\n"
+        "- {\"type\": \"complete_todo\", \"todo_id\": \"<real_id>\", \"title\": \"optional fuzzy title if id unknown\"}\n"
+        "- {\"type\": \"delete_todo\", \"todo_id\": \"<real_id>\", \"title\": \"optional fuzzy title if id unknown\"}\n"
+        "- {\"type\": \"checkin_habit\", \"habit_id\": \"<real_id>\"}\n"
+        "- {\"type\": \"uncheck_habit\", \"habit_id\": \"<real_id>\", \"habit_name\": \"optional fuzzy name\"}\n"
         "- {\"type\": \"add_transaction\", \"tx_type\": \"expense|income\", \"amount\": 45000, \"category\": \"Beverage\", \"description\": \"...\", \"date\": \"YYYY-MM-DD\"}\n"
-        "- {\"type\": \"update_transaction\", \"tx_id\": 123, \"match_description\": \"optional\", \"amount\": 50000, \"category\": \"Food\", \"description\": \"...\"}\n"
-        "- {\"type\": \"delete_transaction\", \"tx_id\": 123, \"match_description\": \"optional\"}\n"
+        "- {\"type\": \"update_transaction\", \"tx_id\": \"<real_id_from_context>\", \"match_description\": \"optional substring\", \"amount\": 50000, \"category\": \"Food\", \"description\": \"...\", \"note\": \"optional note\"}\n"
+        "- {\"type\": \"delete_transaction\", \"tx_id\": \"<real_id_from_context>\", \"match_description\": \"optional substring\"}\n"
         "- {\"type\": \"add_debt\", \"person\": \"Tên\", \"amount\": 200000, \"direction\": \"owed_to_me|i_owe\", \"note\": \"...\", \"due_date\": \"YYYY-MM-DD\"}\n"
-        "- {\"type\": \"settle_debt\", \"debt_id\": 12, \"person\": \"optional fuzzy name\"}\n"
+        "- {\"type\": \"settle_debt\", \"debt_id\": \"<real_id>\", \"person\": \"optional fuzzy name\"}\n"
         "- {\"type\": \"add_reminder\", \"content\": \"Nội dung nhắc\", \"minutes_from_now\": 20, \"remind_at\": \"HH:MM or ISO optional\"}\n"
         "- {\"type\": \"save_memory\", \"title\": \"Short Title\", \"content\": \"Fact to remember about health/family/personal\", \"category\": \"Health|Family|Personal\"}\n"
         "- {\"type\": \"log_activity\", \"content\": \"Short Vietnamese timestamped log of a real-life activity/update the user explicitly reported\", \"time\": \"HH:MM\"}\n"
@@ -1976,10 +2039,10 @@ async def _handle_ai_message(chat_id: str, text: str) -> Tuple[str, bool, List[D
         "20. WEATHER, BUDGETS, DEBTS, HEALTH TREND & BIRTHDAYS: Use `Hanoi Weather` (`weather_today`) for weather/rain/outfit/commute advice; `Category Budgets Burn` (`category_budgets_status`) for budget limit & remaining questions; `Open Debts` (`open_debts`) for loans/debts; `Upcoming Birthdays` (`upcoming_birthdays_30d`) for birthday countdowns; `Active Subscriptions` (`days_until_renewal`) for renewal countdowns; and `Recent Health 7d` (`recent_health_7d`) for sleep/steps/HR trends (NEVER claim health data is missing if `recent_health_7d.latest_health` has yesterday's sync!).\n"
         "21. CORRECTIONS, UNDO & DELETE: When the user corrects a just-logged expense/todo or asks to delete/undo something ('nhập nhầm', 'sửa lại thành...', 'xóa giao dịch vừa rồi', 'bỏ tick habit'), IMMEDIATELY emit `update_transaction`, `delete_transaction`, `delete_todo`, or `uncheck_habit` instead of claiming you cannot edit or delete.\n"
         "22. GENERAL KNOWLEDGE & NATURAL CHAT: If the user asks a general knowledge question (e.g. 'vevo là gì', 'HTTP 502 là gì', tech/study concepts) that is not in their personal database, answer concisely, accurately, and naturally in Vietnamese using your general knowledge — NEVER refuse with 'thuật ngữ này không có trong hệ thống'. Also use `add_reminder` whenever the user says 'nhắc tôi X phút nữa...' or 'nhắc tôi lúc HH:MM...'.\n"
+        "23. LOANS / DEBTS ('cho ... vay', 'cho mượn', 'lưu vào phần cho vay', 'mình nợ'): Whenever the user says an amount/bank movement is a loan, ALWAYS emit `add_debt` (direction='owed_to_me' for lending out, 'i_owe' for borrowing) so it saves in the Debts tab! Check `Recent Conversation` ([TX #id]) and `Today's Transactions` first: if an existing bank/SePay transaction matches that amount/person (e.g. '-260,000 NGUYEN TUAN DAT'), DO NOT emit `add_transaction` (no duplicate expense!); instead emit `update_transaction` using ONLY the EXACT `id` present in context (`Today's Transactions` / `Month Transactions` / `[TX #id]`), keeping its true `amount` and setting `note` (e.g. 'Cho TDAT vay') & `category` ('Invest & Savings' if expense). NEVER invent or guess an unseen `tx_id`.\n"
+        "24. TIME-RANGE SPENDING & FOLLOW-UP BREAKDOWNS ('từ X giờ đến giờ', 'chiều nay', 'những gì mà nhiều thế', 'gồm những khoản nào'): When asked spending since a specific hour (e.g. 'từ 3 giờ chiều đến giờ' = time >= '15:00'), filter `Today's Transactions` strictly using each item's `time` (HH:MM) and report ONLY items & net total within that exact time range — NEVER substitute the whole-day `today_expense`! When the user asks follow-up breakdown questions ('những gì mà nhiều thế', 'gồm những khoản nào'), list the itemized transactions (`HH:MM • Mô tả: Số tiền`) cleanly instead of repeating the summary sentence.\n"
         "Use actions ONLY when the user asks to add/edit/delete/schedule/complete/log/remember/settle/remind something. Otherwise return actions: []."
     )
-    history = _load_chat_history(str(chat_id), limit=8)
-    history_str = "\n".join(f"User: {u}\nAssistant: {a}" for u, a in history) if history else "None"
     user_prompt = (
         f"Context:\n"
         f"- Completed Todos Today ({len(ctx['completed_todos_today'])}): {ctx['completed_todos_today']}\n"

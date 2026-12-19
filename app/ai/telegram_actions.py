@@ -438,16 +438,52 @@ def _execute_bot_actions(
                 notes_out.append(f"📝 Đã lưu lịch thi {type_label}: {course_name} ({date_disp}{time_disp}){loc_disp}{topic_disp}")
 
             elif atype == "update_transaction":
-                tx_id = act.get("tx_id")
+                raw_tx_id = act.get("tx_id")
+                tx_id = int(str(raw_tx_id).strip()) if (raw_tx_id is not None and str(raw_tx_id).strip().isdigit()) else None
                 match_desc = str(act.get("match_description") or "").strip()
+                amt_candidates: List[float] = []
+                if act.get("amount"):
+                    try:
+                        amt_candidates.append(float(act["amount"]))
+                    except Exception:
+                        pass
+                for num_tok in re.findall(r"\b(\d{1,3}(?:[.,]\d{3})+|\d+)\b", user_text or ""):
+                    try:
+                        clean_num = float(num_tok.replace(".", "").replace(",", ""))
+                    except Exception:
+                        continue
+                    if 1 <= clean_num <= 999:
+                        amt_candidates.append(clean_num * 1000.0)
+                    elif clean_num >= 1000:
+                        amt_candidates.append(clean_num)
+
                 target_tx = None
                 if tx_id is not None:
-                    target_tx = c.execute("SELECT * FROM transactions WHERE id = ?", (int(tx_id),)).fetchone()
+                    cand_by_id = c.execute("SELECT * FROM transactions WHERE id = ?", (tx_id,)).fetchone()
+                    if cand_by_id:
+                        desc_ok = (not match_desc) or (match_desc.lower() in str(cand_by_id["description"] or "").lower())
+                        id_explicitly_cited = f"#{tx_id}" in (user_text or "") or str(tx_id) in re.findall(r"\b\d+\b", user_text or "")
+                        cand_amt = float(cand_by_id["amount"] or 0)
+                        req_amt = float(act.get("amount") or 0)
+                        req_mismatch = req_amt > 0 and abs(cand_amt - req_amt) > max(1000.0, req_amt * 0.5)
+                        hint_mismatch = bool(amt_candidates) and all(abs(cand_amt - h) >= 1.0 for h in amt_candidates)
+                        if desc_ok and (id_explicitly_cited or (not req_mismatch and not hint_mismatch)):
+                            target_tx = cand_by_id
                 if not target_tx and match_desc:
                     target_tx = c.execute(
                         "SELECT * FROM transactions WHERE description LIKE ? ORDER BY id DESC LIMIT 1",
                         (f"%{match_desc}%",),
                     ).fetchone()
+                # If user mentioned a specific amount in user_text/action (e.g. '260' -> 260000), try matching recent tx by exact amount
+                if not target_tx and amt_candidates:
+                    for cand_amt in amt_candidates:
+                        cand_row = c.execute(
+                            "SELECT * FROM transactions WHERE ABS(amount - ?) < 1 ORDER BY id DESC LIMIT 1",
+                            (cand_amt,),
+                        ).fetchone()
+                        if cand_row:
+                            target_tx = cand_row
+                            break
                 # Safe fallback: only allow latest transaction if no tx_id/match_description was given AND it was created < 10 min ago
                 if not target_tx and tx_id is None and not match_desc:
                     cand_tx = c.execute("SELECT * FROM transactions ORDER BY id DESC LIMIT 1").fetchone()
@@ -492,10 +528,11 @@ def _execute_bot_actions(
                 _push_undo({"op": "restore_transaction", "id": int(target_tx["id"]), "old": old_tx_snap, "label": f"Giao dịch #{target_tx['id']}"})
 
             elif atype == "delete_transaction":
-                tx_id = act.get("tx_id")
+                raw_tx_id = act.get("tx_id")
+                tx_id = int(str(raw_tx_id).strip()) if (raw_tx_id is not None and str(raw_tx_id).strip().isdigit()) else None
                 target_tx = None
                 if tx_id is not None:
-                    target_tx = c.execute("SELECT * FROM transactions WHERE id = ?", (int(tx_id),)).fetchone()
+                    target_tx = c.execute("SELECT * FROM transactions WHERE id = ?", (tx_id,)).fetchone()
                 if not target_tx and act.get("match_description"):
                     target_tx = c.execute(
                         "SELECT * FROM transactions WHERE description LIKE ? ORDER BY id DESC LIMIT 1",
@@ -521,6 +558,25 @@ def _execute_bot_actions(
                     direction = "owed_to_me"
                 due_d = str(act.get("due_date") or "").strip()
                 note_d = str(act.get("note") or "").strip()
+                ex_debt = None
+                try:
+                    ex_debt = c.execute(
+                        """
+                        SELECT id FROM debts
+                        WHERE status = 'open'
+                          AND LOWER(TRIM(person)) = LOWER(?)
+                          AND ABS(amount - ?) < 1
+                          AND direction = ?
+                          AND updated_at >= datetime('now', '-10 minutes')
+                        ORDER BY id DESC LIMIT 1
+                        """,
+                        (person, amt, direction),
+                    ).fetchone()
+                except Exception:
+                    ex_debt = None
+                if ex_debt:
+                    notes_out.append(f"• Khoản vay/nợ #{ex_debt['id']}: {person} {int(amt):,} VND đã được ghi nhận.")
+                    continue
                 c.execute(
                     "INSERT INTO debts (person, amount, direction, note, due_date, status) VALUES (?, ?, ?, ?, ?, 'open')",
                     (person, amt, direction, note_d, due_d),

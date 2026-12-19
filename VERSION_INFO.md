@@ -1,19 +1,18 @@
-# THÔNG TIN PHIÊN BẢN 2.103.0 (Life Hub OS)
-**Mã phiên bản (SemVer):** `v2.103.0`  
-**Cấp độ thay đổi:** `MINOR` — Áp dụng `shadcn/ui` Design System, Command Palette (`Ctrl+K`), Sonner Toasts & DataTable cho Life Hub OS  
-**Thời gian tạo:** 2026-12-17 22:14:00  
-**Tiêu đề:** Chuẩn hóa shadcn Design Tokens (Light/Dark), Command Palette (`Ctrl+K`), Sonner Toast stack, Chart.js tooltip theme & Finance DataTable có sắp xếp cột
+# THÔNG TIN PHIÊN BẢN 2.102.2 (Life Hub OS)
+**Mã phiên bản (SemVer):** `v2.102.2`  
+**Cấp độ thay đổi:** `PATCH` — Sửa triệt để các lỗi nhận diện giao dịch, cho vay (`debts`), mốc giờ & câu hỏi nối tiếp của Bot Telegram  
+**Thời gian tạo:** 2026-12-19 13:03:00  
+**Tiêu đề:** Lưu lịch sử thông báo SePay cho AI, cung cấp `id`/`time` giao dịch, kế thừa intent cho câu hỏi nối tiếp & chống sửa nhầm giao dịch `#123`
 
 ---
 
 ## 🛠️ Chi tiết kỹ thuật & Thay đổi
-- **Shadcn Design Tokens & CSS Primitives (`static/css/style.css`):**
-  - Bổ sung hệ biến semantic chuẩn (`--background`, `--foreground`, `--card`, `--popover`, `--primary`, `--secondary`, `--muted`, `--accent`, `--destructive`, `--border`, `--input`, `--ring`, `--radius`) đồng bộ cả chế độ Sáng và `html.warm-dark`.
-  - Bổ sung style cho `.sc-cmd-*` (Command Palette), `.sc-toast` (Sonner toast stack), `.sc-dt-*` (DataTable faceted pills & sortable headers) và `.sc-kbd`.
-- **Command Palette (`Ctrl+K`), Sonner & Chart Theme (`static/js/shadcn_ui.js`, `static/index.html`):**
-  - Thêm nút kích hoạt `Quick jump... Ctrl K` trên top header (`.sc-cmd-trigger`) và phím tắt `Ctrl+K` / `Cmd+K` tìm kiếm nhanh để chuyển tab, kích hoạt action (`+ Add Transaction`, `+ Add Calendar Event`, `+ Quick Add Task`, `Toggle Theme`, `Sync Google`) và tìm trực tiếp trong dữ liệu đã tải.
-  - Nâng cấp `showToast` sang Sonner toast stack (`.sc-toast` có status dot, nút đóng nhanh, tự đóng gọn).
-  - Áp dụng `Chart.defaults` theo style `shadcn/ui` Charts (bo góc bar, tooltip card viền 1px đồng bộ Light/Dark).
-- **Finance Transactions DataTable & API Sort (`app/main.py`, `static/js/app.js`, `static/index.html`):**
-  - Cập nhật `GET /api/transactions`: trả về `note`, tìm kiếm cả trong `note`, và hỗ trợ sắp xếp whitelist `sort_by` (`date`, `description`, `category`, `amount`) + `sort_dir` (`asc`, `desc`).
-  - Nâng cấp giao diện bảng Transactions với cụm pill lọc loại (`All | Expense | Income | Transfer`), nút `Reset ✕`, và tiêu đề cột bấm sắp xếp trực tiếp (`Time ↓`, `Description & Note ↕`, `Category ↕`, `Amount ↕`).
+- **Lưu lịch sử thông báo SePay & Ngữ cảnh giao dịch (`app/ai/telegram_bot.py`):**
+  - `notify_new_transaction_to_telegram` ghi nhận `[TX #id]` vào `telegram_chat_history` để AI biết ngay giao dịch vừa báo khi người dùng trả lời nối tiếp (`"260 này là tiền cho tdat vay"`).
+  - Các truy vấn `today_transactions` và `month_transactions` trong `_load_ai_context` bổ sung `id`, `note` và `time` (`HH:MM` giờ VN) để lọc chính xác các mốc như `"từ 3 giờ chiều đến giờ"`.
+  - `_load_ai_context` kế thừa intent từ `history_text` khi câu hỏi nối tiếp không lặp lại từ khóa (`"những gì mà nhiều thế"`), tránh rỗng dữ liệu.
+  - Bỏ con số giả định `123` trong schema prompt và bổ sung quy tắc `add_debt` (cho vay/nợ) & giải trình chi tiết theo khung giờ.
+- **Chốt chặn an toàn khi sửa giao dịch & chống trùng khoản nợ (`app/ai/telegram_actions.py`):**
+  - `update_transaction` đối chiếu khớp mô tả và số tiền người dùng nhắc tới trước khi chấp nhận `tx_id`, chặn sửa nhầm giao dịch cũ (`#123` 1.000đ) và tự tìm giao dịch gần nhất khớp số tiền/mô tả.
+  - `add_debt` chống tạo trùng khoản nợ giống hệt trong 10 phút.
+- **Kiểm thử (`tests/test_assistant_persona.py`):** Bổ sung `test_telegram_tx_id_time_guard_and_followup_finance_intent`.

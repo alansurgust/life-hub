@@ -327,6 +327,60 @@ class TestAssistantPersona(unittest.TestCase):
         self.assertIn("Recent Health 7d", captured["user"])
         self.assertIn("EMOTIONALLY INTELLIGENT", captured["sys"])
 
+    def test_telegram_tx_id_time_guard_and_followup_finance_intent(self):
+        from app.ai import telegram_bot
+
+        raw_conn = _build_full_test_db()
+        today = datetime.date(2026, 12, 9)
+        # Ensure created_at column exists like production transactions table
+        try:
+            raw_conn.execute("ALTER TABLE transactions ADD COLUMN created_at DATETIME DEFAULT '2026-12-09 16:45:00'")
+        except Exception:
+            pass
+        raw_conn.execute("UPDATE transactions SET id = 123, amount = 1000, description = 'Lam tron', created_at = '2026-12-09 08:24:00'")
+        raw_conn.execute(
+            "INSERT INTO transactions (id, date, month, type, amount, category, description, created_at) VALUES (127, '2026-12-09', '2026-12', 'expense', 260000, 'Food', 'NGUYEN TUAN DAT thanh toan', '2026-12-09 18:58:00')"
+        )
+        raw_conn.commit()
+
+        try:
+            with (
+                patch.object(telegram_bot, "get_db_connection", side_effect=lambda: _NoCloseConn(raw_conn)),
+                patch.object(telegram_bot, "_get_vn_today", return_value=today),
+                patch.object(telegram_bot, "_fetch_hanoi_weather_cached", return_value={"temp_c": 22.0, "condition": "Nắng"}),
+                patch.object(telegram_bot, "_build_finance_summary", return_value="Mock summary"),
+                patch("app.routers.hust_academic.ensure_hust_seeded"),
+            ):
+                # 1. Follow-up question without finance keywords must still load today_transactions with id + time
+                ctx = telegram_bot._load_ai_context(
+                    user_text="những gì mà nhiều thế",
+                    history_text="User: từ 3 giờ chiều đến giờ tôi tiêu hết bao nhiêu tiền\nAssistant: Đã chi 260,000 VND.",
+                )
+                self.assertTrue(len(ctx["today_transactions"]) >= 2)
+                tx127 = [t for t in ctx["today_transactions"] if t["id"] == 127][0]
+                self.assertEqual(tx127["time"], "18:58")
+
+                # 2. Bogus tx_id=123 with user mentioning 260k must NOT overwrite #123 (1,000 VND); resolves to #127 instead
+                mutated, notes = telegram_bot._execute_bot_actions(
+                    [
+                        {"type": "update_transaction", "tx_id": 123, "category": "Invest & Savings", "note": "Cho TDAT vay"},
+                        {"type": "add_debt", "person": "TDAT", "amount": 260000, "direction": "owed_to_me"},
+                        {"type": "add_debt", "person": "TDAT", "amount": 260000, "direction": "owed_to_me"},
+                    ],
+                    user_text="260 này là tiền cho tdat vay",
+                )
+                self.assertTrue(mutated)
+                row123 = raw_conn.execute("SELECT amount, description FROM transactions WHERE id = 123").fetchone()
+                row127 = raw_conn.execute("SELECT amount, category, note FROM transactions WHERE id = 127").fetchone()
+                self.assertEqual(row123["amount"], 1000.0)
+                self.assertEqual(row123["description"], "Lam tron")
+                self.assertEqual(row127["category"], "Invest & Savings")
+                self.assertEqual(row127["note"], "Cho TDAT vay")
+                tdat_debts = raw_conn.execute("SELECT COUNT(*) FROM debts WHERE person = 'TDAT'").fetchone()[0]
+                self.assertEqual(tdat_debts, 1)
+        finally:
+            raw_conn.close()
+
 
 if __name__ == "__main__":
     unittest.main()
