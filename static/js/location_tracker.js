@@ -60,16 +60,46 @@
       .replace(/'/g, '&#39;');
   }
 
-  function formatDurationVi(totalMin) {
+  function formatDurationShort(totalMin) {
     const total = Math.max(0, Math.round(Number(totalMin) || 0));
     const days = Math.floor(total / 1440);
     const hours = Math.floor((total % 1440) / 60);
     const mins = total % 60;
     const parts = [];
-    if (days > 0) parts.push(`${days} ngày`);
-    if (hours > 0) parts.push(`${hours} giờ`);
-    if (mins > 0 || parts.length === 0) parts.push(`${mins} phút`);
+    if (days > 0) parts.push(`${days}d`);
+    if (hours > 0) parts.push(`${hours}h`);
+    if (mins > 0 || parts.length === 0) parts.push(`${mins}m`);
     return parts.join(' ');
+  }
+
+  function renderRoutesSkeletons(count = 3, heightCls = 'h-11') {
+    return `<div class="space-y-2">${Array.from({ length: count }).map(() => `<div class="${heightCls} rounded-xl skeleton skeleton-shimmer"></div>`).join('')}</div>`;
+  }
+
+  function renderRoutesEmpty(text) {
+    return `<div class="py-5 text-center text-xs text-[#9BA59D]">${escapeHtml(text)}</div>`;
+  }
+
+  function normalizeRoutesHeadings() {
+    const sec = document.getElementById('section-routes');
+    if (!sec || sec.dataset.routesCalmInit === '1') return;
+    sec.dataset.routesCalmInit = '1';
+    const headingMap = {
+      'Hôm nay': 'Today',
+      'Tháng này': 'This Month',
+      'Điểm dừng': 'Stops',
+      'Lộ trình': 'Route Map',
+      'Xóa': 'Clear Day',
+      '14 ngày gần nhất': 'Last 14 Days',
+      'Địa điểm lưu': 'Saved Places',
+      'Thời gian (7 ngày)': 'Time by Place (7d)',
+      'Xe buýt & Đi bộ': 'Bus & Walk Commute',
+    };
+    sec.querySelectorAll('h3, span, button').forEach((el) => {
+      if (el.children.length > 0) return;
+      const t = el.textContent.trim();
+      if (headingMap[t]) el.textContent = headingMap[t];
+    });
   }
 
   async function renderRouteMap(data) {
@@ -119,7 +149,7 @@
               fillColor: '#EF4444',
               fillOpacity: 0.35,
             })
-              .bindPopup(`Đoạn hay tắc: ${road} (${cnt} lần, TB ${avgVel} km/h)`)
+              .bindPopup(`Congestion hotspot: ${road} (${cnt}×, avg ${avgVel} km/h)`)
               .addTo(routeLayerGroup);
           });
         }
@@ -151,7 +181,7 @@
         fillColor: '#16A34A',
         fillOpacity: 1,
       })
-        .bindPopup(`<b>Bắt đầu (${escapeHtml(first.time)})</b><br>${escapeHtml(first.place_name || `${first.lat.toFixed(4)}, ${first.lon.toFixed(4)}`)}`)
+        .bindPopup(`<b>Start (${escapeHtml(first.time)})</b><br>${escapeHtml(first.place_name || `${first.lat.toFixed(4)}, ${first.lon.toFixed(4)}`)}`)
         .addTo(routeLayerGroup);
 
       L.circleMarker([last.lat, last.lon], {
@@ -161,7 +191,7 @@
         fillColor: '#DC2626',
         fillOpacity: 1,
       })
-        .bindPopup(`<b>Vị trí cuối (${escapeHtml(last.time)})</b><br>${escapeHtml(last.place_name || `${last.lat.toFixed(4)}, ${last.lon.toFixed(4)}`)}`)
+        .bindPopup(`<b>Last point (${escapeHtml(last.time)})</b><br>${escapeHtml(last.place_name || `${last.lat.toFixed(4)}, ${last.lon.toFixed(4)}`)}`)
         .addTo(routeLayerGroup);
 
       stops.forEach((st) => {
@@ -172,18 +202,19 @@
           fillColor: '#F59E0B',
           fillOpacity: 0.9,
         })
-          .bindPopup(`<b>${escapeHtml(st.place_name)}</b><br>${escapeHtml(st.start_time)} – ${escapeHtml(st.end_time)} (${formatDurationVi(st.duration_min)})`)
+          .bindPopup(`<b>${escapeHtml(st.place_name)}</b><br>${escapeHtml(st.start_time)} – ${escapeHtml(st.end_time)} (${formatDurationShort(st.duration_min)})`)
           .addTo(routeLayerGroup);
       });
 
       const bounds = L.latLngBounds(latlngs);
       routeMap.fitBounds(bounds, { padding: [30, 30], maxZoom: 16 });
     } catch (err) {
-      container.innerHTML = '<div class="flex items-center justify-center h-full text-xs text-[#6F7C6B]">Không tải được bản đồ Leaflet.</div>';
+      container.innerHTML = '<div class="flex items-center justify-center h-full text-xs text-[#6F7C6B]">Could not load Leaflet map.</div>';
     }
   }
 
   window.loadRoutesDay = async function (dateStr) {
+    normalizeRoutesHeadings();
     const input = document.getElementById('routesDateInput');
     const targetDate = (dateStr || (input && input.value) || currentRouteDate || getTodayIsoVN()).slice(0, 10);
     currentRouteDate = targetDate;
@@ -191,7 +222,7 @@
 
     const stopsList = document.getElementById('routesStopsList');
     if (stopsList) {
-      stopsList.innerHTML = '<div class="space-y-2"><div class="h-12 rounded-xl skeleton"></div><div class="h-12 rounded-xl skeleton"></div></div>';
+      stopsList.innerHTML = renderRoutesSkeletons(2, 'h-12');
     }
 
     try {
@@ -206,37 +237,40 @@
 
       if (kmEl) kmEl.textContent = `${Number(data.total_km || 0).toFixed(2)} km`;
       if (metaEl) {
-        const span = data.first_time && data.last_time ? ` • ${data.first_time}–${data.last_time}` : '';
-        metaEl.textContent = `${data.point_count || 0} điểm GPS${span}`;
+        const span = data.first_time && data.last_time ? ` · ${data.first_time}–${data.last_time}` : '';
+        metaEl.className = 'text-xs text-[#6F7C6B] mt-1 tabular-nums';
+        metaEl.textContent = `${data.point_count || 0} GPS pts${span}`;
       }
       const stops = data.stops || [];
-      if (stopsEl) stopsEl.textContent = `${stops.length} điểm`;
-      if (battEl) battEl.textContent = data.last_battery != null ? `Pin lần cuối: ${data.last_battery}%` : 'Pin lần cuối: --';
+      if (stopsEl) stopsEl.textContent = `${stops.length}`;
+      if (battEl) {
+        battEl.className = 'text-xs text-[#6F7C6B] mt-1 tabular-nums';
+        battEl.textContent = data.last_battery != null ? `Battery: ${data.last_battery}%` : 'Battery: --';
+      }
 
-      const stopsList = document.getElementById('routesStopsList');
       if (stopsList) {
         if (!stops.length) {
-          stopsList.innerHTML = '<div class="text-xs text-[#6F7C6B]">Chưa có điểm dừng nào được ghi nhận trong ngày này.</div>';
+          stopsList.innerHTML = renderRoutesEmpty('No stops recorded for this day.');
         } else {
-          stopsList.innerHTML = stops
+          stopsList.innerHTML = `<div class="apple-inset-group divide-y divide-[#BABDB2]/40">${stops
             .map((st) => {
               const btnLookup = st.is_named
                 ? ''
-                : `<button type="button" onclick="resolveStopAddress(this, ${st.lat}, ${st.lon})" class="text-[11px] font-semibold text-[#6F7C6B] hover:text-[#352116] cursor-pointer shrink-0">Tra địa chỉ</button>`;
+                : `<button type="button" onclick="resolveStopAddress(this, ${st.lat}, ${st.lon})" class="text-[11px] font-semibold text-[#6F7C6B] hover:text-[#352116] cursor-pointer shrink-0">Look up</button>`;
               const btnSave = st.is_named
                 ? ''
-                : `<button type="button" onclick="savePlacePrompt(${st.lat}, ${st.lon})" class="text-[11px] font-bold text-[#3E5247] hover:underline cursor-pointer shrink-0">+ Đặt tên</button>`;
+                : `<button type="button" onclick="savePlacePrompt(${st.lat}, ${st.lon})" class="text-[11px] font-bold text-[#3E5247] hover:underline cursor-pointer shrink-0">+ Save</button>`;
               return `
-                <div class="flex items-center justify-between gap-2 p-2.5 rounded-xl bg-[#F2E4DC]/40 border border-[#BABDB2]/60">
-                  <div>
-                    <div class="font-bold text-[#352116]">${escapeHtml(st.place_name)}</div>
-                    <div class="text-[11px] text-[#6F7C6B]">${escapeHtml(st.start_time)} – ${escapeHtml(st.end_time)} (${formatDurationVi(st.duration_min)})</div>
+                <div class="apple-inset-row flex items-center justify-between gap-2 py-2.5 px-2">
+                  <div class="min-w-0">
+                    <div class="font-semibold text-[#352116] truncate">${escapeHtml(st.place_name)}</div>
+                    <div class="text-[11px] text-[#6F7C6B] tabular-nums">${escapeHtml(st.start_time)} – ${escapeHtml(st.end_time)} · ${formatDurationShort(st.duration_min)}</div>
                   </div>
                   <div class="flex items-center gap-2.5 shrink-0">${btnLookup}${btnSave}</div>
                 </div>
               `;
             })
-            .join('');
+            .join('')}</div>`;
         }
       }
 
@@ -244,7 +278,7 @@
     } catch (e) {
       console.error('loadRoutesDay error:', e);
       if (stopsList && typeof window.renderErrorRetry === 'function') {
-        window.renderErrorRetry(stopsList, 'Không tải được dữ liệu lộ trình.', () => window.loadRoutesDay(targetDate));
+        window.renderErrorRetry(stopsList, 'Could not load route data.', () => window.loadRoutesDay(targetDate));
       }
     }
   };
@@ -258,6 +292,8 @@
   };
 
   window.loadRoutesStats = async function () {
+    const listEl = document.getElementById('routesStatsList');
+    if (listEl) listEl.innerHTML = renderRoutesSkeletons(4, 'h-7');
     try {
       const res = await fetch('/api/location/stats?days=14');
       if (!res.ok) return;
@@ -266,22 +302,28 @@
       const mEl = document.getElementById('routesKpiMonthKm');
       const mMeta = document.getElementById('routesKpiMonthMeta');
       if (mEl) mEl.textContent = `${Number(data.month_km || 0).toFixed(2)} km`;
-      if (mMeta) mMeta.textContent = `Tháng ${data.month || ''}`;
+      if (mMeta) {
+        mMeta.className = 'text-xs text-[#6F7C6B] mt-1 tabular-nums';
+        mMeta.textContent = data.month ? `Month ${data.month}` : '14 days';
+      }
 
-      const listEl = document.getElementById('routesStatsList');
       if (listEl) {
         const days = (data.days || []).slice().reverse();
+        if (!days.length) {
+          listEl.innerHTML = renderRoutesEmpty('No 14-day distance history yet.');
+          return;
+        }
         const maxKm = Math.max(1, ...days.map((x) => Number(x.km || 0)));
         listEl.innerHTML = days
           .map((d) => {
             const pct = Math.min(100, Math.round((Number(d.km || 0) / maxKm) * 100));
             return `
-              <button type="button" data-route-date="${escapeHtml(d.date)}" onclick="loadRoutesDay(this.getAttribute('data-route-date'))" class="w-full text-left flex items-center gap-3 p-1.5 rounded-lg hover:bg-[#F2E4DC]/50 transition cursor-pointer">
-                <span class="w-20 font-mono text-[11px] font-semibold text-[#352116] shrink-0">${escapeHtml(String(d.date || '').slice(5))}</span>
-                <div class="flex-1 h-2 rounded-full bg-[#F2E4DC] overflow-hidden">
+              <button type="button" data-route-date="${escapeHtml(d.date)}" onclick="loadRoutesDay(this.getAttribute('data-route-date'))" class="w-full text-left flex items-center gap-3 p-1.5 rounded-lg hover:bg-[#F2E4DC]/50 transition cursor-pointer tabular-nums">
+                <span class="w-16 font-mono text-[11px] font-semibold text-[#352116] shrink-0">${escapeHtml(String(d.date || '').slice(5))}</span>
+                <div class="flex-1 h-1.5 rounded-full bg-[#F2E4DC] overflow-hidden">
                   <div class="h-full rounded-full bg-[#3E5247]" style="width:${pct}%"></div>
                 </div>
-                <span class="w-16 text-right font-bold text-[11px] text-[#3E5247] tabular-nums shrink-0">${Number(d.km || 0).toFixed(1)} km</span>
+                <span class="w-16 text-right font-semibold text-[11px] text-[#3E5247] shrink-0">${Number(d.km || 0).toFixed(1)} km</span>
               </button>
             `;
           })
@@ -293,6 +335,8 @@
   };
 
   window.loadRoutesSetup = async function () {
+    const savedEl = document.getElementById('routesSavedPlacesList');
+    if (savedEl) savedEl.innerHTML = renderRoutesSkeletons(3, 'h-10');
     try {
       const res = await fetch('/api/location/setup');
       if (!res.ok) return;
@@ -309,35 +353,44 @@
     const el = document.getElementById('routesSavedPlacesList');
     if (!el) return;
     if (!places.length) {
-      el.innerHTML = '<div class="text-xs text-[#6F7C6B]">Chưa có địa điểm nào được lưu.</div>';
+      el.innerHTML = renderRoutesEmpty('No saved places yet.');
       return;
     }
-    el.innerHTML = places
+    el.innerHTML = `<div class="apple-inset-group divide-y divide-[#BABDB2]/40">${places
       .map((p) => `
-        <div class="flex items-center justify-between gap-2 p-2.5 rounded-xl bg-[#F2E4DC]/40 border border-[#BABDB2]/60">
-          <div class="min-w-0">
-            <div class="font-bold text-[#352116] truncate">${escapeHtml(p.name)}</div>
-            <div class="text-[11px] text-[#6F7C6B]">${Number(p.lat).toFixed(4)}, ${Number(p.lon).toFixed(4)} • Bán kính ${p.radius_m || 150} m</div>
+        <details class="apple-inset-row group py-2 px-1">
+          <summary class="flex items-center justify-between gap-2 cursor-pointer list-none select-none">
+            <div class="min-w-0">
+              <div class="font-semibold text-[#352116] truncate">${escapeHtml(p.name)}</div>
+            </div>
+            <div class="flex items-center gap-2 shrink-0 text-[11px] text-[#6F7C6B] tabular-nums">
+              <span class="apple-badge-calm px-2 py-0.5 rounded-full bg-[#F2E4DC]/60">${p.radius_m || 150} m</span>
+              <span class="text-[10px] opacity-70 group-open:rotate-90 transition-transform">›</span>
+            </div>
+          </summary>
+          <div class="apple-inset-detail mt-2 pt-2 border-t border-[#BABDB2]/30 flex flex-wrap items-center justify-between gap-2 text-[11px] text-[#6F7C6B]">
+            <span class="font-mono tabular-nums">${Number(p.lat).toFixed(4)}, ${Number(p.lon).toFixed(4)}</span>
+            <div class="flex items-center gap-3">
+              <button type="button" data-place-name="${escapeHtml(p.name)}" data-lat="${Number(p.lat)}" data-lon="${Number(p.lon)}" data-radius="${Number(p.radius_m || 150)}" onclick="editSavedPlaceRadius(this.getAttribute('data-place-name'), Number(this.getAttribute('data-lat')), Number(this.getAttribute('data-lon')), Number(this.getAttribute('data-radius')))" class="font-semibold text-[#3E5247] hover:underline cursor-pointer">Edit Radius</button>
+              <button type="button" data-place-id="${Number(p.id)}" data-place-name="${escapeHtml(p.name)}" onclick="deleteSavedPlace(Number(this.getAttribute('data-place-id')), this.getAttribute('data-place-name'))" class="font-semibold text-[#C25E3A] hover:underline cursor-pointer">Delete</button>
+            </div>
           </div>
-          <div class="flex items-center gap-2 shrink-0">
-            <button type="button" data-place-name="${escapeHtml(p.name)}" data-lat="${Number(p.lat)}" data-lon="${Number(p.lon)}" data-radius="${Number(p.radius_m || 150)}" onclick="editSavedPlaceRadius(this.getAttribute('data-place-name'), Number(this.getAttribute('data-lat')), Number(this.getAttribute('data-lon')), Number(this.getAttribute('data-radius')))" class="text-[11px] font-semibold text-[#3E5247] hover:underline cursor-pointer">Sửa bán kính</button>
-            <button type="button" data-place-id="${Number(p.id)}" data-place-name="${escapeHtml(p.name)}" onclick="deleteSavedPlace(Number(this.getAttribute('data-place-id')), this.getAttribute('data-place-name'))" class="text-[11px] font-semibold text-[#A04030] hover:underline cursor-pointer">Xóa</button>
-          </div>
-        </div>
+        </details>
       `)
-      .join('');
+      .join('')}</div>`;
   }
 
   window.loadRoutesPlaceTime = async function () {
     const el = document.getElementById('routesPlaceTimeList');
     if (!el) return;
+    el.innerHTML = renderRoutesSkeletons(4, 'h-7');
     try {
       const res = await fetch('/api/location/place-time?days=7');
       if (!res.ok) return;
       const data = await res.json();
       const items = data.breakdown || [];
       if (!items.length) {
-        el.innerHTML = '<div class="text-xs text-[#6F7C6B]">Chưa đủ dữ liệu GPS 7 ngày qua.</div>';
+        el.innerHTML = renderRoutesEmpty('Not enough GPS data in the last 7 days.');
         return;
       }
       const maxMin = Math.max(1, ...items.map((x) => Number(x.minutes || 0)));
@@ -347,9 +400,9 @@
           const pct = Math.min(100, Math.round((Number(it.minutes || 0) / maxMin) * 100));
           return `
             <div class="space-y-1">
-              <div class="flex items-center justify-between text-xs">
-                <span class="font-bold text-[#352116] truncate">${escapeHtml(it.place_name)}</span>
-                <span class="font-semibold text-[#3E5247] shrink-0">${formatDurationVi(it.minutes)}</span>
+              <div class="flex items-center justify-between text-xs gap-2">
+                <span class="font-semibold text-[#352116] truncate">${escapeHtml(it.place_name)}</span>
+                <span class="font-semibold text-[#3E5247] shrink-0 tabular-nums">${formatDurationShort(it.minutes)}</span>
               </div>
               <div class="w-full h-1.5 rounded-full bg-[#F2E4DC] overflow-hidden">
                 <div class="h-full rounded-full bg-[#3E5247]" style="width:${pct}%"></div>
@@ -505,6 +558,8 @@
     const statsEl = document.getElementById('commuteStatsRow');
     const histEl = document.getElementById('commuteHistoryList');
     if (!bannerEl || !statsEl || !histEl) return;
+    bannerEl.innerHTML = '<div class="h-8 rounded-xl skeleton skeleton-shimmer"></div>';
+    histEl.innerHTML = renderRoutesSkeletons(3, 'h-9');
     try {
       const [actRes, stRes, hiRes] = await Promise.all([
         fetch('/api/commute/active'),
@@ -518,11 +573,11 @@
       const eta = act.eta || {};
       if (act.active_session) {
         const s = act.active_session;
-        const stLabel = s.status === 'on_bus' ? 'Đang trên xe buýt' : 'Đang đi bộ về đích';
-        bannerEl.innerHTML = `<div class="p-2.5 rounded-xl bg-[#FCF0E3] border border-[#E7A366]/60 text-[#352116] font-semibold">🚌 ${escapeHtml(stLabel)} (${escapeHtml(eta.direction_label || s.direction)}) • Còn ~${escapeHtml(eta.total_eta_min)} phút (tới ~${escapeHtml(eta.eta_clock)})</div>`;
+        const stLabel = s.status === 'on_bus' ? 'On Bus' : 'Walking to destination';
+        bannerEl.innerHTML = `<div class="p-2.5 rounded-xl bg-[#FCF0E3] border border-[#E7A366]/60 text-[#352116] font-semibold tabular-nums">${escapeHtml(stLabel)} (${escapeHtml(eta.direction_label || s.direction)}) · ~${escapeHtml(eta.total_eta_min)}m left (ETA ${escapeHtml(eta.eta_clock)})</div>`;
       } else {
-        const modeTxt = st.tomtom_configured ? 'TomTom Live + GPS' : 'OSRM + GPS tốc độ thực';
-        bannerEl.innerHTML = `<div class="text-xs text-[#6F7C6B]">Chế độ dự đoán: <span class="font-semibold text-[#352116]">${modeTxt}</span> • Chưa có chuyến đang chạy.</div>`;
+        const modeTxt = st.tomtom_configured ? 'TomTom Live + GPS' : 'OSRM + Live GPS speed';
+        bannerEl.innerHTML = `<div class="text-xs text-[#6F7C6B]">Routing mode: <span class="font-semibold text-[#352116]">${modeTxt}</span> · Idle</div>`;
       }
 
       const h2h = st.home_to_hust || {};
@@ -530,30 +585,30 @@
       const avgWalkM = h2home.avg_walk_m || h2h.avg_walk_m || 0;
       const avgWalkMin = h2home.avg_walk_min || h2h.avg_walk_min || 0;
       statsEl.innerHTML = [
-        { k: 'Tổng chuyến', v: `${st.total_completed || 0}` },
-        { k: 'TB Home → HUST', v: h2h.count ? `${h2h.avg_total_min} phút` : '--' },
-        { k: 'TB HUST → Home', v: h2home.count ? `${h2home.avg_total_min} phút` : '--' },
-        { k: 'Đi bộ TB', v: avgWalkM ? `${avgWalkM}m (${avgWalkMin}p)` : '--' },
+        { k: 'Trips', v: `${st.total_completed || 0}` },
+        { k: 'Avg Home → HUST', v: h2h.count ? `${h2h.avg_total_min}m` : '--' },
+        { k: 'Avg HUST → Home', v: h2home.count ? `${h2home.avg_total_min}m` : '--' },
+        { k: 'Avg Walk', v: avgWalkM ? `${avgWalkM}m (${avgWalkMin}m)` : '--' },
       ]
-        .map((c) => `<div class="p-2.5 rounded-xl bg-[#F2E4DC]/40 border border-[#BABDB2]/60"><div class="text-[11px] text-[#6F7C6B]">${c.k}</div><div class="text-sm font-bold text-[#352116]">${escapeHtml(c.v)}</div></div>`)
+        .map((c) => `<div class="p-2.5 rounded-xl bg-[#F2E4DC]/40 border border-[#BABDB2]/50"><div class="text-[11px] text-[#6F7C6B]">${c.k}</div><div class="text-sm font-bold text-[#352116] tabular-nums">${escapeHtml(c.v)}</div></div>`)
         .join('');
 
       const items = Array.isArray(hi.items) ? hi.items : [];
       if (!items.length) {
-        histEl.textContent = 'Chưa có chuyến xe buýt nào được ghi nhận.';
+        histEl.innerHTML = renderRoutesEmpty('No bus trips recorded yet.');
       } else {
-        histEl.innerHTML = items
+        histEl.innerHTML = `<div class="apple-inset-group divide-y divide-[#BABDB2]/40">${items
           .map((it) => {
             const fallbackDir = it.direction === 'home_to_hust' ? 'Home → HUST' : 'HUST → Home';
             const bp = String(it.board_place || '').trim();
             const ap = String(it.alight_place || it.arrive_place || '').trim();
             const routeLbl = (bp && ap) ? `${bp} → ${ap}` : fallbackDir;
-            const lineBadge = it.bus_line ? ` <span class="px-1.5 py-0.5 rounded bg-[#EEF1ED] text-[#3E5247] text-[10px] font-bold">Bus ${escapeHtml(it.bus_line)}</span>` : '';
-            const jamTxt = Number(it.jam_minutes || 0) > 0 ? ` • Tắc ${Math.round(it.jam_minutes)}p` : '';
-            const walkTxt = Number(it.walk_distance_m || 0) > 0 ? ` • Đi bộ ${Math.round(it.walk_distance_m)}m (${Math.round(it.walk_duration_min || 0)}p)` : '';
-            return `<div class="flex flex-wrap items-center justify-between gap-2 py-1.5 border-b border-[#BABDB2]/40 last:border-b-0"><div><span class="font-semibold text-[#352116]">${escapeHtml(it.date)} ${escapeHtml(it.board_time)}</span> · ${escapeHtml(routeLbl)}${lineBadge}</div><div class="text-[11px] text-[#6F7C6B]">Bus ${Math.round(it.bus_duration_min || 0)}p${escapeHtml(jamTxt)}${escapeHtml(walkTxt)} · <span class="font-bold text-[#352116]">${escapeHtml(it.status)}</span></div></div>`;
+            const lineBadge = it.bus_line ? ` <span class="apple-badge-calm px-1.5 py-0.5 rounded bg-[#EEF1ED] text-[#3E5247] text-[10px] font-semibold">Bus ${escapeHtml(it.bus_line)}</span>` : '';
+            const jamTxt = Number(it.jam_minutes || 0) > 0 ? ` · Delay ${Math.round(it.jam_minutes)}m` : '';
+            const walkTxt = Number(it.walk_distance_m || 0) > 0 ? ` · Walk ${Math.round(it.walk_distance_m)}m (${Math.round(it.walk_duration_min || 0)}m)` : '';
+            return `<div class="apple-inset-row flex flex-wrap items-center justify-between gap-2 py-2 px-1 tabular-nums"><div><span class="font-semibold text-[#352116]">${escapeHtml(it.date)} ${escapeHtml(it.board_time)}</span> · ${escapeHtml(routeLbl)}${lineBadge}</div><div class="text-[11px] text-[#6F7C6B]">Bus ${Math.round(it.bus_duration_min || 0)}m${escapeHtml(jamTxt)}${escapeHtml(walkTxt)} · <span class="font-semibold text-[#352116]">${escapeHtml(it.status)}</span></div></div>`;
           })
-          .join('');
+          .join('')}</div>`;
       }
     } catch (e) {
       console.error('loadCommuteSummary error:', e);
@@ -561,6 +616,7 @@
   };
 
   window.initRoutesTab = function () {
+    normalizeRoutesHeadings();
     if (!currentRouteDate) currentRouteDate = getTodayIsoVN();
     if (!routesInitialized) {
       routesInitialized = true;

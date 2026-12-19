@@ -12,6 +12,14 @@ let autoSyncTimeout = null;
 let lastAutoSyncTime = 0;
 let isSyncing = false;
 
+function _formatSyncTime() {
+  try {
+    return new Date().toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' });
+  } catch (_) {
+    return 'now';
+  }
+}
+
 function updateSyncStatusUI(status) {
   const dot = document.getElementById('syncPulseDot');
   const icon = document.getElementById('liveSyncCloudIcon');
@@ -19,17 +27,17 @@ function updateSyncStatusUI(status) {
   if (!dot) return;
 
   if (status === 'syncing') {
-    dot.className = 'absolute top-1.5 right-1.5 w-2 h-2 rounded-full bg-amber-500 animate-ping ring-1 ring-white';
-    if (icon) icon.className = 'w-4 h-4 text-amber-600 animate-pulse';
-    if (container) container.title = 'Syncing in real time...';
+    dot.className = 'w-2 h-2 rounded-full bg-amber-500/90 opacity-90 animate-pulse transition-opacity';
+    if (icon) icon.className = 'w-3.5 h-3.5 text-amber-600/90 transition-colors';
+    if (container) container.title = 'Syncing in background...';
   } else if (status === 'synced') {
-    dot.className = 'absolute top-1.5 right-1.5 w-2 h-2 rounded-full bg-emerald-500 transition-colors ring-1 ring-white';
-    if (icon) icon.className = 'w-4 h-4 text-[#6F7C6B] transition-colors';
-    if (container) container.title = 'Real-time sync: Up to date';
+    dot.className = 'w-2 h-2 rounded-full bg-[#526F5D] dark:bg-[#639278] transition-colors';
+    if (icon) icon.className = 'w-3.5 h-3.5 text-[#526F5D] dark:text-[#639278] transition-colors';
+    if (container) container.title = `Synced ${_formatSyncTime()}`;
   } else if (status === 'error') {
-    dot.className = 'absolute top-1.5 right-1.5 w-2 h-2 rounded-full bg-rose-500 ring-1 ring-white';
-    if (icon) icon.className = 'w-4 h-4 text-rose-500';
-    if (container) container.title = 'Sync connection error';
+    dot.className = 'w-2 h-2 rounded-full bg-[#C25E3A] transition-colors';
+    if (icon) icon.className = 'w-3.5 h-3.5 text-[#C25E3A] transition-colors';
+    if (container) container.title = 'Sync paused — click to retry';
   }
 }
 
@@ -42,9 +50,9 @@ async function autoCloudSync(silent = true, isBackgroundPoll = false) {
       const res = await fetch('/api/sync/refresh-latest', { method: 'POST' });
       if (res.ok) {
         const data = await res.json();
-        if (data.sepay_inserted > 0) {
+        if (data.sepay_inserted > 0 && (!isBackgroundPoll || !silent)) {
           showToast(`Synced +${data.sepay_inserted} new SePay transactions`, 'success');
-        } else if (!silent) {
+        } else if (!silent && !isBackgroundPoll) {
           showToast('Synced latest data!', 'success');
         }
         if (data.has_updates || !silent) {
@@ -75,7 +83,7 @@ async function autoCloudSync(silent = true, isBackgroundPoll = false) {
       if (badge && data.last_synced) {
         badge.textContent = `Synced: ${data.last_synced}`;
       }
-      if (!silent) {
+      if (!silent && !isBackgroundPoll) {
         showToast(data.message || '2-way sync complete!', 'success');
       }
       if (isBackgroundPoll && data.pulled_changes) {

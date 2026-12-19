@@ -1,6 +1,89 @@
 // HUST Academic Tracker (K70 Mechatronics)
 let hustData = null;
 let hustCourseFilter = 'all';
+let hustSubTab = 'overview';
+const hustCollapsedBlocks = new Set();
+
+function _stripHustEmoji(text) {
+  return String(text || '')
+    .replace(/^[\u{1F300}-\u{1FAFF}\u2600-\u27BF]\s*/u, '')
+    .trim();
+}
+
+function _initHustSegmentedWorkspace() {
+  const sec = document.getElementById('section-study');
+  if (!sec) return;
+  if (!sec.dataset.hustCalmInit) {
+    sec.dataset.hustCalmInit = '1';
+    sec.querySelectorAll('h3, .text-xs.font-extrabold').forEach((el) => {
+      if (el.children.length === 0) el.textContent = _stripHustEmoji(el.textContent);
+    });
+
+    // Replace ornate Uiverse SVG checkboxes with clean pill toggle chips
+    sec.querySelectorAll('label.uiverse-cbx-wrap').forEach((lbl) => {
+      const inp = lbl.querySelector('input[data-hust-mod]');
+      if (!inp) return;
+      lbl.className = 'inline-flex items-center gap-2 px-3 py-1.5 rounded-full text-xs font-semibold cursor-pointer select-none border transition';
+      const svgWrap = lbl.querySelector('.uiverse-cbx');
+      if (svgWrap) {
+        inp.className = 'accent-[#3E5247] w-3.5 h-3.5 cursor-pointer';
+        svgWrap.replaceWith(inp);
+      }
+    });
+
+    // Insert 3-segment switcher after #hustKpiGrid
+    const kpiGrid = document.getElementById('hustKpiGrid');
+    if (kpiGrid && !document.getElementById('hustSubTabBar')) {
+      const bar = document.createElement('div');
+      bar.id = 'hustSubTabBar';
+      bar.className = 'flex items-center justify-between flex-wrap gap-2';
+      bar.innerHTML = `
+        <div class="apple-segmented inline-flex items-center gap-1 p-1 rounded-xl bg-[#F2E4DC] border border-[#BABDB2]/70" role="tablist">
+          <button type="button" data-hust-subtab="overview" onclick="setHustSubTab('overview')" class="apple-seg-btn is-active px-3.5 py-1.5 rounded-lg text-xs font-semibold cursor-pointer">Overview &amp; Simulator</button>
+          <button type="button" data-hust-subtab="schedule" onclick="setHustSubTab('schedule')" class="apple-seg-btn px-3.5 py-1.5 rounded-lg text-xs font-semibold cursor-pointer">Schedule &amp; Exams</button>
+          <button type="button" data-hust-subtab="curriculum" onclick="setHustSubTab('curriculum')" class="apple-seg-btn px-3.5 py-1.5 rounded-lg text-xs font-semibold cursor-pointer">Curriculum</button>
+        </div>
+      `;
+      kpiGrid.insertAdjacentElement('afterend', bar);
+    }
+
+    // Tag direct section panels cleanly
+    const panels = Array.from(sec.children).filter(
+      (el) => el.id !== 'hustKpiGrid' && el.id !== 'hustSubTabBar'
+    );
+    // Order in index.html: [0]=Schedule+Exams, [1]=TargetCPA+Simulator, [2]=BlockProgress, [3]=RegularCourses, [4]=ElectiveModules
+    if (panels[0]) panels[0].setAttribute('data-hust-panel', 'schedule');
+    if (panels[1]) panels[1].setAttribute('data-hust-panel', 'overview');
+    if (panels[2]) panels[2].setAttribute('data-hust-panel', 'overview');
+    if (panels[3]) panels[3].setAttribute('data-hust-panel', 'curriculum');
+    if (panels[4]) panels[4].setAttribute('data-hust-panel', 'curriculum');
+  }
+  setHustSubTab(hustSubTab);
+}
+
+window.setHustSubTab = function (tab) {
+  hustSubTab = ['overview', 'schedule', 'curriculum'].includes(tab) ? tab : 'overview';
+  const sec = document.getElementById('section-study');
+  if (!sec) return;
+  sec.querySelectorAll('[data-hust-subtab]').forEach((btn) => {
+    const active = btn.getAttribute('data-hust-subtab') === hustSubTab;
+    btn.classList.toggle('is-active', active);
+    btn.classList.toggle('bg-[#FFF9F6]', active);
+    btn.classList.toggle('text-[#352116]', active);
+    btn.classList.toggle('shadow-2xs', active);
+    btn.classList.toggle('text-[#6F7C6B]', !active);
+  });
+  sec.querySelectorAll('[data-hust-panel]').forEach((panel) => {
+    panel.classList.toggle('hidden', panel.getAttribute('data-hust-panel') !== hustSubTab);
+  });
+};
+
+window.toggleHustBlock = function (blockKey) {
+  if (hustCollapsedBlocks.has(blockKey)) hustCollapsedBlocks.delete(blockKey);
+  else hustCollapsedBlocks.add(blockKey);
+  renderHustCoursesTable();
+  renderHustModulesTable();
+};
 
 const HUST_BLOCK_ORDER = ['LLCT', 'TKHCB', 'CSCLN', 'KTBT', 'TT_DATN', 'GDQP', 'GDTC'];
 const HUST_BLOCK_LABELS = {
@@ -63,6 +146,7 @@ async function loadHustAcademic() {
 }
 
 function renderHustAcademic() {
+  _initHustSegmentedWorkspace();
   if (!hustData) return;
   const prof = hustData.profile || {};
   const m = hustData.metrics || {};
@@ -109,27 +193,27 @@ function renderHustAcademic() {
     const pct = m.total_required_credits ? Math.round((m.earned_credits / m.total_required_credits) * 100) : 0;
     const semSummary = sems.filter(s => s.gpa !== null).map(s => `${s.semester}: ${s.gpa.toFixed(2)}`).join(' | ') || 'Chưa có';
     kpiGrid.innerHTML = `
-      <div class="bg-[#FFF9F6] border border-[#BABDB2] rounded-2xl p-4 shadow-2xs">
+      <div class="bg-[#FFF9F6] border border-[#BABDB2] rounded-2xl p-4 shadow-2xs tabular-nums">
         <div class="text-[11px] font-bold text-[#6F7C6B] uppercase tracking-wider">CPA Tích lũy</div>
-        <div class="text-2xl font-extrabold text-[#352116] mt-1">${Number(m.cpa || 0).toFixed(2)} <span class="text-xs font-bold px-2 py-0.5 rounded-full bg-[#E2E8E0] text-[#3E5247]">${escHust(m.classification || '')}</span></div>
+        <div class="text-2xl font-semibold text-[#352116] mt-1 tracking-tight">${Number(m.cpa || 0).toFixed(2)} <span class="apple-badge-calm text-xs font-semibold px-2 py-0.5 rounded-full bg-[#E2E8E0] text-[#3E5247]">${escHust(m.classification || '')}</span></div>
         <div class="text-[11px] text-[#6F7C6B] mt-1">GPA: ${escHust(semSummary)}</div>
       </div>
-      <div class="bg-[#FFF9F6] border border-[#BABDB2] rounded-2xl p-4 shadow-2xs">
+      <div class="bg-[#FFF9F6] border border-[#BABDB2] rounded-2xl p-4 shadow-2xs tabular-nums">
         <div class="text-[11px] font-bold text-[#6F7C6B] uppercase tracking-wider">Tín chỉ tích lũy</div>
-        <div class="text-2xl font-extrabold text-[#352116] mt-1">${m.earned_credits || 0} <span class="text-sm font-semibold text-[#6F7C6B]">/ ${m.total_required_credits || 132} TC (${pct}%)</span></div>
+        <div class="text-2xl font-semibold text-[#352116] mt-1 tracking-tight">${m.earned_credits || 0} <span class="text-sm font-medium text-[#6F7C6B]">/ ${m.total_required_credits || 132} TC (${pct}%)</span></div>
         <div class="w-full h-1.5 bg-[#F2E4DC] rounded-full overflow-hidden mt-2">
           <div class="h-full bg-[#3E5247]" style="width:${Math.min(100, pct)}%"></div>
         </div>
       </div>
-      <div class="bg-[#FFF9F6] border border-[#BABDB2] rounded-2xl p-4 shadow-2xs">
+      <div class="bg-[#FFF9F6] border border-[#BABDB2] rounded-2xl p-4 shadow-2xs tabular-nums">
         <div class="text-[11px] font-bold text-[#6F7C6B] uppercase tracking-wider">Đang học (${escHust(prof.current_semester || '20261')})</div>
-        <div class="text-2xl font-extrabold text-[#352116] mt-1">${m.in_progress_credits || 0} <span class="text-sm font-semibold text-[#6F7C6B]">TC tính CPA</span></div>
+        <div class="text-2xl font-semibold text-[#352116] mt-1 tracking-tight">${m.in_progress_credits || 0} <span class="text-sm font-medium text-[#6F7C6B]">TC tính CPA</span></div>
         <div class="text-[11px] text-[#6F7C6B] mt-1">+ ${m.gdtc_in_progress || 0} môn GDTC đang học</div>
       </div>
-      <div class="bg-[#FFF9F6] border border-[#BABDB2] rounded-2xl p-4 shadow-2xs">
+      <div class="bg-[#FFF9F6] border border-[#BABDB2] rounded-2xl p-4 shadow-2xs tabular-nums">
         <div class="text-[11px] font-bold text-[#6F7C6B] uppercase tracking-wider">Điều kiện &amp; Cảnh báo</div>
-        <div class="text-lg font-extrabold text-[#3E5247] mt-1">${escHust(m.warning_level || 'Mức 0')}</div>
-        <div class="text-[11px] text-[#6F7C6B] mt-1">GDQP: ${m.gdqp_done || 0}/${m.gdqp_required || 4} • GDTC: ${m.gdtc_done || 0}/${m.gdtc_required || 5} (+${m.gdtc_in_progress || 0})</div>
+        <div class="text-lg font-semibold text-[#3E5247] mt-1">${escHust(m.warning_level || 'Mức 0')}</div>
+        <div class="text-[11px] text-[#6F7C6B] mt-1">GDQP: ${m.gdqp_done || 0}/${m.gdqp_required || 4} · GDTC: ${m.gdtc_done || 0}/${m.gdtc_required || 5} (+${m.gdtc_in_progress || 0})</div>
       </div>
     `;
   }
@@ -367,17 +451,17 @@ function renderHustCourseRowHtml(c) {
     return '<span class="px-2 py-0.5 rounded-full text-[10px] font-bold bg-[#F2E4DC] text-[#6F7C6B]">Dự kiến</span>';
   };
   return `
-    <tr class="border-b border-[#BABDB2]/40 hover:bg-[#F2E4DC]/30 text-xs">
-      <td class="py-2 px-2 font-bold text-[#352116] whitespace-nowrap">${escHust(c.code)}</td>
-      <td class="py-2 px-2 font-semibold text-[#352116]">${escHust(c.name)}</td>
-      <td class="py-2 px-2 text-center font-bold">${c.credits}</td>
-      <td class="py-2 px-2 text-center">${c.semester ? escHust(c.semester) : 'Kỳ ' + (c.recommended_term || '-')}</td>
+    <tr class="border-b border-[#BABDB2]/40 hover:bg-[#F2E4DC]/30 text-xs tabular-nums">
+      <td class="py-2 px-2 font-semibold text-[#352116] whitespace-nowrap">${escHust(c.code)}</td>
+      <td class="py-2 px-2 font-medium text-[#352116]">${escHust(c.name)}</td>
+      <td class="py-2 px-2 text-center font-semibold">${c.credits}</td>
+      <td class="py-2 px-2 text-center text-[#6F7C6B]">${c.semester ? escHust(c.semester) : 'Kỳ ' + (c.recommended_term || '-')}</td>
       <td class="py-2 px-2 text-center">${c.qt_score !== null && c.qt_score !== undefined ? c.qt_score : '-'}</td>
       <td class="py-2 px-2 text-center">${c.exam_score !== null && c.exam_score !== undefined ? c.exam_score : '-'}</td>
-      <td class="py-2 px-2 text-center font-extrabold text-[#352116]">${escHust(c.letter_grade || '-')}</td>
+      <td class="py-2 px-2 text-center font-bold text-[#352116]">${escHust(c.letter_grade || '-')}</td>
       <td class="py-2 px-2 text-center">${statusBadge(c.status)}</td>
       <td class="py-2 px-2 text-right">
-        <button onclick="openEditHustCourse(${c.id})" class="px-2 py-1 rounded-lg bg-[#F2E4DC] hover:bg-[#E2E5DE] text-[#352116] font-bold text-[11px] cursor-pointer">Sửa</button>
+        <button onclick="openEditHustCourse(${c.id})" class="px-2 py-1 rounded-lg bg-[#F2E4DC] hover:bg-[#E2E5DE] text-[#352116] font-semibold text-[11px] cursor-pointer">Sửa</button>
       </td>
     </tr>
   `;
@@ -426,17 +510,21 @@ function renderHustCoursesTable() {
     const label = HUST_BLOCK_LABELS[grpKey] || grpKey;
     const totalTc = items.reduce((acc, item) => acc + Number(item.credits || 0), 0);
     const doneTc = items.filter(item => item.status === 'completed').reduce((acc, item) => acc + Number(item.credits || 0), 0);
+    const isCollapsed = !q && hustCollapsedBlocks.has(grpKey);
     const headerRow = `
-      <tr class="bg-[#F2E4DC]/70 border-y border-[#BABDB2]/70">
-        <td colspan="9" class="py-2 px-2.5 text-xs font-extrabold text-[#352116]">
+      <tr onclick="toggleHustBlock('${escHust(grpKey)}')" class="bg-[#F2E4DC]/70 border-y border-[#BABDB2]/70 cursor-pointer hover:bg-[#F2E4DC] transition select-none">
+        <td colspan="9" class="py-2 px-2.5 text-xs font-bold text-[#352116]">
           <div class="flex items-center justify-between gap-2">
-            <span>📂 ${escHust(label)} <span class="font-semibold text-[#6F7C6B]">(${items.length} học phần)</span></span>
-            <span class="text-[11px] font-bold text-[#3E5247]">${doneTc}/${totalTc} TC</span>
+            <span class="flex items-center gap-1.5">
+              <span class="inline-block text-[11px] text-[#6F7C6B] transition-transform ${isCollapsed ? '' : 'rotate-90'}">›</span>
+              <span>${escHust(label)} <span class="font-medium text-[#6F7C6B] tabular-nums">(${items.length})</span></span>
+            </span>
+            <span class="text-[11px] font-semibold text-[#3E5247] tabular-nums">${doneTc}/${totalTc} TC</span>
           </div>
         </td>
       </tr>
     `;
-    return headerRow + items.map(renderHustCourseRowHtml).join('');
+    return headerRow + (isCollapsed ? '' : items.map(renderHustCourseRowHtml).join(''));
   }).join('');
 }
 
@@ -459,11 +547,21 @@ function renderHustModulesTable() {
   // Sync checkbox UI state with hustVisibleModules
   document.querySelectorAll('[data-hust-mod]').forEach(cb => {
     const modKey = cb.getAttribute('data-hust-mod');
-    cb.checked = hustVisibleModules.includes(modKey);
+    const isChecked = hustVisibleModules.includes(modKey);
+    cb.checked = isChecked;
+    const lbl = cb.closest('label');
+    if (lbl) {
+      lbl.classList.toggle('bg-[#EEF1ED]', isChecked);
+      lbl.classList.toggle('border-[#3E5247]/40', isChecked);
+      lbl.classList.toggle('text-[#3E5247]', isChecked);
+      lbl.classList.toggle('bg-[#FFF0E9]/50', !isChecked);
+      lbl.classList.toggle('border-[#BABDB2]', !isChecked);
+      lbl.classList.toggle('text-[#6F7C6B]', !isChecked);
+    }
   });
 
   if (!hustVisibleModules.length) {
-    tbody.innerHTML = '<tr><td colspan="9" class="py-5 text-center text-xs text-[#6F7C6B]">Tích chọn ít nhất 1 mô đun ở trên để hiển thị danh sách học phần.</td></tr>';
+    tbody.innerHTML = '<tr><td colspan="9" class="py-5 text-center text-xs text-[#6F7C6B]">Chọn ít nhất 1 mô đun ở trên để hiển thị danh sách học phần.</td></tr>';
     return;
   }
 
@@ -481,17 +579,21 @@ function renderHustModulesTable() {
     if (!items.length) return;
     const totalTc = items.reduce((acc, item) => acc + Number(item.credits || 0), 0);
     const doneTc = items.filter(item => item.status === 'completed').reduce((acc, item) => acc + Number(item.credits || 0), 0);
+    const isCollapsed = !q && hustCollapsedBlocks.has(modKey);
     htmlParts.push(`
-      <tr class="bg-[#EEF1ED] border-y border-[#BABDB2]/70">
-        <td colspan="9" class="py-2 px-2.5 text-xs font-extrabold text-[#3E5247]">
+      <tr onclick="toggleHustBlock('${escHust(modKey)}')" class="bg-[#EEF1ED] border-y border-[#BABDB2]/70 cursor-pointer hover:bg-[#E2E8E0] transition select-none">
+        <td colspan="9" class="py-2 px-2.5 text-xs font-bold text-[#3E5247]">
           <div class="flex items-center justify-between gap-2">
-            <span>🧩 ${escHust(HUST_MODULE_LABELS[modKey] || modKey)} <span class="font-semibold text-[#6F7C6B]">(${items.length} học phần)</span></span>
-            <span class="text-[11px] font-bold text-[#3E5247]">${doneTc}/${totalTc} TC</span>
+            <span class="flex items-center gap-1.5">
+              <span class="inline-block text-[11px] transition-transform ${isCollapsed ? '' : 'rotate-90'}">›</span>
+              <span>${escHust(HUST_MODULE_LABELS[modKey] || modKey)} <span class="font-medium text-[#6F7C6B] tabular-nums">(${items.length})</span></span>
+            </span>
+            <span class="text-[11px] font-semibold text-[#3E5247] tabular-nums">${doneTc}/${totalTc} TC</span>
           </div>
         </td>
       </tr>
     `);
-    htmlParts.push(items.map(renderHustCourseRowHtml).join(''));
+    if (!isCollapsed) htmlParts.push(items.map(renderHustCourseRowHtml).join(''));
   });
 
   tbody.innerHTML = htmlParts.join('') || '<tr><td colspan="9" class="py-4 text-center text-xs text-[#6F7C6B]">Không có học phần mô đun nào khớp bộ lọc.</td></tr>';
@@ -536,6 +638,7 @@ async function runHustSimulation() {
 }
 
 function openEditHustCourse(courseId) {
+  _initHustSegmentedWorkspace();
   if (!hustData) return;
   const c = (hustData.courses || []).find(x => x.id === courseId);
   if (!c) return;

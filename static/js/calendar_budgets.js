@@ -31,23 +31,49 @@ function renderMonthlyBudgets(items) {
     return;
   }
   const fmtNum = (n) => Math.round(Number(n || 0)).toLocaleString('vi-VN');
-  grid.innerHTML = items.map((b) => {
+  const activeItems = items.filter((b) => Number(b.monthly_limit || 0) > 0);
+  const unconfiguredItems = items.filter((b) => !(Number(b.monthly_limit || 0) > 0));
+
+  const renderRow = (b) => {
     const hasLimit = b.monthly_limit > 0;
     const pct = Math.min(100, Math.max(0, Number(b.pct || 0)));
-    const barColor = b.status === 'exceeded' ? '#C23B2B' : (b.status === 'warning' ? '#D05D0A' : '#3E5247');
+    const barColor = b.status === 'exceeded'
+      ? 'var(--cat-coral, #C25E3A)'
+      : (b.status === 'warning' ? 'var(--cat-amber, #B07D35)' : 'var(--cat-mint, #526F5D)');
     const ratioHtml = hasLimit
-      ? `<span class="text-[#352116] font-bold">${fmtNum(b.spent)}</span><span class="text-[#9BA59D]"> / ${fmtNum(b.monthly_limit)} ₫</span>`
-      : `<span class="text-[#352116] font-bold">${fmtNum(b.spent)}</span><span class="text-[#9BA59D]"> / Set limit</span>`;
+      ? `<span class="text-[#352116] font-semibold">${fmtNum(b.spent)}</span><span class="text-[#9BA59D]"> / ${fmtNum(b.monthly_limit)} ₫</span>`
+      : `<span class="text-[#352116] font-semibold">${fmtNum(b.spent)}</span><span class="text-[#9BA59D]"> · Set limit</span>`;
     return `
-      <div role="button" tabindex="0" data-budget-cat="${_calEsc(b.category)}" data-budget-limit="${Number(b.monthly_limit) || 0}" class="items-center py-1.5 px-2 rounded-xl hover:bg-[#F2E4DC]/60 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#3E5247] cursor-pointer transition" style="grid-column: 1 / -1; display: grid; grid-template-columns: subgrid; column-gap: inherit;">
-        <span class="text-xs font-bold text-[#352116] truncate" title="${_calEsc(b.category)}">${_calEsc(b.category)}</span>
-        <div class="w-full h-1.5 rounded-full bg-[#E6DDD6] overflow-hidden">
+      <div role="button" tabindex="0" data-budget-cat="${_calEsc(b.category)}" data-budget-limit="${Number(b.monthly_limit) || 0}" class="apple-inset-row items-center py-2 px-2 rounded-xl hover:bg-[#F2E4DC]/50 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#3E5247] cursor-pointer transition" style="grid-column: 1 / -1; display: grid; grid-template-columns: subgrid; column-gap: inherit;">
+        <span class="text-xs font-semibold text-[#352116] truncate" title="${_calEsc(b.category)}">${_calEsc(b.category)}</span>
+        <div class="w-full h-1.5 rounded-full overflow-hidden" style="background-color: var(--soft-muted, rgba(186,189,178,0.28));">
           <div class="h-full rounded-full transition-all duration-500" style="width: ${hasLimit ? pct : 0}%; background-color: ${barColor}"></div>
         </div>
         <span class="text-[11px] tabular-nums whitespace-nowrap text-right">${ratioHtml}</span>
       </div>
     `;
-  }).join('');
+  };
+
+  let html = '';
+  if (activeItems.length) {
+    html += activeItems.map(renderRow).join('');
+  } else {
+    html += '<div class="text-xs text-[#6F7C6B] py-1.5" style="grid-column: 1 / -1;">No monthly limits configured yet.</div>';
+  }
+  if (unconfiguredItems.length) {
+    html += `
+      <details class="pt-1.5 mt-1 border-t border-[#BABDB2]/40 group" style="grid-column: 1 / -1;">
+        <summary class="text-[11px] font-semibold text-[#6F7C6B] hover:text-[#352116] cursor-pointer select-none flex items-center justify-between py-1">
+          <span>Unbudgeted categories</span>
+          <span class="tabular-nums opacity-75">${unconfiguredItems.length} ›</span>
+        </summary>
+        <div class="grid gap-y-0.5 gap-x-3 pt-1" style="grid-template-columns: minmax(116px, max-content) minmax(64px, 1fr) max-content;">
+          ${unconfiguredItems.map(renderRow).join('')}
+        </div>
+      </details>
+    `;
+  }
+  grid.innerHTML = html;
   if (!grid.dataset.budgetCardBound) {
     grid.dataset.budgetCardBound = '1';
     const activate = (ev) => {
@@ -168,7 +194,89 @@ const _XCAL_COOKIE_PATH = (() => {
 })();
 
 function _xcalCookieSvg(labelText) {
-  return `<svg viewBox="0 0 36 36" aria-hidden="true"><path d="${_XCAL_COOKIE_PATH}"></path></svg><span>${_calEsc(labelText)}</span>`;
+  return `<span class="xcal-today-pill inline-flex items-center justify-center w-6 h-6 rounded-full bg-[#3E5247] text-[#FFF9F6] text-xs font-bold tabular-nums">${_calEsc(labelText)}</span>`;
+}
+
+function _initXCalAppleChrome() {
+  const shell = document.getElementById('xcalShell');
+  if (!shell || shell.dataset.xcalAppleInit === '1') return;
+  shell.dataset.xcalAppleInit = '1';
+
+  const topbar = shell.querySelector('.xcal-topbar');
+  const rightSlot = topbar ? topbar.lastElementChild : null;
+  if (topbar) {
+    topbar.classList.add('flex-wrap', 'gap-y-2');
+    const leftGroup = topbar.firstElementChild;
+    if (leftGroup) leftGroup.classList.add('shrink-0');
+    const cntBadge = document.getElementById('calCountsSummary');
+    if (cntBadge) {
+      cntBadge.classList.remove('md:inline-flex');
+      cntBadge.classList.add('xl:inline-flex');
+    }
+  }
+  if (topbar && rightSlot && !document.getElementById('xcalTopSegmentedNav')) {
+    const seg = document.createElement('div');
+    seg.id = 'xcalTopSegmentedNav';
+    seg.className = 'apple-segmented hidden md:inline-flex items-center gap-0.5 p-1 rounded-xl bg-[#F2E4DC] border border-[#BABDB2]/70 max-w-full overflow-x-auto shrink-0';
+    seg.setAttribute('role', 'tablist');
+    seg.innerHTML = [
+      { id: 'schedule', label: 'Schedule' },
+      { id: 'day', label: 'Day' },
+      { id: 'three_day', label: '3 Day' },
+      { id: 'week', label: 'Week' },
+      { id: 'month', label: 'Month' },
+    ].map((v) => `<button type="button" data-xcal-view="${v.id}" onclick="setCalendarViewMode('${v.id}')" class="apple-seg-btn px-2 py-1 rounded-lg text-[11px] font-semibold whitespace-nowrap shrink-0 cursor-pointer">${v.label}</button>`).join('');
+    topbar.insertBefore(seg, rightSlot);
+
+    const addBtn = document.createElement('button');
+    addBtn.type = 'button';
+    addBtn.setAttribute('onclick', 'openCalendarEventModal(calState.selectedDate)');
+    addBtn.className = 'w-8 h-8 rounded-full inline-flex items-center justify-center bg-[#3E5247] text-[#FFF9F6] hover:bg-[#2F4037] transition cursor-pointer shrink-0';
+    addBtn.title = 'Create event (+)';
+    addBtn.innerHTML = '<i data-lucide="plus" class="w-4 h-4"></i>';
+    rightSlot.appendChild(addBtn);
+  }
+
+  // Re-sync concise vs full month title when shell width changes (e.g. AI drawer open/close)
+  if (typeof ResizeObserver !== 'undefined' && !shell._xcalResizeObs) {
+    let rafId = 0;
+    let lastNarrow = null;
+    shell._xcalResizeObs = new ResizeObserver((entries) => {
+      const w = entries && entries[0] ? entries[0].contentRect.width : shell.clientWidth;
+      const isNarrow = w > 0 && w < 880;
+      if (lastNarrow === isNarrow) return;
+      lastNarrow = isNarrow;
+      if (rafId) cancelAnimationFrame(rafId);
+      rafId = requestAnimationFrame(() => _syncXCalHeaderTitle());
+    });
+    shell._xcalResizeObs.observe(shell);
+  }
+
+  // Hide redundant floating bottom dock on desktop and clean grid bottom gap
+  const dock = shell.querySelector('.xcal-bottom-dock');
+  if (dock) dock.classList.add('md:hidden');
+  const grid = document.getElementById('unifiedCalendarGrid');
+  if (grid) grid.style.marginBottom = '8px';
+}
+
+function _syncXCalHeaderTitle() {
+  const titleEl = document.getElementById('calMonthTitle');
+  if (!titleEl || !calState.month) return;
+  const [year, month] = calState.month.split('-').map(Number);
+  const dtMonth = new Date(year, month - 1, 1);
+  const shell = document.getElementById('xcalShell');
+  const shellW = shell ? shell.clientWidth : window.innerWidth;
+  const drawerOpen = !document.getElementById('aiChatDrawer')?.classList.contains('hidden');
+  const concise = window.innerWidth < 640 || drawerOpen || (shellW > 0 && shellW < 880);
+  const monthFmt = concise ? 'short' : 'long';
+
+  let headerText = dtMonth.toLocaleDateString('en-US', { month: monthFmt, year: 'numeric' });
+  if (calState.viewMode === 'day') {
+    const [dy, dm, dd] = (calState.selectedDate || calState.today).split('-').map(Number);
+    headerText = new Date(dy, (dm || 1) - 1, dd || 1).toLocaleDateString('en-US', { month: monthFmt, day: 'numeric', year: 'numeric' });
+  }
+  titleEl.textContent = headerText;
+  titleEl.className = 'text-base sm:text-xl font-bold text-[#352116] tracking-tight whitespace-nowrap';
 }
 
 function _xcalMonthBannerSvg(year, month) {
@@ -719,15 +827,9 @@ function _xcalLayoutDayEvents(dayEvents, startHour = 0, endHour = 23) {
 }
 
 function renderUnifiedCalendar() {
+  _initXCalAppleChrome();
   const [year, month] = calState.month.split('-').map(Number);
-  const dtMonth = new Date(year, month - 1, 1);
-  let headerText = dtMonth.toLocaleDateString('en-US', { month: 'long', year: 'numeric' });
-  if (calState.viewMode === 'day') {
-    const [dy, dm, dd] = (calState.selectedDate || calState.today).split('-').map(Number);
-    headerText = new Date(dy, (dm || 1) - 1, dd || 1).toLocaleDateString('en-US', { month: 'long', day: 'numeric', year: 'numeric' });
-  }
-  const titleEl = document.getElementById('calMonthTitle');
-  if (titleEl) titleEl.textContent = headerText;
+  _syncXCalHeaderTitle();
 
   const todayCookieEl = document.getElementById('xcalTodayCookieBadge');
   if (todayCookieEl) {
@@ -872,8 +974,8 @@ function renderXCalMonthView(grid, year, month, byDate, holidaysByDate) {
     ].filter(Boolean).join(' ');
 
     const dayBadgeHtml = isToday
-      ? `<button type="button" onclick="openCalendarDayView('${dateIso}', event)" class="xcal-today-cookie cursor-pointer hover:scale-105 transition" title="Open Day view">${_xcalCookieSvg(dayNum)}</button>`
-      : `<button type="button" onclick="openCalendarDayView('${dateIso}', event)" class="inline-flex items-center justify-center w-6 h-6 rounded-full text-xs font-bold ${inMonth ? (isHoliday ? 'text-[#007F73]' : 'text-[#352116]') : 'text-[#9BA09B]'} hover:bg-[#EAE8E2] cursor-pointer transition" title="Open Day view">${dayNum}</button>`;
+      ? `<button type="button" onclick="openCalendarDayView('${dateIso}', event)" class="cursor-pointer hover:scale-105 transition" title="Open Day view">${_xcalCookieSvg(dayNum)}</button>`
+      : `<button type="button" onclick="openCalendarDayView('${dateIso}', event)" class="inline-flex items-center justify-center w-6 h-6 rounded-full text-xs font-semibold tabular-nums ${inMonth ? (isHoliday ? 'text-[#007F73]' : 'text-[#352116]') : 'text-[#9BA09B]'} hover:bg-[#EAE8E2] cursor-pointer transition" title="Open Day view">${dayNum}</button>`;
 
     const MAX_VISIBLE = isHoliday
       ? (dayEvents.length > 1 ? 1 : dayEvents.length)
@@ -887,8 +989,9 @@ function renderXCalMonthView(grid, year, month, byDate, holidaysByDate) {
 
     const chipsHtml = visibleEvents.map(ev => {
       const st = _calBadgeStyle(ev.source);
-      const shortT = _calShortTime(ev.time);
-      return `<button type="button" data-no-ripple="true" data-xcal-ev-id="${_calEsc(ev.id)}" onclick="openCalEventPopover('${_calEsc(ev.id)}', this, event)" class="bui-cal-chip shrink-0 ${st.buiChip}" title="${_calEsc(ev.title)}"><span class="truncate">${shortT ? `<strong class="mr-1 font-semibold">${_calEsc(shortT)}</strong>` : ''}${_calEsc(ev.title)}</span></button>`;
+      const rawShortT = _calShortTime(ev.time);
+      const shortT = rawShortT === '00:00' ? '' : rawShortT;
+      return `<button type="button" data-no-ripple="true" data-xcal-ev-id="${_calEsc(ev.id)}" onclick="openCalEventPopover('${_calEsc(ev.id)}', this, event)" class="bui-cal-chip shrink-0 px-1 sm:px-1.5 text-[9px] sm:text-[10px] ${st.buiChip}" title="${_calEsc(ev.title)}"><span class="truncate block">${shortT ? `<strong class="hidden sm:inline mr-1 font-semibold tabular-nums">${_calEsc(shortT)}</strong>` : ''}${_calEsc(ev.title)}</span></button>`;
     }).join('');
 
     const moreHtml = hiddenCount > 0
@@ -1012,14 +1115,11 @@ function renderXCalScheduleView(container, year, month, byDate, holidaysByDate) 
 
   container.innerHTML = `
     <div class="max-w-4xl mx-auto space-y-4 py-1 px-1">
-      <div class="xcal-month-banner shadow-xs">
-        ${_xcalMonthBannerSvg(year, month)}
-        <div class="relative z-10 h-full flex items-start justify-between p-5 sm:p-6">
-          <span class="px-3.5 py-1.5 rounded-2xl bg-[#FFFDFB]/85 backdrop-blur-sm text-lg sm:text-2xl font-extrabold text-[#1F2923] shadow-2xs">${_calEsc(monthLabel)}</span>
-          <div class="flex items-center gap-1.5">
-            <button type="button" onclick="changeCalendarMonth(-1)" class="w-8 h-8 rounded-full bg-[#FFFDFB]/85 backdrop-blur-sm flex items-center justify-center text-[#1F2923] hover:bg-white shadow-2xs cursor-pointer" title="Previous month">‹</button>
-            <button type="button" onclick="changeCalendarMonth(1)" class="w-8 h-8 rounded-full bg-[#FFFDFB]/85 backdrop-blur-sm flex items-center justify-center text-[#1F2923] hover:bg-white shadow-2xs cursor-pointer" title="Next month">›</button>
-          </div>
+      <div class="sticky top-0 z-10 flex items-center justify-between py-2.5 px-1 border-b border-[#BABDB2]/50 bg-[#FFF9F6]/90 backdrop-blur-md">
+        <span class="text-base sm:text-lg font-semibold text-[#352116] tracking-tight">${_calEsc(monthLabel)}</span>
+        <div class="flex items-center gap-1">
+          <button type="button" onclick="changeCalendarMonth(-1)" class="w-7 h-7 rounded-full border border-[#BABDB2]/70 flex items-center justify-center text-[#352116] hover:bg-[#F2E4DC] cursor-pointer" title="Previous month">‹</button>
+          <button type="button" onclick="changeCalendarMonth(1)" class="w-7 h-7 rounded-full border border-[#BABDB2]/70 flex items-center justify-center text-[#352116] hover:bg-[#F2E4DC] cursor-pointer" title="Next month">›</button>
         </div>
       </div>
       ${bodyHtml}
@@ -1291,6 +1391,12 @@ function _syncCalViewModeUI() {
   document.querySelectorAll('[data-xcal-view]').forEach((btn) => {
     const active = btn.getAttribute('data-xcal-view') === calState.viewMode;
     btn.classList.toggle('is-active', active);
+    if (btn.classList.contains('apple-seg-btn')) {
+      btn.classList.toggle('bg-[#FFF9F6]', active);
+      btn.classList.toggle('text-[#352116]', active);
+      btn.classList.toggle('shadow-2xs', active);
+      btn.classList.toggle('text-[#6F7C6B]', !active);
+    }
   });
 }
 
@@ -1324,7 +1430,7 @@ function renderCalSidebarMiniCalendar(year, month, byDate, holidaysByDate) {
     const hasEv = (byDate[iso] || []).length > 0 || (holidaysByDate[iso] || []).length > 0;
     if (isToday) {
       cells.push(`
-        <button type="button" onclick="selectCalendarDay('${iso}'); toggleXCalMonthDrawer(false);" class="xcal-today-cookie mx-auto cursor-pointer hover:scale-105 transition">
+        <button type="button" onclick="selectCalendarDay('${iso}'); toggleXCalMonthDrawer(false);" class="mx-auto cursor-pointer hover:scale-105 transition">
           ${_xcalCookieSvg(d)}
         </button>
       `);
@@ -1353,31 +1459,44 @@ async function loadDebts() {
     const s = data.summary || {};
     const fmt = (n) => `${Math.round(Number(n || 0)).toLocaleString('vi-VN')} ₫`;
     if (sumEl) {
-      sumEl.textContent = `Owed to you: ${fmt(s.owed_to_me)} • You owe: ${fmt(s.i_owe)} • Open: ${s.open_count || 0}`;
+      sumEl.className = 'flex flex-wrap gap-2 text-[11px] font-semibold text-[#6F7C6B] tabular-nums';
+      sumEl.innerHTML = `
+        <span class="apple-badge-calm px-2 py-0.5 rounded-full bg-[#EEF1ED] text-[#3E5247]">Owed: ${fmt(s.owed_to_me)}</span>
+        <span class="apple-badge-calm px-2 py-0.5 rounded-full bg-[#FCEEED] text-[#C25E3A]">Owe: ${fmt(s.i_owe)}</span>
+        <span class="apple-badge-calm px-2 py-0.5 rounded-full bg-[#F2E4DC]/70 text-[#352116]">Open: ${s.open_count || 0}</span>
+      `;
     }
     const items = data.items || [];
     if (!items.length) {
-      listEl.innerHTML = '<div class="text-xs text-[#6F7C6B] py-1 sm:col-span-2">No debts recorded yet.</div>';
+      listEl.innerHTML = '<div class="text-xs text-[#9BA59D] py-3 text-center sm:col-span-2">No debts recorded yet.</div>';
       return;
     }
+    listEl.className = 'apple-inset-group divide-y divide-[#BABDB2]/40 rounded-2xl border border-[#BABDB2]/60 bg-[#FFF0E9]/30 overflow-hidden';
     listEl.innerHTML = items.map(d => {
       const isOwedToMe = d.direction === 'owed_to_me';
       const settled = d.status === 'settled';
-      const badgeCls = settled ? 'bg-[#F2E4DC] text-[#6F7C6B]' : (isOwedToMe ? 'bg-[#EEF1ED] text-[#3E5247]' : 'bg-[#FCEEED] text-[#D05D0A]');
+      const badgeCls = settled ? 'bg-[#F2E4DC] text-[#6F7C6B]' : (isOwedToMe ? 'bg-[#EEF1ED] text-[#3E5247]' : 'bg-[#FCEEED] text-[#C25E3A]');
       const dirTxt = isOwedToMe ? 'Owes you' : 'You owe';
       return `
-        <div class="p-3 rounded-xl border border-[#BABDB2]/80 bg-[#FFF0E9]/60 space-y-1.5 ${settled ? 'opacity-60' : ''}">
-          <div class="flex items-center justify-between gap-2">
-            <span class="text-xs font-extrabold text-[#352116] truncate">${_calEsc(d.person)}</span>
-            <span class="px-2 py-0.5 rounded-md text-[10px] font-bold ${badgeCls}">${settled ? 'Settled' : dirTxt}</span>
+        <details class="apple-inset-row group px-3 py-2.5 ${settled ? 'opacity-60' : ''}">
+          <summary class="flex items-center justify-between gap-2 cursor-pointer list-none select-none">
+            <div class="flex items-center gap-2 min-w-0">
+              <span class="text-xs font-semibold text-[#352116] truncate">${_calEsc(d.person)}</span>
+              <span class="apple-badge-calm px-2 py-0.5 rounded-full text-[10px] font-semibold shrink-0 ${badgeCls}">${settled ? 'Settled' : dirTxt}</span>
+            </div>
+            <div class="flex items-center gap-2 shrink-0">
+              <span class="text-xs font-bold tabular-nums ${isOwedToMe ? 'text-[#3E5247]' : 'text-[#C25E3A]'}">${fmt(d.amount)}</span>
+              <span class="text-[10px] text-[#6F7C6B] group-open:rotate-90 transition-transform">›</span>
+            </div>
+          </summary>
+          <div class="apple-inset-detail mt-2 pt-2 border-t border-[#BABDB2]/35 flex flex-wrap items-center justify-between gap-2 text-[11px] text-[#6F7C6B]">
+            <span class="truncate tabular-nums">${_calEsc(d.note || 'No note')}${d.due_date ? ' · Due ' + d.due_date : ''}</span>
+            <div class="flex items-center gap-1.5 shrink-0">
+              <button type="button" onclick="toggleSettleDebt(${d.id})" class="px-2.5 py-1 rounded-lg bg-[#FFF9F6] border border-[#BABDB2] text-[10px] font-semibold text-[#3E5247] hover:bg-[#EEF1ED] cursor-pointer">${settled ? 'Reopen' : 'Mark Settled'}</button>
+              <button type="button" onclick="deleteDebt(${d.id})" class="px-2.5 py-1 rounded-lg bg-[#FFF9F6] border border-[#BABDB2] text-[10px] font-semibold text-[#C25E3A] hover:bg-[#FCEEED] cursor-pointer">Delete</button>
+            </div>
           </div>
-          <div class="text-sm font-black tabular-nums ${isOwedToMe ? 'text-[#3E5247]' : 'text-[#D05D0A]'}">${fmt(d.amount)}</div>
-          ${d.note || d.due_date ? `<div class="text-[11px] text-[#6F7C6B] truncate">${_calEsc(d.note)}${d.due_date ? ' • Due ' + d.due_date : ''}</div>` : ''}
-          <div class="flex items-center justify-end gap-1.5 pt-1">
-            <button type="button" onclick="toggleSettleDebt(${d.id})" class="px-2 py-0.5 rounded-lg bg-[#FFF9F6] border border-[#BABDB2] text-[10px] font-bold text-[#3E5247] cursor-pointer">${settled ? 'Reopen' : '✓ Settled'}</button>
-            <button type="button" onclick="deleteDebt(${d.id})" class="px-2 py-0.5 rounded-lg bg-[#FFF9F6] border border-[#BABDB2] text-[10px] font-bold text-[#D05D0A] cursor-pointer">✕</button>
-          </div>
-        </div>
+        </details>
       `;
     }).join('');
   } catch (e) {
@@ -1549,30 +1668,64 @@ async function deleteAiMemory(id) {
   }
 }
 
-// ================= STUDIO DARK MODE WITH RADIAL REVEAL =================
+// ================= STUDIO DARK MODE WITH RADIAL REVEAL & OS AUTO =================
+function _resolveEffectiveDark(mode) {
+  if (mode === 'warm-dark' || mode === 'dark') return true;
+  if (mode === 'light') return false;
+  return typeof window.matchMedia === 'function' && window.matchMedia('(prefers-color-scheme: dark)').matches;
+}
+
+function _getSavedThemeMode() {
+  try {
+    const v = localStorage.getItem('lh_theme');
+    if (v === 'warm-dark' || v === 'dark') return 'dark';
+    if (v === 'light') return 'light';
+    return 'auto';
+  } catch (_) {
+    return 'light';
+  }
+}
+
 function _syncThemeColorMeta(isDark) {
   const meta = document.querySelector('meta[name="theme-color"]');
   if (meta) meta.setAttribute('content', isDark ? '#0F1110' : '#ECEAE4');
 }
 
-function _syncSettingsThemeButton(isDark) {
+function _syncSettingsThemeButton(isDark, modeOverride) {
+  const mode = modeOverride || _getSavedThemeMode();
   const icon = document.getElementById('settingsThemeIcon');
   const label = document.getElementById('settingsThemeLabel');
-  if (icon) icon.textContent = isDark ? '☀️' : '🌙';
-  if (label) label.textContent = isDark ? 'Light Mode' : 'Dark Mode';
+  const lucideName = mode === 'auto' ? 'monitor' : (isDark ? 'moon' : 'sun');
+  if (icon) {
+    icon.innerHTML = `<i data-lucide="${lucideName}" class="w-3.5 h-3.5"></i>`;
+    if (window.lucide && icon.parentElement) lucide.createIcons({ root: icon.parentElement });
+  }
+  if (label) {
+    label.textContent = mode === 'auto' ? 'Auto (OS)' : (isDark ? 'Dark Mode' : 'Light Mode');
+  }
+  const legacyBtn = document.getElementById('themeToggleBtn');
+  if (legacyBtn) {
+    legacyBtn.innerHTML = `<i data-lucide="${lucideName}" class="w-4 h-4"></i>`;
+    if (window.lucide) lucide.createIcons({ root: legacyBtn });
+  }
 }
 
-function _applyThemeToggleDom() {
-  const isDark = document.documentElement.classList.toggle('warm-dark');
-  localStorage.setItem('lh_theme', isDark ? 'warm-dark' : 'light');
+function _applyThemeMode(mode) {
+  const isDark = _resolveEffectiveDark(mode);
+  document.documentElement.classList.toggle('warm-dark', isDark);
+  document.documentElement.classList.toggle('dark', isDark);
+  try {
+    localStorage.setItem('lh_theme', mode === 'dark' ? 'warm-dark' : mode);
+  } catch (_) {}
   _syncThemeColorMeta(isDark);
-  const legacyBtn = document.getElementById('themeToggleBtn');
-  if (legacyBtn) legacyBtn.textContent = isDark ? '☀️' : '🌙';
-  _syncSettingsThemeButton(isDark);
-  window.dispatchEvent(new CustomEvent('lh:themechange', { detail: { isDark } }));
+  _syncSettingsThemeButton(isDark, mode);
+  window.dispatchEvent(new CustomEvent('lh:themechange', { detail: { isDark, mode } }));
 }
 
 function toggleWarmDarkMode(ev) {
+  const curMode = _getSavedThemeMode();
+  const nextMode = curMode === 'light' ? 'dark' : (curMode === 'dark' ? 'auto' : 'light');
+
   let x = window.innerWidth - 36;
   let y = 28;
   const btn = document.getElementById('settingsThemeToggleBtn') || document.getElementById('themeToggleBtn');
@@ -1591,16 +1744,24 @@ function toggleWarmDarkMode(ev) {
 
   const reduced = typeof window.matchMedia === 'function' && window.matchMedia('(prefers-reduced-motion: reduce)').matches;
   if (!reduced && typeof document.startViewTransition === 'function') {
-    document.startViewTransition(() => _applyThemeToggleDom());
+    document.startViewTransition(() => _applyThemeMode(nextMode));
   } else {
-    _applyThemeToggleDom();
+    _applyThemeMode(nextMode);
   }
 }
 
 document.addEventListener('DOMContentLoaded', () => {
-  const isDark = document.documentElement.classList.contains('warm-dark');
+  const mode = _getSavedThemeMode();
+  const isDark = _resolveEffectiveDark(mode);
+  document.documentElement.classList.toggle('warm-dark', isDark);
+  document.documentElement.classList.toggle('dark', isDark);
   _syncThemeColorMeta(isDark);
-  const legacyBtn = document.getElementById('themeToggleBtn');
-  if (legacyBtn) legacyBtn.textContent = isDark ? '☀️' : '🌙';
-  _syncSettingsThemeButton(isDark);
+  _syncSettingsThemeButton(isDark, mode);
+  if (typeof window.matchMedia === 'function') {
+    const mq = window.matchMedia('(prefers-color-scheme: dark)');
+    const onOsChange = () => {
+      if (_getSavedThemeMode() === 'auto') _applyThemeMode('auto');
+    };
+    if (typeof mq.addEventListener === 'function') mq.addEventListener('change', onOsChange);
+  }
 });

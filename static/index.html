@@ -19,7 +19,7 @@
   <script src="/static/vendor/tailwind.min.js"></script>
   <script>
     tailwind.config = {
-      darkMode: 'class',
+      darkMode: ['class', '.warm-dark'],
       theme: {
         extend: {
           colors: {
@@ -49,8 +49,8 @@
             }
           },
           fontFamily: {
-            sans: ['"Inter"', '"Segoe UI"', 'system-ui', '-apple-system', 'sans-serif'],
-            serif: ['"Inter"', '"Segoe UI"', 'system-ui', '-apple-system', 'sans-serif']
+            sans: ['-apple-system', 'BlinkMacSystemFont', '"SF Pro Text"', '"SF Pro Display"', '"Inter"', '"Segoe UI"', 'system-ui', 'sans-serif'],
+            serif: ['-apple-system', 'BlinkMacSystemFont', '"SF Pro Text"', '"SF Pro Display"', '"Inter"', '"Segoe UI"', 'system-ui', 'sans-serif']
           }
         }
       }
@@ -61,13 +61,13 @@
   <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700;800&subset=vietnamese&display=swap" rel="stylesheet">
   <script src="/static/vendor/chart.min.js"></script>
   <script>
-    window.APP_FONT_FAMILY = "'Inter', 'Segoe UI', system-ui, -apple-system, sans-serif";
+    window.APP_FONT_FAMILY = "-apple-system, BlinkMacSystemFont, 'SF Pro Text', 'SF Pro Display', 'Inter', 'Segoe UI', system-ui, sans-serif";
     if (typeof Chart !== 'undefined' && Chart.defaults) {
       Chart.defaults.font.family = window.APP_FONT_FAMILY;
     }
   </script>
   <script src="/static/vendor/lucide.min.js"></script>
-  <link rel="stylesheet" href="/static/css/style.css?v=2.105.0">
+  <link rel="stylesheet" href="/static/css/style.css?v=2.106.0">
   <style>
     /* Video-Matched Dark Mode base & Zero-Flash PIN Prelock */
     html.warm-dark body { background-color: #0F1110 !important; color: #F4F5F3 !important; }
@@ -91,13 +91,6 @@
     html.pin-prelocked.warm-dark #pinLockOverlay {
       background-color: #0F1110 !important;
     }
-    .otp { --otp-slab: #FFFFFF; --otp-ink: #17181A; position: relative; display: grid; place-items: center; }
-    html.warm-dark .otp { --otp-slab: #262626; --otp-ink: #FFFFFF; }
-    .otp-scale { transform: scale(1.16); transform-origin: center; }
-    @media (min-width: 640px) { .otp-scale { transform: scale(1.3); } }
-    .otp-row { position: relative; width: 251px; height: 44px; }
-    .otp-goo { position: absolute; inset: 0; }
-    .otp-cell { position: absolute; left: 0; top: 0; height: 100%; width: 36px; border-radius: 12px; background: var(--otp-slab); }
   </style>
   <script>
     (function () {
@@ -118,115 +111,95 @@
   <!-- ================= APP WRAPPER WITH LEFT SIDEBAR ================= -->
   <div class="flex h-screen h-[100dvh] overflow-hidden bg-[#FFF0E9]">
 
-    <!-- ================= LEFT NAVIGATION SIDEBAR (Static Curved-Notch Soft Capsule Dock) ================= -->
+    <!-- ================= LEFT NAVIGATION SIDEBAR (Apple Frosted Capsule Dock) ================= -->
     <aside id="appSidebar" class="soft-capsule-rail shrink-0 select-none z-50 hidden md:flex items-center relative">
-      <!-- Dynamic SVG Canvas for Concave Capsule Notch -->
-      <svg id="sidebarWaveSvg" class="sidebar-wave-svg pointer-events-none" aria-hidden="true">
-        <defs>
-          <filter id="capsuleSoftShadow" x="-30%" y="-10%" width="180%" height="120%">
-            <feDropShadow dx="0" dy="4" stdDeviation="6" flood-color="#000000" flood-opacity="0.07" />
-          </filter>
-        </defs>
-        <path id="sidebarCapsulePath" class="sidebar-capsule-svg-fill" filter="url(#capsuleSoftShadow)" />
-      </svg>
-
-      <div id="sidebarCapsuleInner" class="sidebar-dock-stack relative z-10 flex flex-col items-center">
-        <nav class="sidebar-nav-list flex flex-col items-center relative select-none">
+      <div id="sidebarCapsuleInner" class="sidebar-dock-stack material-chrome relative z-10 flex flex-col items-center rounded-[24px] py-2.5 px-1.5 border border-black/[0.06] dark:border-white/[0.08] shadow-sm">
+        <nav class="sidebar-nav-list flex flex-col items-center relative select-none" aria-label="Primary rail">
           <div id="sidebarNavPill" class="hidden" aria-hidden="true"></div>
-          <button onclick="switchLifeTab('dashboard')" id="navTabDashboard" data-tooltip="Overview" aria-label="Overview" class="sidebar-dock-btn sidebar-tab-active tap-spring">
+          <button onclick="switchLifeTab('dashboard')" id="navTabDashboard" title="Overview" data-tooltip="Overview" aria-label="Overview" class="sidebar-dock-btn sidebar-tab-active tap-spring">
             <i data-lucide="home" class="w-[18px] h-[18px]"></i>
             <span class="hidden" id="sidebarDashBadge">Live</span>
           </button>
 
           <div class="sidebar-dock-divider" aria-hidden="true"></div>
 
-          <button onclick="switchLifeTab('finance')" id="navTabFinance" data-tooltip="Finance" aria-label="Finance" class="sidebar-dock-btn sidebar-tab-idle tap-spring">
+          <button onclick="switchLifeTab('finance')" id="navTabFinance" title="Finance" data-tooltip="Finance" aria-label="Finance" class="sidebar-dock-btn sidebar-tab-idle tap-spring">
             <i data-lucide="wallet" class="w-[18px] h-[18px]"></i>
           </button>
 
-          <button onclick="switchLifeTab('subscriptions')" id="navTabSubscriptions" data-tooltip="Subscriptions" aria-label="Subscriptions" class="sidebar-dock-btn sidebar-tab-idle tap-spring">
+          <button onclick="switchLifeTab('subscriptions')" id="navTabSubscriptions" title="Subscriptions" data-tooltip="Subscriptions" aria-label="Subscriptions" class="sidebar-dock-btn sidebar-tab-idle tap-spring">
             <i data-lucide="repeat" class="w-[18px] h-[18px]"></i>
           </button>
 
-          <button onclick="switchLifeTab('calendar')" id="navTabCalendar" data-tooltip="Calendar" aria-label="Calendar" class="sidebar-dock-btn sidebar-tab-idle tap-spring">
+          <button onclick="switchLifeTab('calendar')" id="navTabCalendar" title="Calendar" data-tooltip="Calendar" aria-label="Calendar" class="sidebar-dock-btn sidebar-tab-idle tap-spring">
             <i data-lucide="calendar-days" class="w-[18px] h-[18px]"></i>
           </button>
 
-          <button onclick="switchLifeTab('todos')" id="navTabTodos" data-tooltip="Planner" aria-label="Planner" class="sidebar-dock-btn sidebar-tab-idle tap-spring">
+          <button onclick="switchLifeTab('todos')" id="navTabTodos" title="Planner" data-tooltip="Planner" aria-label="Planner" class="sidebar-dock-btn sidebar-tab-idle tap-spring">
             <i data-lucide="check-square" class="w-[18px] h-[18px]"></i>
             <span class="hidden" id="sidebarTodosBadge">0</span>
           </button>
 
-          <button onclick="switchLifeTab('routes')" id="navTabRoutes" data-tooltip="Routes" aria-label="Routes" class="sidebar-dock-btn sidebar-tab-idle tap-spring">
+          <button onclick="switchLifeTab('routes')" id="navTabRoutes" title="Routes" data-tooltip="Routes" aria-label="Routes" class="sidebar-dock-btn sidebar-tab-idle tap-spring">
             <i data-lucide="map-pin" class="w-[18px] h-[18px]"></i>
           </button>
 
-          <button onclick="switchLifeTab('health')" id="navTabHealth" data-tooltip="Health" aria-label="Health" class="sidebar-dock-btn sidebar-tab-idle tap-spring">
+          <button onclick="switchLifeTab('health')" id="navTabHealth" title="Health" data-tooltip="Health" aria-label="Health" class="sidebar-dock-btn sidebar-tab-idle tap-spring">
             <i data-lucide="heart-pulse" class="w-[18px] h-[18px]"></i>
           </button>
 
-          <button onclick="switchLifeTab('study')" id="navTabStudy" data-tooltip="HUST" aria-label="HUST" class="sidebar-dock-btn sidebar-tab-idle tap-spring">
+          <button onclick="switchLifeTab('study')" id="navTabStudy" title="HUST" data-tooltip="HUST" aria-label="HUST" class="sidebar-dock-btn sidebar-tab-idle tap-spring">
             <i data-lucide="graduation-cap" class="w-[18px] h-[18px]"></i>
           </button>
 
-          <button onclick="switchLifeTab('english')" id="navTabEnglish" data-tooltip="English" aria-label="English" class="sidebar-dock-btn sidebar-tab-idle tap-spring">
+          <button onclick="switchLifeTab('english')" id="navTabEnglish" title="English" data-tooltip="English" aria-label="English" class="sidebar-dock-btn sidebar-tab-idle tap-spring">
             <i data-lucide="mic" class="w-[18px] h-[18px]"></i>
           </button>
 
-          <button onclick="switchLifeTab('journal')" id="navTabJournal" data-tooltip="Journal" aria-label="Journal" class="sidebar-dock-btn sidebar-tab-idle tap-spring">
+          <button onclick="switchLifeTab('journal')" id="navTabJournal" title="Journal" data-tooltip="Journal" aria-label="Journal" class="sidebar-dock-btn sidebar-tab-idle tap-spring">
             <i data-lucide="book-open" class="w-[18px] h-[18px]"></i>
           </button>
 
           <div class="sidebar-dock-divider" aria-hidden="true"></div>
 
-          <button onclick="openSettingsModal()" id="sidebarSettingsBtn" data-tooltip="Settings" aria-label="Settings" class="sidebar-dock-btn sidebar-tab-idle tap-spring">
+          <button onclick="openSettingsModal()" id="sidebarSettingsBtn" title="Settings" data-tooltip="Settings" aria-label="Settings" class="sidebar-dock-btn sidebar-tab-idle tap-spring">
             <i data-lucide="settings" class="w-[18px] h-[18px]"></i>
           </button>
 
-          <button id="sidebarLockBtn" onclick="lockAppNow()" data-tooltip="Lock App" aria-label="Lock App" class="hidden sidebar-dock-btn sidebar-tab-idle tap-spring">
+          <button id="sidebarLockBtn" onclick="lockAppNow()" title="Lock App" data-tooltip="Lock App" aria-label="Lock App" class="hidden sidebar-dock-btn sidebar-tab-idle tap-spring">
             <i data-lucide="lock" class="w-[18px] h-[18px]"></i>
           </button>
         </nav>
       </div>
     </aside>
 
-    <!-- ================= RIGHT MAIN SHELL (Unified Rounded Soft UI Card + Seamless SVG Wave Clip) ================= -->
+    <!-- ================= RIGHT MAIN SHELL ================= -->
     <div id="rightMainShell" class="right-main-card flex-1 flex flex-col min-w-0 h-full relative">
-      <svg id="rightShellOverlaySvg" class="right-shell-overlay-svg pointer-events-none hidden md:block" aria-hidden="true">
-        <defs>
-          <clipPath id="rightShellClip" clipPathUnits="userSpaceOnUse">
-            <path id="rightShellClipPath" />
-          </clipPath>
-        </defs>
-        <path id="rightShellBorderPath" class="sidebar-rail-line-stroke" fill="none" />
-      </svg>
       <div id="rightMainClipHost" class="right-main-clip-host flex-1 flex flex-col min-w-0 h-full overflow-hidden">
 
-      <!-- TOP HEADER -->
-      <header class="app-top-header shrink-0 bg-[#FFF9F6]/95 backdrop-blur-md border-b border-[#BABDB2] z-30 shadow-xs max-w-full">
-        <div class="max-w-[1560px] mx-auto px-3 sm:px-8 lg:px-10 min-h-[3.75rem] py-2 flex items-center justify-between gap-2 sm:gap-3 w-full">
+      <!-- TOP HEADER (52px Frosted Chrome) -->
+      <header class="app-top-header material-chrome shrink-0 border-b border-black/[0.06] dark:border-white/[0.08] z-30 max-w-full">
+        <div class="max-w-[1560px] mx-auto px-3 sm:px-8 lg:px-10 h-[52px] flex items-center justify-between gap-2 sm:gap-3 w-full">
           
           <!-- Breadcrumb / Section Title -->
-          <div class="flex items-center gap-2 min-w-0 flex-1">
-            <h1 id="pageTitle" class="font-extrabold text-xl sm:text-2xl tracking-tight text-[#3E5247] truncate">Overview</h1>
+          <div class="flex items-center gap-2 min-w-[96px] sm:min-w-0 flex-1">
+            <h1 id="pageTitle" class="font-semibold text-lg sm:text-xl tracking-tight text-[#111312] dark:text-[#F4F5F3] truncate">Overview</h1>
           </div>
 
           <!-- Dynamic Controls based on active tab -->
-          <div class="flex items-center gap-1.5 sm:gap-2 shrink-0">
-            <!-- Global Command Palette Trigger (shadcn Cmd+K) -->
-            <button type="button" onclick="openCommandPalette()" class="sc-cmd-trigger" title="Command Palette (Ctrl+K)">
+          <div class="flex items-center gap-1 sm:gap-2 shrink-0">
+            <!-- Quiet Realtime Sync Status Dot -->
+            <button type="button" id="liveSyncStatus" onclick="if (typeof autoCloudSync === 'function') autoCloudSync(false)" title="Sync status" aria-label="Sync status" class="hidden sm:inline-flex items-center gap-1.5 h-8 px-2 rounded-xl hover:bg-black/[0.04] dark:hover:bg-white/[0.06] transition cursor-pointer shrink-0">
+              <span id="syncPulseDot" class="w-2 h-2 rounded-full bg-[#526F5D] dark:bg-[#639278] transition-colors"></span>
+              <i id="liveSyncCloudIcon" data-lucide="cloud" class="w-3.5 h-3.5 text-[#6E726E] hidden md:inline-block"></i>
+            </button>
+
+            <!-- Global Command Palette Trigger (Spotlight Cmd+K) -->
+            <button type="button" id="headerCmdTrigger" onclick="openCommandPalette()" class="sc-cmd-trigger px-2 sm:px-2.5" title="Spotlight Search (Cmd+K / Ctrl+K)" aria-label="Search">
               <i data-lucide="search" class="w-3.5 h-3.5 shrink-0"></i>
               <span class="hidden lg:inline">Quick jump...</span>
-              <span class="sc-kbd">Ctrl K</span>
+              <span id="headerCmdKbd" class="sc-kbd hidden sm:inline-flex">Ctrl K</span>
             </button>
-            
-            <!-- 0. Dashboard Tab Controls -->
-            <div id="headerDashboardControls" class="hidden flex items-center gap-2">
-              <span class="hidden md:inline-flex items-center gap-1.5 text-xs font-semibold px-2.5 sm:px-3 py-1.5 rounded-xl bg-[#F2E4DC] text-[#3E5247] border border-[#BABDB2]">
-                <i data-lucide="sparkles" class="w-3.5 h-3.5 text-[#E7A366]"></i>
-                <span id="dashHeaderDate">Monday, 11/02/2026</span>
-              </span>
-            </div>
 
             <!-- 1. Finance Tab Controls -->
             <div id="headerFinanceControls" class="hidden flex items-center gap-1.5 relative">
@@ -254,7 +227,7 @@
 
             <!-- 2. Planner (Todos + Habits) Tab Controls (Desktop/iPad) -->
             <div id="headerTodosControls" class="hidden flex items-center gap-2">
-              <button onclick="openTodoModal()" id="headerBtnNewTodo" class="soft-cta-btn animate-shine hidden md:inline-flex items-center gap-1.5 text-xs font-bold px-3 py-1.5 sm:px-3.5 sm:py-2 rounded-xl bg-[#3E5247] text-[#FFF9F6] hover:bg-[#2F4037] shadow-sm transition cursor-pointer tap-spring">
+              <button onclick="openTodoModal()" id="headerBtnNewTodo" class="soft-cta-btn hidden md:inline-flex items-center gap-1.5 text-xs font-semibold px-3 py-1.5 rounded-xl bg-[#526F5D] text-white hover:bg-[#425B4C] transition cursor-pointer tap-spring">
                 <i data-lucide="plus" class="w-4 h-4"></i>
                 <span class="hidden sm:inline">New Task</span>
               </button>
@@ -274,7 +247,7 @@
                   <i data-lucide="chevron-right" class="w-4 h-4"></i>
                 </button>
               </div>
-              <button onclick="quickAddHabit()" id="headerBtnNewHabit" class="soft-cta-btn animate-shine hidden items-center gap-1.5 text-xs font-bold px-3 py-1.5 sm:px-3.5 sm:py-2 rounded-xl bg-[#3E5247] text-[#FFF9F6] hover:bg-[#2F4037] shadow-sm transition cursor-pointer tap-spring">
+              <button onclick="quickAddHabit()" id="headerBtnNewHabit" class="soft-cta-btn hidden items-center gap-1.5 text-xs font-semibold px-3 py-1.5 rounded-xl bg-[#526F5D] text-white hover:bg-[#425B4C] transition cursor-pointer tap-spring">
                 <i data-lucide="plus" class="w-4 h-4"></i>
                 <span class="hidden sm:inline">New Habit</span>
               </button>
@@ -293,11 +266,11 @@
             </div>
 
             <!-- 5. Calendar Tab Header Controls (Feed Filter + Google Sync) -->
-            <div id="headerCalendarControls" class="hidden flex items-center gap-2 flex-wrap sm:flex-nowrap">
+            <div id="headerCalendarControls" class="hidden flex items-center gap-1 sm:gap-2 flex-nowrap">
               <div class="relative shrink-0" id="calFeedMenuWrap">
-                <button type="button" onclick="toggleCalFeedMenu()" class="bui-cal-ctrl-btn inline-flex items-center gap-1.5 px-3 text-xs font-bold text-[#352116] cursor-pointer whitespace-nowrap" title="Filter calendar sources">
+                <button type="button" onclick="toggleCalFeedMenu()" class="bui-cal-ctrl-btn inline-flex items-center gap-1.5 px-2 sm:px-3 text-xs font-bold text-[#352116] cursor-pointer whitespace-nowrap" title="Filter calendar sources" aria-label="Filter calendar sources">
                   <i data-lucide="sliders-horizontal" class="w-3.5 h-3.5 text-[#6F7C6B]"></i>
-                  <span>Sources</span>
+                  <span class="hidden sm:inline">Sources</span>
                   <span id="calFeedActiveDot" class="hidden w-1.5 h-1.5 rounded-full bg-[#3E5247]"></span>
                 </button>
                 <div id="calFeedDropdown" class="bui-cal-dropdown hidden right-0 w-[210px] space-y-1" role="menu">
@@ -319,7 +292,7 @@
                 </div>
               </div>
 
-              <button type="button" id="calSyncBtn" onclick="syncCalendarNow()" class="bui-cal-ctrl-btn inline-flex items-center gap-1.5 px-3 text-xs font-semibold text-[#352116] cursor-pointer whitespace-nowrap" title="Sync Google Calendar">
+              <button type="button" id="calSyncBtn" onclick="syncCalendarNow()" class="bui-cal-ctrl-btn inline-flex items-center gap-1.5 px-2 sm:px-3 text-xs font-semibold text-[#352116] cursor-pointer whitespace-nowrap" title="Sync Google Calendar" aria-label="Sync Google Calendar">
                 <i data-lucide="refresh-cw" class="w-3.5 h-3.5 text-[#3E5247]"></i>
                 <span id="calGoogleStatusBadge" class="hidden sm:inline">Sync</span>
               </button>
@@ -360,8 +333,8 @@
               <i data-lucide="settings" class="w-4 h-4"></i>
             </button>
 
-            <!-- Right-Side AI Chat Drawer Toggle (Bencho Eye Tracker - Enlarged 2x) -->
-            <button id="aiChatToggleBtn" onclick="toggleAiChatDrawer()" title="Tiểu Cường — Trợ lý AI" aria-label="Tiểu Cường — Trợ lý AI" class="eyt-btn w-12 h-12 sm:w-16 sm:h-16 rounded-[18px] border border-[#BABDB2] flex items-center justify-center transition cursor-pointer shadow-xs tap-spring shrink-0 overflow-hidden">
+            <!-- Right-Side AI Chat Drawer Toggle (36px Apple Squircle) -->
+            <button id="aiChatToggleBtn" onclick="toggleAiChatDrawer()" title="Tiểu Cường — Trợ lý AI" aria-label="Tiểu Cường — Trợ lý AI" class="eyt-btn w-9 h-9 rounded-xl border border-black/[0.08] dark:border-white/[0.1] flex items-center justify-center transition cursor-pointer tap-spring shrink-0 overflow-hidden">
               <svg class="eyt-ball w-full h-full" viewBox="0 0 100 100" aria-hidden="true">
                 <defs>
                   <clipPath id="aiEyeCubeClip">
@@ -392,56 +365,57 @@
         <!-- ================= SECTION 0: DASHBOARD / OVERVIEW ================= -->
         <section id="section-dashboard" class="space-y-6">
 
-          <!-- 1. Hero Greeting & 5 Pulse Cards -->
-          <div class="bg-[#FFF9F6] p-5 sm:p-6 rounded-3xl border border-[#BABDB2] shadow-xs relative overflow-hidden">
-            <div class="relative z-10 flex flex-col xl:flex-row xl:items-center xl:justify-between gap-5">
-              <div class="flex flex-col justify-between gap-1.5 xl:max-w-[300px] shrink-0">
-                <span class="text-xs font-semibold text-[#6E726E] tracking-tight" id="dashHeroDate">Monday, 11/02/2026</span>
-                <h2 class="text-2xl sm:text-[28px] font-extrabold text-[#352116] tracking-tight leading-tight" id="dashHeroGreeting">Welcome back</h2>
-                <p class="text-xs text-[#6E726E] leading-relaxed italic mt-0.5" id="dashHeroQuote"></p>
-                <div class="pt-1.5">
-                  <button type="button" id="dashWeeklyReviewBtn" onclick="generateWeeklyAiReview()" class="soft-cta-btn inline-flex items-center gap-1.5 px-3 py-1.5 rounded-full text-xs font-bold shadow-2xs transition cursor-pointer tap-spring">
-                    <i data-lucide="sparkles" class="w-3.5 h-3.5"></i>
-                    <span>AI Review</span>
-                  </button>
-                </div>
+          <!-- 1. Hero Greeting & 5 Pulse Cards (Borderless Apple Bento Header) -->
+          <div class="space-y-4">
+            <div class="flex flex-col sm:flex-row sm:items-end sm:justify-between gap-3 px-0.5">
+              <div class="flex flex-col gap-1 min-w-0">
+                <span class="text-xs font-medium text-[#6E726E] tracking-tight" id="dashHeroDate">Monday, 11/02/2026</span>
+                <h2 class="text-2xl sm:text-[28px] font-semibold text-[#111312] dark:text-[#F4F5F3] tracking-tight leading-tight" id="dashHeroGreeting">Welcome back</h2>
+                <p class="text-xs text-[#6E726E] leading-relaxed italic mt-0.5 truncate" id="dashHeroQuote"></p>
+              </div>
+              <div class="shrink-0">
+                <button type="button" id="dashWeeklyReviewBtn" onclick="generateWeeklyAiReview()" class="soft-cta-btn inline-flex items-center gap-1.5 px-3.5 py-1.5 rounded-full text-xs font-semibold transition cursor-pointer tap-spring">
+                  <i data-lucide="sparkles" class="w-3.5 h-3.5"></i>
+                  <span>AI Review</span>
+                </button>
+              </div>
+            </div>
+
+            <!-- 5 Quick Pulse Metric Tiles (Calm Tinted Bento Strip) -->
+            <div class="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-5 gap-3 min-w-0">
+              <!-- Finance pulse (full-width on 2-col mobile so VND never truncates) -->
+              <div role="button" tabindex="0" onkeydown="if(event.key==='Enter'||event.key===' '){event.preventDefault();this.click();}" onclick="switchLifeTab('finance')" class="col-span-2 sm:col-span-1 bg-[#FAF9F6] dark:bg-white/[0.04] hover:bg-white dark:hover:bg-white/[0.07] p-4 min-h-[104px] rounded-[18px] border border-black/[0.06] dark:border-white/[0.08] cursor-pointer transition flex flex-col justify-between min-w-0">
+                <div class="text-xs font-semibold text-[#6E726E]">Balance</div>
+                <div class="text-[clamp(1.05rem,2.4vw,1.3rem)] font-semibold tracking-tight text-[#111312] dark:text-[#F4F5F3] mt-1.5 whitespace-nowrap tabular-nums" id="dashPulseBalance">0 ₫</div>
+                <span id="dashPulseExpenseSub" class="text-[11px] font-medium text-[#6E726E] mt-1 truncate tabular-nums">Monthly cashflow</span>
               </div>
 
-              <!-- 5 Quick Pulse Metric Pills (Clean, No Icons, Larger Typography) -->
-              <div class="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-5 gap-3 flex-1 min-w-0">
-                <!-- Finance pulse -->
-                <div role="button" tabindex="0" onkeydown="if(event.key==='Enter'||event.key===' '){event.preventDefault();this.click();}" onclick="switchLifeTab('finance')" class="bg-[#F4F3EF] hover:bg-white p-4 min-h-[100px] rounded-2xl border border-transparent hover:border-[#BABDB2] cursor-pointer transition flex flex-col justify-between min-w-0">
-                  <div class="text-sm font-bold text-[#6F7C6B]">Balance</div>
-                  <div class="text-lg sm:text-xl font-extrabold text-[#352116] mt-2 whitespace-nowrap tabular-nums" id="dashPulseBalance">0 ₫</div>
-                  <span id="dashPulseExpenseSub" class="hidden"></span>
-                </div>
+              <!-- Todos pulse -->
+              <div role="button" tabindex="0" onkeydown="if(event.key==='Enter'||event.key===' '){event.preventDefault();this.click();}" onclick="switchLifeTab('todos')" class="bg-[#FAF9F6] dark:bg-white/[0.04] hover:bg-white dark:hover:bg-white/[0.07] p-4 min-h-[104px] rounded-[18px] border border-black/[0.06] dark:border-white/[0.08] cursor-pointer transition flex flex-col justify-between min-w-0">
+                <div class="text-xs font-semibold text-[#6E726E]">Tasks</div>
+                <div class="text-lg sm:text-xl font-semibold tracking-tight text-[#111312] dark:text-[#F4F5F3] mt-1.5 whitespace-nowrap tabular-nums" id="dashPulseTodos">0 pending</div>
+                <span id="dashPulseTodosSub" class="text-[11px] font-medium text-[#6E726E] mt-1 truncate tabular-nums">0% completed</span>
+              </div>
 
-                <!-- Todos pulse -->
-                <div role="button" tabindex="0" onkeydown="if(event.key==='Enter'||event.key===' '){event.preventDefault();this.click();}" onclick="switchLifeTab('todos')" class="bg-[#F4F3EF] hover:bg-white p-4 min-h-[100px] rounded-2xl border border-transparent hover:border-[#BABDB2] cursor-pointer transition flex flex-col justify-between min-w-0">
-                  <div class="text-sm font-bold text-[#6F7C6B]">Tasks</div>
-                  <div class="text-lg sm:text-xl font-extrabold text-[#352116] mt-2 whitespace-nowrap tabular-nums" id="dashPulseTodos">0 pending</div>
-                  <span class="hidden" id="dashPulseTodosSub">0% completed</span>
-                </div>
+              <!-- Habits pulse -->
+              <div role="button" tabindex="0" onkeydown="if(event.key==='Enter'||event.key===' '){event.preventDefault();this.click();}" onclick="switchLifeTab('habits')" class="bg-[#FAF9F6] dark:bg-white/[0.04] hover:bg-white dark:hover:bg-white/[0.07] p-4 min-h-[104px] rounded-[18px] border border-black/[0.06] dark:border-white/[0.08] cursor-pointer transition flex flex-col justify-between min-w-0">
+                <div class="text-xs font-semibold text-[#6E726E]">Habits</div>
+                <div class="text-lg sm:text-xl font-semibold tracking-tight text-[#111312] dark:text-[#F4F5F3] mt-1.5 whitespace-nowrap tabular-nums" id="dashPulseHabits">0/0 done</div>
+                <span id="dashPulseHabitsSub" class="text-[11px] font-medium text-[#6E726E] mt-1 truncate tabular-nums">Daily streak</span>
+              </div>
 
-                <!-- Habits pulse -->
-                <div role="button" tabindex="0" onkeydown="if(event.key==='Enter'||event.key===' '){event.preventDefault();this.click();}" onclick="switchLifeTab('habits')" class="bg-[#F4F3EF] hover:bg-white p-4 min-h-[100px] rounded-2xl border border-transparent hover:border-[#BABDB2] cursor-pointer transition flex flex-col justify-between min-w-0">
-                  <div class="text-sm font-bold text-[#6F7C6B]">Habits</div>
-                  <div class="text-lg sm:text-xl font-extrabold text-[#352116] mt-2 whitespace-nowrap tabular-nums" id="dashPulseHabits">0/0 done</div>
-                  <span class="hidden" id="dashPulseHabitsSub">Current streak</span>
-                </div>
+              <!-- Mood pulse -->
+              <div role="button" tabindex="0" onkeydown="if(event.key==='Enter'||event.key===' '){event.preventDefault();this.click();}" onclick="switchLifeTab('journal')" class="bg-[#FAF9F6] dark:bg-white/[0.04] hover:bg-white dark:hover:bg-white/[0.07] p-4 min-h-[104px] rounded-[18px] border border-black/[0.06] dark:border-white/[0.08] cursor-pointer transition flex flex-col justify-between min-w-0">
+                <div class="text-xs font-semibold text-[#6E726E]">Mood</div>
+                <div class="text-lg sm:text-xl font-semibold tracking-tight text-[#111312] dark:text-[#F4F5F3] mt-1.5 whitespace-nowrap" id="dashPulseMood">Great</div>
+                <span class="text-[11px] font-medium text-[#6E726E] mt-1 truncate">Journal reflection</span>
+              </div>
 
-                <!-- Mood pulse -->
-                <div role="button" tabindex="0" onkeydown="if(event.key==='Enter'||event.key===' '){event.preventDefault();this.click();}" onclick="switchLifeTab('journal')" class="bg-[#F4F3EF] hover:bg-white p-4 min-h-[100px] rounded-2xl border border-transparent hover:border-[#BABDB2] cursor-pointer transition flex flex-col justify-between min-w-0">
-                  <div class="text-sm font-bold text-[#6F7C6B]">Mood</div>
-                  <div class="text-lg sm:text-xl font-extrabold text-[#352116] mt-2 whitespace-nowrap" id="dashPulseMood">Great</div>
-                </div>
-
-                <!-- Speaking pulse -->
-                <div role="button" tabindex="0" onkeydown="if(event.key==='Enter'||event.key===' '){event.preventDefault();this.click();}" onclick="switchLifeTab('english')" class="col-span-2 sm:col-span-1 bg-[#F4F3EF] hover:bg-white p-4 min-h-[100px] rounded-2xl border border-transparent hover:border-[#BABDB2] cursor-pointer transition flex flex-col justify-between min-w-0">
-                  <div class="text-sm font-bold text-[#6F7C6B]">Speaking</div>
-                  <div class="text-lg sm:text-xl font-extrabold text-[#352116] mt-2 whitespace-nowrap tabular-nums" id="dashPulseSpeaking">0/1 today</div>
-                  <span class="hidden" id="dashPulseSpeakingSub">Tap to practice</span>
-                </div>
+              <!-- Speaking pulse -->
+              <div role="button" tabindex="0" onkeydown="if(event.key==='Enter'||event.key===' '){event.preventDefault();this.click();}" onclick="switchLifeTab('english')" class="col-span-1 bg-[#FAF9F6] dark:bg-white/[0.04] hover:bg-white dark:hover:bg-white/[0.07] p-4 min-h-[104px] rounded-[18px] border border-black/[0.06] dark:border-white/[0.08] cursor-pointer transition flex flex-col justify-between min-w-0">
+                <div class="text-xs font-semibold text-[#6E726E]">Speaking</div>
+                <div class="text-lg sm:text-xl font-semibold tracking-tight text-[#111312] dark:text-[#F4F5F3] mt-1.5 whitespace-nowrap tabular-nums" id="dashPulseSpeaking">0/1 today</div>
+                <span id="dashPulseSpeakingSub" class="text-[11px] font-medium text-[#6E726E] mt-1 truncate">Tap to practice</span>
               </div>
             </div>
           </div>
@@ -504,16 +478,13 @@
                   </button>
                 </div>
 
-                <!-- Progress Bar -->
-                <div class="mb-4 bg-[#FFF0E9] rounded-xl p-3 border border-[#BABDB2]/60 flex items-center justify-between">
-                  <div class="flex items-center gap-2">
-                    <span class="text-xs font-bold text-[#352116]">Today's progress:</span>
-                    <span id="dashHabitsRateBadge" class="text-xs font-bold text-[#6F7C6B]">0%</span>
+                <!-- Slim Inline Progress Track -->
+                <div class="mb-4 flex items-center gap-3">
+                  <span id="dashHabitsRateBadge" class="text-xs font-semibold text-[#526F5D] tabular-nums shrink-0">0%</span>
+                  <div class="flex-1 bg-black/[0.06] dark:bg-white/[0.08] h-1 rounded-full overflow-hidden">
+                    <div id="dashHabitsProgressBar" class="bg-[#526F5D] h-full rounded-full transition-all duration-500" style="width: 0%"></div>
                   </div>
-                  <div class="w-1/2 bg-[#F2E4DC] h-2 rounded-full overflow-hidden">
-                    <div id="dashHabitsProgressBar" class="bg-[#6F7C6B] h-full rounded-full transition-all duration-500" style="width: 0%"></div>
-                  </div>
-                  <span id="dashHabitsFraction" class="text-xs font-semibold text-[#6F7C6B]">0/0</span>
+                  <span id="dashHabitsFraction" class="text-xs font-medium text-[#6E726E] tabular-nums shrink-0">0/0</span>
                 </div>
 
                 <!-- Habits List -->
@@ -522,39 +493,39 @@
                 </div>
               </div>
 
-              <!-- Card: Health Overview -->
-              <div id="dashHealthOverviewCard" role="button" tabindex="0" onkeydown="if(event.key==='Enter'||event.key===' '){event.preventDefault();this.click();}" onclick="switchLifeTab('health')" class="bg-[#FFF9F6] p-5 sm:p-6 rounded-2xl border border-[#BABDB2] shadow-2xs hover:shadow-sm transition cursor-pointer space-y-3">
+              <!-- Card: Health Overview (Calm Monochrome Tiles) -->
+              <div id="dashHealthOverviewCard" role="button" tabindex="0" onkeydown="if(event.key==='Enter'||event.key===' '){event.preventDefault();this.click();}" onclick="switchLifeTab('health')" class="bg-[#FFF9F6] p-5 sm:p-6 rounded-2xl border border-black/[0.06] dark:border-white/[0.08] hover:shadow-sm transition cursor-pointer space-y-3">
                 <div class="flex items-center justify-between">
                   <div class="flex items-center gap-2">
-                    <span class="w-7 h-7 rounded-full pastel-mint flex items-center justify-center"><i data-lucide="heart-pulse" class="w-3.5 h-3.5"></i></span>
-                    <h3 class="font-bold text-[#352116] text-sm tracking-tight">Health</h3>
-                    <span id="ovHealthDateLabel" class="text-[11px] font-semibold text-[#6F7C6B]"></span>
+                    <span class="w-7 h-7 rounded-full bg-[#526F5D]/12 text-[#526F5D] flex items-center justify-center"><i data-lucide="heart-pulse" class="w-3.5 h-3.5"></i></span>
+                    <h3 class="font-semibold text-[#111312] dark:text-[#F4F5F3] text-sm tracking-tight">Health</h3>
+                    <span id="ovHealthDateLabel" class="text-[11px] font-medium text-[#6E726E] tabular-nums"></span>
                   </div>
-                  <span class="text-xs font-bold text-[#6F7C6B] hover:text-[#3E5247] flex items-center gap-1">
+                  <span class="text-xs font-semibold text-[#6E726E] hover:text-[#526F5D] flex items-center gap-1">
                     <span>Details</span>
                     <i data-lucide="arrow-right" class="w-3 h-3"></i>
                   </span>
                 </div>
                 <div class="grid grid-cols-2 sm:grid-cols-3 gap-2.5">
-                  <div class="pastel-mint rounded-2xl p-3 min-w-0">
-                    <div class="text-[11px] font-bold opacity-80 whitespace-nowrap">Steps</div>
-                    <div id="ovHealthSteps" class="text-sm font-extrabold mt-1 whitespace-nowrap tabular-nums">--</div>
+                  <div class="bg-[#F7F6F2]/90 dark:bg-white/[0.04] border border-black/[0.05] dark:border-white/[0.08] rounded-xl p-3 min-w-0">
+                    <div class="flex items-center gap-1.5 text-[11px] font-medium text-[#6E726E] whitespace-nowrap"><span class="w-1.5 h-1.5 rounded-full bg-[#526F5D]"></span>Steps</div>
+                    <div id="ovHealthSteps" class="text-sm font-semibold text-[#111312] dark:text-[#F4F5F3] mt-1 whitespace-nowrap tabular-nums">--</div>
                   </div>
-                  <div class="pastel-lavender rounded-2xl p-3 min-w-0">
-                    <div class="text-[11px] font-bold opacity-80 whitespace-nowrap">Sleep</div>
-                    <div id="ovHealthSleep" class="text-sm font-extrabold mt-1 whitespace-nowrap tabular-nums">--</div>
+                  <div class="bg-[#F7F6F2]/90 dark:bg-white/[0.04] border border-black/[0.05] dark:border-white/[0.08] rounded-xl p-3 min-w-0">
+                    <div class="flex items-center gap-1.5 text-[11px] font-medium text-[#6E726E] whitespace-nowrap"><span class="w-1.5 h-1.5 rounded-full bg-[#7C6F9F]"></span>Sleep</div>
+                    <div id="ovHealthSleep" class="text-sm font-semibold text-[#111312] dark:text-[#F4F5F3] mt-1 whitespace-nowrap tabular-nums">--</div>
                   </div>
-                  <div class="pastel-rose rounded-2xl p-3 min-w-0">
-                    <div class="text-[11px] font-bold opacity-80 whitespace-nowrap">Heart Rate</div>
-                    <div id="ovHealthHr" class="text-sm font-extrabold mt-1 whitespace-nowrap tabular-nums">--</div>
+                  <div class="bg-[#F7F6F2]/90 dark:bg-white/[0.04] border border-black/[0.05] dark:border-white/[0.08] rounded-xl p-3 min-w-0">
+                    <div class="flex items-center gap-1.5 text-[11px] font-medium text-[#6E726E] whitespace-nowrap"><span class="w-1.5 h-1.5 rounded-full bg-[#C25E3A]"></span>Heart Rate</div>
+                    <div id="ovHealthHr" class="text-sm font-semibold text-[#111312] dark:text-[#F4F5F3] mt-1 whitespace-nowrap tabular-nums">--</div>
                   </div>
-                  <div class="pastel-coral rounded-2xl p-3 min-w-0">
-                    <div class="text-[11px] font-bold opacity-80 whitespace-nowrap">Calories</div>
-                    <div id="ovHealthCal" class="text-sm font-extrabold mt-1 whitespace-nowrap tabular-nums">--</div>
+                  <div class="bg-[#F7F6F2]/90 dark:bg-white/[0.04] border border-black/[0.05] dark:border-white/[0.08] rounded-xl p-3 min-w-0">
+                    <div class="flex items-center gap-1.5 text-[11px] font-medium text-[#6E726E] whitespace-nowrap"><span class="w-1.5 h-1.5 rounded-full bg-[#B07D35]"></span>Calories</div>
+                    <div id="ovHealthCal" class="text-sm font-semibold text-[#111312] dark:text-[#F4F5F3] mt-1 whitespace-nowrap tabular-nums">--</div>
                   </div>
-                  <div class="col-span-2 sm:col-span-2 hero-forest-card rounded-2xl p-3 min-w-0">
-                    <div class="text-[11px] font-bold opacity-90 whitespace-nowrap">Score</div>
-                    <div id="ovHealthScore" class="text-sm font-extrabold mt-1 whitespace-nowrap tabular-nums">--</div>
+                  <div class="col-span-2 sm:col-span-2 bg-[#526F5D]/10 dark:bg-[#639278]/15 border border-[#526F5D]/20 rounded-xl p-3 min-w-0">
+                    <div class="text-[11px] font-medium text-[#526F5D] dark:text-[#D8EBE4] whitespace-nowrap">Readiness Score</div>
+                    <div id="ovHealthScore" class="text-sm font-semibold text-[#111312] dark:text-[#F4F5F3] mt-1 whitespace-nowrap tabular-nums">--</div>
                   </div>
                 </div>
               </div>
@@ -2191,10 +2162,10 @@
   </div>
 
   <!-- ================= RIGHT-SIDE AI ASSISTANT DRAWER ================= -->
-  <aside id="aiChatDrawer" class="ai-chat-drawer" aria-label="AI Assistant">
-    <div class="shrink-0 flex items-center justify-between gap-2 px-4 py-3.5 border-b border-[#BABDB2]/70">
+  <aside id="aiChatDrawer" class="ai-chat-drawer material-chrome" aria-label="AI Assistant">
+    <div class="shrink-0 flex items-center justify-between gap-2 px-4 py-3 border-b border-black/[0.06] dark:border-white/[0.08]">
       <div class="flex items-center gap-2.5 min-w-0">
-        <div class="w-9 h-9 rounded-xl border border-[#BABDB2] bg-[#FFFFFF] flex items-center justify-center shrink-0 shadow-2xs overflow-hidden ai-static-eye-cube" aria-hidden="true">
+        <div class="w-9 h-9 rounded-xl border border-black/[0.08] dark:border-white/[0.1] bg-[#FFFFFF] flex items-center justify-center shrink-0 overflow-hidden ai-static-eye-cube" aria-hidden="true">
           <svg class="w-full h-full block" viewBox="0 0 100 100">
             <rect x="0" y="0" width="100" height="100" rx="24" ry="24" fill="currentColor" class="text-[#FFFFFF] dark:text-[#262626]" />
             <rect x="31.75" y="38.75" width="13.5" height="22.5" rx="6.75" class="ai-static-eye-pupil" />
@@ -2202,39 +2173,41 @@
           </svg>
         </div>
         <div class="min-w-0">
-          <div class="text-sm font-extrabold text-[#352116] truncate leading-tight">Tiểu Cường</div>
-          <div class="text-[10px] font-semibold text-[#526F5D] leading-tight">Connected</div>
+          <div class="text-sm font-semibold text-[#111312] dark:text-[#F4F5F3] truncate leading-tight">Tiểu Cường</div>
+          <div id="aiChatStatusLabel" class="text-[11px] font-medium text-[#526F5D] dark:text-[#8FB9A0] leading-tight truncate">Warm • Ready</div>
         </div>
       </div>
       <div class="flex items-center gap-1 shrink-0">
-        <button type="button" id="aiChatMemoryBtn" onclick="toggleAiMemoryPanel()" title="Trí nhớ &amp; Cài đặt AI" class="w-7 h-7 rounded-xl text-sm flex items-center justify-center text-[#6F7C6B] hover:text-[#352116] hover:bg-[#F4F3EF] transition cursor-pointer">🧠</button>
-        <button type="button" onclick="clearAiChatHistory()" title="Cuộc trò chuyện mới" class="p-1.5 rounded-xl text-[#6F7C6B] hover:text-[#352116] hover:bg-[#F4F3EF] transition cursor-pointer">
+        <button type="button" id="aiChatMemoryBtn" onclick="toggleAiMemoryPanel()" title="AI Preferences &amp; Memory" aria-label="AI Preferences and Memory" class="w-8 h-8 rounded-full flex items-center justify-center text-[#6E726E] hover:text-[#111312] hover:bg-black/[0.05] dark:hover:bg-white/[0.08] transition cursor-pointer">
+          <i data-lucide="sliders-horizontal" class="w-4 h-4"></i>
+        </button>
+        <button type="button" onclick="clearAiChatHistory()" title="Cuộc trò chuyện mới" aria-label="New conversation" class="w-8 h-8 rounded-full flex items-center justify-center text-[#6E726E] hover:text-[#111312] hover:bg-black/[0.05] dark:hover:bg-white/[0.08] transition cursor-pointer">
           <i data-lucide="trash-2" class="w-4 h-4"></i>
         </button>
-        <button type="button" onclick="toggleAiChatDrawer(false)" title="Đóng" class="p-1.5 rounded-xl text-[#6F7C6B] hover:text-[#352116] hover:bg-[#F4F3EF] transition cursor-pointer">
+        <button type="button" onclick="toggleAiChatDrawer(false)" title="Đóng" aria-label="Close" class="w-8 h-8 rounded-full flex items-center justify-center text-[#6E726E] hover:text-[#111312] hover:bg-black/[0.05] dark:hover:bg-white/[0.08] transition cursor-pointer">
           <i data-lucide="x" class="w-4 h-4"></i>
         </button>
       </div>
     </div>
 
-    <div id="aiChatMessages" class="calendar-locked-scroll flex-1 min-h-0 overflow-y-auto px-4 py-3 space-y-3"></div>
+    <div id="aiChatMessages" class="calendar-locked-scroll flex-1 min-h-0 overflow-y-auto px-4 py-3.5 space-y-3"></div>
 
     <div id="aiAgentThinkingBar" class="hidden shrink-0 px-4 pt-2 pb-1" role="status" aria-live="polite"></div>
 
-    <div class="shrink-0 p-3 border-t border-[#BABDB2]/70">
+    <div class="shrink-0 p-3 border-t border-black/[0.06] dark:border-white/[0.08]">
       <input type="file" id="aiChatFileInput" accept="image/*,.pdf,.txt,.md,.csv" class="hidden" onchange="uploadAiChatFile(this)" />
-      <div class="flex items-end gap-1.5 bg-[#F4F3EF] rounded-2xl p-1.5 pl-2 border border-[#BABDB2]/60">
-        <button type="button" id="aiChatUploadBtn" onclick="document.getElementById('aiChatFileInput')?.click()" title="Gửi ảnh / hóa đơn / PDF / TXT" class="w-8 h-8 rounded-xl flex items-center justify-center shrink-0 text-[#6F6B64] hover:text-[#352116] hover:bg-[#E8E6DF] transition cursor-pointer">
+      <div class="flex items-end gap-1.5 bg-[#F4F3EF] dark:bg-white/[0.06] rounded-[20px] p-1.5 pl-2 border border-black/[0.06] dark:border-white/[0.08]">
+        <button type="button" id="aiChatUploadBtn" onclick="document.getElementById('aiChatFileInput')?.click()" title="Gửi ảnh / hóa đơn / PDF / TXT" class="w-8 h-8 rounded-full flex items-center justify-center shrink-0 text-[#6E726E] hover:text-[#111312] hover:bg-black/[0.05] transition cursor-pointer">
           <i data-lucide="paperclip" class="w-4 h-4"></i>
         </button>
-        <button type="button" id="aiChatMicBtn" onclick="toggleAiVoiceInput()" title="Nhập bằng giọng nói" class="w-8 h-8 rounded-xl flex items-center justify-center shrink-0 text-[#6F6B64] hover:text-[#352116] hover:bg-[#E8E6DF] transition cursor-pointer">
+        <button type="button" id="aiChatMicBtn" onclick="toggleAiVoiceInput()" title="Nhập bằng giọng nói" class="w-8 h-8 rounded-full flex items-center justify-center shrink-0 text-[#6E726E] hover:text-[#111312] hover:bg-black/[0.05] transition cursor-pointer">
           <i data-lucide="mic" class="w-4 h-4"></i>
         </button>
-        <textarea id="aiChatInput" rows="1" placeholder="Hỏi hoặc nhắn việc cần làm... (kéo thả / Ctrl+V ảnh)" class="flex-1 bg-transparent border-none text-xs font-medium text-[#352116] placeholder-[#9BA59D] outline-none resize-none py-1.5 max-h-[120px] leading-relaxed"></textarea>
-        <button type="button" id="aiChatStopBtn" onclick="stopAiChatStream()" title="Dừng phản hồi" class="hidden w-8 h-8 rounded-xl flex items-center justify-center shrink-0 bg-[#D05D0A] text-white hover:bg-[#B34E06] cursor-pointer transition tap-spring">
+        <textarea id="aiChatInput" rows="1" placeholder="Nhắn việc cần làm hoặc thả ảnh..." class="flex-1 bg-transparent border-none text-[16px] md:text-[14px] font-normal text-[#111312] dark:text-[#F4F5F3] placeholder-[#9BA09B] outline-none resize-none py-1.5 px-1 max-h-[120px] leading-relaxed"></textarea>
+        <button type="button" id="aiChatStopBtn" onclick="stopAiChatStream()" title="Dừng phản hồi" class="hidden w-8 h-8 rounded-full flex items-center justify-center shrink-0 bg-[#C25E3A] text-white hover:bg-[#A64D2D] cursor-pointer transition tap-spring">
           <i data-lucide="square" class="w-3.5 h-3.5 fill-current"></i>
         </button>
-        <button type="button" id="aiChatSendBtn" onclick="sendAiChatMessage()" title="Gửi" class="soft-cta-btn w-8 h-8 rounded-xl flex items-center justify-center shrink-0 cursor-pointer transition tap-spring">
+        <button type="button" id="aiChatSendBtn" onclick="sendAiChatMessage()" title="Gửi" class="soft-cta-btn w-8 h-8 rounded-full flex items-center justify-center shrink-0 cursor-pointer transition tap-spring">
           <i data-lucide="arrow-up" class="w-4 h-4"></i>
         </button>
       </div>
@@ -2244,151 +2217,187 @@
   </aside>
 </div>
 
-  <!-- ================= SETTINGS MODAL (SePay, User Rules, PIN & AI) ================= -->
-  <div id="settingsModal" role="dialog" aria-modal="true" class="hidden fixed inset-0 z-50 flex items-end md:items-center justify-center bg-[#352116]/45 backdrop-blur-sm p-0 md:p-4 modal-overlay-animate">
-    <div class="bg-[#FFF9F6] rounded-t-[28px] md:rounded-3xl max-w-lg w-full p-5 sm:p-6 shadow-2xl border border-[#BABDB2] relative space-y-4 modal-dialog-content modal-content-animate modal-dialog-bottomsheet"><div class="sheet-handle md:hidden"></div>
-      <div class="flex items-center justify-between border-b border-[#BABDB2]/70 pb-3">
-        <div class="flex items-center gap-2">
-          <div class="w-8 h-8 rounded-xl bg-[#F2E4DC] text-[#352116] flex items-center justify-center border border-[#BABDB2]">
+  <!-- ================= SETTINGS MODAL (Segmented Apple Settings Sheet) ================= -->
+  <div id="settingsModal" role="dialog" aria-modal="true" class="hidden fixed inset-0 z-50 flex items-end md:items-center justify-center apple-modal-backdrop p-0 md:p-4 modal-overlay-animate">
+    <div class="bg-[#FFF9F6] rounded-t-[24px] md:rounded-[22px] max-w-lg w-full p-5 sm:p-6 shadow-2xl border border-black/[0.08] dark:border-white/[0.1] relative space-y-4 modal-dialog-content modal-content-animate modal-dialog-bottomsheet max-h-[90vh] flex flex-col"><div class="sheet-handle md:hidden"></div>
+      <div class="flex items-center justify-between border-b border-black/[0.06] dark:border-white/[0.08] pb-3 shrink-0">
+        <div class="flex items-center gap-2.5">
+          <div class="w-8 h-8 rounded-xl bg-[#F4F3EF] dark:bg-white/[0.06] text-[#111312] dark:text-[#F4F5F3] flex items-center justify-center">
             <i data-lucide="settings" class="w-4 h-4"></i>
           </div>
-          <h3 class="font-extrabold text-base text-[#352116] tracking-tight">Settings & SePay</h3>
+          <h3 class="font-semibold text-base text-[#111312] dark:text-[#F4F5F3] tracking-tight">Settings</h3>
         </div>
-        <button onclick="closeSettingsModal()" class="text-[#9BA59D] hover:text-[#352116] p-1.5 rounded-xl hover:bg-[#F2E4DC] transition cursor-pointer">
+        <button type="button" onclick="closeSettingsModal()" aria-label="Close Settings" class="w-7 h-7 rounded-full flex items-center justify-center text-[#6E726E] hover:text-[#111312] hover:bg-black/[0.05] dark:hover:bg-white/[0.08] transition cursor-pointer">
           <i data-lucide="x" class="w-4 h-4"></i>
         </button>
       </div>
 
-      <div class="space-y-4 text-xs">
-        <!-- 1. SEPAY INTEGRATION -->
-        <div class="bg-[#EEF1ED]/70 border border-[#CFD5CE] rounded-2xl p-3.5 space-y-2.5">
-          <div class="flex items-center justify-between">
-            <span class="font-extrabold text-[#3E5247] flex items-center gap-1.5">
-              <i data-lucide="landmark" class="w-4 h-4 text-[#6F7C6B]"></i>
-              <span>SePay Bank Sync (MB Bank)</span>
-            </span>
-            <span id="sepayStatusBadge" class="text-[10px] px-2 py-0.5 rounded-full font-bold bg-[#FFF9F6] text-[#6F7C6B] border border-[#BABDB2]">Not configured</span>
-          </div>
+      <!-- 4-Segment Apple Navigation -->
+      <div id="settingsSegmentedBar" role="tablist" class="apple-segmented w-full grid grid-cols-4 shrink-0">
+        <button type="button" role="tab" data-settings-seg="bank" aria-selected="true" onclick="switchSettingsTab('bank')" class="apple-seg-btn is-active truncate">Bank &amp; Sync</button>
+        <button type="button" role="tab" data-settings-seg="rules" aria-selected="false" onclick="switchSettingsTab('rules')" class="apple-seg-btn truncate">Rules</button>
+        <button type="button" role="tab" data-settings-seg="security" aria-selected="false" onclick="switchSettingsTab('security')" class="apple-seg-btn truncate">Security &amp; AI</button>
+        <button type="button" role="tab" data-settings-seg="health" aria-selected="false" onclick="switchSettingsTab('health'); if (typeof loadSystemHealthStatus === 'function') loadSystemHealthStatus();" class="apple-seg-btn truncate">System</button>
+      </div>
 
-          <div>
-            <label class="block font-bold text-[#352116] mb-1 text-[11px]">Webhook URL (paste into my.sepay.vn)</label>
-            <div class="flex items-center gap-1.5">
-              <input type="text" id="sepayWebhookUrlDisplay" readonly value="https://surgust.io.vn/api/webhook/sepay" class="flex-1 bg-[#FFF9F6] border border-[#BABDB2] rounded-xl px-2.5 py-1.5 text-[11px] font-mono text-[#3E5247] outline-none select-all">
-              <button type="button" onclick="copySepayWebhookUrl()" class="px-2.5 py-1.5 rounded-xl bg-[#3E5247] text-[#FFF9F6] text-[11px] font-bold hover:bg-[#2F4037] transition cursor-pointer shrink-0">Copy</button>
+      <div class="space-y-4 text-xs overflow-y-auto flex-1 min-h-0 pr-0.5">
+        <!-- 1. SEPAY & CLOUD SYNC -->
+        <div data-settings-pane="bank" class="space-y-3">
+          <div class="apple-inset-group p-3.5 space-y-3">
+            <div class="flex items-center justify-between">
+              <span class="font-semibold text-[#111312] dark:text-[#F4F5F3] flex items-center gap-1.5">
+                <i data-lucide="landmark" class="w-4 h-4 text-[#526F5D]"></i>
+                <span>SePay Bank Sync (MB Bank)</span>
+              </span>
+              <span id="sepayStatusBadge" class="text-[10px] px-2 py-0.5 rounded-full font-semibold bg-black/[0.04] dark:bg-white/[0.08] text-[#6E726E]">Not configured</span>
+            </div>
+
+            <div class="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
+              <div>
+                <label class="block font-semibold text-[#6E726E] mb-1 text-[11px]">SePay API Token</label>
+                <input type="password" id="settingsSepayToken" placeholder="Set on Render or paste here" class="w-full bg-[#FFF9F6] border border-black/[0.08] rounded-xl px-2.5 py-2 text-[11px] font-mono outline-none focus:border-[#526F5D] text-[#111312]">
+              </div>
+              <div>
+                <label class="block font-semibold text-[#6E726E] mb-1 text-[11px]">MB Account Number</label>
+                <input type="text" id="settingsSepayAccount" placeholder="VD: 0987654321" class="w-full bg-[#FFF9F6] border border-black/[0.08] rounded-xl px-2.5 py-2 text-[11px] font-mono outline-none focus:border-[#526F5D] text-[#111312]">
+              </div>
+            </div>
+
+            <details class="pt-1">
+              <summary class="text-[11px] font-semibold text-[#6E726E] cursor-pointer select-none hover:text-[#111312]">Webhook Endpoint Details</summary>
+              <div class="flex items-center gap-1.5 mt-2">
+                <input type="text" id="sepayWebhookUrlDisplay" readonly value="https://surgust.io.vn/api/webhook/sepay" class="flex-1 bg-[#FFF9F6] border border-black/[0.08] rounded-xl px-2.5 py-1.5 text-[11px] font-mono text-[#526F5D] outline-none select-all">
+                <button type="button" onclick="copySepayWebhookUrl()" class="px-2.5 py-1.5 rounded-xl bg-[#3E5247] text-white text-[11px] font-semibold hover:bg-[#2F4037] transition cursor-pointer shrink-0">Copy</button>
+              </div>
+            </details>
+
+            <div class="flex items-center justify-between pt-2 border-t border-black/[0.05] dark:border-white/[0.06]">
+              <span id="sepayLastSyncLabel" class="text-[11px] text-[#6E726E] tabular-nums">Not synced yet</span>
+              <button type="button" onclick="syncSePayNow()" class="px-3 py-1.5 text-[11px] font-semibold rounded-xl bg-[#3E5247] text-white hover:bg-[#2F4037] transition flex items-center gap-1.5 cursor-pointer">
+                <i data-lucide="refresh-cw" class="w-3 h-3"></i>
+                <span>Pull SePay Now</span>
+              </button>
             </div>
           </div>
 
-          <div class="grid grid-cols-1 sm:grid-cols-2 gap-2">
-            <div>
-              <label class="block font-bold text-[#352116] mb-1 text-[11px]">SePay API Token</label>
-              <input type="password" id="settingsSepayToken" placeholder="Set on Render or paste here" class="w-full bg-[#FFF9F6] border border-[#BABDB2] rounded-xl px-2.5 py-1.5 text-[11px] font-mono outline-none focus:border-[#6F7C6B] text-[#352116]">
+          <div class="apple-inset-group divide-y divide-black/[0.05] dark:divide-white/[0.06]">
+            <div class="flex items-center justify-between px-3.5 py-2.5">
+              <div>
+                <div class="font-semibold text-[#111312] dark:text-[#F4F5F3]">Appearance</div>
+                <div class="text-[11px] text-[#6E726E]">Light, Dark or System theme</div>
+              </div>
+              <button type="button" id="settingsThemeToggleBtn" onclick="toggleWarmDarkMode(event)" class="px-3 py-1.5 text-xs font-semibold rounded-xl bg-[#F4F3EF] dark:bg-white/[0.08] text-[#111312] dark:text-[#F4F5F3] hover:opacity-85 transition flex items-center gap-1.5 cursor-pointer">
+                <span id="settingsThemeIcon">🌙</span>
+                <span id="settingsThemeLabel">Dark Mode</span>
+              </button>
             </div>
-            <div>
-              <label class="block font-bold text-[#352116] mb-1 text-[11px]">MB Account Number (optional)</label>
-              <input type="text" id="settingsSepayAccount" placeholder="VD: 0987654321" class="w-full bg-[#FFF9F6] border border-[#BABDB2] rounded-xl px-2.5 py-1.5 text-[11px] font-mono outline-none focus:border-[#6F7C6B] text-[#352116]">
+            <div class="flex items-center justify-between px-3.5 py-2.5">
+              <div>
+                <div class="font-semibold text-[#111312] dark:text-[#F4F5F3]">Cloud Backup</div>
+                <div class="text-[11px] text-[#6E726E]">Manual snapshot to GitHub Gist</div>
+              </div>
+              <button type="button" onclick="triggerCloudSyncNow()" class="px-3 py-1.5 text-xs font-semibold rounded-xl bg-[#F4F3EF] dark:bg-white/[0.08] text-[#3E5247] dark:text-[#D8EBE4] hover:opacity-85 transition flex items-center gap-1.5 cursor-pointer">
+                <i data-lucide="cloud" class="w-3.5 h-3.5"></i>
+                <span>Sync Cloud</span>
+              </button>
             </div>
-          </div>
-
-          <div class="flex items-center justify-between pt-1">
-            <span id="sepayLastSyncLabel" class="text-[10px] text-[#6F7C6B]">Not synced yet</span>
-            <button type="button" onclick="syncSePayNow()" class="px-3 py-1.5 text-[11px] font-bold rounded-xl bg-[#3E5247] text-[#FFF9F6] hover:bg-[#2F4037] transition flex items-center gap-1.5 cursor-pointer shadow-2xs">
-              <i data-lucide="refresh-cw" class="w-3 h-3"></i>
-              <span>Pull SePay Transactions Now</span>
-            </button>
           </div>
         </div>
 
         <!-- 2. USER RULES MANAGER -->
-        <div class="border border-[#BABDB2] bg-[#FFF0E9]/60 rounded-2xl p-3.5 space-y-2.5">
-          <div class="flex items-center justify-between">
-            <span class="font-extrabold text-[#3E5247] flex items-center gap-1.5">
-              <i data-lucide="sparkles" class="w-4 h-4 text-[#D05D0A]"></i>
-              <span>Auto-Categorization Rules</span>
-            </span>
-            <span id="rulesCountBadge" class="text-[10px] font-bold text-[#6F7C6B]">0 rules</span>
-          </div>
+        <div data-settings-pane="rules" class="hidden space-y-3">
+          <div class="apple-inset-group p-3.5 space-y-3">
+            <div class="flex items-center justify-between">
+              <span class="font-semibold text-[#111312] dark:text-[#F4F5F3] flex items-center gap-1.5">
+                <i data-lucide="sparkles" class="w-4 h-4 text-[#526F5D]"></i>
+                <span>Auto-Categorization Rules</span>
+              </span>
+              <span id="rulesCountBadge" class="text-[11px] font-semibold text-[#6E726E] tabular-nums">0 rules</span>
+            </div>
 
-          <div class="flex flex-col sm:flex-row gap-1.5">
-            <input type="text" id="newRulePattern" placeholder="Keyword (e.g. shopee, grab, winmart...)" class="flex-1 bg-[#FFF9F6] border border-[#BABDB2] rounded-xl px-2.5 py-1.5 text-xs outline-none focus:border-[#6F7C6B] text-[#352116]">
-            <select id="newRuleCategory" class="bg-[#FFF9F6] border border-[#BABDB2] rounded-xl px-2.5 py-1.5 text-xs font-semibold text-[#352116] outline-none">
-              <option value="Food">Food</option>
-              <option value="Beverage">Beverage</option>
-              <option value="Shopping">Shopping</option>
-              <option value="Transport">Transport</option>
-              <option value="Bills & Utilities">Bills & Utilities</option>
-              <option value="Entertainment">Entertainment</option>
-              <option value="Health">Health</option>
-              <option value="Invest & Savings">Invest & Savings</option>
-              <option value="Robotics">Robotics</option>
-              <option value="Salary & Income">Salary & Income</option>
-              <option value="Other">Other</option>
-              <option value="Refund / Excluded">Refund / Excluded</option>
-            </select>
-            <button type="button" onclick="addUserRuleFromSettings()" class="px-3 py-1.5 rounded-xl bg-[#3E5247] text-[#FFF9F6] font-bold text-xs hover:bg-[#2F4037] transition cursor-pointer shrink-0">+ Add</button>
-          </div>
+            <div class="flex flex-col sm:flex-row gap-1.5">
+              <input type="text" id="newRulePattern" placeholder="Keyword (e.g. shopee, grab, winmart...)" class="flex-1 bg-[#FFF9F6] border border-black/[0.08] rounded-xl px-2.5 py-1.5 text-xs outline-none focus:border-[#526F5D] text-[#111312]">
+              <select id="newRuleCategory" class="bg-[#FFF9F6] border border-black/[0.08] rounded-xl px-2.5 py-1.5 text-xs font-semibold text-[#111312] outline-none">
+                <option value="Food">Food</option>
+                <option value="Beverage">Beverage</option>
+                <option value="Shopping">Shopping</option>
+                <option value="Transport">Transport</option>
+                <option value="Bills & Utilities">Bills & Utilities</option>
+                <option value="Entertainment">Entertainment</option>
+                <option value="Health">Health</option>
+                <option value="Invest & Savings">Invest & Savings</option>
+                <option value="Robotics">Robotics</option>
+                <option value="Salary & Income">Salary & Income</option>
+                <option value="Other">Other</option>
+                <option value="Refund / Excluded">Refund / Excluded</option>
+              </select>
+              <button type="button" onclick="addUserRuleFromSettings()" class="px-3 py-1.5 rounded-xl bg-[#3E5247] text-white font-semibold text-xs hover:bg-[#2F4037] transition cursor-pointer shrink-0">+ Add</button>
+            </div>
 
-          <div id="settingsRulesList" class="max-h-36 overflow-y-auto space-y-1.5 pr-1">
-            <!-- Populated dynamically -->
+            <div id="settingsRulesList" class="max-h-56 overflow-y-auto space-y-1.5 pr-1">
+              <!-- Populated dynamically -->
+            </div>
           </div>
         </div>
 
-        <!-- 3. PIN SECURITY & GEMINI AI -->
-        <div class="grid grid-cols-1 sm:grid-cols-2 gap-3 pt-1">
-          <div>
-            <label class="block font-bold text-[#352116] mb-1">Gemini API Key (AI Categorizer)</label>
-            <input type="password" id="settingsApiKey" placeholder="Enter Gemini API Key..." class="w-full bg-[#FFF0E9] border border-[#BABDB2] rounded-xl px-3 py-2 text-xs font-mono outline-none focus:bg-[#FFF9F6] focus:border-[#6F7C6B] text-[#352116] transition">
+        <!-- 3. PIN SECURITY & AI PREFERENCES -->
+        <div data-settings-pane="security" class="hidden space-y-3">
+          <div class="apple-inset-group p-3.5 space-y-3">
+            <div>
+              <label class="block font-semibold text-[#111312] dark:text-[#F4F5F3] mb-1">Gemini API Key (AI Categorizer)</label>
+              <input type="password" id="settingsApiKey" placeholder="Enter Gemini API Key..." class="w-full bg-[#FFF9F6] border border-black/[0.08] rounded-xl px-3 py-2 text-xs font-mono outline-none focus:border-[#526F5D] text-[#111312] transition">
+            </div>
+            <div>
+              <label class="font-semibold text-[#111312] dark:text-[#F4F5F3] mb-1 flex items-center justify-between">
+                <span>App Lock PIN (4-6 digits)</span>
+                <span id="pinStatusBadge" class="text-[10px] font-semibold text-[#6E726E]">Disabled</span>
+              </label>
+              <input type="password" inputmode="numeric" id="settingsAppPin" placeholder="Set on Render or enter here" class="w-full bg-[#FFF9F6] border border-black/[0.08] rounded-xl px-3 py-2 text-xs font-mono outline-none focus:border-[#526F5D] text-[#111312] transition">
+            </div>
+            <div class="flex items-center justify-between gap-2 pt-2 border-t border-black/[0.05] dark:border-white/[0.06] flex-wrap">
+              <button type="button" onclick="closeSettingsModal(); if (window.openAiMemoryDrawer) window.openAiMemoryDrawer();" class="px-3 py-1.5 text-xs font-semibold rounded-xl bg-[#F4F3EF] dark:bg-white/[0.08] text-[#111312] dark:text-[#F4F5F3] hover:opacity-85 transition flex items-center gap-1.5 cursor-pointer">
+                <i data-lucide="sliders-horizontal" class="w-3.5 h-3.5 text-[#526F5D]"></i>
+                <span>Open AI Memory &amp; Style</span>
+              </button>
+              <button type="button" id="settingsLockBtn" onclick="lockAppNow()" class="hidden px-3 py-1.5 text-xs font-semibold rounded-xl bg-[#F6DDD4]/70 text-[#C25E3A] hover:opacity-90 transition flex items-center gap-1.5 cursor-pointer">
+                <i data-lucide="lock" class="w-3.5 h-3.5"></i>
+                <span>Lock Now</span>
+              </button>
+            </div>
           </div>
-          <div>
-            <label class="font-bold text-[#352116] mb-1 flex items-center justify-between">
-              <span>App Lock PIN (4-6 digits)</span>
-              <span id="pinStatusBadge" class="text-[10px] font-bold text-[#6F7C6B]">Disabled</span>
-            </label>
-            <input type="password" inputmode="numeric" id="settingsAppPin" placeholder="Set on Render or enter here" class="w-full bg-[#FFF0E9] border border-[#BABDB2] rounded-xl px-3 py-2 text-xs font-mono outline-none focus:bg-[#FFF9F6] focus:border-[#6F7C6B] text-[#352116] transition">
+
+          <div class="apple-inset-group p-3.5 flex items-center justify-between border border-[#C25E3A]/20">
+            <div>
+              <div class="font-semibold text-[#C25E3A]">Danger Zone</div>
+              <div class="text-[11px] text-[#6E726E]">Permanently erase all local data</div>
+            </div>
+            <button type="button" onclick="resetAllData()" class="px-3 py-1.5 text-xs font-semibold rounded-xl bg-[#F6DDD4]/70 text-[#C25E3A] hover:bg-[#F6DDD4] transition flex items-center gap-1.5 cursor-pointer">
+              <i data-lucide="trash-2" class="w-3.5 h-3.5"></i>
+              <span>Clear All Data</span>
+            </button>
           </div>
         </div>
 
         <!-- 4. SYSTEM HEALTH -->
-        <div class="bg-[#EEF1ED]/70 border border-[#CFD5CE] rounded-2xl p-3 space-y-2">
-          <div class="flex items-center justify-between">
-            <span class="font-extrabold text-[#3E5247] flex items-center gap-1.5">
-              <i data-lucide="activity" class="w-4 h-4 text-[#6F7C6B]"></i>
-              <span>System Health</span>
-            </span>
-            <button type="button" onclick="loadSystemHealthStatus()" class="px-2 py-0.5 text-[10px] font-bold rounded-lg bg-[#FFF9F6] text-[#3E5247] border border-[#BABDB2] hover:bg-[#F2E4DC] transition cursor-pointer">Refresh</button>
+        <div data-settings-pane="health" class="hidden space-y-3">
+          <div class="apple-inset-group p-3.5 space-y-2.5">
+            <div class="flex items-center justify-between">
+              <span class="font-semibold text-[#111312] dark:text-[#F4F5F3] flex items-center gap-1.5">
+                <i data-lucide="activity" class="w-4 h-4 text-[#526F5D]"></i>
+                <span>System Health</span>
+              </span>
+              <button type="button" onclick="loadSystemHealthStatus()" class="px-2.5 py-1 text-[11px] font-semibold rounded-lg bg-[#F4F3EF] dark:bg-white/[0.08] text-[#3E5247] dark:text-[#D8EBE4] hover:opacity-85 transition cursor-pointer">Refresh</button>
+            </div>
+            <div id="systemHealthPanel" class="text-[11px] text-[#6E726E]">Nhấn Refresh để kiểm tra trạng thái hệ thống.</div>
           </div>
-          <div id="systemHealthPanel" class="text-[11px] text-[#6F7C6B]">Nhấn Refresh để kiểm tra trạng thái hệ thống.</div>
-        </div>
-
-        <!-- Cloud Sync & Danger Zone -->
-        <div class="pt-2 border-t border-[#BABDB2]/60 flex items-center justify-between gap-2 flex-wrap">
-          <button type="button" id="settingsThemeToggleBtn" onclick="toggleWarmDarkMode(event)" class="px-3 py-1.5 text-xs font-bold rounded-xl bg-[#F2E4DC] text-[#352116] border border-[#BABDB2] hover:bg-[#E7D8CE] transition flex items-center gap-1.5 cursor-pointer">
-            <span id="settingsThemeIcon">🌙</span>
-            <span id="settingsThemeLabel">Dark Mode</span>
-          </button>
-          <button type="button" onclick="triggerCloudSyncNow()" class="px-3 py-1.5 text-xs font-bold rounded-xl bg-[#F2E4DC] text-[#3E5247] hover:bg-[#E7D8CE] transition flex items-center gap-1.5 cursor-pointer">
-            <i data-lucide="cloud" class="w-3.5 h-3.5"></i>
-            <span>Sync Cloud Gist</span>
-          </button>
-          <button type="button" onclick="closeSettingsModal(); openAiMemoryModal()" class="px-3 py-1.5 text-xs font-bold rounded-xl bg-[#F2E4DC] text-[#352116] border border-[#BABDB2] hover:bg-[#E7D8CE] transition flex items-center gap-1.5 cursor-pointer">
-            <i data-lucide="brain" class="w-3.5 h-3.5 text-[#8A5A44]"></i>
-            <span>AI Memory</span>
-          </button>
-          <button type="button" id="settingsLockBtn" onclick="lockAppNow()" class="hidden px-3 py-1.5 text-xs font-bold rounded-xl bg-[#FCF0E3] text-[#9E4405] border border-[#E7A366] hover:bg-[#F8E2CA] transition flex items-center gap-1.5 cursor-pointer">
-            <i data-lucide="lock" class="w-3.5 h-3.5"></i>
-            <span>Lock Now</span>
-          </button>
-          <button type="button" onclick="resetAllData()" class="px-3 py-1.5 text-xs font-bold rounded-xl bg-[#FCEEED] text-[#D05D0A] border border-[#F7D9C4] hover:bg-[#FADBD8] transition flex items-center gap-1.5 cursor-pointer ml-auto">
-            <i data-lucide="trash-2" class="w-3.5 h-3.5"></i>
-            <span>Clear All Data</span>
-          </button>
         </div>
       </div>
 
-      <div class="flex items-center justify-end gap-2 pt-2 border-t border-[#BABDB2]/60">
-        <button onclick="closeSettingsModal()" class="px-4 py-2 text-xs font-bold rounded-xl border border-[#BABDB2] text-[#6F7C6B] hover:text-[#352116] hover:bg-[#F2E4DC] transition cursor-pointer">
+      <div class="flex items-center justify-end gap-2 pt-3 border-t border-black/[0.06] dark:border-white/[0.08] shrink-0">
+        <button type="button" onclick="closeSettingsModal()" class="px-4 py-2 text-xs font-semibold rounded-xl bg-black/[0.05] dark:bg-white/[0.08] text-[#6E726E] hover:text-[#111312] transition cursor-pointer">
           Close
         </button>
-        <button onclick="saveSettings()" class="px-5 py-2 text-xs font-bold rounded-xl bg-[#3E5247] text-[#FFF9F6] hover:bg-[#2F4037] transition shadow-sm cursor-pointer">
+        <button type="button" onclick="saveSettings()" class="px-5 py-2 text-xs font-semibold rounded-xl bg-[#3E5247] text-white hover:bg-[#2F4037] transition cursor-pointer">
           Save Settings
         </button>
       </div>
@@ -2396,16 +2405,16 @@
   </div>
 
   <!-- ================= ADD TRANSACTION MODAL ================= -->
-  <div id="addTransactionModal" role="dialog" aria-modal="true" class="hidden fixed inset-0 z-50 flex items-end sm:items-center justify-center bg-[#352116]/45 backdrop-blur-sm p-0 sm:p-4 modal-overlay-animate">
-    <div class="bg-[#FFF9F6] rounded-t-[28px] sm:rounded-3xl max-w-md w-full p-5 sm:p-6 shadow-2xl border border-[#BABDB2] relative space-y-4 modal-dialog-content modal-content-animate modal-dialog-bottomsheet"><div class="sheet-handle md:hidden"></div>
-      <div class="flex items-center justify-between border-b border-[#BABDB2]/70 pb-3">
+  <div id="addTransactionModal" role="dialog" aria-modal="true" class="hidden fixed inset-0 z-50 flex items-end sm:items-center justify-center apple-modal-backdrop p-0 sm:p-4 modal-overlay-animate">
+    <div class="bg-[#FFF9F6] rounded-t-[24px] sm:rounded-[22px] max-w-md w-full p-5 sm:p-6 shadow-2xl border border-black/[0.08] dark:border-white/[0.1] relative space-y-4 modal-dialog-content modal-content-animate modal-dialog-bottomsheet"><div class="sheet-handle md:hidden"></div>
+      <div class="flex items-center justify-between border-b border-black/[0.06] dark:border-white/[0.08] pb-3">
         <div class="flex items-center gap-2">
-          <div class="w-8 h-8 rounded-xl bg-[#F2E4DC] text-[#352116] flex items-center justify-center border border-[#BABDB2]">
+          <div class="w-8 h-8 rounded-xl bg-[#F4F3EF] text-[#111312] flex items-center justify-center">
             <i data-lucide="plus" class="w-4 h-4"></i>
           </div>
-          <h3 class="font-extrabold text-base text-[#352116] tracking-tight">Add Manual Transaction</h3>
+          <h3 class="font-semibold text-base text-[#111312] tracking-tight">Add Manual Transaction</h3>
         </div>
-        <button onclick="closeAddTransactionModal()" class="text-[#9BA59D] hover:text-[#352116] p-1.5 rounded-xl hover:bg-[#F2E4DC] transition">
+        <button type="button" onclick="closeAddTransactionModal()" aria-label="Close" class="w-7 h-7 rounded-full flex items-center justify-center text-[#6E726E] hover:text-[#111312] hover:bg-black/[0.05] transition cursor-pointer">
           <i data-lucide="x" class="w-4 h-4"></i>
         </button>
       </div>
@@ -2452,19 +2461,19 @@
   </div>
 
   <!-- ================= TO-DO MODAL (CREATE / EDIT) ================= -->
-  <div id="todoModal" role="dialog" aria-modal="true" class="hidden fixed inset-0 z-50 flex items-end sm:items-center justify-center bg-[#352116]/45 backdrop-blur-sm p-0 sm:p-4 modal-overlay-animate">
-    <div class="bg-[#FFF9F6] rounded-t-[28px] sm:rounded-3xl max-w-md w-full p-5 sm:p-6 shadow-2xl border border-[#BABDB2] relative space-y-4 modal-dialog-content modal-content-animate modal-dialog-bottomsheet"><div class="sheet-handle md:hidden"></div>
-      <div class="flex items-center justify-between border-b border-[#BABDB2]/70 pb-3">
+  <div id="todoModal" role="dialog" aria-modal="true" class="hidden fixed inset-0 z-50 flex items-end sm:items-center justify-center apple-modal-backdrop p-0 sm:p-4 modal-overlay-animate">
+    <div class="bg-[#FFF9F6] rounded-t-[24px] sm:rounded-[22px] max-w-md w-full p-5 sm:p-6 shadow-2xl border border-black/[0.08] dark:border-white/[0.1] relative space-y-4 modal-dialog-content modal-content-animate modal-dialog-bottomsheet"><div class="sheet-handle md:hidden"></div>
+      <div class="flex items-center justify-between border-b border-black/[0.06] dark:border-white/[0.08] pb-3">
         <div class="flex items-center gap-2">
-          <div class="w-8 h-8 rounded-xl bg-[#EEF1ED] text-[#3E5247] flex items-center justify-center border border-[#CFD5CE]">
+          <div class="w-8 h-8 rounded-xl bg-[#EEF1ED] text-[#3E5247] flex items-center justify-center">
             <i data-lucide="check-square" class="w-4 h-4"></i>
           </div>
           <div>
-            <h3 class="font-extrabold text-base text-[#352116] tracking-tight" id="todoModalHeader">New Task</h3>
-            <p class="text-xs text-[#6F7C6B]">Schedule & set priority</p>
+            <h3 class="font-semibold text-base text-[#111312] tracking-tight" id="todoModalHeader">New Task</h3>
+            <p class="text-xs text-[#6E726E]">Schedule &amp; set priority</p>
           </div>
         </div>
-        <button onclick="closeTodoModal()" class="text-[#9BA59D] hover:text-[#352116] p-1.5 rounded-xl hover:bg-[#F2E4DC] transition">
+        <button type="button" onclick="closeTodoModal()" aria-label="Close" class="w-7 h-7 rounded-full flex items-center justify-center text-[#6E726E] hover:text-[#111312] hover:bg-black/[0.05] transition cursor-pointer">
           <i data-lucide="x" class="w-4 h-4"></i>
         </button>
       </div>
@@ -2531,19 +2540,19 @@
   </div>
 
   <!-- ================= HABIT MODAL (CREATE / EDIT) ================= -->
-  <div id="habitModal" role="dialog" aria-modal="true" class="hidden fixed inset-0 z-50 flex items-end sm:items-center justify-center bg-[#352116]/45 backdrop-blur-sm p-0 sm:p-4 modal-overlay-animate">
-    <div class="bg-[#FFF9F6] rounded-t-[28px] sm:rounded-3xl max-w-lg w-full p-5 sm:p-6 shadow-2xl border border-[#BABDB2] relative space-y-4 modal-dialog-content modal-content-animate modal-dialog-bottomsheet"><div class="sheet-handle md:hidden"></div>
-      <div class="flex items-center justify-between border-b border-[#BABDB2]/70 pb-3">
+  <div id="habitModal" role="dialog" aria-modal="true" class="hidden fixed inset-0 z-50 flex items-end sm:items-center justify-center apple-modal-backdrop p-0 sm:p-4 modal-overlay-animate">
+    <div class="bg-[#FFF9F6] rounded-t-[24px] sm:rounded-[22px] max-w-lg w-full p-5 sm:p-6 shadow-2xl border border-black/[0.08] dark:border-white/[0.1] relative space-y-4 modal-dialog-content modal-content-animate modal-dialog-bottomsheet"><div class="sheet-handle md:hidden"></div>
+      <div class="flex items-center justify-between border-b border-black/[0.06] dark:border-white/[0.08] pb-3">
         <div class="flex items-center gap-2">
-          <div class="w-8 h-8 rounded-xl bg-[#F2E4DC] text-[#6F7C6B] flex items-center justify-center border border-[#BABDB2]">
+          <div class="w-8 h-8 rounded-xl bg-[#EEF1ED] text-[#3E5247] flex items-center justify-center">
             <i data-lucide="sparkles" class="w-4 h-4"></i>
           </div>
           <div>
-            <h3 class="font-extrabold text-base text-[#352116] tracking-tight" id="habitModalHeader">New Habit</h3>
-            <p class="text-xs text-[#6F7C6B]">Build daily discipline & atomic habits</p>
+            <h3 class="font-semibold text-base text-[#111312] tracking-tight" id="habitModalHeader">New Habit</h3>
+            <p class="text-xs text-[#6E726E]">Build daily discipline &amp; atomic habits</p>
           </div>
         </div>
-        <button onclick="closeHabitModal()" class="text-[#9BA59D] hover:text-[#352116] p-1.5 rounded-xl hover:bg-[#F2E4DC] transition">
+        <button type="button" onclick="closeHabitModal()" aria-label="Close" class="w-7 h-7 rounded-full flex items-center justify-center text-[#6E726E] hover:text-[#111312] hover:bg-black/[0.05] transition cursor-pointer">
           <i data-lucide="x" class="w-4 h-4"></i>
         </button>
       </div>
@@ -2600,11 +2609,11 @@
   </div>
 
   <!-- ================= ENGLISH TRACKER MODALS ================= -->
-  <div id="englishSessionModal" role="dialog" aria-modal="true" class="hidden fixed inset-0 z-50 bg-black/40 backdrop-blur-xs flex items-end sm:items-center justify-center p-0 sm:p-4 overflow-y-auto modal-overlay-animate">
-    <div class="w-full max-w-lg bg-[#FFF9F6] border border-[#BABDB2] rounded-3xl p-5 sm:p-6 shadow-xl space-y-4 my-auto">
-      <div class="flex items-center justify-between">
-        <h3 id="engSessionModalTitle" class="text-base font-extrabold text-[#352116]">Log Speaking Session</h3>
-        <button type="button" onclick="closeEnglishSessionModal()" class="p-1.5 rounded-lg text-[#6F7C6B] hover:text-[#352116] cursor-pointer">✕</button>
+  <div id="englishSessionModal" role="dialog" aria-modal="true" class="hidden fixed inset-0 z-50 apple-modal-backdrop flex items-end sm:items-center justify-center p-0 sm:p-4 overflow-y-auto modal-overlay-animate">
+    <div class="w-full max-w-lg bg-[#FFF9F6] border border-black/[0.08] dark:border-white/[0.1] rounded-t-[24px] sm:rounded-[22px] p-5 sm:p-6 shadow-2xl space-y-4 my-auto modal-dialog-content modal-content-animate modal-dialog-bottomsheet"><div class="sheet-handle md:hidden"></div>
+      <div class="flex items-center justify-between border-b border-black/[0.06] dark:border-white/[0.08] pb-3">
+        <h3 id="engSessionModalTitle" class="text-base font-semibold text-[#111312] tracking-tight">Log Speaking Session</h3>
+        <button type="button" onclick="closeEnglishSessionModal()" aria-label="Close" class="w-7 h-7 rounded-full flex items-center justify-center text-[#6E726E] hover:text-[#111312] hover:bg-black/[0.05] transition cursor-pointer"><i data-lucide="x" class="w-4 h-4"></i></button>
       </div>
       <form onsubmit="submitEnglishSession(event)" class="space-y-3 text-xs">
         <input type="hidden" id="engSessionIdInput" />
@@ -2662,11 +2671,11 @@
     </div>
   </div>
 
-  <div id="englishVocabModal" role="dialog" aria-modal="true" class="hidden fixed inset-0 z-50 bg-black/40 backdrop-blur-xs flex items-end sm:items-center justify-center p-0 sm:p-4 overflow-y-auto modal-overlay-animate">
-    <div class="w-full max-w-md bg-[#FFF9F6] border border-[#BABDB2] rounded-3xl p-5 sm:p-6 shadow-xl space-y-4 my-auto">
-      <div class="flex items-center justify-between">
-        <h3 id="engVocabModalTitle" class="text-base font-extrabold text-[#352116]">Add Vocabulary</h3>
-        <button type="button" onclick="closeEnglishVocabModal()" class="p-1.5 rounded-lg text-[#6F7C6B] hover:text-[#352116] cursor-pointer">✕</button>
+  <div id="englishVocabModal" role="dialog" aria-modal="true" class="hidden fixed inset-0 z-50 apple-modal-backdrop flex items-end sm:items-center justify-center p-0 sm:p-4 overflow-y-auto modal-overlay-animate">
+    <div class="w-full max-w-md bg-[#FFF9F6] border border-black/[0.08] dark:border-white/[0.1] rounded-t-[24px] sm:rounded-[22px] p-5 sm:p-6 shadow-2xl space-y-4 my-auto modal-dialog-content modal-content-animate modal-dialog-bottomsheet"><div class="sheet-handle md:hidden"></div>
+      <div class="flex items-center justify-between border-b border-black/[0.06] dark:border-white/[0.08] pb-3">
+        <h3 id="engVocabModalTitle" class="text-base font-semibold text-[#111312] tracking-tight">Add Vocabulary</h3>
+        <button type="button" onclick="closeEnglishVocabModal()" aria-label="Close" class="w-7 h-7 rounded-full flex items-center justify-center text-[#6E726E] hover:text-[#111312] hover:bg-black/[0.05] transition cursor-pointer"><i data-lucide="x" class="w-4 h-4"></i></button>
       </div>
       <form onsubmit="submitEnglishVocab(event)" class="space-y-3 text-xs">
         <input type="hidden" id="engVocabIdInput" />
@@ -2701,11 +2710,11 @@
   </div>
 
   <!-- ================= SUBSCRIPTION MODAL ================= -->
-  <div id="subscriptionModal" role="dialog" aria-modal="true" class="hidden fixed inset-0 z-50 bg-black/40 backdrop-blur-xs flex items-end sm:items-center justify-center p-0 sm:p-4 modal-overlay-animate">
-    <div class="bg-[#FFF9F6] border border-[#BABDB2] rounded-3xl w-full max-w-md p-5 sm:p-6 shadow-xl space-y-4">
-      <div class="flex items-center justify-between border-b border-[#BABDB2]/60 pb-3">
-        <h3 id="subModalTitle" class="text-base font-extrabold text-[#352116]">Add Subscription</h3>
-        <button type="button" onclick="closeSubscriptionModal()" class="p-1.5 rounded-lg text-[#6F7C6B] hover:text-[#352116] hover:bg-[#F2E4DC] cursor-pointer">
+  <div id="subscriptionModal" role="dialog" aria-modal="true" class="hidden fixed inset-0 z-50 apple-modal-backdrop flex items-end sm:items-center justify-center p-0 sm:p-4 modal-overlay-animate">
+    <div class="bg-[#FFF9F6] border border-black/[0.08] dark:border-white/[0.1] rounded-t-[24px] sm:rounded-[22px] w-full max-w-md p-5 sm:p-6 shadow-2xl space-y-4 modal-dialog-content modal-content-animate modal-dialog-bottomsheet"><div class="sheet-handle md:hidden"></div>
+      <div class="flex items-center justify-between border-b border-black/[0.06] dark:border-white/[0.08] pb-3">
+        <h3 id="subModalTitle" class="text-base font-semibold text-[#111312] tracking-tight">Add Subscription</h3>
+        <button type="button" onclick="closeSubscriptionModal()" aria-label="Close" class="w-7 h-7 rounded-full flex items-center justify-center text-[#6E726E] hover:text-[#111312] hover:bg-black/[0.05] transition cursor-pointer">
           <i data-lucide="x" class="w-4 h-4"></i>
         </button>
       </div>
@@ -2762,11 +2771,11 @@
   </div>
 
   <!-- Renew Subscription Modal (with Date & New Amount) -->
-  <div id="subRenewModal" role="dialog" aria-modal="true" class="hidden fixed inset-0 z-50 bg-black/40 backdrop-blur-xs flex items-end sm:items-center justify-center p-0 sm:p-4 modal-overlay-animate">
-    <div class="bg-[#FFF9F6] border border-[#BABDB2] rounded-t-3xl sm:rounded-2xl w-full max-w-sm p-5 sm:p-6 shadow-2xl space-y-4 modal-dialog-content modal-dialog-bottomsheet">
-      <div class="flex items-center justify-between">
-        <h3 id="subRenewTitle" class="text-base font-extrabold text-[#352116]">Renew Subscription</h3>
-        <button type="button" onclick="closeRenewSubscriptionModal()" class="text-[#6F7C6B] hover:text-[#352116] cursor-pointer"><i data-lucide="x" class="w-4 h-4"></i></button>
+  <div id="subRenewModal" role="dialog" aria-modal="true" class="hidden fixed inset-0 z-50 apple-modal-backdrop flex items-end sm:items-center justify-center p-0 sm:p-4 modal-overlay-animate">
+    <div class="bg-[#FFF9F6] border border-black/[0.08] dark:border-white/[0.1] rounded-t-[24px] sm:rounded-[22px] w-full max-w-sm p-5 sm:p-6 shadow-2xl space-y-4 modal-dialog-content modal-content-animate modal-dialog-bottomsheet"><div class="sheet-handle md:hidden"></div>
+      <div class="flex items-center justify-between border-b border-black/[0.06] dark:border-white/[0.08] pb-3">
+        <h3 id="subRenewTitle" class="text-base font-semibold text-[#111312] tracking-tight">Renew Subscription</h3>
+        <button type="button" onclick="closeRenewSubscriptionModal()" aria-label="Close" class="w-7 h-7 rounded-full flex items-center justify-center text-[#6E726E] hover:text-[#111312] hover:bg-black/[0.05] transition cursor-pointer"><i data-lucide="x" class="w-4 h-4"></i></button>
       </div>
       <form onsubmit="submitRenewSubscription(event)" class="space-y-3 text-xs">
         <input type="hidden" id="subRenewIdInput">
@@ -2791,9 +2800,47 @@
     </div>
   </div>
 
-  <!-- ================= MOBILE BOTTOM NAVIGATION (Clean Flat Bar) ================= -->
-  <nav id="mobileBottomNav" role="tablist" aria-label="Main navigation" class="mobile-flat-nav md:hidden fixed bottom-0 inset-x-0 z-40 select-none bg-[#FFF9F6] border-t border-[#BABDB2] shadow-[0_-4px_16px_rgba(53,33,22,0.06)]">
-    <div class="mobile-flat-nav__scroll flex items-center gap-1 px-2 pt-1.5 overflow-x-auto no-scrollbar">
+  <!-- ================= MOBILE BOTTOM NAVIGATION (5-Slot Frosted iOS Tab Bar + More Sheet) ================= -->
+  <div id="mobileMoreNavSheet" role="dialog" aria-modal="true" aria-label="More tabs" onclick="closeMobileMoreSheet()" class="hidden md:hidden fixed inset-0 z-[1060] apple-modal-backdrop flex items-end justify-center modal-overlay-animate">
+    <div onclick="event.stopPropagation()" class="w-full material-chrome rounded-t-[24px] border-t border-black/[0.08] dark:border-white/[0.1] p-4 pb-[calc(1.25rem+env(safe-area-inset-bottom))] shadow-2xl space-y-3 modal-dialog-bottomsheet modal-content-animate">
+      <div class="sheet-handle"></div>
+      <div class="flex items-center justify-between px-1">
+        <span class="text-xs font-semibold uppercase tracking-wider text-[#6E726E]">Modules</span>
+        <button type="button" onclick="closeMobileMoreSheet()" aria-label="Close modules" class="w-7 h-7 rounded-full flex items-center justify-center text-[#6E726E] hover:bg-black/[0.05] cursor-pointer">
+          <i data-lucide="x" class="w-4 h-4"></i>
+        </button>
+      </div>
+      <div class="grid grid-cols-3 gap-2.5">
+        <button type="button" onclick="switchLifeTab('subscriptions')" data-tab="subscriptions" id="mobileNav_subscriptions" aria-selected="false" aria-label="Subscriptions" class="flex flex-col items-center justify-center gap-1.5 py-3 px-2 rounded-2xl bg-black/[0.03] dark:bg-white/[0.05] hover:bg-black/[0.06] text-xs font-semibold text-[#111312] dark:text-[#F4F5F3] transition cursor-pointer">
+          <i data-lucide="repeat" class="w-5 h-5 text-[#526F5D]"></i>
+          <span>Subs</span>
+        </button>
+        <button type="button" onclick="switchLifeTab('routes')" data-tab="routes" id="mobileNav_routes" aria-selected="false" aria-label="Routes" class="flex flex-col items-center justify-center gap-1.5 py-3 px-2 rounded-2xl bg-black/[0.03] dark:bg-white/[0.05] hover:bg-black/[0.06] text-xs font-semibold text-[#111312] dark:text-[#F4F5F3] transition cursor-pointer">
+          <i data-lucide="map-pin" class="w-5 h-5 text-[#526F5D]"></i>
+          <span>Routes</span>
+        </button>
+        <button type="button" onclick="switchLifeTab('health')" data-tab="health" id="mobileNav_health" aria-selected="false" aria-label="Health" class="flex flex-col items-center justify-center gap-1.5 py-3 px-2 rounded-2xl bg-black/[0.03] dark:bg-white/[0.05] hover:bg-black/[0.06] text-xs font-semibold text-[#111312] dark:text-[#F4F5F3] transition cursor-pointer">
+          <i data-lucide="heart-pulse" class="w-5 h-5 text-[#C25E3A]"></i>
+          <span>Health</span>
+        </button>
+        <button type="button" onclick="switchLifeTab('study')" data-tab="study" id="mobileNav_study" aria-selected="false" aria-label="HUST" class="flex flex-col items-center justify-center gap-1.5 py-3 px-2 rounded-2xl bg-black/[0.03] dark:bg-white/[0.05] hover:bg-black/[0.06] text-xs font-semibold text-[#111312] dark:text-[#F4F5F3] transition cursor-pointer">
+          <i data-lucide="graduation-cap" class="w-5 h-5 text-[#526F5D]"></i>
+          <span>HUST</span>
+        </button>
+        <button type="button" onclick="switchLifeTab('english')" data-tab="english" id="mobileNav_english" aria-selected="false" aria-label="English" class="flex flex-col items-center justify-center gap-1.5 py-3 px-2 rounded-2xl bg-black/[0.03] dark:bg-white/[0.05] hover:bg-black/[0.06] text-xs font-semibold text-[#111312] dark:text-[#F4F5F3] transition cursor-pointer">
+          <i data-lucide="mic" class="w-5 h-5 text-[#526F5D]"></i>
+          <span>English</span>
+        </button>
+        <button type="button" onclick="switchLifeTab('journal')" data-tab="journal" id="mobileNav_journal" aria-selected="false" aria-label="Journal" class="flex flex-col items-center justify-center gap-1.5 py-3 px-2 rounded-2xl bg-black/[0.03] dark:bg-white/[0.05] hover:bg-black/[0.06] text-xs font-semibold text-[#111312] dark:text-[#F4F5F3] transition cursor-pointer">
+          <i data-lucide="book-open" class="w-5 h-5 text-[#B07D35]"></i>
+          <span>Journal</span>
+        </button>
+      </div>
+    </div>
+  </div>
+
+  <nav id="mobileBottomNav" role="tablist" aria-label="Main navigation" class="mobile-flat-nav mobile-bottom-dock material-chrome md:hidden fixed bottom-0 inset-x-0 z-40 select-none border-t border-black/[0.08] dark:border-white/[0.1] pb-[env(safe-area-inset-bottom)]">
+    <div class="grid grid-cols-5 items-center px-2 pt-1.5 pb-1">
       <button type="button" role="tab" onclick="switchLifeTab('dashboard')" data-tab="dashboard" id="mobileNav_dashboard" aria-selected="true" aria-label="Overview" class="mobile-flat-nav__item">
         <i data-lucide="layout-dashboard" class="w-4 h-4"></i>
         <span>Overview</span>
@@ -2802,37 +2849,17 @@
         <i data-lucide="wallet" class="w-4 h-4"></i>
         <span>Finance</span>
       </button>
-      <button type="button" role="tab" onclick="switchLifeTab('subscriptions')" data-tab="subscriptions" id="mobileNav_subscriptions" aria-selected="false" aria-label="Subs" class="mobile-flat-nav__item">
-        <i data-lucide="repeat" class="w-4 h-4"></i>
-        <span>Subs</span>
+      <button type="button" role="tab" onclick="switchLifeTab('todos')" data-tab="todos" id="mobileNav_todos" aria-selected="false" aria-label="Planner" class="mobile-flat-nav__item">
+        <i data-lucide="check-square" class="w-4 h-4"></i>
+        <span>Planner</span>
       </button>
       <button type="button" role="tab" onclick="switchLifeTab('calendar')" data-tab="calendar" id="mobileNav_calendar" aria-selected="false" aria-label="Calendar" class="mobile-flat-nav__item">
         <i data-lucide="calendar-days" class="w-4 h-4"></i>
         <span>Calendar</span>
       </button>
-      <button type="button" role="tab" onclick="switchLifeTab('todos')" data-tab="todos" id="mobileNav_todos" aria-selected="false" aria-label="Planner" class="mobile-flat-nav__item">
-        <i data-lucide="check-square" class="w-4 h-4"></i>
-        <span>Planner</span>
-      </button>
-      <button type="button" role="tab" onclick="switchLifeTab('routes')" data-tab="routes" id="mobileNav_routes" aria-selected="false" aria-label="Routes" class="mobile-flat-nav__item">
-        <i data-lucide="map-pin" class="w-4 h-4"></i>
-        <span>Routes</span>
-      </button>
-      <button type="button" role="tab" onclick="switchLifeTab('health')" data-tab="health" id="mobileNav_health" aria-selected="false" aria-label="Health" class="mobile-flat-nav__item">
-        <i data-lucide="heart-pulse" class="w-4 h-4"></i>
-        <span>Health</span>
-      </button>
-      <button type="button" role="tab" onclick="switchLifeTab('study')" data-tab="study" id="mobileNav_study" aria-selected="false" aria-label="HUST" class="mobile-flat-nav__item">
-        <i data-lucide="graduation-cap" class="w-4 h-4"></i>
-        <span>HUST</span>
-      </button>
-      <button type="button" role="tab" onclick="switchLifeTab('english')" data-tab="english" id="mobileNav_english" aria-selected="false" aria-label="English" class="mobile-flat-nav__item">
-        <i data-lucide="mic" class="w-4 h-4"></i>
-        <span>English</span>
-      </button>
-      <button type="button" role="tab" onclick="switchLifeTab('journal')" data-tab="journal" id="mobileNav_journal" aria-selected="false" aria-label="Journal" class="mobile-flat-nav__item">
-        <i data-lucide="book-open" class="w-4 h-4"></i>
-        <span>Journal</span>
+      <button type="button" role="tab" onclick="toggleMobileMoreSheet()" id="mobileNav_more" aria-selected="false" aria-expanded="false" aria-label="More modules" class="mobile-flat-nav__item">
+        <i data-lucide="grid" class="w-4 h-4"></i>
+        <span>More</span>
       </button>
     </div>
   </nav>
@@ -2859,11 +2886,11 @@
   </div>
 
   <!-- Calendar Event Modal -->
-  <div id="calendarEventModal" role="dialog" aria-modal="true" class="hidden fixed inset-0 z-50 bg-black/40 backdrop-blur-xs flex items-end sm:items-center justify-center p-0 sm:p-4 modal-overlay-animate">
-    <div class="bg-[#FFF9F6] w-full max-w-md rounded-2xl border border-[#BABDB2] shadow-xl p-5 space-y-4">
-      <div class="flex items-center justify-between border-b border-[#BABDB2]/70 pb-3">
-        <h3 id="calEvModalTitle" class="text-base font-extrabold text-[#352116]">Add Google Calendar Event</h3>
-        <button type="button" onclick="closeCalendarEventModal()" class="p-1 rounded-lg hover:bg-[#F2E4DC] text-[#6F7C6B] cursor-pointer">✕</button>
+  <div id="calendarEventModal" role="dialog" aria-modal="true" class="hidden fixed inset-0 z-50 apple-modal-backdrop flex items-end sm:items-center justify-center p-0 sm:p-4 modal-overlay-animate">
+    <div class="bg-[#FFF9F6] w-full max-w-md rounded-t-[24px] sm:rounded-[22px] border border-black/[0.08] dark:border-white/[0.1] shadow-2xl p-5 sm:p-6 space-y-4 modal-dialog-content modal-content-animate modal-dialog-bottomsheet"><div class="sheet-handle md:hidden"></div>
+      <div class="flex items-center justify-between border-b border-black/[0.06] dark:border-white/[0.08] pb-3">
+        <h3 id="calEvModalTitle" class="text-base font-semibold text-[#111312] tracking-tight">Add Google Calendar Event</h3>
+        <button type="button" onclick="closeCalendarEventModal()" aria-label="Close" class="w-7 h-7 rounded-full flex items-center justify-center text-[#6E726E] hover:text-[#111312] hover:bg-black/[0.05] transition cursor-pointer"><i data-lucide="x" class="w-4 h-4"></i></button>
       </div>
       <form onsubmit="submitCalendarEvent(event)" class="space-y-3">
         <input type="hidden" id="calEvId" value="">
@@ -2901,31 +2928,12 @@
     </div>
   </div>
 
-  <!-- AI Memory Manager Modal -->
-  <div id="aiMemoryModal" role="dialog" aria-modal="true" class="hidden fixed inset-0 z-50 bg-black/40 backdrop-blur-xs flex items-end sm:items-center justify-center p-0 sm:p-4 modal-overlay-animate">
-    <div class="bg-[#FFF9F6] border border-[#BABDB2] rounded-3xl w-full max-w-lg p-5 shadow-xl space-y-4 max-h-[85vh] flex flex-col">
-      <div class="flex items-center justify-between">
-        <div>
-          <h3 class="text-base font-extrabold text-[#352116] flex items-center gap-2">🧠 AI Memory Manager</h3>
-          <p class="text-[11px] text-[#6F7C6B]">View, add, or remove long-term notes &amp; preferences remembered by your AI</p>
-        </div>
-        <button onclick="closeAiMemoryModal()" class="w-8 h-8 rounded-xl bg-[#F2E4DC] text-[#352116] font-bold hover:opacity-80 cursor-pointer">✕</button>
-      </div>
-      <div class="flex justify-end">
-        <button onclick="addAiMemoryPrompt()" class="px-3 py-1.5 rounded-xl bg-[#352116] text-[#FFF9F6] text-xs font-bold hover:opacity-90 cursor-pointer">+ Add Memory</button>
-      </div>
-      <div id="aiMemoryList" class="overflow-y-auto space-y-2 pr-1 flex-1">
-        <div class="text-xs text-[#6F7C6B] py-4 text-center">Loading memories...</div>
-      </div>
-    </div>
-  </div>
-
   <!-- HUST Course Edit Modal -->
-  <div id="hustCourseModal" role="dialog" aria-modal="true" class="hidden fixed inset-0 z-50 bg-black/40 backdrop-blur-xs flex items-end sm:items-center justify-center p-0 sm:p-4 modal-overlay-animate">
-    <div class="bg-[#FFF9F6] border border-[#BABDB2] rounded-3xl w-full max-w-md p-5 shadow-xl space-y-3">
-      <div class="flex items-center justify-between">
-        <h3 id="hustEditCourseHeader" class="text-sm font-extrabold text-[#352116]">Cập nhật học phần</h3>
-        <button onclick="closeEditHustCourseModal()" class="w-8 h-8 rounded-xl bg-[#F2E4DC] text-[#352116] font-bold cursor-pointer">✕</button>
+  <div id="hustCourseModal" role="dialog" aria-modal="true" class="hidden fixed inset-0 z-50 apple-modal-backdrop flex items-end sm:items-center justify-center p-0 sm:p-4 modal-overlay-animate">
+    <div class="bg-[#FFF9F6] border border-black/[0.08] dark:border-white/[0.1] rounded-t-[24px] sm:rounded-[22px] w-full max-w-md p-5 sm:p-6 shadow-2xl space-y-3 modal-dialog-content modal-content-animate modal-dialog-bottomsheet"><div class="sheet-handle md:hidden"></div>
+      <div class="flex items-center justify-between border-b border-black/[0.06] dark:border-white/[0.08] pb-3">
+        <h3 id="hustEditCourseHeader" class="text-sm font-semibold text-[#111312] tracking-tight">Cập nhật học phần</h3>
+        <button type="button" onclick="closeEditHustCourseModal()" aria-label="Close" class="w-7 h-7 rounded-full flex items-center justify-center text-[#6E726E] hover:text-[#111312] hover:bg-black/[0.05] transition cursor-pointer"><i data-lucide="x" class="w-4 h-4"></i></button>
       </div>
       <form onsubmit="submitEditHustCourse(event)" class="space-y-3 text-xs">
         <input type="hidden" id="hustEditCourseId">
@@ -2969,8 +2977,8 @@
           <textarea id="hustEditSchedule" rows="2" class="w-full rounded-xl px-2.5 py-2 border border-[#BABDB2] bg-[#FFF0E9]"></textarea>
         </div>
         <div class="flex justify-end gap-2 pt-1">
-          <button type="button" onclick="closeEditHustCourseModal()" class="px-3 py-2 rounded-xl bg-[#F2E4DC] text-[#352116] font-bold cursor-pointer">Hủy</button>
-          <button type="submit" class="px-4 py-2 rounded-xl bg-[#352116] text-[#FFF9F6] font-bold cursor-pointer">Lưu</button>
+          <button type="button" onclick="closeEditHustCourseModal()" class="px-3 py-2 rounded-xl bg-[#F2E4DC] text-[#352116] font-semibold cursor-pointer">Hủy</button>
+          <button type="submit" class="px-4 py-2 rounded-xl bg-[#3E5247] hover:bg-[#2F4037] text-white font-semibold cursor-pointer">Lưu</button>
         </div>
       </form>
     </div>
@@ -2979,25 +2987,25 @@
   <!-- Anchored BoardUI Event Details Popover -->
   <div id="calEventPopover" class="bui-cal-popover hidden" role="dialog" aria-label="Event details"></div>
 
-  <!-- Toast Container -->
-  <div id="toastContainer" role="status" aria-live="polite" class="fixed top-4 right-4 z-[1200] flex flex-col gap-2 pointer-events-none max-w-sm"></div>
+  <!-- Dynamic Island Centered Toast Container -->
+  <div id="toastContainer" role="status" aria-live="polite" class="fixed top-4 left-1/2 -translate-x-1/2 z-[1200] flex flex-col items-center gap-2 pointer-events-none w-[calc(100vw-2rem)] max-w-sm"></div>
 
   <!-- Application Logic -->
-  <script src="/static/js/context_meter.js?v=2.105.0"></script>
-  <script src="/static/js/bencho_otp.js?v=2.105.0"></script>
-  <script src="/static/js/app.js?v=2.105.0"></script>
-  <script src="/static/js/shadcn_ui.js?v=2.105.0"></script>
-  <script src="/static/js/life_hub.js?v=2.105.0"></script>
-  <script src="/static/js/realtime_sync.js?v=2.105.0"></script>
-  <script src="/static/js/calendar_budgets.js?v=2.105.0"></script>
-  <script src="/static/js/hust_academic.js?v=2.105.0"></script>
-  <script src="/static/js/location_tracker.js?v=2.105.0"></script>
-  <script src="/static/js/exam_countdown.js?v=2.105.0"></script>
-  <script src="/static/js/health_sync.js?v=2.105.0"></script>
-  <script src="/static/js/english_tracker.js?v=2.105.0"></script>
-  <script src="/static/js/system_health.js?v=2.105.0"></script>
-  <script src="/static/js/overview_bootstrap.js?v=2.105.0"></script>
-  <script src="/static/js/ai_chat_drawer.js?v=2.105.0"></script>
+  <script src="/static/js/context_meter.js?v=2.106.0"></script>
+  <script src="/static/js/bencho_otp.js?v=2.106.0"></script>
+  <script src="/static/js/app.js?v=2.106.0"></script>
+  <script src="/static/js/shadcn_ui.js?v=2.106.0"></script>
+  <script src="/static/js/life_hub.js?v=2.106.0"></script>
+  <script src="/static/js/realtime_sync.js?v=2.106.0"></script>
+  <script src="/static/js/calendar_budgets.js?v=2.106.0"></script>
+  <script src="/static/js/hust_academic.js?v=2.106.0"></script>
+  <script src="/static/js/location_tracker.js?v=2.106.0"></script>
+  <script src="/static/js/exam_countdown.js?v=2.106.0"></script>
+  <script src="/static/js/health_sync.js?v=2.106.0"></script>
+  <script src="/static/js/english_tracker.js?v=2.106.0"></script>
+  <script src="/static/js/system_health.js?v=2.106.0"></script>
+  <script src="/static/js/overview_bootstrap.js?v=2.106.0"></script>
+  <script src="/static/js/ai_chat_drawer.js?v=2.106.0"></script>
   <script>
     if ('serviceWorker' in navigator) {
       window.addEventListener('load', () => {

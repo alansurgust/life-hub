@@ -38,12 +38,54 @@ const engState = {
 };
 
 const ENG_SERIES_META = [
-  { key: 'average', label: 'Average', color: '#111312' },
+  { key: 'average', label: 'Average', color: '#352116' },
   { key: 'pronunciation', label: 'Pronunciation', color: '#C25E3A' },
   { key: 'vocabulary', label: 'Vocabulary', color: '#3B6B9B' },
   { key: 'grammar', label: 'Grammar', color: '#B07D35' },
   { key: 'fluency', label: 'Fluency', color: '#526F5D' },
 ];
+
+function _initEnglishCalmUI() {
+  const sec = document.getElementById('section-english');
+  if (!sec || sec.dataset.engCalmInit === '1') return;
+  sec.dataset.engCalmInit = '1';
+
+  const subLabels = {
+    practice: '<i data-lucide="mic" class="w-3.5 h-3.5"></i><span>AI Speaking</span>',
+    overview: 'Overview',
+    sessions: 'Sessions',
+    vocabulary: 'Vocabulary',
+    flashcards: 'Flashcards',
+  };
+  const subWrap = document.getElementById('engSubTabBtn_overview')?.parentElement;
+  if (subWrap) {
+    subWrap.className = 'apple-segmented inline-flex flex-wrap items-center gap-1 p-1 rounded-xl bg-[#F2E4DC] border border-[#BABDB2]/70';
+  }
+  Object.entries(subLabels).forEach(([k, html]) => {
+    const btn = document.getElementById(`engSubTabBtn_${k}`);
+    if (btn) btn.innerHTML = html;
+  });
+
+  const btnFree = document.getElementById('engModeBtn_free');
+  const btnRead = document.getElementById('engModeBtn_read');
+  if (btnFree && btnFree.parentElement) {
+    btnFree.parentElement.className = 'apple-segmented inline-flex items-center gap-1 p-1 rounded-xl bg-[#F2E4DC] border border-[#BABDB2]/70';
+  }
+  if (btnFree) btnFree.innerHTML = '<i data-lucide="message-circle" class="w-3.5 h-3.5"></i><span>Free Speaking</span>';
+  if (btnRead) btnRead.innerHTML = '<i data-lucide="book-open" class="w-3.5 h-3.5"></i><span>Read-Aloud</span>';
+
+  const genBtn = document.getElementById('engGenPassageBtn');
+  if (genBtn) genBtn.innerHTML = '<i data-lucide="sparkles" class="w-3.5 h-3.5 inline mr-1"></i>Generate Passage';
+  const dlBtn = document.getElementById('engDownloadAudioBtn');
+  if (dlBtn) dlBtn.textContent = 'Download';
+  const retryBtn = document.getElementById('engRetryAssessBtn');
+  if (retryBtn) retryBtn.textContent = 'Re-assess Recording';
+
+  const fcWrap = document.getElementById('engFcFilter_unmastered')?.parentElement;
+  if (fcWrap) fcWrap.className = 'apple-segmented inline-flex items-center gap-1 p-1 rounded-xl bg-[#F2E4DC] border border-[#BABDB2]/70';
+  const vocabWrap = document.getElementById('engVocabFilter_all')?.parentElement;
+  if (vocabWrap) vocabWrap.className = 'apple-segmented inline-flex flex-wrap items-center gap-1 p-1 rounded-xl bg-[#F2E4DC] border border-[#BABDB2]/70';
+}
 
 function _engEsc(str) {
   return String(str ?? '')
@@ -145,15 +187,17 @@ async function loadEnglishData(force = false) {
 }
 
 function switchEnglishSubTab(subTab) {
+  _initEnglishCalmUI();
   engState.subTab = subTab;
   const subTabs = ['practice', 'overview', 'sessions', 'vocabulary', 'flashcards'];
   subTabs.forEach(t => {
     const btn = document.getElementById(`engSubTabBtn_${t}`);
     const panel = document.getElementById(`engSubPanel_${t}`);
     if (btn) {
-      btn.className = t === subTab
-        ? 'px-3.5 py-1.5 rounded-xl text-xs font-bold bg-[#3E5247] text-[#FFF9F6] shadow-2xs transition cursor-pointer'
-        : 'px-3.5 py-1.5 rounded-xl text-xs font-semibold text-[#6F7C6B] hover:text-[#352116] hover:bg-[#F2E4DC]/60 transition cursor-pointer';
+      const active = t === subTab;
+      btn.className = active
+        ? 'apple-seg-btn is-active inline-flex items-center gap-1.5 px-3.5 py-1.5 rounded-lg text-xs font-semibold bg-[#FFF9F6] text-[#352116] shadow-2xs transition cursor-pointer'
+        : 'apple-seg-btn inline-flex items-center gap-1.5 px-3.5 py-1.5 rounded-lg text-xs font-medium text-[#6F7C6B] hover:text-[#352116] transition cursor-pointer';
     }
     if (panel) {
       if (t === subTab) panel.classList.remove('hidden');
@@ -170,6 +214,8 @@ function switchEnglishSubTab(subTab) {
 }
 
 function renderEnglishAll() {
+  _initEnglishCalmUI();
+  switchEnglishSubTab(engState.subTab || 'overview');
   renderEnglishOverview();
   renderEnglishSessions();
   renderEnglishVocabulary();
@@ -268,32 +314,39 @@ function renderEnglishTrendChart(ordered = _engSortedSessions()) {
   if (emptyEl) emptyEl.classList.add('hidden');
 
   const labels = ordered.map(s => s.date.slice(5));
+  const engTheme = typeof window.getChartThemeTokens === 'function' ? window.getChartThemeTokens() : null;
+  const themeColorMap = engTheme ? {
+    average: engTheme.accentPrimary,
+    pronunciation: engTheme.catCoral || '#C25E3A',
+    vocabulary: engTheme.catBlue || '#3B6B9B',
+    grammar: engTheme.catAmber || '#B07D35',
+    fluency: engTheme.catMint || '#526F5D',
+  } : null;
   const datasets = ENG_SERIES_META
     .filter(meta => engState.activeSeries[meta.key])
-    .map(meta => ({
-      label: meta.label,
-      data: ordered.map(s =>
-        meta.key === 'average'
-          ? Number(_engSessionAvg(s).toFixed(2))
-          : Number(s.scores?.[meta.key] ?? 0)
-      ),
-      borderColor: meta.color,
-      backgroundColor: meta.color,
-      borderWidth: meta.key === 'average' ? 3 : 2,
-      tension: 0.32,
-      pointRadius: 4,
-      pointHoverRadius: 6,
-      fill: false,
-    }));
+    .map(meta => {
+      const col = (themeColorMap && themeColorMap[meta.key]) || meta.color;
+      return {
+        label: meta.label,
+        data: ordered.map(s =>
+          meta.key === 'average'
+            ? Number(_engSessionAvg(s).toFixed(2))
+            : Number(s.scores?.[meta.key] ?? 0)
+        ),
+        borderColor: col,
+        backgroundColor: meta.key === 'average'
+          ? (engTheme && engTheme.isDark ? 'rgba(99,146,120,0.12)' : 'rgba(82,111,93,0.08)')
+          : col,
+        borderWidth: meta.key === 'average' ? 2.5 : 1.75,
+        tension: 0.35,
+        pointRadius: 0,
+        pointHoverRadius: 5,
+        pointHitRadius: 12,
+        fill: meta.key === 'average',
+      };
+    });
 
   if (engState.trendChart) engState.trendChart.destroy();
-  const engTheme = typeof window.getChartThemeTokens === 'function' ? window.getChartThemeTokens() : null;
-  datasets.forEach(ds => {
-    if (ds.label === 'Average' && engTheme) {
-      ds.borderColor = engTheme.accentPrimary;
-      ds.backgroundColor = engTheme.accentPrimary;
-    }
-  });
   engState.trendChart = new Chart(canvas.getContext('2d'), {
     type: 'line',
     data: { labels, datasets },
@@ -347,11 +400,12 @@ function renderEnglishSkillBars(ordered = _engSortedSessions()) {
   }
 
   const latest = ordered[ordered.length - 1];
+  const t = typeof window.getChartThemeTokens === 'function' ? window.getChartThemeTokens() : null;
   const skills = [
-    { key: 'pronunciation', label: 'Pronunciation', color: '#DC2626' },
-    { key: 'vocabulary', label: 'Vocabulary', color: '#52525B' },
-    { key: 'grammar', label: 'Grammar', color: '#D97706' },
-    { key: 'fluency', label: 'Fluency', color: '#059669' },
+    { key: 'pronunciation', label: 'Pronunciation', color: (t && t.catCoral) || '#C25E3A' },
+    { key: 'vocabulary', label: 'Vocabulary', color: (t && t.catBlue) || '#3B6B9B' },
+    { key: 'grammar', label: 'Grammar', color: (t && t.catAmber) || '#B07D35' },
+    { key: 'fluency', label: 'Fluency', color: (t && t.catMint) || '#526F5D' },
   ];
 
   wrap.innerHTML = skills.map(sk => {
@@ -360,13 +414,13 @@ function renderEnglishSkillBars(ordered = _engSortedSessions()) {
     return `
       <div class="space-y-1.5">
         <div class="flex items-center justify-between text-xs">
-          <span class="font-bold text-[#352116]">${sk.label}</span>
+          <span class="font-semibold text-[#352116]">${sk.label}</span>
           <span class="text-[#6F7C6B] tabular-nums">
             <strong class="text-[#352116]">${latestVal.toFixed(1)}</strong>
             <span class="text-[11px]">(Avg ${avgVal.toFixed(1)})</span>
           </span>
         </div>
-        <div class="w-full h-2.5 rounded-full bg-[#F2E4DC] overflow-hidden">
+        <div class="w-full h-1.5 rounded-full bg-[#F2E4DC] overflow-hidden">
           <div class="h-full rounded-full transition-all duration-500" style="width: ${Math.min(100, latestVal * 10)}%; background-color: ${sk.color}"></div>
         </div>
       </div>
@@ -512,9 +566,10 @@ function setEnglishVocabFilter(filter) {
   ['all', 'new', 'practicing', 'mastered'].forEach(f => {
     const btn = document.getElementById(`engVocabFilter_${f}`);
     if (btn) {
-      btn.className = f === filter
-        ? 'px-3 py-1.5 rounded-xl text-xs font-bold bg-[#3E5247] text-[#FFF9F6] cursor-pointer'
-        : 'px-3 py-1.5 rounded-xl text-xs font-semibold bg-[#FFF0E9] text-[#6F7C6B] border border-[#BABDB2] hover:text-[#352116] cursor-pointer';
+      const active = f === filter;
+      btn.className = active
+        ? 'apple-seg-btn is-active px-3 py-1 rounded-lg text-xs font-semibold bg-[#FFF9F6] text-[#352116] shadow-2xs cursor-pointer'
+        : 'apple-seg-btn px-3 py-1 rounded-lg text-xs font-medium text-[#6F7C6B] hover:text-[#352116] cursor-pointer';
     }
   });
   renderEnglishVocabulary();
@@ -1013,14 +1068,16 @@ function setEnglishPracticeMode(mode) {
   const btnRead = document.getElementById('engModeBtn_read');
   const box = document.getElementById('engReadAloudBox');
   if (btnFree) {
-    btnFree.className = engState.practiceMode === 'free'
-      ? 'px-3 py-1.5 rounded-lg text-xs font-bold bg-[#3E5247] text-[#FFF9F6] cursor-pointer'
-      : 'px-3 py-1.5 rounded-lg text-xs font-semibold text-[#6F7C6B] hover:text-[#352116] cursor-pointer';
+    const active = engState.practiceMode === 'free';
+    btnFree.className = active
+      ? 'apple-seg-btn is-active inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg text-xs font-semibold bg-[#FFF9F6] text-[#352116] shadow-2xs cursor-pointer'
+      : 'apple-seg-btn inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg text-xs font-medium text-[#6F7C6B] hover:text-[#352116] cursor-pointer';
   }
   if (btnRead) {
-    btnRead.className = engState.practiceMode === 'read'
-      ? 'px-3 py-1.5 rounded-lg text-xs font-bold bg-[#3E5247] text-[#FFF9F6] cursor-pointer'
-      : 'px-3 py-1.5 rounded-lg text-xs font-semibold text-[#6F7C6B] hover:text-[#352116] cursor-pointer';
+    const active = engState.practiceMode === 'read';
+    btnRead.className = active
+      ? 'apple-seg-btn is-active inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg text-xs font-semibold bg-[#FFF9F6] text-[#352116] shadow-2xs cursor-pointer'
+      : 'apple-seg-btn inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg text-xs font-medium text-[#6F7C6B] hover:text-[#352116] cursor-pointer';
   }
   if (box) {
     if (engState.practiceMode === 'read') box.classList.remove('hidden');
@@ -1200,13 +1257,13 @@ function renderEnglishAssessment(r) {
     <div class="bg-[#FFF9F6] rounded-3xl border border-[#BABDB2] p-4 sm:p-5 shadow-xs space-y-3.5">
       <div class="flex flex-wrap items-center justify-between gap-2.5 border-b border-[#BABDB2]/60 pb-3">
         <div class="flex items-center gap-2 flex-wrap">
-          <span class="px-3 py-1 rounded-xl bg-[#3E5247] text-[#FFF9F6] text-xs font-extrabold tabular-nums">Avg: ${Number(sc.average || 0).toFixed(1)} / 10</span>
-          ${r.mode === 'read_aloud' && r.accuracy_pct !== undefined ? `<span class="px-2.5 py-1 rounded-xl bg-[#EEF1ED] border border-[#CFD5CE] text-[11px] font-extrabold text-[#3E5247] tabular-nums">🎯 Match: ${r.accuracy_pct}%</span>` : ''}
-          <span class="px-2.5 py-1 rounded-xl bg-[#FFF0E9] border border-[#BABDB2] text-[11px] font-bold text-[#352116] tabular-nums">${m.wpm || 0} WPM</span>
-          <span class="px-2.5 py-1 rounded-xl bg-[#FFF0E9] border border-[#BABDB2] text-[11px] font-bold text-[#D05D0A] tabular-nums">${m.hesitations || 0} hesitations</span>
-          ${r.drive?.saved && _engSafeHttpUrl(r.drive.url) ? `<a href="${_engEsc(_engSafeHttpUrl(r.drive.url))}" target="_blank" rel="noopener noreferrer" class="px-2.5 py-1 rounded-xl bg-[#EEF1ED] border border-[#CFD5CE] text-[11px] font-bold text-[#3E5247] hover:underline">☁️ Drive</a>` : ''}
+          <span class="px-3 py-1 rounded-xl bg-[#3E5247] text-[#FFF9F6] text-xs font-bold tabular-nums">Avg ${Number(sc.average || 0).toFixed(1)} / 10</span>
+          ${r.mode === 'read_aloud' && r.accuracy_pct !== undefined ? `<span class="apple-badge-calm px-2.5 py-1 rounded-xl bg-[#EEF1ED] border border-[#CFD5CE] text-[11px] font-semibold text-[#3E5247] tabular-nums">Match ${r.accuracy_pct}%</span>` : ''}
+          <span class="apple-badge-calm px-2.5 py-1 rounded-xl bg-[#FFF0E9] border border-[#BABDB2] text-[11px] font-semibold text-[#352116] tabular-nums">${m.wpm || 0} WPM</span>
+          <span class="apple-badge-calm px-2.5 py-1 rounded-xl bg-[#FFF0E9] border border-[#BABDB2] text-[11px] font-semibold text-[#D05D0A] tabular-nums">${m.hesitations || 0} hesitations</span>
+          ${r.drive?.saved && _engSafeHttpUrl(r.drive.url) ? `<a href="${_engEsc(_engSafeHttpUrl(r.drive.url))}" target="_blank" rel="noopener noreferrer" class="px-2.5 py-1 rounded-xl bg-[#EEF1ED] border border-[#CFD5CE] text-[11px] font-semibold text-[#3E5247] hover:underline">Drive</a>` : ''}
         </div>
-        <button type="button" onclick="saveAssessmentAsSession()" class="px-3.5 py-1.5 rounded-xl bg-[#3E5247] hover:bg-[#2F4037] text-[#FFF9F6] text-xs font-bold shadow-2xs cursor-pointer">💾 Save to Sessions</button>
+        <button type="button" onclick="saveAssessmentAsSession()" class="inline-flex items-center gap-1.5 px-3.5 py-1.5 rounded-xl bg-[#3E5247] hover:bg-[#2F4037] text-[#FFF9F6] text-xs font-semibold shadow-2xs cursor-pointer"><i data-lucide="bookmark-plus" class="w-3.5 h-3.5"></i><span>Save Session</span></button>
       </div>
 
       <div class="grid grid-cols-2 sm:grid-cols-4 gap-2.5">
@@ -1245,7 +1302,7 @@ function renderEnglishAssessment(r) {
             <span class="font-bold uppercase tracking-wider text-white/75 mr-1.5">Follow-up:</span>
             <span class="font-semibold">${_engEsc(r.follow_up_question)}</span>
           </div>
-          <button type="button" onclick="replyToFollowUpQuestion()" class="px-3.5 py-1.5 rounded-xl bg-[#D05D0A] hover:bg-[#B34E06] text-[#FFF9F6] text-xs font-extrabold shrink-0 cursor-pointer">🎙️ Reply Now</button>
+          <button type="button" onclick="replyToFollowUpQuestion()" class="inline-flex items-center gap-1.5 px-3.5 py-1.5 rounded-xl bg-[#D05D0A] hover:bg-[#B34E06] text-[#FFF9F6] text-xs font-semibold shrink-0 cursor-pointer"><i data-lucide="mic" class="w-3.5 h-3.5"></i><span>Reply Now</span></button>
         </div>
       ` : ''}
 

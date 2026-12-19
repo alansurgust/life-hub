@@ -16,6 +16,7 @@
   let _memoryState = {
     loading: false,
     error: '',
+    tab: 'style',
     persona_mode: 'warm',
     unified_session: false,
     facts: [],
@@ -23,6 +24,15 @@
     notes: [],
     usage: null,
   };
+
+  function _syncDrawerStatusLabel() {
+    const lbl = document.getElementById('aiChatStatusLabel');
+    if (!lbl) return;
+    const labels = { warm: 'Warm', concise: 'Concise', strict_coach: 'Strict Coach' };
+    const pName = labels[_memoryState.persona_mode] || 'Warm';
+    const exceeded = Boolean(_memoryState.usage && _memoryState.usage.budget_exceeded);
+    lbl.textContent = exceeded ? `${pName} • Offline mode` : `${pName} • Ready`;
+  }
 
   const SAFE_TAB_MAP = {
     overview: 'dashboard',
@@ -116,6 +126,14 @@
     if (window.lucide) window.lucide.createIcons({ root: box });
   }
 
+  function _renderInlineSafeText(rawSeg) {
+    let html = _esc(rawSeg);
+    html = html.replace(/(^|\n)- (?=[^\n])/g, '$1• ');
+    html = html.replace(/`([^`\n]{1,80})`/g, '<code class="px-1 py-0.5 rounded bg-black/[0.06] dark:bg-white/[0.1] font-mono text-[12px]">$1</code>');
+    html = html.replace(/\*\*([^*\n]{1,120})\*\*/g, '<strong class="font-semibold">$1</strong>');
+    return html;
+  }
+
   function _renderRichText(raw) {
     const str = String(raw ?? '');
     const tokenRe = /\[\[tab:([a-zA-Z0-9_-]+)\|([^\[\]\n]{1,60})\]\]|https?:\/\/[^\s<>"'`]+/g;
@@ -123,14 +141,14 @@
     let last = 0;
     for (const match of str.matchAll(tokenRe)) {
       const idx = match.index ?? 0;
-      out += _esc(str.slice(last, idx));
+      out += _renderInlineSafeText(str.slice(last, idx));
       if (match[1] !== undefined) {
         const tabKey = String(match[1] || '').trim().toLowerCase();
         const label = String(match[2] || '').trim();
         if (Object.prototype.hasOwnProperty.call(SAFE_TAB_MAP, tabKey) && label) {
           const safeTab = _esc(tabKey);
           const safeLabel = _esc(label);
-          out += `<button type="button" data-ai-deeplink="${safeTab}" class="inline-flex items-center gap-1 px-2 py-0.5 mx-0.5 rounded-full bg-[#EEF1ED] hover:bg-[#DDE5DB] text-[#3E5247] border border-[#CFD5CE] text-[11px] font-bold transition cursor-pointer align-baseline">${safeLabel} ↗</button>`;
+          out += `<button type="button" data-ai-deeplink="${safeTab}" class="inline-flex items-center gap-1 px-2 py-0.5 mx-0.5 rounded-full bg-[#EEF1ED] hover:bg-[#DDE5DB] text-[#3E5247] border border-[#CFD5CE] text-[11px] font-semibold transition cursor-pointer align-baseline">${safeLabel} ↗</button>`;
         } else {
           out += _esc(match[0]);
         }
@@ -146,7 +164,7 @@
         last = idx + url.length;
       }
     }
-    out += _esc(str.slice(last));
+    out += _renderInlineSafeText(str.slice(last));
     return out;
   }
 
@@ -193,10 +211,10 @@
 
     if (extra.pendingConfirmToken) {
       const card = document.createElement('div');
-      card.className = 'max-w-[90%] flex flex-col gap-1.5 bg-[#FFF8F1] border border-[#E7A366]/70 rounded-xl px-2.5 py-2';
+      card.className = 'max-w-[92%] flex flex-col gap-2 bg-[#FAF8F5] dark:bg-white/[0.04] border border-black/[0.08] dark:border-white/[0.1] rounded-2xl p-3';
       if (Array.isArray(extra.confirmSummaries) && extra.confirmSummaries.length) {
         const list = document.createElement('div');
-        list.className = 'text-[11px] font-medium text-[#7A3B0C] space-y-0.5';
+        list.className = 'text-xs font-medium text-[#352116] dark:text-[#F4F5F3] space-y-1';
         extra.confirmSummaries.forEach((s) => {
           const item = document.createElement('div');
           item.textContent = `• ${s}`;
@@ -208,13 +226,13 @@
       btnRow.className = 'flex items-center gap-1.5 flex-wrap';
       const okBtn = document.createElement('button');
       okBtn.type = 'button';
-      okBtn.className = 'text-[11px] font-bold px-2.5 py-1 rounded-lg bg-[#2E7D32] text-white hover:bg-[#256628] transition cursor-pointer';
-      okBtn.textContent = '✅ Xác nhận';
+      okBtn.className = 'text-[11px] font-semibold px-3 py-1.5 rounded-xl bg-[#3E5247] text-white hover:bg-[#2F4037] transition cursor-pointer';
+      okBtn.textContent = 'Xác nhận';
       okBtn.onclick = () => _triggerAiAction('confirmop', extra.pendingConfirmToken, null, card);
       const cancelBtn = document.createElement('button');
       cancelBtn.type = 'button';
-      cancelBtn.className = 'text-[11px] font-bold px-2.5 py-1 rounded-lg bg-[#E8E6DF] text-[#352116] hover:bg-[#DCD9CF] transition cursor-pointer';
-      cancelBtn.textContent = '❌ Hủy';
+      cancelBtn.className = 'text-[11px] font-semibold px-3 py-1.5 rounded-xl bg-black/[0.05] dark:bg-white/[0.08] text-[#352116] dark:text-[#F4F5F3] hover:bg-black/[0.09] transition cursor-pointer';
+      cancelBtn.textContent = 'Hủy';
       cancelBtn.onclick = () => _triggerAiAction('cancelop', extra.pendingConfirmToken, null, card);
       btnRow.appendChild(okBtn);
       btnRow.appendChild(cancelBtn);
@@ -224,11 +242,11 @@
 
     if (extra.pendingChoiceToken && Array.isArray(extra.choices) && extra.choices.length) {
       const card = document.createElement('div');
-      card.className = 'max-w-[90%] flex items-center gap-1.5 flex-wrap pt-0.5';
+      card.className = 'max-w-[92%] flex items-center gap-1.5 flex-wrap pt-0.5';
       extra.choices.forEach((c) => {
         const pill = document.createElement('button');
         pill.type = 'button';
-        pill.className = 'text-[11px] font-semibold px-2.5 py-1 rounded-xl bg-white border border-[#BABDB2] text-[#352116] hover:border-[#352116] hover:bg-[#F4F3EF] transition cursor-pointer';
+        pill.className = 'text-[11px] font-semibold px-3 py-1.5 rounded-xl bg-white/80 dark:bg-white/[0.06] border border-black/[0.09] dark:border-white/[0.1] text-[#352116] dark:text-[#F4F5F3] hover:bg-[#F4F3EF] transition cursor-pointer';
         pill.textContent = String(c.label || c.id || '');
         pill.onclick = () => _triggerAiAction('disambig', extra.pendingChoiceToken, String(c.id || ''), card);
         card.appendChild(pill);
@@ -238,27 +256,27 @@
 
     if (extra.pendingOcrToken) {
       const card = document.createElement('div');
-      card.className = 'max-w-[90%] flex items-center gap-1.5 flex-wrap pt-0.5';
+      card.className = 'max-w-[92%] flex items-center gap-1.5 flex-wrap pt-0.5';
       const saveBtn = document.createElement('button');
       saveBtn.type = 'button';
-      saveBtn.className = 'text-[11px] font-bold px-2.5 py-1 rounded-lg bg-[#2E7D32] text-white hover:bg-[#256628] transition cursor-pointer';
-      saveBtn.textContent = '✅ Lưu 1 khoản';
+      saveBtn.className = 'text-[11px] font-semibold px-3 py-1.5 rounded-xl bg-[#3E5247] text-white hover:bg-[#2F4037] transition cursor-pointer';
+      saveBtn.textContent = 'Lưu 1 khoản';
       saveBtn.onclick = () => _triggerAiAction('ocrsave', extra.pendingOcrToken, null, card);
       card.appendChild(saveBtn);
 
       if (Array.isArray(extra.ocrItems) && extra.ocrItems.length >= 2) {
         const splitBtn = document.createElement('button');
         splitBtn.type = 'button';
-        splitBtn.className = 'text-[11px] font-bold px-2.5 py-1 rounded-lg bg-[#FFF0E9] text-[#D05D0A] border border-[#E7A366] hover:bg-[#FDE2D2] transition cursor-pointer';
-        splitBtn.textContent = `✂️ Tách ${extra.ocrItems.length} mục`;
+        splitBtn.className = 'text-[11px] font-semibold px-3 py-1.5 rounded-xl bg-[#F4F3EF] dark:bg-white/[0.08] text-[#C25E3A] border border-black/[0.08] hover:bg-[#EAE8E2] transition cursor-pointer tabular-nums';
+        splitBtn.textContent = `Tách ${extra.ocrItems.length} mục`;
         splitBtn.onclick = () => _triggerAiAction('ocrsplit', extra.pendingOcrToken, null, card);
         card.appendChild(splitBtn);
       }
 
       const skipBtn = document.createElement('button');
       skipBtn.type = 'button';
-      skipBtn.className = 'text-[11px] font-bold px-2.5 py-1 rounded-lg bg-[#E8E6DF] text-[#352116] hover:bg-[#DCD9CF] transition cursor-pointer';
-      skipBtn.textContent = '❌ Bỏ qua';
+      skipBtn.className = 'text-[11px] font-semibold px-3 py-1.5 rounded-xl bg-black/[0.05] dark:bg-white/[0.08] text-[#6E726E] hover:text-[#352116] transition cursor-pointer';
+      skipBtn.textContent = 'Bỏ qua';
       skipBtn.onclick = () => _triggerAiAction('ocrcancel', extra.pendingOcrToken, null, card);
       card.appendChild(skipBtn);
       row.appendChild(card);
@@ -266,11 +284,11 @@
 
     if (extra.pendingHealthToken) {
       const card = document.createElement('div');
-      card.className = 'max-w-[90%] flex flex-col gap-1.5 bg-[#EEF1ED] border border-[#CFD5CE] rounded-xl px-2.5 py-2';
+      card.className = 'max-w-[92%] flex flex-col gap-2 bg-[#F7F6F2] dark:bg-white/[0.04] border border-black/[0.08] dark:border-white/[0.1] rounded-2xl p-3';
       const pv = extra.healthPreview && typeof extra.healthPreview === 'object' ? extra.healthPreview : null;
       if (pv) {
         const line = document.createElement('div');
-        line.className = 'text-[11px] font-medium text-[#3E5247]';
+        line.className = 'text-xs font-medium text-[#3E5247] dark:text-[#D8EBE4] tabular-nums';
         const parts = [];
         if (pv.date) parts.push(String(pv.date));
         if (pv.steps) parts.push(`${Number(pv.steps).toLocaleString('en-US')} bước`);
@@ -284,13 +302,13 @@
       btnRow.className = 'flex items-center gap-1.5 flex-wrap';
       const saveBtn = document.createElement('button');
       saveBtn.type = 'button';
-      saveBtn.className = 'text-[11px] font-bold px-2.5 py-1 rounded-lg bg-[#3E5247] text-white hover:bg-[#2F4037] transition cursor-pointer';
-      saveBtn.textContent = '✅ Lưu chỉ số/ghi chú Sức khỏe';
+      saveBtn.className = 'text-[11px] font-semibold px-3 py-1.5 rounded-xl bg-[#3E5247] text-white hover:bg-[#2F4037] transition cursor-pointer';
+      saveBtn.textContent = 'Lưu vào Sức khỏe';
       saveBtn.onclick = () => _triggerAiAction('save_health_ocr', extra.pendingHealthToken, null, card);
       const skipBtn = document.createElement('button');
       skipBtn.type = 'button';
-      skipBtn.className = 'text-[11px] font-bold px-2.5 py-1 rounded-lg bg-[#E8E6DF] text-[#352116] hover:bg-[#DCD9CF] transition cursor-pointer';
-      skipBtn.textContent = '❌ Bỏ qua';
+      skipBtn.className = 'text-[11px] font-semibold px-3 py-1.5 rounded-xl bg-black/[0.05] dark:bg-white/[0.08] text-[#6E726E] hover:text-[#352116] transition cursor-pointer';
+      skipBtn.textContent = 'Bỏ qua';
       skipBtn.onclick = () => _triggerAiAction('dismiss_card', extra.pendingHealthToken, null, card);
       btnRow.appendChild(saveBtn);
       btnRow.appendChild(skipBtn);
@@ -300,11 +318,11 @@
 
     if (extra.pendingScheduleToken) {
       const card = document.createElement('div');
-      card.className = 'max-w-[90%] flex flex-col gap-1.5 bg-[#FFF8F1] border border-[#E7A366]/70 rounded-xl px-2.5 py-2';
+      card.className = 'max-w-[92%] flex flex-col gap-2 bg-[#F7F6F2] dark:bg-white/[0.04] border border-black/[0.08] dark:border-white/[0.1] rounded-2xl p-3';
       const items = Array.isArray(extra.schedulePreview) ? extra.schedulePreview : [];
       if (items.length) {
         const list = document.createElement('div');
-        list.className = 'text-[11px] text-[#352116] space-y-0.5';
+        list.className = 'text-xs text-[#352116] dark:text-[#F4F5F3] space-y-1 tabular-nums';
         items.slice(0, 5).forEach((ev) => {
           const item = document.createElement('div');
           item.textContent = `• ${ev.date || ''} ${ev.start_time || ''} ${ev.title || ev.course_name || ''}`.trim();
@@ -316,13 +334,13 @@
       btnRow.className = 'flex items-center gap-1.5 flex-wrap';
       const saveBtn = document.createElement('button');
       saveBtn.type = 'button';
-      saveBtn.className = 'text-[11px] font-bold px-2.5 py-1 rounded-lg bg-[#3E5247] text-white hover:bg-[#2F4037] transition cursor-pointer';
-      saveBtn.textContent = '📅 Lưu sự kiện vào Lịch';
+      saveBtn.className = 'text-[11px] font-semibold px-3 py-1.5 rounded-xl bg-[#3E5247] text-white hover:bg-[#2F4037] transition cursor-pointer';
+      saveBtn.textContent = 'Lưu vào Lịch';
       saveBtn.onclick = () => _triggerAiAction('save_schedule_ocr', extra.pendingScheduleToken, null, card);
       const skipBtn = document.createElement('button');
       skipBtn.type = 'button';
-      skipBtn.className = 'text-[11px] font-bold px-2.5 py-1 rounded-lg bg-[#E8E6DF] text-[#352116] hover:bg-[#DCD9CF] transition cursor-pointer';
-      skipBtn.textContent = '❌ Bỏ qua';
+      skipBtn.className = 'text-[11px] font-semibold px-3 py-1.5 rounded-xl bg-black/[0.05] dark:bg-white/[0.08] text-[#6E726E] hover:text-[#352116] transition cursor-pointer';
+      skipBtn.textContent = 'Bỏ qua';
       skipBtn.onclick = () => _triggerAiAction('dismiss_card', extra.pendingScheduleToken, null, card);
       btnRow.appendChild(saveBtn);
       btnRow.appendChild(skipBtn);
@@ -332,13 +350,13 @@
 
     if (extra.pendingBatchToken && Array.isArray(extra.bulkItems) && extra.bulkItems.length) {
       const card = document.createElement('div');
-      card.className = 'max-w-[92%] flex flex-col gap-1.5 bg-[#FFF9F6] border border-[#BABDB2] rounded-xl px-2.5 py-2';
+      card.className = 'max-w-[92%] flex flex-col gap-2 bg-[#F7F6F2] dark:bg-white/[0.04] border border-black/[0.08] dark:border-white/[0.1] rounded-2xl p-3';
       const list = document.createElement('div');
-      list.className = 'space-y-1 max-h-40 overflow-y-auto';
+      list.className = 'space-y-1.5 max-h-40 overflow-y-auto';
       const checkboxes = [];
       extra.bulkItems.forEach((it, idx) => {
         const lbl = document.createElement('label');
-        lbl.className = 'flex items-start gap-2 text-[11px] text-[#352116] cursor-pointer';
+        lbl.className = 'flex items-start gap-2 text-xs text-[#352116] dark:text-[#F4F5F3] cursor-pointer';
         const cb = document.createElement('input');
         cb.type = 'checkbox';
         cb.checked = true;
@@ -355,16 +373,16 @@
       btnRow.className = 'flex items-center gap-1.5 flex-wrap pt-0.5';
       const saveBtn = document.createElement('button');
       saveBtn.type = 'button';
-      saveBtn.className = 'text-[11px] font-bold px-2.5 py-1 rounded-lg bg-[#2E7D32] text-white hover:bg-[#256628] transition cursor-pointer';
-      saveBtn.textContent = '✅ Lưu mục đã chọn';
+      saveBtn.className = 'text-[11px] font-semibold px-3 py-1.5 rounded-xl bg-[#3E5247] text-white hover:bg-[#2F4037] transition cursor-pointer';
+      saveBtn.textContent = 'Lưu mục đã chọn';
       saveBtn.onclick = () => {
         const selected = checkboxes.filter((x) => x.cb.checked).map((x) => x.idx);
         _triggerAiAction('confirm_batch', extra.pendingBatchToken, null, card, { selected_indices: selected });
       };
       const skipBtn = document.createElement('button');
       skipBtn.type = 'button';
-      skipBtn.className = 'text-[11px] font-bold px-2.5 py-1 rounded-lg bg-[#E8E6DF] text-[#352116] hover:bg-[#DCD9CF] transition cursor-pointer';
-      skipBtn.textContent = '❌ Bỏ qua';
+      skipBtn.className = 'text-[11px] font-semibold px-3 py-1.5 rounded-xl bg-black/[0.05] dark:bg-white/[0.08] text-[#6E726E] hover:text-[#352116] transition cursor-pointer';
+      skipBtn.textContent = 'Bỏ qua';
       skipBtn.onclick = () => _triggerAiAction('dismiss_card', extra.pendingBatchToken, null, card);
       btnRow.appendChild(saveBtn);
       btnRow.appendChild(skipBtn);
@@ -374,15 +392,15 @@
 
     if (extra.pendingRetryToken) {
       const card = document.createElement('div');
-      card.className = 'max-w-[90%] flex items-center gap-1.5 flex-wrap pt-0.5';
+      card.className = 'max-w-[92%] flex items-center gap-1.5 flex-wrap pt-0.5';
       const retryBtn = document.createElement('button');
       retryBtn.type = 'button';
-      retryBtn.className = 'text-[11px] font-bold px-2.5 py-1 rounded-lg bg-[#FCF0E3] text-[#D05D0A] border border-[#E7A366] hover:bg-[#FDE2D2] transition cursor-pointer';
-      retryBtn.textContent = '🔄 Thử lại';
+      retryBtn.className = 'text-[11px] font-semibold px-3 py-1.5 rounded-xl bg-[#F4F3EF] dark:bg-white/[0.08] text-[#C25E3A] border border-black/[0.08] hover:bg-[#EAE8E2] transition cursor-pointer';
+      retryBtn.textContent = 'Thử lại';
       retryBtn.onclick = () => _triggerAiAction('retry_ai', extra.pendingRetryToken, null, card);
       const dismissBtn = document.createElement('button');
       dismissBtn.type = 'button';
-      dismissBtn.className = 'text-[11px] font-bold px-2.5 py-1 rounded-lg bg-[#E8E6DF] text-[#352116] hover:bg-[#DCD9CF] transition cursor-pointer';
+      dismissBtn.className = 'text-[11px] font-semibold px-3 py-1.5 rounded-xl bg-black/[0.05] dark:bg-white/[0.08] text-[#6E726E] hover:text-[#352116] transition cursor-pointer';
       dismissBtn.textContent = 'Đóng';
       dismissBtn.onclick = () => _triggerAiAction('dismiss_card', extra.pendingRetryToken, null, card);
       card.appendChild(retryBtn);
@@ -394,14 +412,14 @@
       const metaRow = document.createElement('div');
       metaRow.className = 'flex items-center gap-1.5 flex-wrap';
       const badge = document.createElement('span');
-      badge.className = 'inline-flex items-center gap-1 text-[10px] font-bold px-2 py-0.5 rounded-full pastel-mint';
-      badge.textContent = '✓ Đã cập nhật dữ liệu';
+      badge.className = 'inline-flex items-center gap-1 text-[10px] font-semibold px-2 py-0.5 rounded-full bg-[#EEF1ED] text-[#3E5247] dark:bg-white/[0.08] dark:text-[#D8EBE4]';
+      badge.textContent = 'Đã cập nhật';
       metaRow.appendChild(badge);
       if (canUndo) {
         const undoBtn = document.createElement('button');
         undoBtn.type = 'button';
-        undoBtn.className = 'inline-flex items-center gap-1 text-[10px] font-bold px-2 py-0.5 rounded-full bg-[#FFF0E9] text-[#D05D0A] border border-[#E7A366] hover:bg-[#FDE2D2] transition cursor-pointer';
-        undoBtn.textContent = '↩️ Hoàn tác';
+        undoBtn.className = 'inline-flex items-center gap-1 text-[10px] font-semibold px-2 py-0.5 rounded-full bg-black/[0.05] dark:bg-white/[0.08] text-[#6E726E] hover:text-[#352116] transition cursor-pointer';
+        undoBtn.textContent = 'Hoàn tác';
         undoBtn.onclick = async () => {
           undoBtn.disabled = true;
           try {
@@ -434,10 +452,10 @@
 
     const bubble = document.createElement('div');
     if (role === 'user') {
-      bubble.className = 'max-w-[85%] px-3.5 py-2.5 rounded-2xl rounded-tr-sm text-xs font-medium leading-relaxed whitespace-pre-wrap break-words soft-cta-btn shadow-2xs';
+      bubble.className = 'max-w-[85%] px-3.5 py-2.5 rounded-2xl rounded-tr-sm text-[13.5px] sm:text-sm font-medium leading-relaxed whitespace-pre-wrap break-words soft-cta-btn shadow-2xs';
       bubble.textContent = String(text || '');
     } else {
-      bubble.className = 'max-w-[90%] px-3.5 py-2.5 rounded-2xl rounded-tl-sm bg-[#F4F3EF] text-[#352116] text-xs font-medium leading-relaxed whitespace-pre-wrap break-words';
+      bubble.className = 'max-w-[92%] px-3.5 py-2.5 rounded-2xl rounded-tl-sm bg-[#F4F3EF] text-[#111312] text-[13.5px] sm:text-sm font-normal leading-relaxed whitespace-pre-wrap break-words';
       bubble.innerHTML = _renderRichText(text || '');
     }
     row.appendChild(bubble);
@@ -632,6 +650,10 @@
       const res = await fetch('/api/ai/chat/history?limit=30');
       if (!res.ok) throw new Error(`HTTP ${res.status}`);
       const data = await res.json();
+      if (data.persona_mode) {
+        _memoryState.persona_mode = String(data.persona_mode);
+        _syncDrawerStatusLabel();
+      }
       const msgs = Array.isArray(data.messages) ? data.messages : [];
       const pendingCards = Array.isArray(data.active_pending_cards) ? data.active_pending_cards : [];
       _historyLoaded = true;
@@ -1152,10 +1174,10 @@
     const rR = gR.firstElementChild;
     if (!rL || !rR) return;
 
-    const R = 50;
-    const EYE = { w: 13.5, h: 22.5, r: 6.75 };
-    const GAP = 0.23;
-    const TILT = 64;
+    const R = 28;
+    const EYE = { w: 14.5, h: 23.5, r: 7.25 };
+    const GAP = 0.36;
+    const TILT = 24;
     const clamp = (v, a, b) => Math.min(b, Math.max(a, v));
     const reduced = () =>
       typeof window.matchMedia === 'function' &&
@@ -1387,69 +1409,80 @@
     const uCalls = u ? Number(u.calls_today || 0) : 0;
     const uLat = u ? Math.round(Number(u.avg_latency_ms || 0)) : 0;
     const uExceeded = Boolean(u && u.budget_exceeded);
+    const activeTab = _memoryState.tab || 'style';
+
+    const segTabs = [
+      { id: 'style', label: 'Style & Budget' },
+      { id: 'memories', label: `Memories (${facts.length})` },
+      { id: 'aliases', label: `Aliases (${aliases.length})` },
+    ].map((t) => `<button type="button" data-memory-tab="${t.id}" class="apple-seg-btn flex-1 ${activeTab === t.id ? 'is-active' : ''}">${t.label}</button>`).join('');
 
     panel.innerHTML = `
-      <div class="shrink-0 flex items-center justify-between gap-2 px-4 py-3.5 border-b border-[#BABDB2]/70">
+      <div class="shrink-0 flex items-center justify-between gap-2 px-4 py-3.5 border-b border-black/[0.06] dark:border-white/[0.08]">
         <div class="flex items-center gap-2 min-w-0">
-          <span class="text-base leading-none">🧠</span>
-          <div class="text-sm font-extrabold text-[#352116] truncate">Trí nhớ &amp; Cài đặt AI</div>
+          <i data-lucide="sliders-horizontal" class="w-4 h-4 text-[#526F5D] shrink-0"></i>
+          <div class="text-sm font-semibold text-[#111312] dark:text-[#F4F5F3] truncate">AI Preferences &amp; Memory</div>
         </div>
-        <button type="button" id="aiMemoryCloseBtn" class="px-2.5 py-1 rounded-xl text-[11px] font-bold bg-[#F4F3EF] hover:bg-[#EAE8E2] text-[#352116] transition cursor-pointer">← Quay lại</button>
+        <button type="button" id="aiMemoryCloseBtn" class="px-2.5 py-1 rounded-full text-[11px] font-semibold bg-black/[0.05] dark:bg-white/[0.08] hover:bg-black/[0.09] text-[#111312] dark:text-[#F4F5F3] transition cursor-pointer">Done</button>
+      </div>
+      <div class="shrink-0 px-4 pt-3 pb-1">
+        <div class="apple-segmented w-full flex">${segTabs}</div>
       </div>
       <div class="flex-1 min-h-0 overflow-y-auto px-4 py-3 space-y-4">
-        ${_memoryState.error ? `<div class="text-[11px] text-[#D05D0A] bg-[#FCEEED] border border-[#F7D9C4] rounded-xl px-3 py-2">${_esc(_memoryState.error)}</div>` : ''}
+        ${_memoryState.error ? `<div class="text-[11px] text-[#C25E3A] bg-[#F6DDD4]/60 border border-[#C25E3A]/20 rounded-xl px-3 py-2">${_esc(_memoryState.error)}</div>` : ''}
 
-        <section class="space-y-2">
-          <div class="text-[11px] font-extrabold uppercase tracking-wider text-[#6F7C6B]">Phong cách (Persona)</div>
-          <div class="flex items-center gap-1 p-1 rounded-2xl bg-[#F4F3EF] border border-[#BABDB2]/60">${personaPills}</div>
-          <label class="flex items-center justify-between gap-3 px-3 py-2.5 rounded-2xl bg-[#F4F3EF] border border-[#BABDB2]/60 cursor-pointer">
-            <span class="text-xs font-semibold text-[#352116]">Đồng bộ ngữ cảnh Telegram ↔ Web</span>
-            <input type="checkbox" id="aiUnifiedSessionToggle" class="w-4 h-4 accent-[#3E5247] cursor-pointer" ${_memoryState.unified_session ? 'checked' : ''} />
-          </label>
-        </section>
+        <div class="${activeTab === 'style' ? 'space-y-4' : 'hidden'}">
+          <section class="space-y-2">
+            <div class="text-[11px] font-semibold uppercase tracking-wider text-[#6E726E]">Phong cách (Persona)</div>
+            <div class="flex items-center gap-1 p-1 rounded-2xl bg-[#F4F3EF] dark:bg-white/[0.05] border border-black/[0.06] dark:border-white/[0.08]">${personaPills}</div>
+            <label class="apple-inset-group flex items-center justify-between gap-3 px-3.5 py-2.5 cursor-pointer">
+              <span class="text-xs font-medium text-[#111312] dark:text-[#F4F5F3]">Đồng bộ ngữ cảnh Telegram ↔ Web</span>
+              <input type="checkbox" id="aiUnifiedSessionToggle" class="w-4 h-4 accent-[#526F5D] cursor-pointer" ${_memoryState.unified_session ? 'checked' : ''} />
+            </label>
+          </section>
 
-        <section class="space-y-2">
-          <div class="flex items-center justify-between">
-            <span class="text-[11px] font-extrabold uppercase tracking-wider text-[#6F7C6B]">Token AI hôm nay</span>
-            ${uExceeded ? '<span class="text-[10px] font-bold px-2 py-0.5 rounded-full bg-[#FCEEED] text-[#D05D0A] border border-[#F7D9C4]">Đã chạm hạn mức</span>' : ''}
-          </div>
-          <div class="rounded-2xl bg-[#F4F3EF] border border-[#BABDB2]/60 p-3 space-y-2 text-xs">
-            <div class="flex items-center justify-between tabular-nums">
-              <span class="text-[#6F7C6B]">Đã dùng / Hạn mức:</span>
-              <strong class="text-[#352116]">${uTokens.toLocaleString('en-US')}${uBudget > 0 ? ` / ${uBudget.toLocaleString('en-US')}` : ' (Không giới hạn)'}</strong>
+          <section class="space-y-2">
+            <div class="flex items-center justify-between">
+              <span class="text-[11px] font-semibold uppercase tracking-wider text-[#6E726E]">Token AI hôm nay</span>
+              ${uExceeded ? '<span class="text-[10px] font-semibold px-2 py-0.5 rounded-full bg-[#F6DDD4]/70 text-[#C25E3A]">Đã chạm hạn mức</span>' : ''}
             </div>
-            <div class="flex items-center justify-between text-[11px] text-[#6F7C6B] tabular-nums">
-              <span>${uCalls} lượt gọi hôm nay</span>
-              <span>TB ${uLat} ms</span>
+            <div class="apple-inset-group p-3.5 space-y-2.5 text-xs">
+              <div class="flex items-center justify-between tabular-nums">
+                <span class="text-[#6E726E]">Đã dùng / Hạn mức:</span>
+                <strong class="font-semibold text-[#111312] dark:text-[#F4F5F3]">${uTokens.toLocaleString('en-US')}${uBudget > 0 ? ` / ${uBudget.toLocaleString('en-US')}` : ' (Không giới hạn)'}</strong>
+              </div>
+              <div class="flex items-center justify-between text-[11px] text-[#6E726E] tabular-nums">
+                <span>${uCalls} lượt gọi hôm nay</span>
+                <span>TB ${uLat} ms</span>
+              </div>
+              <div class="flex items-center gap-1.5 pt-1">
+                <input type="number" min="0" step="1000" id="aiTokenBudgetInput" value="${uBudget}" placeholder="0 = Không giới hạn" class="flex-1 min-w-0 bg-white/80 dark:bg-white/[0.06] border border-black/[0.08] rounded-xl px-2.5 py-1.5 text-xs text-[#111312] outline-none focus:border-[#526F5D] tabular-nums" />
+                <button type="button" id="aiTokenBudgetSaveBtn" class="px-3 py-1.5 rounded-xl bg-[#526F5D] hover:bg-[#425B4C] text-white text-[11px] font-semibold shrink-0 cursor-pointer">Đặt hạn mức</button>
+              </div>
             </div>
-            <div class="flex items-center gap-1.5 pt-1">
-              <input type="number" min="0" step="1000" id="aiTokenBudgetInput" value="${uBudget}" placeholder="0 = Không giới hạn" class="flex-1 min-w-0 bg-white border border-[#BABDB2]/70 rounded-xl px-2.5 py-1 text-xs text-[#352116] outline-none focus:border-[#3E5247]" />
-              <button type="button" id="aiTokenBudgetSaveBtn" class="px-2.5 py-1 rounded-xl bg-[#3E5247] hover:bg-[#2F4037] text-[#FFF9F6] text-[11px] font-bold shrink-0 cursor-pointer">Đặt hạn mức</button>
-            </div>
-          </div>
-        </section>
+          </section>
+        </div>
 
-        <section class="space-y-2">
-          <div class="text-[11px] font-extrabold uppercase tracking-wider text-[#6F7C6B]">Hồ sơ &amp; Trí nhớ (${facts.length})</div>
+        <section class="${activeTab === 'memories' ? 'space-y-2.5' : 'hidden'}">
           <div class="flex items-center gap-1.5">
-            <input type="text" id="aiFactValueInput" placeholder="VD: Đang giảm cân, thích trà ít đường..." class="flex-1 min-w-0 bg-[#F4F3EF] border border-[#BABDB2]/70 rounded-xl px-3 py-1.5 text-xs text-[#352116] outline-none focus:border-[#3E5247]" />
-            <button type="button" id="aiFactAddBtn" class="px-3 py-1.5 rounded-xl bg-[#3E5247] hover:bg-[#2F4037] text-[#FFF9F6] text-xs font-bold shrink-0 cursor-pointer">Lưu</button>
+            <input type="text" id="aiFactValueInput" placeholder="VD: Đang giảm cân, thích trà ít đường..." class="flex-1 min-w-0 bg-[#F4F3EF] border border-black/[0.08] rounded-xl px-3 py-2 text-xs text-[#111312] outline-none focus:border-[#526F5D]" />
+            <button type="button" id="aiFactAddBtn" class="px-3.5 py-2 rounded-xl bg-[#526F5D] hover:bg-[#425B4C] text-white text-xs font-semibold shrink-0 cursor-pointer">Lưu</button>
           </div>
           <div class="space-y-1.5">${factsHtml}</div>
         </section>
 
-        <section class="space-y-2 pb-2">
-          <div class="text-[11px] font-extrabold uppercase tracking-wider text-[#6F7C6B]">Biệt danh (${aliases.length})</div>
+        <section class="${activeTab === 'aliases' ? 'space-y-2.5 pb-2' : 'hidden'}">
           <div class="grid grid-cols-12 gap-1.5">
-            <input type="text" id="aiAliasInput" placeholder="TDAT" class="col-span-4 bg-[#F4F3EF] border border-[#BABDB2]/70 rounded-xl px-2.5 py-1.5 text-xs text-[#352116] outline-none focus:border-[#3E5247]" />
-            <input type="text" id="aiAliasCanonicalInput" placeholder="Nguyễn Tuấn Đạt" class="col-span-5 bg-[#F4F3EF] border border-[#BABDB2]/70 rounded-xl px-2.5 py-1.5 text-xs text-[#352116] outline-none focus:border-[#3E5247]" />
-            <button type="button" id="aiAliasAddBtn" class="col-span-3 px-2 py-1.5 rounded-xl bg-[#3E5247] hover:bg-[#2F4037] text-[#FFF9F6] text-xs font-bold cursor-pointer">Thêm</button>
+            <input type="text" id="aiAliasInput" placeholder="TDAT" class="col-span-4 bg-[#F4F3EF] border border-black/[0.08] rounded-xl px-2.5 py-2 text-xs text-[#111312] outline-none focus:border-[#526F5D]" />
+            <input type="text" id="aiAliasCanonicalInput" placeholder="Nguyễn Tuấn Đạt" class="col-span-5 bg-[#F4F3EF] border border-black/[0.08] rounded-xl px-2.5 py-2 text-xs text-[#111312] outline-none focus:border-[#526F5D]" />
+            <button type="button" id="aiAliasAddBtn" class="col-span-3 px-2 py-2 rounded-xl bg-[#526F5D] hover:bg-[#425B4C] text-white text-xs font-semibold cursor-pointer">Thêm</button>
           </div>
           <div class="space-y-1.5">${aliasesHtml}</div>
         </section>
       </div>
     `;
 
+    _syncDrawerStatusLabel();
     if (window.lucide) window.lucide.createIcons({ root: panel });
   }
 
@@ -1636,6 +1669,15 @@
     _reminderPollTimer = window.setInterval(_pollDueWebReminders, 60000);
   }
 
+  window.openAiMemoryDrawer = function (tabName) {
+    if (tabName) _memoryState.tab = String(tabName);
+    window.toggleAiChatDrawer(true);
+    window.toggleAiMemoryPanel(true);
+  };
+  window.openAiMemoryModal = function () {
+    window.openAiMemoryDrawer('memories');
+  };
+
   window.toggleAiMemoryPanel = function (forceState) {
     const panel = document.getElementById('aiMemoryPanel');
     const btn = document.getElementById('aiChatMemoryBtn');
@@ -1657,6 +1699,12 @@
         const closeBtn = e.target.closest('#aiMemoryCloseBtn');
         if (closeBtn) {
           window.toggleAiMemoryPanel(false);
+          return;
+        }
+        const memTabBtn = e.target.closest('[data-memory-tab]');
+        if (memTabBtn) {
+          _memoryState.tab = memTabBtn.getAttribute('data-memory-tab') || 'style';
+          _renderAiMemoryPanel();
           return;
         }
         const personaBtn = e.target.closest('[data-persona-mode]');

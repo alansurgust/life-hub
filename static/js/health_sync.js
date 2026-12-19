@@ -270,9 +270,9 @@
           {
             data: values,
             backgroundColor: values.map((v) => (v > 0 ? colorHex : (tokens ? tokens.emptyBar : 'rgba(186, 189, 178, 0.25)'))),
-            borderRadius: { topLeft: 6, topRight: 6, bottomLeft: 0, bottomRight: 0 },
+            borderRadius: { topLeft: 4, topRight: 4, bottomLeft: 0, bottomRight: 0 },
             borderSkipped: false,
-            maxBarThickness: labels.length > 15 ? 12 : 24,
+            maxBarThickness: labels.length > 15 ? 10 : 12,
           },
         ],
       },
@@ -698,16 +698,90 @@
     }
   }
 
+  const _healthExpandedCards = { steps: false, sleep: false, hr: false, calories: false };
+  let _workoutDetailTab = 'overview';
+
+  function _initHealthCalmTiles() {
+    const configs = [
+      { key: 'steps', cardId: 'healthCardSteps', bodySelector: '#healthStepsPeriodLabel,#healthStepsChart,#healthStepsSummaryTotal', periodWrap: '.health-pbtn-steps' },
+      { key: 'sleep', cardId: 'healthCardSleep', bodySelector: '#healthSleepPeriodLabel,#healthSleepBarChartWrap,#healthSleepHypnogramWrap,#healthSleepSummaryTotal', periodWrap: '.health-pbtn-sleep' },
+      { key: 'hr', cardId: 'healthCardHr', bodySelector: '#dashHealthHrChartBox', periodWrap: null },
+      { key: 'calories', cardId: 'healthCardCalories', bodySelector: '#healthCaloriesPeriodLabel,#healthCaloriesChart,#healthCaloriesSummaryTotal', periodWrap: '.health-pbtn-calories' },
+    ];
+    configs.forEach((cfg) => {
+      const card = document.getElementById(cfg.cardId);
+      if (!card || card.dataset.healthCalmInit === '1') return;
+      card.dataset.healthCalmInit = '1';
+
+      // Style period buttons as .apple-segmented
+      if (cfg.periodWrap) {
+        const firstBtn = card.querySelector(cfg.periodWrap);
+        if (firstBtn && firstBtn.parentElement) {
+          firstBtn.parentElement.classList.add('apple-segmented');
+          firstBtn.parentElement.querySelectorAll('button').forEach((b) => b.classList.add('apple-seg-btn'));
+        }
+      }
+
+      // Wrap chart + period stepper + totals inside a collapsible detail container
+      const detailNodes = new Set();
+      card.querySelectorAll(cfg.bodySelector).forEach((el) => {
+        let block = el;
+        while (block && block.parentElement !== card) block = block.parentElement;
+        if (block && block.parentElement === card) detailNodes.add(block);
+      });
+      if (detailNodes.size) {
+        const detailWrap = document.createElement('div');
+        detailWrap.setAttribute('data-health-detail', cfg.key);
+        detailWrap.className = 'space-y-2.5 hidden';
+        const ordered = Array.from(card.children).filter((ch) => detailNodes.has(ch));
+        if (ordered.length) {
+          card.insertBefore(detailWrap, ordered[0]);
+          ordered.forEach((ch) => detailWrap.appendChild(ch));
+        }
+      }
+
+      // Add subtle "Trends" toggle chip in card header
+      const header = card.firstElementChild;
+      if (header) {
+        const btn = document.createElement('button');
+        btn.type = 'button';
+        btn.setAttribute('data-health-toggle', cfg.key);
+        btn.setAttribute('onclick', `toggleHealthCardDetail('${cfg.key}')`);
+        btn.className = 'apple-badge-calm px-2.5 py-1 rounded-full text-[11px] font-semibold bg-[#F2E4DC]/70 text-[#352116] hover:bg-[#F2E4DC] transition cursor-pointer shrink-0';
+        btn.textContent = 'Charts ›';
+        header.appendChild(btn);
+      }
+    });
+  }
+
+  window.toggleHealthCardDetail = function (metric, forceOpen) {
+    const detail = document.querySelector(`[data-health-detail="${metric}"]`);
+    const btn = document.querySelector(`[data-health-toggle="${metric}"]`);
+    if (!detail) return;
+    const nextOpen = typeof forceOpen === 'boolean' ? forceOpen : detail.classList.contains('hidden');
+    _healthExpandedCards[metric] = nextOpen;
+    detail.classList.toggle('hidden', !nextOpen);
+    if (btn) btn.textContent = nextOpen ? 'Hide' : 'Charts ›';
+    if (nextOpen) {
+      if (metric === 'hr') {
+        const chosen = _healthHistory.find((h) => h.date === _selectedDate) || _healthHistory[0];
+        if (chosen) renderHrChart(chosen);
+      } else {
+        renderPeriodChart(metric);
+      }
+    }
+  };
+
   window.setHealthCardPeriod = function (metric, period) {
     _periods[metric] = period;
     _offsets[metric] = 0;
-    const activeBg = 'bg-[#3E5247]';
     document.querySelectorAll(`.health-pbtn-${metric}`).forEach((btn) => {
       const isAct = btn.getAttribute('data-period') === period;
       btn.className = isAct
-        ? `health-pbtn-${metric} px-2.5 py-1 rounded-lg ${activeBg} text-[#FFF9F6] cursor-pointer`
-        : `health-pbtn-${metric} px-2.5 py-1 rounded-lg text-[#6F7C6B] hover:text-[#352116] cursor-pointer`;
+        ? `health-pbtn-${metric} apple-seg-btn is-active px-2.5 py-1 rounded-lg bg-[#FFF9F6] text-[#352116] shadow-2xs cursor-pointer`
+        : `health-pbtn-${metric} apple-seg-btn px-2.5 py-1 rounded-lg text-[#6F7C6B] hover:text-[#352116] cursor-pointer`;
     });
+    window.toggleHealthCardDetail(metric, true);
     renderPeriodChart(metric);
   };
 
@@ -826,9 +900,10 @@
             label: 'Heart Rate Range (bpm)',
             data: rangeData,
             backgroundColor: tokens ? tokens.catRose : '#9B536D',
-            borderRadius: 6,
+            borderRadius: 4,
             borderSkipped: false,
             minBarLength: 5,
+            maxBarThickness: 12,
             barPercentage: 0.5,
             categoryPercentage: 0.85,
           },
@@ -1057,6 +1132,7 @@
   };
 
   window.renderSelectedHealthDay = function () {
+    _initHealthCalmTiles();
     const sel = document.getElementById('dashHealthDateSelect');
     if (!sel || !_healthHistory.length) return;
     const chosen = _healthHistory.find((h) => h.date === sel.value) || _healthHistory[0];
@@ -1065,9 +1141,9 @@
     _offsets.sleep = 0;
     _offsets.calories = 0;
     renderDayTarget(chosen);
-    renderPeriodChart('steps');
-    renderPeriodChart('sleep');
-    renderPeriodChart('calories');
+    if (_healthExpandedCards.steps) renderPeriodChart('steps');
+    if (_healthExpandedCards.sleep) renderPeriodChart('sleep');
+    if (_healthExpandedCards.calories) renderPeriodChart('calories');
   };
 
   window.shiftSelectedHealthDay = function (delta) {
@@ -1646,9 +1722,33 @@
     if (hr.length) renderWorkoutAreaChart('workoutChartHr', labels, hr, wt ? wt.catRose : '#9B536D', wt && wt.isDark ? 'rgba(201,126,153,0.16)' : 'rgba(155,83,109,0.12)', 'bpm');
   }
 
+  window.setWorkoutDetailTab = function (tab) {
+    _workoutDetailTab = ['overview', 'splits', 'streams'].includes(tab) ? tab : 'overview';
+    const panel = document.getElementById('healthWorkoutDetailPanel');
+    if (!panel) return;
+    panel.querySelectorAll('[data-workout-tab]').forEach((btn) => {
+      const active = btn.getAttribute('data-workout-tab') === _workoutDetailTab;
+      btn.classList.toggle('is-active', active);
+      btn.classList.toggle('bg-[#FFF9F6]', active);
+      btn.classList.toggle('text-[#352116]', active);
+      btn.classList.toggle('shadow-2xs', active);
+      btn.classList.toggle('text-[#6F7C6B]', !active);
+    });
+    panel.querySelectorAll('[data-workout-pane]').forEach((pane) => {
+      pane.classList.toggle('hidden', pane.getAttribute('data-workout-pane') !== _workoutDetailTab);
+    });
+    if (_workoutDetailTab === 'streams') {
+      _workoutCharts.forEach((ch) => { try { ch.resize(); } catch (_) {} });
+      if (_workoutLeafletMap) setTimeout(() => { try { _workoutLeafletMap.invalidateSize(); } catch (_) {} }, 60);
+    }
+  };
+
   function renderWorkoutDetail(w) {
     const panel = document.getElementById('healthWorkoutDetailPanel');
     if (!panel) return;
+    // Remove cramped fixed height inner scroll on desktop
+    panel.classList.remove('lg:h-[620px]');
+    if (panel.previousElementSibling) panel.previousElementSibling.classList.remove('lg:h-[620px]');
     destroyWorkoutCharts();
     if (_workoutLeafletMap) {
       try { _workoutLeafletMap.remove(); } catch (_) {}
@@ -1663,7 +1763,6 @@
     const icon = sportIconName(w.sport_type);
     const hasDist = Number(w.distance_km || 0) > 0;
     const hasElev = Number(w.total_elevation_gain || 0) > 0 || w.elev_high !== null || w.elev_low !== null;
-    const hasHr = Number(w.avg_hr || 0) > 0 || Number(w.max_hr || 0) > 0;
     const poly = String(w.summary_polyline || '').trim();
     const mfTrack = Array.isArray(w.mi_fitness_track) ? w.mi_fitness_track : [];
     const startLl = Array.isArray(w.start_latlng) && w.start_latlng.length >= 2 ? w.start_latlng : null;
@@ -1671,9 +1770,9 @@
     const hasMap = Boolean(mfTrack.length >= 2 || poly || startLl);
 
     const metricCard = (lbl, val, sub) => `
-      <div class="rounded-xl border border-[#BABDB2]/60 bg-[#FFF0E9]/35 p-3">
+      <div class="rounded-xl border border-[#BABDB2]/50 bg-[#FFF0E9]/30 p-3">
         <div class="text-[10px] font-semibold text-[#6F7C6B]">${escapeHtmlStr(lbl)}</div>
-        <div class="text-base font-extrabold text-[#352116] tabular-nums mt-0.5">${escapeHtmlStr(val)}</div>
+        <div class="text-base font-semibold text-[#352116] tabular-nums mt-0.5">${escapeHtmlStr(val)}</div>
         ${sub ? `<div class="text-[10px] text-[#6F7C6B] mt-0.5 tabular-nums">${escapeHtmlStr(sub)}</div>` : ''}
       </div>
     `;
@@ -1690,25 +1789,7 @@
     const sid = String(w.strava_id || '');
     const isStravaStreamEligible = Boolean(sid && !sid.startsWith('mifit_') && !sid.startsWith('mifit:'));
 
-    let html = `
-      <div class="flex flex-wrap items-start justify-between gap-3 border-b border-[#BABDB2]/50 pb-3">
-        <div class="flex items-center gap-2.5 min-w-0">
-          <div class="w-9 h-9 rounded-xl bg-[#EEF1ED] text-[#3E5247] flex items-center justify-center shrink-0">
-            <i data-lucide="${icon}" class="w-4 h-4"></i>
-          </div>
-          <div class="min-w-0">
-            <h5 class="text-base font-extrabold text-[#352116] truncate">${escapeHtmlStr(w.name || w.sport_type || 'Workout')}</h5>
-            <div class="text-xs text-[#6F7C6B] flex items-center gap-2 flex-wrap">
-              <span class="font-bold text-[#3E5247]">${escapeHtmlStr(w.sport_type || 'Workout')}</span>
-              <span>·</span>
-              <span>${escapeHtmlStr([w.date, w.start_time].filter(Boolean).join(' at ') || '--')}</span>
-              <span class="px-2 py-0.5 rounded-full bg-[#EEF1ED] text-[#3E5247] text-[10px] font-bold">${escapeHtmlStr(srcLabel)}</span>
-            </div>
-          </div>
-        </div>
-        ${safeHttpUrl(w.strava_url) ? `<a href="${escapeHtmlStr(safeHttpUrl(w.strava_url))}" target="_blank" rel="noopener noreferrer" class="px-2.5 py-1 rounded-xl border border-[#BABDB2] text-[11px] font-bold text-[#D05D0A] hover:bg-[#FCF0E3] transition shrink-0">Strava ↗</a>` : ''}
-      </div>
-
+    const overviewHtml = `
       <div class="grid grid-cols-2 sm:grid-cols-3 gap-2.5">
         ${metricCard('Moving Time', w.duration_label || '0m', `${Number(w.duration_sec || 0).toLocaleString('en-US')}s`)}
         ${metricCard('Total Elapsed', w.elapsed_label || w.duration_label || '0m', `${Number(w.elapsed_sec || w.duration_sec || 0).toLocaleString('en-US')}s`)}
@@ -1717,13 +1798,35 @@
         ${metricCard('Pace / Speed', w.pace_label || '--', Number(w.avg_speed_kmh || 0) > 0 ? `Avg ${w.avg_speed_kmh} km/h · Max ${w.max_speed_kmh || 0} km/h` : '')}
         ${metricCard('Heart Rate', hrVal, hrSub)}
       </div>
-
-      ${isStravaStreamEligible ? `
-      <div id="healthWorkoutChartsSection" class="space-y-3">
-        <div class="rounded-xl border border-[#BABDB2]/60 bg-[#FFF0E9]/25 p-3 text-[11px] text-[#6F7C6B]">Loading Strava charts...</div>
-      </div>` : ''}
+      ${(Number(w.train_effect || 0) > 0 || Number(w.train_load || 0) > 0 || Number(w.recover_time_hr || 0) > 0) ? `
+        <div class="rounded-xl border border-[#BABDB2]/50 bg-[#FFF0E9]/20 p-3 space-y-1.5">
+          <div class="text-[11px] font-bold text-[#352116]">Training Analysis</div>
+          <div class="grid grid-cols-2 sm:grid-cols-4 gap-2 text-xs">
+            <div><span class="text-[#6F7C6B] text-[10px] block">Training Effect</span><strong class="tabular-nums">${w.train_effect || '--'}</strong></div>
+            <div><span class="text-[#6F7C6B] text-[10px] block">Training Load</span><strong class="tabular-nums">${w.train_load || '--'}</strong></div>
+            <div><span class="text-[#6F7C6B] text-[10px] block">Recovery</span><strong class="tabular-nums">${w.recover_time_hr ? `${w.recover_time_hr}h` : '--'}</strong></div>
+            <div><span class="text-[#6F7C6B] text-[10px] block">Vitality</span><strong class="tabular-nums">${w.vitality ? `+${w.vitality}` : '--'}</strong></div>
+          </div>
+        </div>
+      ` : ''}
+      ${hasElev ? `
+        <div class="rounded-xl border border-[#BABDB2]/50 bg-[#FFF0E9]/20 p-3 space-y-1.5">
+          <div class="text-[11px] font-bold text-[#352116]">Elevation</div>
+          <div class="grid grid-cols-3 gap-2 text-xs">
+            <div><span class="text-[#6F7C6B] text-[10px] block">Gain</span><strong class="tabular-nums">${Number(w.total_elevation_gain || 0)} m</strong></div>
+            <div><span class="text-[#6F7C6B] text-[10px] block">High</span><strong class="tabular-nums">${w.elev_high !== null && w.elev_high !== undefined ? `${w.elev_high} m` : '--'}</strong></div>
+            <div><span class="text-[#6F7C6B] text-[10px] block">Low</span><strong class="tabular-nums">${w.elev_low !== null && w.elev_low !== undefined ? `${w.elev_low} m` : '--'}</strong></div>
+          </div>
+        </div>
+      ` : ''}
+      <div class="pt-2 border-t border-[#BABDB2]/40 flex flex-wrap items-center justify-between gap-2 text-[11px] text-[#6F7C6B]">
+        <span>Environment: <strong class="text-[#352116]">${w.trainer ? 'Indoor / Trainer' : 'Outdoor'}</strong></span>
+        <span>Source: <strong class="text-[#352116]">${escapeHtmlStr(w.source || 'strava')}${w.device_name ? ` · ${escapeHtmlStr(w.device_name)}` : ''}</strong></span>
+        <span>ID: <strong class="text-[#352116] tabular-nums">${escapeHtmlStr(w.strava_id || '--')}</strong></span>
+      </div>
     `;
 
+    let zonesHtml = '';
     if (w.hr_zones) {
       const z = w.hr_zones;
       const zList = [
@@ -1734,10 +1837,10 @@
         { label: 'Extreme', sec: Number(z.extreme || 0), color: '#D05D0A' },
       ];
       const zTot = Math.max(1, zList.reduce((acc, it) => acc + it.sec, 0));
-      html += `
-        <div class="rounded-xl border border-[#BABDB2]/70 bg-[#FFF0E9]/20 p-3 space-y-2">
+      zonesHtml = `
+        <div class="rounded-xl border border-[#BABDB2]/50 bg-[#FFF0E9]/20 p-3 space-y-2">
           <div class="flex items-center justify-between text-[11px]">
-            <span class="font-extrabold text-[#352116]">Heart Rate Zones</span>
+            <span class="font-bold text-[#352116]">Heart Rate Zones</span>
             <span class="text-[#6F7C6B] font-semibold">Mi Fitness</span>
           </div>
           <div class="space-y-1.5">
@@ -1751,10 +1854,10 @@
                     <span class="w-2 h-2 rounded-full shrink-0" style="background:${it.color}"></span>
                     <span>${it.label}</span>
                   </div>
-                  <div class="col-span-5 h-2 rounded-full bg-[#BABDB2]/30 overflow-hidden">
+                  <div class="col-span-5 h-1.5 rounded-full bg-[#BABDB2]/30 overflow-hidden">
                     <div class="h-full rounded-full" style="width:${barPct}%; background:${it.color}"></div>
                   </div>
-                  <div class="col-span-3 text-right font-bold text-[#6F7C6B]">${mins}m (${pct}%)</div>
+                  <div class="col-span-3 text-right font-semibold text-[#6F7C6B]">${mins}m (${pct}%)</div>
                 </div>
               `;
             }).join('')}
@@ -1763,64 +1866,75 @@
       `;
     }
 
-    if (Number(w.train_effect || 0) > 0 || Number(w.train_load || 0) > 0 || Number(w.recover_time_hr || 0) > 0) {
-      html += `
-        <div class="rounded-xl border border-[#BABDB2]/60 bg-[#FFF0E9]/25 p-3 space-y-1.5">
-          <div class="text-[11px] font-extrabold text-[#352116]">Training Analysis (Mi Fitness)</div>
-          <div class="grid grid-cols-2 sm:grid-cols-4 gap-2 text-xs">
-            <div><span class="text-[#6F7C6B] text-[10px] block">Training Effect</span><strong class="tabular-nums">${w.train_effect || '--'}</strong></div>
-            <div><span class="text-[#6F7C6B] text-[10px] block">Training Load</span><strong class="tabular-nums">${w.train_load || '--'}</strong></div>
-            <div><span class="text-[#6F7C6B] text-[10px] block">Recovery</span><strong class="tabular-nums">${w.recover_time_hr ? `${w.recover_time_hr}h` : '--'}</strong></div>
-            <div><span class="text-[#6F7C6B] text-[10px] block">Vitality</span><strong class="tabular-nums">${w.vitality ? `+${w.vitality}` : '--'}</strong></div>
-          </div>
-        </div>
-      `;
-    }
+    const splitsPaneHtml = `
+      <div id="healthWorkoutSplitsHost" class="space-y-3">
+        ${zonesHtml || '<div class="rounded-xl border border-[#BABDB2]/40 p-4 text-center text-xs text-[#9BA59D]">No heart rate zone or split data yet.</div>'}
+      </div>
+    `;
 
-    if (hasElev) {
-      html += `
-        <div class="rounded-xl border border-[#BABDB2]/60 bg-[#FFF0E9]/25 p-3 space-y-1.5">
-          <div class="text-[11px] font-extrabold text-[#352116]">Elevation</div>
-          <div class="grid grid-cols-3 gap-2 text-xs">
-            <div><span class="text-[#6F7C6B] text-[10px] block">Gain</span><strong class="tabular-nums">${Number(w.total_elevation_gain || 0)} m</strong></div>
-            <div><span class="text-[#6F7C6B] text-[10px] block">High</span><strong class="tabular-nums">${w.elev_high !== null && w.elev_high !== undefined ? `${w.elev_high} m` : '--'}</strong></div>
-            <div><span class="text-[#6F7C6B] text-[10px] block">Low</span><strong class="tabular-nums">${w.elev_low !== null && w.elev_low !== undefined ? `${w.elev_low} m` : '--'}</strong></div>
-          </div>
-        </div>
-      `;
-    }
-
+    let mapHtml = '';
     if (hasMap) {
       const startTxt = startLl ? `${Number(startLl[0]).toFixed(5)}, ${Number(startLl[1]).toFixed(5)}` : '--';
       const endTxt = endLl ? `${Number(endLl[0]).toFixed(5)}, ${Number(endLl[1]).toFixed(5)}` : '--';
       const gmapsHref = startLl ? `https://maps.google.com/?q=${startLl[0]},${startLl[1]}` : '';
-      html += `
-        <div class="rounded-xl border border-[#BABDB2]/70 bg-[#FFF0E9]/20 p-3 space-y-2">
+      mapHtml = `
+        <div class="rounded-xl border border-[#BABDB2]/50 bg-[#FFF0E9]/20 p-3 space-y-2">
           <div class="flex items-center justify-between text-[11px]">
             <div class="flex items-center gap-2">
-              <span class="font-extrabold text-[#352116]">Route Map & Coordinates</span>
-              ${w.map_source ? `<span class="px-2 py-0.5 rounded-full bg-[#EEF1ED] text-[#3E5247] text-[10px] font-bold">${w.map_source === 'mi_fitness' ? 'Mi Fitness' : 'Strava'}</span>` : ''}
+              <span class="font-bold text-[#352116]">Route Map</span>
+              ${w.map_source ? `<span class="apple-badge-calm px-2 py-0.5 rounded-full bg-[#EEF1ED] text-[#3E5247] text-[10px] font-semibold">${w.map_source === 'mi_fitness' ? 'Mi Fitness' : 'Strava'}</span>` : ''}
             </div>
-            ${gmapsHref ? `<a href="${escapeHtmlStr(gmapsHref)}" target="_blank" rel="noopener" class="font-bold text-[#3E5247] hover:underline">Google Maps ↗</a>` : ''}
+            ${gmapsHref ? `<a href="${escapeHtmlStr(gmapsHref)}" target="_blank" rel="noopener" class="font-semibold text-[#3E5247] hover:underline">Google Maps ↗</a>` : ''}
           </div>
-          <div id="healthWorkoutRouteMap" class="w-full h-48 rounded-xl border border-[#BABDB2]/60 overflow-hidden bg-[#EEF1ED]"></div>
+          <div id="healthWorkoutRouteMap" class="w-full h-52 rounded-xl border border-[#BABDB2]/50 overflow-hidden bg-[#EEF1ED]"></div>
           <div class="grid grid-cols-1 sm:grid-cols-2 gap-2 text-[11px] text-[#6F7C6B] tabular-nums">
-            <div>Start: <span class="font-bold text-[#352116]">${escapeHtmlStr(startTxt)}</span></div>
-            <div>End: <span class="font-bold text-[#352116]">${escapeHtmlStr(endTxt)}</span></div>
+            <div>Start: <span class="font-semibold text-[#352116]">${escapeHtmlStr(startTxt)}</span></div>
+            <div>End: <span class="font-semibold text-[#352116]">${escapeHtmlStr(endTxt)}</span></div>
           </div>
         </div>
       `;
     }
 
-    html += `
-      <div class="pt-2 border-t border-[#BABDB2]/40 flex flex-wrap items-center justify-between gap-2 text-[11px] text-[#6F7C6B]">
-        <span>Environment: <strong class="text-[#352116]">${w.trainer ? 'Indoor / Trainer' : 'Outdoor / Standard'}</strong></span>
-        <span>Source: <strong class="text-[#352116]">${escapeHtmlStr(w.source || 'strava')}${w.device_name ? ` · ${escapeHtmlStr(w.device_name)}` : ''}</strong></span>
-        <span>ID: <strong class="text-[#352116] tabular-nums">${escapeHtmlStr(w.strava_id || '--')}</strong></span>
-      </div>
+    const streamsPaneHtml = `
+      ${isStravaStreamEligible ? `
+      <div id="healthWorkoutChartsSection" class="space-y-3">
+        <div class="space-y-2"><div class="h-24 rounded-xl skeleton skeleton-shimmer"></div><div class="h-24 rounded-xl skeleton skeleton-shimmer"></div></div>
+      </div>` : ''}
+      ${mapHtml}
+      ${(!isStravaStreamEligible && !hasMap) ? '<div class="rounded-xl border border-[#BABDB2]/40 p-4 text-center text-xs text-[#9BA59D]">No GPS route or stream telemetry recorded for this workout.</div>' : ''}
     `;
 
-    panel.innerHTML = html;
+    panel.innerHTML = `
+      <div class="flex flex-wrap items-start justify-between gap-3 border-b border-[#BABDB2]/50 pb-3">
+        <div class="flex items-center gap-2.5 min-w-0">
+          <div class="w-9 h-9 rounded-xl bg-[#EEF1ED] text-[#3E5247] flex items-center justify-center shrink-0">
+            <i data-lucide="${icon}" class="w-4 h-4"></i>
+          </div>
+          <div class="min-w-0">
+            <h5 class="text-base font-bold text-[#352116] truncate">${escapeHtmlStr(w.name || w.sport_type || 'Workout')}</h5>
+            <div class="text-xs text-[#6F7C6B] flex items-center gap-2 flex-wrap tabular-nums">
+              <span class="font-semibold text-[#3E5247]">${escapeHtmlStr(w.sport_type || 'Workout')}</span>
+              <span>·</span>
+              <span>${escapeHtmlStr([w.date, w.start_time].filter(Boolean).join(' at ') || '--')}</span>
+              <span class="apple-badge-calm px-2 py-0.5 rounded-full bg-[#EEF1ED] text-[#3E5247] text-[10px] font-semibold">${escapeHtmlStr(srcLabel)}</span>
+            </div>
+          </div>
+        </div>
+        ${safeHttpUrl(w.strava_url) ? `<a href="${escapeHtmlStr(safeHttpUrl(w.strava_url))}" target="_blank" rel="noopener noreferrer" class="px-2.5 py-1 rounded-xl border border-[#BABDB2] text-[11px] font-semibold text-[#C25E3A] hover:bg-[#FCF0E3] transition shrink-0">Strava ↗</a>` : ''}
+      </div>
+
+      <div class="apple-segmented inline-flex items-center gap-1 p-1 rounded-xl bg-[#F2E4DC] border border-[#BABDB2]/70" role="tablist">
+        <button type="button" data-workout-tab="overview" onclick="setWorkoutDetailTab('overview')" class="apple-seg-btn px-3 py-1 rounded-lg text-xs font-semibold cursor-pointer">Overview</button>
+        <button type="button" data-workout-tab="splits" onclick="setWorkoutDetailTab('splits')" class="apple-seg-btn px-3 py-1 rounded-lg text-xs font-semibold cursor-pointer">Splits &amp; Zones</button>
+        <button type="button" data-workout-tab="streams" onclick="setWorkoutDetailTab('streams')" class="apple-seg-btn px-3 py-1 rounded-lg text-xs font-semibold cursor-pointer">Streams &amp; Route</button>
+      </div>
+
+      <div data-workout-pane="overview" class="space-y-3">${overviewHtml}</div>
+      <div data-workout-pane="splits" class="space-y-3 hidden">${splitsPaneHtml}</div>
+      <div data-workout-pane="streams" class="space-y-3 hidden">${streamsPaneHtml}</div>
+    `;
+
+    window.setWorkoutDetailTab(_workoutDetailTab);
     if (window.lucide) lucide.createIcons({ root: panel });
 
     if (isStravaStreamEligible) {

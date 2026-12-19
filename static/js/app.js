@@ -1269,7 +1269,8 @@ async function loadOverview() {
     }
     const forecastEl = document.getElementById('cardExpenseForecast');
     if (forecastEl) {
-      forecastEl.textContent = formatSignedVnd(data.total_expense, '-');
+      forecastEl.className = 'truncate text-xs text-[#6F7C6B] font-medium tabular-nums';
+      forecastEl.textContent = data.expense_count ? `${data.expense_count} outflows` : 'vs prev month';
     }
     renderBuiDeltaPill(document.getElementById('cardExpenseDeltaPill'), data.expense_mom_pct, { invertGood: true, fallbackText: '0%' });
 
@@ -1280,7 +1281,8 @@ async function loadOverview() {
     }
     const incCaptionEl = document.getElementById('cardIncomeCount');
     if (incCaptionEl) {
-      incCaptionEl.textContent = formatSignedVnd(data.total_income, '+');
+      incCaptionEl.className = 'truncate text-xs text-[#6F7C6B] font-medium tabular-nums';
+      incCaptionEl.textContent = data.income_count ? `${data.income_count} inflows` : 'vs prev month';
     }
     renderBuiDeltaPill(document.getElementById('cardIncomeDeltaPill'), data.income_mom_pct, { invertGood: false, fallbackText: '0%' });
 
@@ -1289,9 +1291,9 @@ async function loadOverview() {
       if (typeof animateNumberValue === 'function') animateNumberValue(netElem, data.net_balance, 650, v => formatCurrency(v));
       else netElem.textContent = formatCurrency(data.net_balance);
       if (data.net_balance >= 0) {
-        netElem.className = 'text-2xl sm:text-3xl font-bold text-[#352116] tabular-nums tracking-tight whitespace-nowrap leading-tight';
+        netElem.className = 'text-2xl sm:text-3xl font-semibold text-[#352116] tabular-nums tracking-tight whitespace-nowrap leading-tight';
       } else {
-        netElem.className = 'text-2xl sm:text-3xl font-bold text-[#C25E3A] tabular-nums tracking-tight whitespace-nowrap leading-tight';
+        netElem.className = 'text-2xl sm:text-3xl font-semibold text-[#C25E3A] tabular-nums tracking-tight whitespace-nowrap leading-tight';
       }
     }
 
@@ -1299,7 +1301,8 @@ async function loadOverview() {
     const balCaptionEl = document.getElementById('cardBalanceCaption');
     const balDeltaPill = document.getElementById('cardSavingsDeltaPill');
     if (balCaptionEl) {
-      balCaptionEl.textContent = formatSignedVnd(data.net_balance);
+      balCaptionEl.className = 'truncate text-xs text-[#6F7C6B] font-medium tabular-nums';
+      balCaptionEl.textContent = `Savings rate ${rate}%`;
     }
     if (data.balance_mom_pct !== null && data.balance_mom_pct !== undefined) {
       renderBuiDeltaPill(balDeltaPill, data.balance_mom_pct, { invertGood: false, fallbackText: `${rate}%` });
@@ -1406,8 +1409,8 @@ async function renderCategoryPieChart() {
             <span class="text-[10px] text-[#6F7C6B]">(${item.count})</span>
           </div>
           <div class="flex items-center gap-2 shrink-0">
-            <span class="font-bold text-[#352116] tabular-nums">${formatCurrency(item.amount)}</span>
-            <span class="text-[10px] font-bold px-1.5 py-0.5 rounded-md bg-[#F2E4DC] text-[#6F7C6B] border border-[#BABDB2]/60">${item.percentage}%</span>
+            <span class="font-semibold text-[#352116] tabular-nums">${formatCurrency(item.amount)}</span>
+            <span class="apple-badge-calm text-[10px] font-semibold px-1.5 py-0.5 rounded-md bg-[#F2E4DC] text-[#6F7C6B] border border-[#BABDB2]/60 tabular-nums">${item.percentage}%</span>
           </div>
         `;
         legendEl.appendChild(row);
@@ -1674,6 +1677,7 @@ async function renderMonthlyChart() {
     }
 
     if (summaryEl) {
+      summaryEl.className = 'font-semibold text-[#352116] text-xs tabular-nums';
       summaryEl.textContent = `Net balance (${targetYear}): ${formatCurrency(totalNet)}`;
     }
 
@@ -1751,58 +1755,67 @@ function renderFinanceCalendar(monthStr) {
     const isSelected = state.selectedDate === dateKey;
     const isToday = todayStr === dateKey;
     const dayExp = Number(info && info.expense ? info.expense : 0);
+    const dayInc = Number(info && info.income ? info.income : 0);
 
-    let cellClass = 'bg-[#FFF0E9]/60 border-[#BABDB2]/50 text-[#352116] hover:bg-[#F2E4DC]';
-    let inlineStyle = '';
-    let isDark = false;
-
-    if (dayExp > 0) {
-      const ratio = Math.min(1, Math.max(0, dayExp / HEATMAP_MAX_EXPENSE));
-      const darkTheme = document.documentElement.classList.contains('warm-dark');
-      let r, g, b;
-      if (darkTheme) {
-        r = Math.round(34 + (194 - 34) * ratio);
-        g = Math.round(38 + (94 - 38) * ratio);
-        b = Math.round(36 + (58 - 36) * ratio);
-        isDark = true;
-      } else {
-        r = Math.round(252 + (194 - 252) * ratio);
-        g = Math.round(247 + (94 - 247) * ratio);
-        b = Math.round(245 + (58 - 245) * ratio);
-        isDark = ratio >= 0.58;
-      }
-      inlineStyle = `style="background-color: rgb(${r}, ${g}, ${b});"`;
-      cellClass = isDark
-        ? 'border-[#C25E3A]/60 text-white hover:opacity-95'
-        : 'border-[#BABDB2] text-[#111312] hover:border-[#C25E3A]';
-    } else if (isToday) {
-      cellClass = 'bg-[#D8EBE4] border-[#526F5D] text-[#111312] font-extrabold';
+    let cellClass = 'bg-transparent border-transparent text-[#352116] hover:bg-[#F2E4DC]/60';
+    if (isToday) {
+      cellClass = 'bg-[#EEF1ED] border-[#526F5D]/60 text-[#3E5247] font-bold';
     } else if (info && info.count > 0) {
-      cellClass = 'bg-[#FFF9F6] border-[#BABDB2] text-[#111312] hover:border-[#526F5D]';
+      cellClass = 'bg-[#FFF0E9]/50 border-[#BABDB2]/40 text-[#352116] hover:bg-[#F2E4DC]/80';
     }
-
     if (isSelected) {
-      cellClass += ' ring-2 ring-[#526F5D] ring-offset-1 shadow-xs';
+      cellClass = 'bg-[#3E5247] border-[#3E5247] text-[#FFF9F6] font-bold shadow-2xs';
     }
 
-    const expText = dayExp > 0
-      ? `<span class="text-[8px] font-bold ${isDark ? 'text-white/95' : 'text-[#C25E3A]'} leading-none truncate">-${formatCompactMoney(dayExp)}</span>`
+    const ratio = dayExp > 0 ? Math.min(1, Math.max(0.25, dayExp / HEATMAP_MAX_EXPENSE)) : 0;
+    const expDot = dayExp > 0
+      ? `<span class="w-1.5 h-1.5 rounded-full ${isSelected ? 'bg-[#FFF9F6]' : 'bg-[#C25E3A]'}" style="opacity:${ratio.toFixed(2)}"></span>`
       : '';
-    const incDot = info && info.income > 0
-      ? `<span class="w-1 h-1 rounded-full ${isDark ? 'bg-[#A7D7B8]' : 'bg-[#526F5D]'}"></span>`
+    const incDot = dayInc > 0
+      ? `<span class="w-1.5 h-1.5 rounded-full ${isSelected ? 'bg-[#D8EBE4]' : 'bg-[#526F5D]'}"></span>`
       : '';
+
+    const titleTxt = dayExp > 0 || dayInc > 0
+      ? `${dateKey}: -${formatCurrency(dayExp)}${dayInc > 0 ? ` / +${formatCurrency(dayInc)}` : ''}`
+      : dateKey;
 
     html += `
-      <button type="button" onclick="selectFinanceDate('${dateKey}')" ${inlineStyle} class="w-full aspect-square rounded-lg border p-1 flex flex-col items-center justify-between transition cursor-pointer ${cellClass}">
-        <div class="w-full flex items-center justify-between">
-          <span class="text-[10px] font-bold leading-none">${d}</span>
-          ${incDot}
-        </div>
-        <div class="w-full text-center truncate">${expText}</div>
+      <button type="button" data-cal-day="${dateKey}" title="${escapeHtml(titleTxt)}" onclick="selectFinanceDate('${dateKey}')" onmouseenter="previewFinanceCalDay('${dateKey}')" class="w-full aspect-square rounded-xl border p-1 flex flex-col items-center justify-center gap-1 transition cursor-pointer tabular-nums ${cellClass}">
+        <span class="text-[11px] leading-none">${d}</span>
+        <span class="h-1.5 flex items-center justify-center gap-0.5">${expDot}${incDot}</span>
       </button>
     `;
   }
   grid.innerHTML = html;
+
+  const calCard = document.getElementById('financeCalendarCard');
+  if (calCard) {
+    let foot = document.getElementById('financeCalDaySummary');
+    if (!foot) {
+      foot = document.createElement('div');
+      foot.id = 'financeCalDaySummary';
+      foot.className = 'pt-2 border-t border-[#BABDB2]/40 flex items-center justify-between text-[11px] text-[#6F7C6B] tabular-nums';
+      calCard.appendChild(foot);
+    }
+    previewFinanceCalDay(state.selectedDate || null);
+  }
+}
+
+function previewFinanceCalDay(dateKey) {
+  const foot = document.getElementById('financeCalDaySummary');
+  if (!foot) return;
+  const target = dateKey || state.selectedDate;
+  if (!target) {
+    foot.innerHTML = '<span>Tap a day to filter</span><span class="font-semibold text-[#352116]">Whole month</span>';
+    return;
+  }
+  const info = (state.dailyStats && state.dailyStats[target]) || {};
+  const exp = Number(info.expense || 0);
+  const inc = Number(info.income || 0);
+  foot.innerHTML = `
+    <span class="font-semibold text-[#352116]">${formatDate(target)}</span>
+    <span>${exp > 0 ? `<span class="text-[#C25E3A] font-semibold">-${formatCompactMoney(exp)}</span>` : '0₫'}${inc > 0 ? ` · <span class="text-[#526F5D] font-semibold">+${formatCompactMoney(inc)}</span>` : ''}</span>
+  `;
 }
 
 function selectFinanceDate(dateStr) {
@@ -1886,8 +1899,8 @@ async function loadTransactions() {
         const isTransfer = t.type === 'transfer';
         const amountSign = isTransfer ? '⇄ ' : (isExp ? '-' : '+');
         const amountClass = isTransfer
-          ? 'text-[#3E5247] font-bold tabular-nums'
-          : (isExp ? 'text-[#D05D0A] font-bold tabular-nums' : 'text-[#6F7C6B] font-bold tabular-nums');
+          ? 'text-[#3E5247] font-semibold tabular-nums'
+          : (isExp ? 'text-[#C25E3A] font-semibold tabular-nums' : 'text-[#526F5D] font-semibold tabular-nums');
 
         const catColor = window.getCategorySoftColor ? window.getCategorySoftColor(t.category) : '#18181B';
 
@@ -1901,53 +1914,44 @@ async function loadTransactions() {
 
         const safeNote = t.note ? escapeHtml(t.note) : '';
         const tr = document.createElement('tr');
-        tr.className = 'hover:bg-[#FFF0E9]/70 transition group';
+        tr.className = 'hover:bg-[#F2E4DC]/40 transition group cursor-pointer';
+        tr.setAttribute('data-tx-row', String(t.id));
+        tr.onclick = (ev) => {
+          if (ev.target && ev.target.closest('button')) return;
+          openTransactionInspector(t.id);
+        };
         tr.innerHTML = `
-          <td class="py-2.5 px-2 sm:px-3 font-semibold text-[#6F7C6B] whitespace-nowrap align-top">
+          <td class="py-3 px-2 sm:px-3 font-medium text-[#6F7C6B] whitespace-nowrap align-top tabular-nums">
             <div>${formatDate(t.date)}</div>
-            ${timeStr ? `<div class="text-[10px] text-[#6F7C6B]/80 font-normal">${timeStr}</div>` : ''}
+            ${timeStr ? `<div class="text-[10px] text-[#9BA59D] font-normal">${timeStr}</div>` : ''}
           </td>
-          <td class="py-2.5 px-2 sm:px-3 align-top min-w-0">
-            <div class="font-bold text-[#352116] text-xs whitespace-normal break-words leading-snug line-clamp-2" title="${escapeHtml(t.raw_description || t.description)}">
+          <td class="py-3 px-2 sm:px-3 align-top min-w-0">
+            <div class="font-semibold text-[#352116] text-xs whitespace-normal break-words leading-snug line-clamp-1" title="${escapeHtml(t.raw_description || t.description)}">
               ${escapeHtml(t.description || t.raw_description)}
             </div>
-            <div class="mt-0.5 flex items-center gap-1.5">
-              <button type="button" data-tx-id="${t.id}" data-tx-note="${escapeHtml(t.note || '')}" onclick="editTransactionNoteFromEl(this)" class="inline-flex items-center gap-1 text-[11px] leading-snug rounded-md px-1.5 py-0.5 transition cursor-pointer ${safeNote ? 'bg-[#EEF1ED] text-[#3E5247] font-semibold' : 'text-[#9BA59D] hover:text-[#352116] hover:bg-[#F2E4DC]/60'}" title="Click to add or edit note">
-                <i data-lucide="sticky-note" class="w-3 h-3 shrink-0"></i>
-                <span class="break-words text-left">${safeNote || 'Add note...'}</span>
-              </button>
-            </div>
-            <div class="sm:hidden mt-1.5">
-              <button type="button" onclick="openCardCategoryPicker(event, ${t.id}, 'table')" class="inline-flex items-center gap-1 max-w-full bg-[#FFF0E9] border border-[#BABDB2] rounded-lg px-2 py-0.5 text-[10px] font-semibold text-[#352116] cursor-pointer">
-                <span class="w-2 h-2 rounded-full shrink-0" style="background-color: ${catColor}"></span>
-                <span class="truncate">${escapeHtml(t.category)}</span>
-                <i data-lucide="chevron-down" class="w-3 h-3 text-[#6F7C6B] shrink-0"></i>
-              </button>
+            <div class="mt-0.5 flex items-center gap-1.5 text-[11px] text-[#6F7C6B] truncate">
+              <span class="sm:hidden inline-flex items-center gap-1 shrink-0">
+                <span class="w-1.5 h-1.5 rounded-full" style="background-color: ${catColor}"></span>
+                <span>${escapeHtml(displayCategoryName(t.category))}</span>
+              </span>
+              ${safeNote ? `<span class="truncate text-[#3E5247] font-medium">${safeNote}</span>` : '<span class="hidden sm:inline text-[#9BA59D]">Tap to inspect</span>'}
             </div>
           </td>
-          <td class="py-2.5 px-2 align-top hidden sm:table-cell">
-            <button type="button" onclick="openCardCategoryPicker(event, ${t.id}, 'table')" id="tableCatBtn-${t.id}" class="inline-flex items-center gap-1.5 max-w-full bg-[#FFF0E9] hover:bg-[#F2E4DC] border border-[#BABDB2] rounded-xl px-2 py-1 text-[11px] font-semibold text-[#352116] transition cursor-pointer shadow-2xs">
-              <span class="w-2 h-2 rounded-full shrink-0 shadow-2xs" style="background-color: ${catColor}"></span>
-              <span class="truncate">${escapeHtml(t.category)}</span>
-              <i data-lucide="chevron-down" class="w-3 h-3 text-[#6F7C6B] shrink-0"></i>
-            </button>
+          <td class="py-3 px-2 align-top hidden sm:table-cell">
+            <span class="apple-badge-calm inline-flex items-center gap-1.5 max-w-full bg-[#FFF0E9]/70 border border-[#BABDB2]/60 rounded-full px-2.5 py-0.5 text-[11px] font-medium text-[#352116]">
+              <span class="w-2 h-2 rounded-full shrink-0" style="background-color: ${catColor}"></span>
+              <span class="truncate">${escapeHtml(displayCategoryName(t.category))}</span>
+            </span>
           </td>
-          <td class="py-2.5 px-2 sm:px-3 text-right whitespace-nowrap align-top">
+          <td class="py-3 px-2 sm:px-3 text-right whitespace-nowrap align-top">
             <span class="${amountClass} text-xs">
               ${amountSign}${formatMoney(t.amount)} ₫
             </span>
           </td>
-          <td class="py-2.5 px-1 text-center whitespace-nowrap align-top">
-            <div class="inline-flex items-center gap-0.5">
-              ${(t.type === 'income' || t.category === 'Refund / Excluded') ? `
-                <button type="button" onclick="toggleRefundTransaction(${t.id}, ${t.category === 'Refund / Excluded'})" title="${t.category === 'Refund / Excluded' ? 'Restore to Total Income' : 'Mark as Refund (exclude from Total Income, keep in Net Balance)'}" class="p-1 rounded-lg transition cursor-pointer ${t.category === 'Refund / Excluded' ? 'text-[#D05D0A] bg-[#FCEEED]' : 'opacity-70 md:opacity-0 md:group-hover:opacity-100 text-[#6F7C6B] hover:text-[#D05D0A] hover:bg-[#FCEEED]'}">
-                  <i data-lucide="rotate-ccw" class="w-3.5 h-3.5"></i>
-                </button>
-              ` : ''}
-              <button onclick="deleteTransaction(${t.id})" title="Delete transaction" class="opacity-70 md:opacity-0 md:group-hover:opacity-100 p-1 rounded-lg text-[#6F7C6B] hover:text-[#D05D0A] hover:bg-[#FCEEED] transition cursor-pointer">
-                <i data-lucide="trash-2" class="w-3.5 h-3.5"></i>
-              </button>
-            </div>
+          <td class="py-3 px-1 text-center whitespace-nowrap align-top">
+            <button type="button" onclick="openTransactionInspector(${t.id})" title="Inspect transaction" class="p-1 rounded-lg text-[#9BA59D] group-hover:text-[#352116] transition cursor-pointer">
+              <i data-lucide="chevron-right" class="w-3.5 h-3.5"></i>
+            </button>
           </td>
         `;
         tbody.appendChild(tr);
@@ -1992,6 +1996,96 @@ async function toggleRefundTransaction(transId, isCurrentlyRefund) {
     await loadFinanceData();
   } catch (err) {
     showToast(err.message, 'error');
+  }
+}
+
+function closeTransactionInspector() {
+  const modal = document.getElementById('txInspectorModal');
+  if (modal) modal.remove();
+}
+
+function openTransactionInspector(transId) {
+  const t = (state.lastItems || []).find((x) => Number(x.id) === Number(transId));
+  if (!t) return;
+  closeTransactionInspector();
+
+  const isExp = t.type === 'expense';
+  const isTransfer = t.type === 'transfer';
+  const sign = isTransfer ? '⇄ ' : (isExp ? '-' : '+');
+  const amtCls = isTransfer ? 'text-[#3E5247]' : (isExp ? 'text-[#C25E3A]' : 'text-[#526F5D]');
+  const cats = (state.categories || []).filter((c) => c.name !== 'Uncategorized' && c.name !== 'Chưa phân loại');
+  const catOptions = cats.map((c) => `<option value="${escapeHtml(c.name)}" ${c.name === t.category ? 'selected' : ''}>${escapeHtml(displayCategoryName(c.name))}</option>`).join('');
+  const canRefund = t.type === 'income' || t.category === 'Refund / Excluded';
+
+  const overlay = document.createElement('div');
+  overlay.id = 'txInspectorModal';
+  overlay.setAttribute('role', 'dialog');
+  overlay.setAttribute('aria-modal', 'true');
+  overlay.className = 'apple-modal-backdrop fixed inset-0 z-50 flex items-end sm:items-center justify-center bg-[#0F1110]/35 backdrop-blur-sm p-0 sm:p-4';
+  overlay.onclick = (ev) => { if (ev.target === overlay) closeTransactionInspector(); };
+  overlay.innerHTML = `
+    <div class="modal-dialog-bottomsheet bg-[#FFF9F6] border border-[#BABDB2]/70 rounded-t-[24px] sm:rounded-3xl w-full max-w-md p-5 sm:p-6 shadow-2xl space-y-4">
+      <div class="sheet-handle md:hidden"></div>
+      <div class="flex items-start justify-between gap-3 border-b border-[#BABDB2]/40 pb-3">
+        <div class="min-w-0">
+          <div class="text-[11px] font-semibold text-[#6F7C6B] tabular-nums">${formatDate(t.date)}${t.created_at ? ' · ' + escapeHtml(String(t.created_at).slice(11, 16)) : ''}</div>
+          <h3 class="text-base font-bold text-[#352116] break-words mt-0.5">${escapeHtml(t.description || t.raw_description || 'Transaction')}</h3>
+        </div>
+        <button type="button" onclick="closeTransactionInspector()" class="w-7 h-7 rounded-full bg-[#F2E4DC] text-[#352116] flex items-center justify-center hover:opacity-80 cursor-pointer shrink-0">
+          <i data-lucide="x" class="w-4 h-4"></i>
+        </button>
+      </div>
+      <div class="text-2xl font-semibold tabular-nums tracking-tight ${amtCls}">${sign}${formatMoney(t.amount)} ₫</div>
+      <div class="apple-inset-group space-y-3 text-xs">
+        <div>
+          <label class="block font-semibold text-[#6F7C6B] mb-1">Category</label>
+          <select id="txInspectorCatSelect" class="w-full rounded-xl bg-[#FFF0E9] border border-[#BABDB2] px-3 py-2 text-xs font-semibold text-[#352116] outline-none">
+            ${catOptions}
+          </select>
+        </div>
+        <div>
+          <label class="block font-semibold text-[#6F7C6B] mb-1">Note</label>
+          <input id="txInspectorNoteInput" type="text" value="${escapeHtml(t.note || '')}" placeholder="Add a note..." class="w-full rounded-xl bg-[#FFF0E9] border border-[#BABDB2] px-3 py-2 text-xs text-[#352116] outline-none focus:border-[#3E5247]">
+        </div>
+      </div>
+      <div class="flex flex-wrap items-center justify-between gap-2 pt-2 border-t border-[#BABDB2]/40">
+        <div class="flex items-center gap-2">
+          ${canRefund ? `<button type="button" onclick="closeTransactionInspector(); toggleRefundTransaction(${t.id}, ${t.category === 'Refund / Excluded'})" class="px-3 py-1.5 rounded-xl bg-[#F2E4DC] text-[#352116] text-xs font-semibold hover:opacity-90 cursor-pointer">${t.category === 'Refund / Excluded' ? 'Restore Income' : 'Mark Refund'}</button>` : ''}
+          <button type="button" onclick="closeTransactionInspector(); deleteTransaction(${t.id})" class="px-3 py-1.5 rounded-xl bg-[#FCEEED] text-[#C25E3A] text-xs font-semibold hover:opacity-90 cursor-pointer">Delete</button>
+        </div>
+        <button type="button" id="txInspectorSaveBtn" class="px-4 py-1.5 rounded-xl bg-[#3E5247] text-[#FFF9F6] text-xs font-semibold hover:bg-[#2F4037] cursor-pointer">Save</button>
+      </div>
+    </div>
+  `;
+  document.body.appendChild(overlay);
+  if (window.lucide) lucide.createIcons({ root: overlay });
+
+  const saveBtn = document.getElementById('txInspectorSaveBtn');
+  if (saveBtn) {
+    saveBtn.onclick = async () => {
+      const nextCat = document.getElementById('txInspectorCatSelect')?.value;
+      const nextNote = document.getElementById('txInspectorNoteInput')?.value || '';
+      saveBtn.disabled = true;
+      try {
+        if (nextNote.trim() !== String(t.note || '').trim()) {
+          const nr = await fetch(`/api/transactions/${t.id}/note`, {
+            method: 'PATCH',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify({ note: nextNote.trim() })
+          });
+          if (!nr.ok) throw new Error('Failed to save note');
+        }
+        if (nextCat && nextCat !== t.category) {
+          await handleInlineCategoryChange(t.id, nextCat);
+        } else {
+          await loadTransactions();
+        }
+        closeTransactionInspector();
+      } catch (err) {
+        showToast(err.message || 'Could not update transaction', 'error');
+        saveBtn.disabled = false;
+      }
+    };
   }
 }
 

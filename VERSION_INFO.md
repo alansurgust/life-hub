@@ -1,3 +1,28 @@
+# THÔNG TIN PHIÊN BẢN 2.106.0 (Life Hub OS)
+**Mã phiên bản (SemVer):** `v2.106.0`  
+**Cấp độ thay đổi:** `MINOR` — Đại tu giao diện phong cách Tối giản Apple (U01–U30: Design Tokens, Material Chrome, Shell/Header/Mobile 5-Slot Dock, Unified Sheets, AI Drawer & Feature Tabs)  
+**Thời gian tạo:** 2026-12-19 22:20:00  
+**Tiêu đề:** Apple-Minimalist UI Overhaul: Hệ thống Design Token đồng bộ, Frosted Vibrancy, Thanh điều hướng 5-slot, Cài đặt phân đoạn & Danh sách Inset tối giản
+
+---
+
+## 🛠️ Chi tiết các hạng mục nâng cấp (v2.106.0 — U01–U30)
+
+### 1. Design System, Tokens, Typography & Motion (U01–U07 — `static/css/style.css`, `static/index.html`)
+- **Tokens, Dark Mode & XCalendar Sage:** Thống nhất semantic tokens (`--soft-card`, `--soft-ink`, `--soft-border-hairline`, `--material-chrome`), cấu hình Tailwind `darkMode: ['class', '.warm-dark']`, sửa lỗi selector `:focus`/`.bg-transparent` trong `.warm-dark`, hỗ trợ chu kỳ Light/Dark/Auto OS (`prefers-color-scheme`) và đồng bộ XCalendar dark mode về Forest Sage (`--cat-mint`).
+- **SF Typography, Tabular Numerals & Radii:** Ưu tiên `-apple-system, BlinkMacSystemFont, "SF Pro Text"`, bật `font-variant-numeric: tabular-nums` tự động trên bảng/KPI, áp dụng `.material-chrome` (`saturate(180%) blur(20px)`), thang bo góc đồng tâm (`--r-shell: 24px`, `--r-card: 18px`, `--r-inset: 12px`, `--r-control: 10px`), tiết chế màu sắc & đường cong lò xo `cubic-bezier(0.32, 0.72, 0, 1)`.
+
+### 2. Global Shell, Header, Overview, Spotlight & AI Chat Drawer (U08–U19 — `static/index.html`, `static/js/shadcn_ui.js`, `static/js/overview_bootstrap.js`, `static/js/realtime_sync.js`, `static/js/ai_chat_drawer.js`, `static/sw.js`)
+- **Header 52px & 5-Slot Mobile Dock:** Thu gọn thanh trên cùng dạng `.material-chrome` kèm `#liveSyncStatus`/`#syncPulseDot` tĩnh lặng; bỏ SVG cắt góc rườm rà ở `#appSidebar`; nâng cấp `#mobileBottomNav` thành thanh 5 nút chuẩn iOS (`Overview`, `Finance`, `Planner`, `Calendar`, `More`) kết hợp `#mobileMoreNavSheet`.
+- **Overview Bento, Spotlight & Toasts:** Hero không viền với Balance toàn hàng trên mobile + `.skeleton-shimmer` khi tải bootstrap; Spotlight `⌘K`/`Ctrl K` có nút xóa nhanh và animation scale; Dynamic Island `#toastContainer` căn giữa phía trên kèm tạm dừng khi hover.
+- **Unified Apple Sheets, 4-Tab Settings & AI Drawer:** Đồng bộ tất cả modal dùng `.apple-modal-backdrop` + `.modal-dialog-bottomsheet` + `.sheet-handle`; chia `#settingsModal` thành 4 phân đoạn (`#settingsSegmentedBar`); hợp nhất `#aiMemoryPanel` (3 tab `Style & Budget | Memories | Aliases`), bỏ `#aiMemoryModal` trùng lặp, nâng cỡ chữ chat `14px`/`16px` mobile kèm render markdown an toàn (`**bold**`, `` `code` ``, bullet) và thẻ thao tác tối giản.
+
+### 3. Feature Tabs Overhaul (U20–U30 — `static/js/app.js`, `life_hub.js`, `calendar_budgets.js`, `health_sync.js`, `location_tracker.js`, `hust_academic.js`, `english_tracker.js`, `system_health.js`)
+- **Finance, Subs, Planner & XCalendar (U20–U25):** Sub-band KPI súc tích, thu gọn category chưa đặt ngân sách, lịch Finance chấm chi tiêu + `#txInspectorModal`, danh sách `.apple-inset-group` có thể mở rộng cho Subscriptions & Debts, Quick-Add ẩn metadata tới khi focus, habit strip 7 ngày, và `#xcalTopSegmentedNav` + `.xcal-today-pill` thay thế banner/dock cũ.
+- **Health, Routes, HUST, SpeakUp, Journal & System Health (U26–U30):** Thu gọn biểu đồ phụ Health + 3-tab `#healthWorkoutDetailPanel`, đồng bộ skeleton & ngôn ngữ Routes, 3 phân đoạn `#hustSubTabBar` + accordion học phần (`toggleHustBlock`), biểu đồ SpeakUp dịu mắt, auto-save Journal (`journalSaveStatus`), và thu gọn thống kê DB thô trong `system_health.js`.
+
+---
+
 # THÔNG TIN PHIÊN BẢN 2.105.0 (Life Hub OS)
 **Mã phiên bản (SemVer):** `v2.105.0`  
 **Cấp độ thay đổi:** `MINOR` — Nâng cấp AI Assistant Groups 4–7 (#26–#50: Proactive Copilot, Cross-Domain Insights, Multimodal Web & Observability)  

@@ -14,7 +14,7 @@
       .replace(/"/g, '&quot;');
   }
 
-  // ---------------- 1. SONNER STACKED TOASTS ----------------
+  // ---------------- 1. SONNER / DYNAMIC ISLAND TOASTS ----------------
   function showSonnerToast(message, type = 'info') {
     const container = document.getElementById('toastContainer');
     if (!container) return;
@@ -25,7 +25,7 @@
 
     const kind = (type === 'success' || type === 'error') ? type : 'info';
     const toast = document.createElement('div');
-    toast.className = `sc-toast sc-toast-${kind}`;
+    toast.className = `sc-toast sc-toast-${kind} pointer-events-auto`;
     toast.setAttribute('role', 'status');
 
     const left = document.createElement('div');
@@ -43,22 +43,38 @@
 
     const closeBtn = document.createElement('button');
     closeBtn.type = 'button';
-    closeBtn.className = 'text-xs opacity-60 hover:opacity-100 px-1 cursor-pointer shrink-0';
-    closeBtn.textContent = '✕';
+    closeBtn.className = 'w-5 h-5 rounded-full flex items-center justify-center opacity-60 hover:opacity-100 hover:bg-black/5 dark:hover:bg-white/10 transition cursor-pointer shrink-0';
     closeBtn.setAttribute('aria-label', 'Dismiss');
+    closeBtn.innerHTML = '<i data-lucide="x" class="w-3 h-3"></i>';
 
+    let dismissTimer = null;
+    let dismissed = false;
     const dismiss = () => {
+      if (dismissed) return;
+      dismissed = true;
+      if (dismissTimer) clearTimeout(dismissTimer);
       toast.style.opacity = '0';
-      toast.style.transform = 'translateY(-6px)';
+      toast.style.transform = 'translateY(-6px) scale(0.97)';
       setTimeout(() => toast.remove(), 180);
     };
+    const armTimer = (ms = 3600) => {
+      if (dismissTimer) clearTimeout(dismissTimer);
+      dismissTimer = setTimeout(dismiss, ms);
+    };
+
     closeBtn.addEventListener('click', dismiss);
+    toast.addEventListener('mouseenter', () => {
+      if (dismissTimer) clearTimeout(dismissTimer);
+    });
+    toast.addEventListener('mouseleave', () => armTimer(1800));
 
     toast.appendChild(left);
     toast.appendChild(closeBtn);
     container.appendChild(toast);
+    if (window.lucide) window.lucide.createIcons({ root: closeBtn });
+    else closeBtn.textContent = '×';
 
-    setTimeout(dismiss, 3600);
+    armTimer(3600);
   }
 
   window.__scShowToast = showSonnerToast;
@@ -332,10 +348,13 @@
     overlay.setAttribute('aria-modal', 'true');
     overlay.setAttribute('aria-label', 'Command Palette');
     overlay.innerHTML = `
-      <div class="sc-cmd-panel" onclick="event.stopPropagation()">
+      <div class="sc-cmd-panel material-chrome transition-all duration-150 ease-out origin-top opacity-0 scale-[0.98]" onclick="event.stopPropagation()">
         <div class="sc-cmd-input-wrap">
           <i data-lucide="search" class="w-4 h-4 text-[var(--muted-foreground)] shrink-0"></i>
-          <input id="scCommandInput" type="text" class="sc-cmd-input" placeholder="Type a command or search tabs, tasks, events..." autocomplete="off">
+          <input id="scCommandInput" type="text" class="sc-cmd-input text-[15px]" placeholder="Search tabs, tasks, events or run a command..." autocomplete="off">
+          <button type="button" id="scCommandClearBtn" aria-label="Clear search" class="hidden w-5 h-5 rounded-full items-center justify-center text-[var(--muted-foreground)] hover:text-[var(--foreground)] hover:bg-black/5 dark:hover:bg-white/10 transition cursor-pointer shrink-0">
+            <i data-lucide="x" class="w-3 h-3"></i>
+          </button>
           <span class="sc-kbd">ESC</span>
         </div>
         <div id="scCommandList" class="sc-cmd-list"></div>
@@ -344,7 +363,7 @@
             <span class="sc-kbd">↑↓</span><span>Navigate</span>
             <span class="sc-kbd">↵</span><span>Run</span>
           </div>
-          <span>Life Hub Command</span>
+          <span>Spotlight</span>
         </div>
       </div>
     `;
@@ -352,10 +371,32 @@
     document.body.appendChild(overlay);
 
     const input = document.getElementById('scCommandInput');
+    const clearBtn = document.getElementById('scCommandClearBtn');
+    const syncClearBtn = () => {
+      if (!clearBtn || !input) return;
+      if (input.value.trim()) {
+        clearBtn.classList.remove('hidden');
+        clearBtn.classList.add('inline-flex');
+      } else {
+        clearBtn.classList.add('hidden');
+        clearBtn.classList.remove('inline-flex');
+      }
+    };
+    if (clearBtn && input) {
+      clearBtn.addEventListener('click', () => {
+        input.value = '';
+        _cmdState.query = '';
+        _cmdState.activeIndex = 0;
+        syncClearBtn();
+        _renderCommandList();
+        input.focus();
+      });
+    }
     if (input) {
       input.addEventListener('input', (e) => {
         _cmdState.query = e.target.value;
         _cmdState.activeIndex = 0;
+        syncClearBtn();
         _renderCommandList();
       });
       input.addEventListener('keydown', (e) => {
@@ -422,7 +463,12 @@
     });
 
     let html = '';
+    let groupIdx = 0;
     for (const [groupName, entries] of grouped.entries()) {
+      if (groupIdx > 0) {
+        html += '<div class="my-1 border-t border-black/[0.06] dark:border-white/[0.08]"></div>';
+      }
+      groupIdx += 1;
       html += `<div class="sc-cmd-group-label">${_esc(groupName)}</div>`;
       html += entries.map(({ it, idx }) => `
         <button type="button" data-no-ripple="true" data-cmd-idx="${idx}" data-active="${idx === _cmdState.activeIndex ? 'true' : 'false'}" class="sc-cmd-item">
@@ -453,6 +499,18 @@
     _cmdState.query = '';
     _cmdState.activeIndex = 0;
     overlay.classList.remove('hidden');
+    const panel = overlay.querySelector('.sc-cmd-panel');
+    if (panel) {
+      requestAnimationFrame(() => {
+        panel.classList.remove('opacity-0', 'scale-[0.98]');
+        panel.classList.add('opacity-100', 'scale-100');
+      });
+    }
+    const clearBtn = document.getElementById('scCommandClearBtn');
+    if (clearBtn) {
+      clearBtn.classList.add('hidden');
+      clearBtn.classList.remove('inline-flex');
+    }
     const inp = document.getElementById('scCommandInput');
     if (inp) {
       inp.value = '';
@@ -464,19 +522,98 @@
 
   window.closeCommandPalette = function () {
     const overlay = document.getElementById('scCommandOverlay');
-    if (overlay) overlay.classList.add('hidden');
+    if (overlay) {
+      const panel = overlay.querySelector('.sc-cmd-panel');
+      if (panel) {
+        panel.classList.add('opacity-0', 'scale-[0.98]');
+        panel.classList.remove('opacity-100', 'scale-100');
+      }
+      overlay.classList.add('hidden');
+    }
     _cmdState.open = false;
   };
+
+  // ---------------- 4. MOBILE MORE SHEET & SETTINGS SEGMENTS ----------------
+  const MORE_TABS = new Set(['subscriptions', 'routes', 'health', 'study', 'english', 'journal']);
+
+  window.closeMobileMoreSheet = function () {
+    const sheet = document.getElementById('mobileMoreNavSheet');
+    if (sheet) {
+      sheet.classList.remove('modal-visible');
+      sheet.classList.add('hidden');
+    }
+    const moreBtn = document.getElementById('mobileNav_more');
+    if (moreBtn) moreBtn.setAttribute('aria-expanded', 'false');
+  };
+
+  window.toggleMobileMoreSheet = function (forceState) {
+    const sheet = document.getElementById('mobileMoreNavSheet');
+    if (!sheet) return;
+    const openNow = !sheet.classList.contains('hidden');
+    const nextOpen = typeof forceState === 'boolean' ? forceState : !openNow;
+    if (nextOpen) {
+      sheet.classList.remove('hidden');
+      sheet.classList.add('modal-visible');
+      if (window.lucide) window.lucide.createIcons({ root: sheet });
+    } else {
+      sheet.classList.remove('modal-visible');
+      sheet.classList.add('hidden');
+    }
+    const moreBtn = document.getElementById('mobileNav_more');
+    if (moreBtn) moreBtn.setAttribute('aria-expanded', nextOpen ? 'true' : 'false');
+  };
+
+  function _syncMobileMoreButtonHighlight() {
+    const moreBtn = document.getElementById('mobileNav_more');
+    if (!moreBtn) return;
+    const cur = (typeof window.lifeState !== 'undefined' && window.lifeState.currentTab) ? String(window.lifeState.currentTab) : '';
+    moreBtn.setAttribute('aria-selected', MORE_TABS.has(cur) ? 'true' : 'false');
+  }
+
+  window.switchSettingsTab = function (segKey) {
+    const key = String(segKey || 'bank');
+    document.querySelectorAll('#settingsSegmentedBar .apple-seg-btn').forEach((btn) => {
+      const active = btn.getAttribute('data-settings-seg') === key;
+      btn.classList.toggle('is-active', active);
+      btn.setAttribute('aria-selected', active ? 'true' : 'false');
+    });
+    document.querySelectorAll('#settingsModal [data-settings-pane]').forEach((pane) => {
+      pane.classList.toggle('hidden', pane.getAttribute('data-settings-pane') !== key);
+    });
+  };
+
+  function _syncPlatformShortcutHint() {
+    const isMac = /(Mac|iPhone|iPad|iPod)/i.test((navigator.platform || navigator.userAgent || ''));
+    const label = isMac ? '⌘K' : 'Ctrl K';
+    document.querySelectorAll('#headerCmdKbd, .sc-cmd-trigger .sc-kbd').forEach((el) => {
+      el.textContent = label;
+    });
+  }
 
   document.addEventListener('keydown', (e) => {
     if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 'k') {
       e.preventDefault();
       if (_cmdState.open) window.closeCommandPalette();
       else window.openCommandPalette();
+    } else if (e.key === 'Escape') {
+      window.closeMobileMoreSheet();
     }
   });
 
   document.addEventListener('DOMContentLoaded', () => {
     applyShadcnChartDefaults();
+    _syncPlatformShortcutHint();
+    if (typeof window.switchLifeTab === 'function' && !window.switchLifeTab.__lhMoreWrapped) {
+      const origSwitch = window.switchLifeTab;
+      const wrapped = function (tabName) {
+        const res = origSwitch.apply(this, arguments);
+        window.closeMobileMoreSheet();
+        _syncMobileMoreButtonHighlight();
+        return res;
+      };
+      wrapped.__lhMoreWrapped = true;
+      window.switchLifeTab = wrapped;
+    }
+    _syncMobileMoreButtonHighlight();
   });
 })();

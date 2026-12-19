@@ -643,10 +643,19 @@ function _recomputeHabitMetricsAndPatchDom(habitId, dateStr) {
     if (monthBtn) {
       const isTodayCell = dateStr === todayStr;
       monthBtn.className = nextDone
-        ? 'aspect-square w-full rounded-[4px] bg-[#18181B] text-white border border-[#18181B] flex items-center justify-center text-[10px] font-bold cursor-pointer select-none transition hover:opacity-85'
+        ? 'aspect-square w-full rounded-[4px] bg-[#3E5247] text-[#FFF9F6] border border-[#3E5247] flex items-center justify-center text-[10px] font-semibold cursor-pointer select-none transition hover:opacity-85 tabular-nums'
         : isTodayCell
-          ? 'aspect-square w-full rounded-[4px] bg-white text-[#18181B] border-2 border-[#18181B] flex items-center justify-center text-[10px] font-extrabold cursor-pointer select-none transition hover:bg-[#F4F3EF]'
-          : 'aspect-square w-full rounded-[4px] bg-white text-[#9BA59D] border border-[#E4E4E7] flex items-center justify-center text-[10px] font-medium cursor-pointer select-none transition hover:border-[#18181B] hover:text-[#18181B]';
+          ? 'aspect-square w-full rounded-[4px] bg-[#FFF9F6] text-[#352116] border-2 border-[#3E5247] flex items-center justify-center text-[10px] font-bold cursor-pointer select-none transition hover:bg-[#F2E4DC] tabular-nums'
+          : 'aspect-square w-full rounded-[4px] bg-[#FFF9F6] text-[#9BA59D] border border-[#BABDB2]/50 flex items-center justify-center text-[10px] font-medium cursor-pointer select-none transition hover:border-[#3E5247] hover:text-[#352116] tabular-nums';
+    }
+    const weekBtn = card.querySelector(`[data-habit-week-btn="${habitId}_${dateStr}"]`);
+    if (weekBtn) {
+      const isTodayCell = dateStr === todayStr;
+      weekBtn.className = nextDone
+        ? 'w-6 h-6 rounded-full bg-[#3E5247] text-[#FFF9F6] flex items-center justify-center text-[10px] font-bold cursor-pointer transition tabular-nums'
+        : isTodayCell
+          ? 'w-6 h-6 rounded-full border-2 border-[#3E5247] text-[#352116] flex items-center justify-center text-[10px] font-bold cursor-pointer transition tabular-nums'
+          : 'w-6 h-6 rounded-full bg-[#F2E4DC]/60 text-[#6F7C6B] hover:bg-[#F2E4DC] flex items-center justify-center text-[10px] font-medium cursor-pointer transition tabular-nums';
     }
   }
 
@@ -745,7 +754,50 @@ function renderTodoSkeletons() {
 
 let tabSwitchTransitionId = 0;
 
+function _initPlannerCalmUI() {
+  const sec = document.getElementById('section-todos');
+  if (!sec || sec.dataset.plannerCalmInit === '1') return;
+  sec.dataset.plannerCalmInit = '1';
+
+  const tBtn = document.getElementById('subtabBtnTodos');
+  if (tBtn && tBtn.parentElement) {
+    tBtn.parentElement.className = 'apple-segmented inline-grid grid-cols-2 gap-1 p-1 bg-[#F2E4DC] rounded-xl border border-[#BABDB2]/70';
+  }
+
+  // Progressive Quick-Add: collapse secondary chips until input focused or non-empty
+  const titleEl = document.getElementById('todoQuickTitle');
+  const priEl = document.getElementById('todoQuickPriority');
+  const ctrlWrap = priEl ? priEl.parentElement : null;
+  if (priEl) {
+    const cleanLabels = { urgent: 'Urgent', high: 'High', normal: 'Normal', low: 'Low' };
+    Array.from(priEl.options || []).forEach((opt) => {
+      if (cleanLabels[opt.value]) opt.textContent = cleanLabels[opt.value];
+    });
+  }
+  if (titleEl && ctrlWrap) {
+    const bar = ctrlWrap.parentElement;
+    if (bar) bar.classList.add('transition-all');
+    const syncQuickAddDisclosure = () => {
+      const hasFocus = document.activeElement === titleEl || ctrlWrap.contains(document.activeElement);
+      const hasVal = titleEl.value.trim().length > 0;
+      ctrlWrap.classList.toggle('hidden', !hasFocus && !hasVal);
+    };
+    ctrlWrap.classList.add('hidden');
+    titleEl.addEventListener('focus', () => ctrlWrap.classList.remove('hidden'));
+    titleEl.addEventListener('input', syncQuickAddDisclosure);
+    titleEl.addEventListener('blur', () => setTimeout(syncQuickAddDisclosure, 180));
+    ctrlWrap.addEventListener('focusout', () => setTimeout(syncQuickAddDisclosure, 180));
+  }
+
+  // Style filter row as segmented bar
+  const filterFirst = document.getElementById('todoFilterBtn_all');
+  if (filterFirst && filterFirst.parentElement) {
+    filterFirst.parentElement.className = 'apple-segmented inline-flex items-center gap-1 p-1 rounded-xl bg-[#F2E4DC] border border-[#BABDB2]/70 flex-wrap';
+  }
+}
+
 function switchPlannerSubTab(sub) {
+  _initPlannerCalmUI();
   const target = sub === 'habits' ? 'habits' : 'todos';
   lifeState.plannerSubTab = target;
   const tView = document.getElementById('plannerTodosView');
@@ -764,8 +816,8 @@ function switchPlannerSubTab(sub) {
     if (hView) hView.classList.add('hidden');
     if (tKpis) tKpis.classList.remove('hidden');
     if (hKpis) hKpis.classList.add('hidden');
-    if (tBtn) tBtn.className = 'flex items-center justify-center gap-1.5 px-3 py-2 rounded-xl text-xs font-bold transition cursor-pointer bg-[#FFF9F6] text-[#3E5247] shadow-2xs border border-[#BABDB2]/80';
-    if (hBtn) hBtn.className = 'flex items-center justify-center gap-1.5 px-3 py-2 rounded-xl text-xs font-medium transition cursor-pointer text-[#6F7C6B] hover:text-[#352116]';
+    if (tBtn) tBtn.className = 'apple-seg-btn is-active flex items-center justify-center gap-1.5 px-3.5 py-1.5 rounded-lg text-xs font-semibold transition cursor-pointer bg-[#FFF9F6] text-[#352116] shadow-2xs';
+    if (hBtn) hBtn.className = 'apple-seg-btn flex items-center justify-center gap-1.5 px-3.5 py-1.5 rounded-lg text-xs font-medium transition cursor-pointer text-[#6F7C6B] hover:text-[#352116]';
     if (btnNewTodo) {
       btnNewTodo.classList.remove('hidden');
       btnNewTodo.classList.add('md:inline-flex');
@@ -787,8 +839,8 @@ function switchPlannerSubTab(sub) {
     if (hView) hView.classList.remove('hidden');
     if (tKpis) tKpis.classList.add('hidden');
     if (hKpis) hKpis.classList.add('hidden');
-    if (hBtn) hBtn.className = 'flex items-center justify-center gap-1.5 px-3 py-2 rounded-xl text-xs font-bold transition cursor-pointer bg-[#FFF9F6] text-[#3E5247] shadow-2xs border border-[#BABDB2]/80';
-    if (tBtn) tBtn.className = 'flex items-center justify-center gap-1.5 px-3 py-2 rounded-xl text-xs font-medium transition cursor-pointer text-[#6F7C6B] hover:text-[#352116]';
+    if (hBtn) hBtn.className = 'apple-seg-btn is-active flex items-center justify-center gap-1.5 px-3.5 py-1.5 rounded-lg text-xs font-semibold transition cursor-pointer bg-[#FFF9F6] text-[#352116] shadow-2xs';
+    if (tBtn) tBtn.className = 'apple-seg-btn flex items-center justify-center gap-1.5 px-3.5 py-1.5 rounded-lg text-xs font-medium transition cursor-pointer text-[#6F7C6B] hover:text-[#352116]';
     if (btnNewTodo) {
       btnNewTodo.classList.remove('md:inline-flex');
       btnNewTodo.classList.add('hidden');
@@ -1847,69 +1899,64 @@ function renderTodos() {
 }
 
 function renderTodoList() {
+  _initPlannerCalmUI();
   const container = document.getElementById('todoListItems');
   if (!container) return;
 
   if (lifeState.todos.length === 0) {
     container.innerHTML = `
       <div class="col-span-full text-center py-12 text-[#9BA59D]">
-        <i data-lucide="check-circle" class="w-12 h-12 mx-auto mb-2 opacity-40"></i>
-        <p class="font-bold text-sm text-[#6F7C6B]">No tasks in this category</p>
-        <p class="text-xs">Add a new task or change the filter above!</p>
+        <i data-lucide="check-circle" class="w-10 h-10 mx-auto mb-2 opacity-40"></i>
+        <p class="font-semibold text-sm text-[#6F7C6B]">No tasks in this view</p>
+        <p class="text-xs">Type a task above or switch filters.</p>
       </div>
     `;
     if (window.lucide) lucide.createIcons({ root: document.getElementById(`section-${lifeState.currentTab || 'dashboard'}`) || document.body });
     return;
   }
 
-  const priorityMeta = {
-    urgent: { label: 'Urgent', bg: 'bg-[#FCEEED]', text: 'text-[#D05D0A]', border: 'border-[#BABDB2]' },
-    high: { label: 'High', bg: 'bg-[#FCF0E3]', text: 'text-[#E7A366]', border: 'border-[#BABDB2]' },
-    normal: { label: 'Normal', bg: 'bg-[#EEF1ED]', text: 'text-[#6F7C6B]', border: 'border-[#BABDB2]' },
-    low: { label: 'Low', bg: 'bg-[#F2E4DC]', text: 'text-[#6F7C6B]', border: 'border-[#BABDB2]' }
+  const priorityDot = {
+    urgent: 'bg-[#C25E3A]',
+    high: 'bg-[#B07D35]',
+    normal: 'bg-[#526F5D]',
+    low: 'bg-[#9BA59D]'
   };
 
   const todayStr = getLocalTodayIso();
 
   container.innerHTML = lifeState.todos.map(t => {
     const isDone = t.status === 'completed';
-    const pri = priorityMeta[t.priority] || priorityMeta.normal;
+    const dotCls = priorityDot[t.priority] || priorityDot.normal;
     const isOverdue = !isDone && t.due_date && t.due_date < todayStr;
+    const dateTxt = t.due_date ? formatDisplayDate(t.due_date) : 'No date';
 
     return `
       <div ontouchstart="handleTodoTouchStart(event, ${t.id})" ontouchend="handleTodoTouchEnd(event, ${t.id})" 
-           class="p-3 sm:p-3.5 rounded-2xl bg-[#FFF9F6] border border-[#BABDB2] hover:border-[#6F7C6B] transition shadow-2xs group space-y-2">
-        <!-- Top Row: Checkbox, Title (full width), Edit & Delete Actions -->
+           class="p-3 sm:p-3.5 rounded-2xl bg-[#FFF9F6] border border-[#BABDB2]/80 hover:border-[#6F7C6B] transition shadow-2xs group">
         <div class="flex items-start justify-between gap-2.5">
           <div class="flex items-start gap-2.5 min-w-0 flex-1">
-            <div class="min-w-[32px] min-h-[32px] flex items-center justify-center shrink-0">
-              ${renderUiverseCheckboxHtml({ checked: isDone, onchange: `toggleTodoWithFeedback(event, ${t.id})`, title: isDone ? 'Mark incomplete' : 'Mark complete', size: '1.25em' })}
+            <div class="min-w-[28px] min-h-[28px] flex items-center justify-center shrink-0">
+              ${renderUiverseCheckboxHtml({ checked: isDone, onchange: `toggleTodoWithFeedback(event, ${t.id})`, title: isDone ? 'Mark incomplete' : 'Mark complete', size: '1.2em' })}
             </div>
             <div class="min-w-0 flex-1">
-              <h4 class="font-bold text-xs sm:text-sm leading-snug ${isDone ? 'line-through text-[#6F7C6B] opacity-80' : 'text-[#352116]'} break-words">${escapeHtml(t.title)}</h4>
-              ${t.description ? `<p class="text-[11px] sm:text-xs text-[#6F7C6B] mt-0.5 line-clamp-2 leading-relaxed break-words">${escapeHtml(t.description)}</p>` : ''}
+              <h4 class="font-semibold text-xs sm:text-sm leading-snug ${isDone ? 'line-through text-[#6F7C6B] opacity-75' : 'text-[#352116]'} break-words">${escapeHtml(t.title)}</h4>
+              ${t.description ? `<p class="text-[11px] text-[#6F7C6B] mt-0.5 line-clamp-1 break-words">${escapeHtml(t.description)}</p>` : ''}
+              <div class="mt-1 flex items-center gap-1.5 text-[11px] text-[#6F7C6B] tabular-nums flex-wrap">
+                <span class="w-1.5 h-1.5 rounded-full shrink-0 ${dotCls}" title="${escapeHtml(t.priority || 'normal')}"></span>
+                <span>${escapeHtml(displayTodoCategory(t.category))}</span>
+                <span class="text-[#BABDB2]">·</span>
+                <span class="${isOverdue ? 'text-[#C25E3A] font-semibold' : ''}">${dateTxt}${isOverdue ? ' (Overdue)' : ''}</span>
+              </div>
             </div>
           </div>
 
-          <!-- Quick Action Buttons: Accessible on mobile -->
-          <div class="flex items-center gap-1 shrink-0">
-            <button onclick="openTodoModal(${t.id})" class="p-1.5 rounded-lg text-[#6F7C6B] hover:text-[#6F7C6B] hover:bg-[#EEF1ED] transition cursor-pointer" title="Edit task">
+          <div class="flex items-center gap-0.5 shrink-0 opacity-80 sm:opacity-0 sm:group-hover:opacity-100 transition-opacity">
+            <button onclick="openTodoModal(${t.id})" class="p-1.5 rounded-lg text-[#6F7C6B] hover:text-[#352116] hover:bg-[#EEF1ED] transition cursor-pointer" title="Edit task">
               <i data-lucide="edit-3" class="w-3.5 h-3.5"></i>
             </button>
-            <button onclick="deleteTodo(${t.id})" class="p-1.5 rounded-lg text-[#9BA59D] hover:text-[#D05D0A] hover:bg-[#FCEEED] transition cursor-pointer" title="Delete task">
+            <button onclick="deleteTodo(${t.id})" class="p-1.5 rounded-lg text-[#9BA59D] hover:text-[#C25E3A] hover:bg-[#FCEEED] transition cursor-pointer" title="Delete task">
               <i data-lucide="trash-2" class="w-3.5 h-3.5"></i>
             </button>
-          </div>
-        </div>
-
-        <!-- Bottom Row: Clean Minimalist Typographic Line -->
-        <div class="flex items-center justify-between gap-2 flex-wrap pt-0.5 text-xs">
-          <div class="flex items-center gap-1.5 flex-wrap text-[11px] text-[#6F7C6B]">
-            ${getCategoryBadgeHtml(t.category)}
-            <span class="text-[#BABDB2]">•</span>
-            <span class="${isOverdue ? 'text-[#D05D0A] font-bold' : 'text-[#6F7C6B]'}">${t.due_date ? formatDisplayDate(t.due_date) : 'No due date'}</span>
-            ${t.priority === 'urgent' ? '<span class="text-[10px] font-bold px-2 py-0.5 rounded-full bg-[#FCEEED] text-[#D05D0A] border border-[#BABDB2]/60 ml-1">Urgent</span>' : (t.priority === 'high' ? '<span class="text-[10px] font-bold px-2 py-0.5 rounded-full bg-[#FCF0E3] text-[#E7A366] border border-[#BABDB2]/60 ml-1">High</span>' : '')}
-            ${isOverdue ? '<span class="text-[10px] font-bold px-2 py-0.5 rounded-full bg-[#FCEEED] text-[#D05D0A] border border-[#F7D9C4] ml-1">Overdue</span>' : ''}
           </div>
         </div>
       </div>
@@ -1925,9 +1972,9 @@ function setTodoFilter(filter) {
     const btn = document.getElementById(`todoFilterBtn_${f}`);
     if (btn) {
       if (f === filter) {
-        btn.className = 'px-3 py-1 text-xs font-bold rounded-xl bg-[#3E5247] text-[#FFF9F6] shadow-2xs cursor-pointer';
+        btn.className = 'apple-seg-btn is-active px-3 py-1 text-xs font-semibold rounded-lg bg-[#FFF9F6] text-[#352116] shadow-2xs cursor-pointer';
       } else {
-        btn.className = 'px-3 py-1 text-xs font-semibold rounded-xl bg-[#FFF9F6] text-[#6F7C6B] hover:text-[#352116] border border-[#BABDB2] cursor-pointer';
+        btn.className = 'apple-seg-btn px-3 py-1 text-xs font-medium rounded-lg text-[#6F7C6B] hover:text-[#352116] cursor-pointer';
       }
     }
   });
@@ -2335,96 +2382,104 @@ function renderHabits(data) {
       paddingCells += '<div class="aspect-square w-full"></div>';
     }
 
-    // 2. Generate Inline Always-Visible Square Month Calendar Cells (Monochrome heatmap style)
-    const daysCells = (h.month_days || []).map(ws => {
+    // 2. Generate Inline Square Month Calendar Cells (for expandable detail)
+    const monthDays = h.month_days || [];
+    const daysCells = monthDays.map(ws => {
       const isDone = ws.completed;
       const isToday = ws.is_today;
       const isPast = ws.is_past;
 
       if (isToday || isPast) {
         const cls = isDone
-          ? 'aspect-square w-full rounded-[4px] bg-[#18181B] text-white border border-[#18181B] flex items-center justify-center text-[10px] font-bold cursor-pointer select-none transition hover:opacity-85'
+          ? 'aspect-square w-full rounded-[4px] bg-[#3E5247] text-[#FFF9F6] border border-[#3E5247] flex items-center justify-center text-[10px] font-semibold cursor-pointer select-none transition hover:opacity-85 tabular-nums'
           : isToday
-            ? 'aspect-square w-full rounded-[4px] bg-white text-[#18181B] border-2 border-[#18181B] flex items-center justify-center text-[10px] font-extrabold cursor-pointer select-none transition hover:bg-[#F4F3EF]'
-            : 'aspect-square w-full rounded-[4px] bg-white text-[#9BA59D] border border-[#E4E4E7] flex items-center justify-center text-[10px] font-medium cursor-pointer select-none transition hover:border-[#18181B] hover:text-[#18181B]';
+            ? 'aspect-square w-full rounded-[4px] bg-[#FFF9F6] text-[#352116] border-2 border-[#3E5247] flex items-center justify-center text-[10px] font-bold cursor-pointer select-none transition hover:bg-[#F2E4DC] tabular-nums'
+            : 'aspect-square w-full rounded-[4px] bg-[#FFF9F6] text-[#9BA59D] border border-[#BABDB2]/50 flex items-center justify-center text-[10px] font-medium cursor-pointer select-none transition hover:border-[#3E5247] hover:text-[#352116] tabular-nums';
         const title = isToday
           ? `Today (${ws.day}): Click to ${isDone ? 'undo' : 'check in'}`
           : `Day ${ws.day}: ${isDone ? 'Completed' : 'Incomplete'} (click to toggle)`;
         return `<button type="button" data-habit-month-btn="${h.id}_${ws.date}" onclick="toggleHabitLogWithFeedback(event, ${h.id}, '${ws.date}')" class="${cls}" title="${title}"><span>${ws.day}</span></button>`;
       }
 
-      return `<div class="aspect-square w-full rounded-[4px] bg-transparent text-[#BABDB2]/55 flex items-center justify-center text-[10px] select-none" title="Day ${ws.day}"><span>${ws.day}</span></div>`;
+      return `<div class="aspect-square w-full rounded-[4px] bg-transparent text-[#BABDB2]/55 flex items-center justify-center text-[10px] select-none tabular-nums" title="Day ${ws.day}"><span>${ws.day}</span></div>`;
+    }).join('');
+
+    // 7-day rolling dot strip up to today (or last 7 active days of selected month)
+    const pastOrToday = monthDays.filter((ws) => ws.is_today || ws.is_past);
+    const weekSlice = (pastOrToday.length ? pastOrToday : monthDays).slice(-7);
+    const weekDotsHtml = weekSlice.map((ws) => {
+      const isDone = ws.completed;
+      const isToday = ws.is_today;
+      const cls = isDone
+        ? 'w-6 h-6 rounded-full bg-[#3E5247] text-[#FFF9F6] flex items-center justify-center text-[10px] font-bold cursor-pointer transition tabular-nums'
+        : isToday
+          ? 'w-6 h-6 rounded-full border-2 border-[#3E5247] text-[#352116] flex items-center justify-center text-[10px] font-bold cursor-pointer transition tabular-nums'
+          : 'w-6 h-6 rounded-full bg-[#F2E4DC]/60 text-[#6F7C6B] hover:bg-[#F2E4DC] flex items-center justify-center text-[10px] font-medium cursor-pointer transition tabular-nums';
+      return `<button type="button" data-habit-week-btn="${h.id}_${ws.date}" onclick="toggleHabitLogWithFeedback(event, ${h.id}, '${ws.date}')" class="${cls}" title="Day ${ws.day}">${ws.day}</button>`;
     }).join('');
 
     const completedRate = Math.round(((h.month_completed_count || 0) / daysInMonth) * 100);
     const resolvedIcon = _resolveHabitIcon(h);
 
     return `
-      <div id="habitCard_${h.id}" class="p-4 sm:p-5 rounded-2xl bg-[#FFF9F6] border border-[#BABDB2] hover:border-[#6F7C6B] transition shadow-xs flex flex-col sm:flex-row sm:items-center justify-between gap-4">
-        <!-- Habit Metadata & Details -->
-        <div class="flex items-start gap-3 flex-1 min-w-0">
-          <div class="w-10 h-10 rounded-2xl flex items-center justify-center bg-[#FCEEED] border border-[#BABDB2] text-[#D05D0A] shrink-0 mt-0.5">
-            <i data-lucide="${resolvedIcon}" class="w-5 h-5"></i>
-          </div>
-          <div class="space-y-2 flex-1 min-w-0">
-            <div class="flex items-start justify-between gap-2">
-              <h4 onclick="editHabit(${h.id})" class="font-bold text-base text-[#352116] hover:text-[#6F7C6B] cursor-pointer transition break-words leading-snug" title="Click to rename habit">${escapeHtml(h.name)}</h4>
-              <div class="flex items-center gap-0.5 shrink-0 pt-0.5">
-                <button onclick="editHabit(${h.id})" class="p-1 text-[#9BA59D] hover:text-[#6F7C6B] hover:bg-[#EEF1ED] rounded-lg transition cursor-pointer" title="Edit habit">
-                  <i data-lucide="edit-3" class="w-3.5 h-3.5"></i>
-                </button>
-                <button onclick="deleteHabit(${h.id})" class="p-1 text-[#9BA59D] hover:text-[#D05D0A] hover:bg-[#FCEEED] rounded-lg transition cursor-pointer" title="Delete habit">
-                  <i data-lucide="trash-2" class="w-3.5 h-3.5"></i>
-                </button>
-              </div>
-            </div>
-
-            <!-- Streak & Record Badges -->
-            <div class="flex items-center gap-2 flex-wrap">
-              <span data-habit-streak="${h.id}" class="inline-flex items-center gap-1 text-xs font-bold text-[#D05D0A] bg-[#FCF0E3] px-2.5 py-0.5 rounded-full border border-[#BABDB2]">
-                <i data-lucide="flame" class="w-3.5 h-3.5 fill-[#D05D0A]"></i> ${h.streak} day streak
-              </span>
-              <span data-habit-best="${h.id}" class="text-xs text-[#6F7C6B]">Best: ${h.best_streak} days</span>
-            </div>
-
-            <!-- Progress Bar -->
-            <div class="space-y-1 pt-0.5">
-              <div class="flex items-center justify-between text-xs font-semibold text-[#6F7C6B]">
-                <span class="flex items-center gap-1.5"><i data-lucide="calendar-check" class="w-3.5 h-3.5"></i> <strong data-habit-progress-count="${h.id}">${h.month_completed_count || 0} / ${daysInMonth}</strong></span>
-                <span data-habit-progress-pct="${h.id}">${completedRate}%</span>
-              </div>
-              <div class="h-1.5 w-full bg-[#F2E4DC] rounded-full overflow-hidden border border-[#BABDB2]/60">
-                <div data-habit-progress-bar="${h.id}" class="h-full bg-[#6F7C6B] rounded-full transition-all duration-300" style="width: ${completedRate}%;"></div>
-              </div>
-            </div>
-
-            <!-- Quick Today Check-in Checkbox -->
-            <div class="pt-0.5 flex items-center gap-2">
+      <div id="habitCard_${h.id}" class="p-4 rounded-2xl bg-[#FFF9F6] border border-[#BABDB2]/80 hover:border-[#6F7C6B] transition shadow-2xs space-y-3">
+        <div class="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+          <div class="flex items-center gap-3 min-w-0 flex-1">
+            <div class="shrink-0">
               ${renderUiverseCheckboxHtml({
                 checked: Boolean(h.completed_today),
                 onchange: `toggleHabitLogWithFeedback(event, ${h.id}, '${todayStr}')`,
-                size: '1.15em',
-                labelText: h.completed_today ? 'Done today' : 'Check in',
-                wrapClass: `text-xs font-bold ${h.completed_today ? 'text-[#3E5247]' : 'text-[#6F7C6B]'}`
+                title: h.completed_today ? 'Done today' : 'Check in today',
+                size: '1.25em'
               })}
             </div>
+            <div class="w-9 h-9 rounded-xl flex items-center justify-center bg-[#EEF1ED] text-[#3E5247] shrink-0">
+              <i data-lucide="${resolvedIcon}" class="w-4 h-4"></i>
+            </div>
+            <div class="min-w-0 flex-1">
+              <h4 onclick="editHabit(${h.id})" class="font-semibold text-sm sm:text-base text-[#352116] hover:text-[#3E5247] cursor-pointer transition truncate" title="Click to edit habit">${escapeHtml(h.name)}</h4>
+              <div class="flex items-center gap-2 text-[11px] text-[#6F7C6B] tabular-nums">
+                <span data-habit-streak="${h.id}" class="inline-flex items-center gap-1 font-semibold text-[#C25E3A]">
+                  <i data-lucide="flame" class="w-3 h-3 fill-[#C25E3A]"></i> ${h.streak}d streak
+                </span>
+                <span>·</span>
+                <span data-habit-progress-count="${h.id}">${h.month_completed_count || 0}/${daysInMonth}</span>
+                <span>(<span data-habit-progress-pct="${h.id}">${completedRate}%</span>)</span>
+              </div>
+            </div>
+          </div>
+
+          <div class="flex items-center gap-1 shrink-0 self-end sm:self-center">
+            ${weekDotsHtml}
           </div>
         </div>
 
-        <!-- Inline Always-Visible Square Month Calendar Grid (No outer box border) -->
-        <div class="w-full sm:w-[196px] shrink-0 flex flex-col gap-1 self-center sm:self-start">
-          <div class="flex items-center justify-between text-[10px] font-bold text-[#6F7C6B] pb-0.5">
-            <span class="text-[#352116]">${data.month_label}</span>
-            <span data-habit-month-summary="${h.id}" class="tabular-nums">${h.month_completed_count || 0}/${daysInMonth}</span>
+        <details class="apple-inset-detail pt-2 border-t border-[#BABDB2]/40 group">
+          <summary class="flex items-center justify-between text-[11px] font-semibold text-[#6F7C6B] hover:text-[#352116] cursor-pointer list-none select-none">
+            <span data-habit-best="${h.id}" class="tabular-nums">Best streak: ${h.best_streak} days</span>
+            <span class="inline-flex items-center gap-1">Month grid <span class="group-open:rotate-90 transition-transform">›</span></span>
+          </summary>
+          <div class="mt-3 space-y-2.5">
+            <div class="h-1.5 w-full bg-[#F2E4DC] rounded-full overflow-hidden">
+              <div data-habit-progress-bar="${h.id}" class="h-full bg-[#526F5D] rounded-full transition-all duration-300" style="width: ${completedRate}%;"></div>
+            </div>
+            <div class="flex items-center justify-between text-[10px] font-semibold text-[#6F7C6B]">
+              <span class="text-[#352116]">${data.month_label}</span>
+              <div class="flex items-center gap-2">
+                <span data-habit-month-summary="${h.id}" class="tabular-nums">${h.month_completed_count || 0}/${daysInMonth}</span>
+                <button type="button" onclick="editHabit(${h.id})" class="px-2 py-0.5 rounded-lg bg-[#FFF0E9] text-[#352116] hover:bg-[#F2E4DC] cursor-pointer">Edit</button>
+                <button type="button" onclick="deleteHabit(${h.id})" class="px-2 py-0.5 rounded-lg bg-[#FCEEED] text-[#C25E3A] cursor-pointer">Delete</button>
+              </div>
+            </div>
+            <div class="grid grid-cols-7 gap-1 text-center text-[9px] font-semibold text-[#6F7C6B] uppercase tracking-wider">
+              <span>M</span><span>T</span><span>W</span><span>T</span><span>F</span><span>S</span><span>S</span>
+            </div>
+            <div class="grid grid-cols-7 gap-1">
+              ${paddingCells}
+              ${daysCells}
+            </div>
           </div>
-          <div class="grid grid-cols-7 gap-1 text-center text-[9px] font-bold text-[#6F7C6B] uppercase tracking-wider">
-            <span>T2</span><span>T3</span><span>T4</span><span>T5</span><span>T6</span><span>T7</span><span>CN</span>
-          </div>
-          <div class="grid grid-cols-7 gap-1">
-            ${paddingCells}
-            ${daysCells}
-          </div>
-        </div>
+        </details>
       </div>
     `;
   }).join('');
@@ -2800,7 +2855,72 @@ function jumpJournalToday() {
   loadJournal(todayStr);
 }
 
+let _journalAutoSaveTimer = null;
+let _journalHistoryEntries = [];
+let _journalHistoryQuery = '';
+
+function _initJournalCalmUI() {
+  const view = document.getElementById('notebookJournalView');
+  if (!view || view.dataset.journalCalmInit === '1') return;
+  view.dataset.journalCalmInit = '1';
+
+  // Clean mood button labels (no emojis) + subtle segmented feel
+  const moodMap = {
+    great: 'Great',
+    good: 'Good',
+    neutral: 'Okay',
+    tired: 'Tired',
+    stressed: 'Stressed',
+  };
+  Object.entries(moodMap).forEach(([k, label]) => {
+    const btn = document.getElementById(`moodBtn_${k}`);
+    if (btn) btn.textContent = label;
+  });
+
+  // Soften prompt cards into distraction-free Notes canvas
+  ['journalGratitudeInput', 'journalImprovementInput'].forEach((id) => {
+    const el = document.getElementById(id);
+    if (el && el.parentElement) {
+      el.parentElement.classList.remove('pastel-rose', 'pastel-mint');
+      el.parentElement.classList.add('bg-[#FFF0E9]/35', 'border-l-2', 'border-[#526F5D]/50');
+    }
+  });
+
+  const saveStatus = document.getElementById('journalSaveStatus');
+  if (saveStatus) saveStatus.classList.remove('hidden');
+
+  // Wire debounced auto-save on journal inputs
+  ['journalTitleInput', 'journalGratitudeInput', 'journalImprovementInput', 'journalContentInput'].forEach((id) => {
+    const el = document.getElementById(id);
+    if (!el) return;
+    el.addEventListener('input', () => {
+      const st = document.getElementById('journalSaveStatus');
+      if (st) st.textContent = 'Editing...';
+      clearTimeout(_journalAutoSaveTimer);
+      _journalAutoSaveTimer = setTimeout(() => {
+        saveCurrentJournal({ silent: true });
+      }, 950);
+    });
+  });
+
+  // Inject search filter above #journalHistoryList
+  const histList = document.getElementById('journalHistoryList');
+  if (histList && histList.parentElement && !document.getElementById('journalHistorySearch')) {
+    const inp = document.createElement('input');
+    inp.id = 'journalHistorySearch';
+    inp.type = 'search';
+    inp.placeholder = 'Search entries...';
+    inp.className = 'w-full px-3 py-1.5 rounded-xl bg-[#FFF0E9]/70 border border-[#BABDB2]/70 text-xs text-[#352116] outline-none focus:border-[#3E5247]';
+    inp.addEventListener('input', (ev) => {
+      _journalHistoryQuery = String(ev.target.value || '').trim().toLowerCase();
+      _renderJournalHistoryList();
+    });
+    histList.parentElement.insertBefore(inp, histList);
+  }
+}
+
 async function loadJournal(date) {
+  _initJournalCalmUI();
   lifeState.currentJournalDate = date || new Date().toISOString().split('T')[0];
   const dateInput = document.getElementById('journalDateInput');
   if (dateInput) dateInput.value = lifeState.currentJournalDate;
@@ -2827,35 +2947,43 @@ async function loadJournal(date) {
       if (gratElem) gratElem.value = entry.gratitude || '';
       if (impElem) impElem.value = entry.improvement || '';
       if (contentElem) contentElem.value = entry.content || '';
-      setJournalMood(entry.mood || 'good');
+      setJournalMood(entry.mood || 'good', { skipAutoSave: true });
     } else {
       if (titleElem) titleElem.value = '';
       if (gratElem) gratElem.value = '';
       if (impElem) impElem.value = '';
       if (contentElem) contentElem.value = '';
-      setJournalMood('good');
+      setJournalMood('good', { skipAutoSave: true });
     }
   } catch (err) {
     console.error('loadJournal error:', err);
   }
 }
 
-function setJournalMood(mood) {
+function setJournalMood(mood, opts = {}) {
   lifeState.currentJournalMood = mood;
   const moods = ['great', 'good', 'neutral', 'tired', 'stressed'];
   moods.forEach(m => {
     const btn = document.getElementById(`moodBtn_${m}`);
     if (btn) {
       if (m === mood) {
-        btn.classList.add('border-[#6F7C6B]', 'bg-[#EEF1ED]', 'scale-105', 'font-extrabold');
+        btn.classList.add('border-[#3E5247]', 'bg-[#EEF1ED]', 'text-[#3E5247]', 'font-bold');
       } else {
-        btn.classList.remove('border-[#6F7C6B]', 'bg-[#EEF1ED]', 'scale-105', 'font-extrabold');
+        btn.classList.remove('border-[#3E5247]', 'bg-[#EEF1ED]', 'text-[#3E5247]', 'font-bold');
       }
     }
   });
+  if (!opts.skipAutoSave && document.getElementById('notebookJournalView')?.dataset.journalCalmInit === '1') {
+    clearTimeout(_journalAutoSaveTimer);
+    _journalAutoSaveTimer = setTimeout(() => saveCurrentJournal({ silent: true }), 950);
+  }
 }
 
-async function saveCurrentJournal() {
+async function saveCurrentJournal(opts = {}) {
+  clearTimeout(_journalAutoSaveTimer);
+  const saveStatus = document.getElementById('journalSaveStatus');
+  if (saveStatus) saveStatus.textContent = 'Saving...';
+
   const payload = {
     date: lifeState.currentJournalDate,
     title: document.getElementById('journalTitleInput')?.value.trim() || '',
@@ -2872,12 +3000,11 @@ async function saveCurrentJournal() {
       body: JSON.stringify(payload)
     });
     if (!res.ok) throw new Error('Failed to save journal');
-    showToast('Journal saved!', 'success');
+    if (!opts.silent) showToast('Journal saved!', 'success');
 
-    const saveStatus = document.getElementById('journalSaveStatus');
     if (saveStatus) {
       const now = new Date();
-      saveStatus.textContent = `✓ Saved at ${String(now.getHours()).padStart(2, '0')}:${String(now.getMinutes()).padStart(2, '0')}`;
+      saveStatus.textContent = `Saved ${String(now.getHours()).padStart(2, '0')}:${String(now.getMinutes()).padStart(2, '0')}`;
     }
 
     loadJournalHistory();
@@ -2888,41 +3015,52 @@ async function saveCurrentJournal() {
     }
     if (window.scheduleAutoSync) window.scheduleAutoSync();
   } catch (err) {
+    if (saveStatus) saveStatus.textContent = 'Save failed';
     showToast(err.message, 'error');
   }
 }
 
-async function loadJournalHistory() {
-  try {
-    const res = await fetch('/api/journal?limit=10');
-    const data = await res.json();
-    const container = document.getElementById('journalHistoryList');
-    if (!container) return;
+function _renderJournalHistoryList() {
+  const container = document.getElementById('journalHistoryList');
+  if (!container) return;
+  const q = _journalHistoryQuery;
+  const filtered = (_journalHistoryEntries || []).filter((e) => {
+    if (!q) return true;
+    return `${e.date || ''} ${e.title || ''} ${e.content || ''} ${e.gratitude || ''}`.toLowerCase().includes(q);
+  });
+  if (filtered.length === 0) {
+    container.innerHTML = '<p class="text-xs text-[#9BA59D] py-6 text-center">No matching entries</p>';
+    return;
+  }
 
-    const entries = data.entries || [];
-    if (entries.length === 0) {
-      container.innerHTML = '<p class="text-xs text-[#9BA59D] py-4 text-center">No entries yet</p>';
-      return;
-    }
+  const moodLabels = {
+    great: 'Great',
+    good: 'Good',
+    neutral: 'Okay',
+    tired: 'Tired',
+    stressed: 'Stressed'
+  };
 
-    const moodIcons = {
-      great: '😄 Great',
-      good: '😊 Good',
-      neutral: '😐 Okay',
-      tired: '🥱 Tired',
-      stressed: '😰 Stressed'
-    };
-
-    container.innerHTML = entries.map(e => `
-      <div onclick="loadJournal('${e.date}')" class="p-3 rounded-2xl border ${e.date === lifeState.currentJournalDate ? 'border-[#6F7C6B] bg-[#EEF1ED]' : 'border-[#BABDB2] bg-[#FFF9F6]'} hover:border-[#6F7C6B] transition cursor-pointer shadow-2xs space-y-1">
-        <div class="flex items-center justify-between text-xs">
-          <span class="font-extrabold text-[#352116]">${formatDisplayDate(e.date)}</span>
-          <span class="text-[10px] font-bold">${moodIcons[e.mood] || '😊'}</span>
-        </div>
-        <p class="font-semibold text-xs text-[#3E5247] truncate">${escapeHtml(e.title || 'Untitled')}</p>
-        <p class="text-[11px] text-[#6F7C6B] line-clamp-2">${escapeHtml(e.content || e.gratitude || '')}</p>
+  container.className = 'apple-inset-group divide-y divide-[#BABDB2]/40 rounded-2xl border border-[#BABDB2]/70 bg-[#FFF9F6] max-h-[600px] overflow-y-auto';
+  container.innerHTML = filtered.map(e => `
+    <div onclick="loadJournal('${e.date}')" class="apple-inset-row p-3 ${e.date === lifeState.currentJournalDate ? 'bg-[#EEF1ED]/80' : 'hover:bg-[#F2E4DC]/40'} transition cursor-pointer space-y-1">
+      <div class="flex items-center justify-between text-xs tabular-nums">
+        <span class="font-semibold text-[#352116]">${formatDisplayDate(e.date)}</span>
+        <span class="apple-badge-calm px-2 py-0.5 rounded-full bg-[#F2E4DC]/70 text-[#6F7C6B] text-[10px] font-semibold">${moodLabels[e.mood] || 'Good'}</span>
       </div>
-    `).join('');
+      <p class="font-semibold text-xs text-[#3E5247] truncate">${escapeHtml(e.title || 'Untitled')}</p>
+      <p class="text-[11px] text-[#6F7C6B] line-clamp-1">${escapeHtml(e.content || e.gratitude || '')}</p>
+    </div>
+  `).join('');
+}
+
+async function loadJournalHistory() {
+  _initJournalCalmUI();
+  try {
+    const res = await fetch('/api/journal?limit=20');
+    const data = await res.json();
+    _journalHistoryEntries = data.entries || [];
+    _renderJournalHistoryList();
   } catch (err) {
     console.error('loadJournalHistory error:', err);
   }
@@ -3624,20 +3762,30 @@ async function loadSubscriptions() {
   }
 }
 
+function _initSubscriptionsCalmUI() {
+  const firstBtn = document.getElementById('subFilter_all');
+  if (firstBtn && firstBtn.parentElement && !firstBtn.parentElement.dataset.subSegInit) {
+    firstBtn.parentElement.dataset.subSegInit = '1';
+    firstBtn.parentElement.className = 'apple-segmented inline-flex flex-wrap items-center gap-1 p-1 rounded-xl bg-[#F2E4DC] border border-[#BABDB2]/70';
+  }
+}
+
 function setSubFilter(f) {
+  _initSubscriptionsCalmUI();
   subState.filter = f;
   ['all', 'active', 'expiring', 'paused'].forEach(key => {
     const btn = document.getElementById(`subFilter_${key}`);
     if (btn) {
       btn.className = key === f
-        ? 'px-3 py-1.5 rounded-xl text-xs font-bold bg-[#3E5247] text-[#FFF9F6] cursor-pointer'
-        : 'px-3 py-1.5 rounded-xl text-xs font-semibold bg-[#FFF9F6] text-[#6F7C6B] border border-[#BABDB2] cursor-pointer';
+        ? 'apple-seg-btn is-active px-3 py-1 rounded-lg text-xs font-semibold bg-[#FFF9F6] text-[#352116] shadow-2xs cursor-pointer'
+        : 'apple-seg-btn px-3 py-1 rounded-lg text-xs font-medium text-[#6F7C6B] hover:text-[#352116] cursor-pointer';
     }
   });
   renderSubscriptions();
 }
 
 function renderSubscriptions() {
+  _initSubscriptionsCalmUI();
   const grid = document.getElementById('subscriptionsGrid');
   if (!grid) return;
 
@@ -3670,100 +3818,107 @@ function renderSubscriptions() {
   });
 
   if (!filtered.length) {
+    grid.className = 'grid grid-cols-1 gap-4';
     grid.innerHTML = `
-      <div class="col-span-full bg-[#FFF9F6] rounded-2xl border border-dashed border-[#BABDB2] p-8 text-center space-y-2">
-        <p class="text-sm font-bold text-[#352116]">No subscriptions yet</p>
-        <p class="text-xs text-[#6F7C6B]">Click "+ Add Subscription" to track your recurring plans, amounts, and renewal dates.</p>
+      <div class="bg-[#FFF9F6] rounded-2xl border border-dashed border-[#BABDB2] p-8 text-center space-y-2">
+        <p class="text-sm font-semibold text-[#352116]">No subscriptions yet</p>
+        <p class="text-xs text-[#6F7C6B]">Click "+ Add Subscription" to track recurring plans and renewal dates.</p>
       </div>
     `;
     return;
   }
 
   const cycleLabel = { monthly: 'Monthly', yearly: 'Yearly', quarterly: 'Quarterly', weekly: 'Weekly' };
+  grid.className = 'apple-inset-group bg-[#FFF9F6] rounded-2xl border border-[#BABDB2]/80 divide-y divide-[#BABDB2]/40 overflow-hidden';
 
   grid.innerHTML = filtered.map(s => {
     const isPaused = s.status === 'paused';
-    let barColor = 'bg-[#3E5247]';
-    let badgeClass = 'bg-[#EEF1ED] text-[#3E5247] border-[#CFD5CE]';
-    let daysText = `${s.daysLeft} days left`;
+    let barColor = 'bg-[#526F5D]';
+    let badgeClass = 'bg-[#EEF1ED] text-[#3E5247]';
+    let daysText = `${s.daysLeft}d left`;
 
     if (isPaused) {
       barColor = 'bg-[#9BA59D]';
-      badgeClass = 'bg-[#F2E4DC] text-[#6F7C6B] border-[#BABDB2]';
+      badgeClass = 'bg-[#F2E4DC] text-[#6F7C6B]';
       daysText = 'Paused';
     } else if (s.daysLeft < 0) {
-      barColor = 'bg-[#D05D0A]';
-      badgeClass = 'bg-[#FCEEED] text-[#D05D0A] border-[#F7D9C4]';
-      daysText = `Expired ${Math.abs(s.daysLeft)}d ago`;
+      barColor = 'bg-[#C25E3A]';
+      badgeClass = 'bg-[#FCEEED] text-[#C25E3A]';
+      daysText = `Expired ${Math.abs(s.daysLeft)}d`;
     } else if (s.daysLeft === 0) {
-      barColor = 'bg-[#D05D0A]';
-      badgeClass = 'bg-[#FCEEED] text-[#D05D0A] border-[#F7D9C4]';
+      barColor = 'bg-[#C25E3A]';
+      badgeClass = 'bg-[#FCEEED] text-[#C25E3A]';
       daysText = 'Due today';
     } else if (s.daysLeft <= 5) {
-      barColor = 'bg-[#D05D0A]';
-      badgeClass = 'bg-[#FCF0E3] text-[#D05D0A] border-[#E7A366]';
+      barColor = 'bg-[#C25E3A]';
+      badgeClass = 'bg-[#FCF0E3] text-[#C25E3A]';
     } else if (s.daysLeft <= 10) {
-      barColor = 'bg-[#E7A366]';
-      badgeClass = 'bg-[#FCF0E3] text-[#9E4405] border-[#E7A366]';
+      barColor = 'bg-[#B07D35]';
+      badgeClass = 'bg-[#FCF0E3] text-[#9E4405]';
     }
 
     const renewals = Array.isArray(s.renewals) ? s.renewals : [];
     const historyHtml = renewals.length
-      ? `<div class="space-y-1 max-h-24 overflow-y-auto pr-0.5">
+      ? `<div class="space-y-1 max-h-28 overflow-y-auto pr-0.5">
           ${renewals.map(r => `
-            <div class="flex items-center justify-between text-[11px] px-2 py-1 rounded-lg bg-[#FFF0E9]/70 text-[#352116]">
+            <div class="flex items-center justify-between text-[11px] px-2.5 py-1 rounded-lg bg-[#FFF0E9]/60 text-[#352116]">
               <div class="flex items-center gap-1.5 min-w-0">
                 <span class="font-semibold tabular-nums">${_formatSubDate(r.renewed_date)}</span>
-                ${r.source === 'sepay_confirmed' ? '<span class="px-1.5 py-0.2 rounded bg-[#EEF1ED] text-[#3E5247] text-[9px] font-bold">MB</span>' : ''}
-                ${r.note ? `<span class="text-[#6F7C6B] truncate max-w-[120px]" title="${escapeHtml(r.note)}">${escapeHtml(r.note)}</span>` : ''}
+                ${r.source === 'sepay_confirmed' ? '<span class="apple-badge-calm px-1.5 py-0.2 rounded bg-[#EEF1ED] text-[#3E5247] text-[9px] font-bold">MB</span>' : ''}
+                ${r.note ? `<span class="text-[#6F7C6B] truncate max-w-[140px]" title="${escapeHtml(r.note)}">${escapeHtml(r.note)}</span>` : ''}
               </div>
               <div class="flex items-center gap-1.5 shrink-0">
-                <span class="font-bold tabular-nums">${formatVND(r.amount)}</span>
-                <button type="button" onclick="deleteSubscriptionRenewal(${r.id})" class="text-[#9BA59D] hover:text-[#D05D0A] font-bold cursor-pointer px-1" title="Delete renewal record">&times;</button>
+                <span class="font-semibold tabular-nums">${formatVND(r.amount)}</span>
+                <button type="button" onclick="deleteSubscriptionRenewal(${r.id})" class="text-[#9BA59D] hover:text-[#C25E3A] font-bold cursor-pointer px-1" title="Delete renewal record">&times;</button>
               </div>
             </div>
           `).join('')}
         </div>`
-      : `<div class="text-[10px] text-[#9BA59D]">No renewal history yet</div>`;
+      : '';
 
     return `
-      <div class="bg-[#FFF9F6] rounded-2xl border border-[#BABDB2] p-4 sm:p-5 shadow-2xs space-y-3">
-        <div class="flex items-start justify-between gap-2">
-          <div class="min-w-0">
+      <details class="apple-inset-row group p-4 transition hover:bg-[#FFF0E9]/25">
+        <summary class="flex items-center justify-between gap-3 cursor-pointer list-none select-none">
+          <div class="min-w-0 flex-1">
             <div class="flex items-center gap-2 flex-wrap">
-              <h4 class="text-sm font-extrabold text-[#352116] truncate">${escapeHtml(s.name)}</h4>
-              <span class="px-2 py-0.5 rounded-full bg-[#FFF0E9] border border-[#BABDB2] text-[10px] font-bold text-[#6F7C6B]">${cycleLabel[s.billing_cycle] || s.billing_cycle}</span>
+              <h4 class="text-sm font-semibold text-[#352116] truncate">${escapeHtml(s.name)}</h4>
+              <span class="apple-badge-calm px-2 py-0.5 rounded-full bg-[#F2E4DC]/70 text-[10px] font-semibold text-[#6F7C6B]">${cycleLabel[s.billing_cycle] || s.billing_cycle}</span>
+              <span class="apple-badge-calm px-2 py-0.5 rounded-full text-[10px] font-semibold tabular-nums ${badgeClass}">${daysText}</span>
             </div>
             ${s.notes ? `<p class="text-[11px] text-[#6F7C6B] mt-0.5 truncate">${escapeHtml(s.notes)}</p>` : ''}
           </div>
-          <div class="text-right shrink-0">
-            <div class="text-base font-black text-[#352116] tabular-nums">${formatVND(s.amount)}</div>
-            <span class="inline-block mt-0.5 px-2 py-0.5 rounded-full border text-[10px] font-bold ${badgeClass}">${daysText}</span>
+          <div class="flex items-center gap-2.5 shrink-0">
+            <span class="text-sm sm:text-base font-semibold text-[#352116] tabular-nums">${formatVND(s.amount)}</span>
+            <span class="text-xs text-[#9BA59D] group-open:rotate-90 transition-transform">›</span>
+          </div>
+        </summary>
+
+        <div class="apple-inset-detail mt-3 pt-3 border-t border-[#BABDB2]/40 space-y-3">
+          <div class="space-y-1.5">
+            <div class="w-full h-1.5 rounded-full bg-[#F2E4DC] overflow-hidden">
+              <div class="h-full rounded-full transition-all duration-500 ${barColor}" style="width: ${s.pct}%"></div>
+            </div>
+            <div class="flex items-center justify-between text-[11px] font-medium text-[#6F7C6B] tabular-nums">
+              <span>Start ${_formatSubDate(s.start_date)}</span>
+              <span>${s.pct}% elapsed</span>
+              <span>End ${_formatSubDate(s.end_date)}</span>
+            </div>
+          </div>
+
+          ${historyHtml ? `
+            <div class="space-y-1.5">
+              <div class="text-[10px] font-semibold text-[#6F7C6B] uppercase tracking-wider">Renewal History (${renewals.length})</div>
+              ${historyHtml}
+            </div>
+          ` : ''}
+
+          <div class="flex items-center justify-end gap-1.5 pt-1">
+            <button type="button" onclick="openRenewSubscriptionModal(${s.id})" class="px-3 py-1 rounded-lg bg-[#EEF1ED] hover:bg-[#3E5247] hover:text-[#FFF9F6] text-[#3E5247] text-[11px] font-semibold transition cursor-pointer" title="Renew for next cycle">Renew</button>
+            <button type="button" onclick="openSubscriptionModal(${s.id})" class="px-3 py-1 rounded-lg bg-[#FFF0E9] hover:bg-[#F2E4DC] text-[#352116] text-[11px] font-semibold transition cursor-pointer">Edit</button>
+            <button type="button" onclick="deleteSubscription(${s.id})" class="px-3 py-1 rounded-lg text-[#C25E3A] hover:bg-[#FCEEED] text-[11px] font-semibold transition cursor-pointer">Delete</button>
           </div>
         </div>
-
-        <div class="space-y-1.5">
-          <div class="w-full h-2.5 rounded-full bg-[#F2E4DC] overflow-hidden">
-            <div class="h-full rounded-full transition-all duration-500 ${barColor}" style="width: ${s.pct}%"></div>
-          </div>
-          <div class="flex items-center justify-between text-[11px] font-semibold text-[#6F7C6B] tabular-nums">
-            <span>Start: ${_formatSubDate(s.start_date)}</span>
-            <span>${s.pct}% elapsed</span>
-            <span>End: ${_formatSubDate(s.end_date)}</span>
-          </div>
-        </div>
-
-        <div class="pt-1.5 border-t border-[#BABDB2]/40 space-y-1">
-          <div class="text-[10px] font-bold text-[#6F7C6B] uppercase tracking-wider">Renewal History (${renewals.length})</div>
-          ${historyHtml}
-        </div>
-
-        <div class="flex items-center justify-end gap-1.5 pt-1 border-t border-[#BABDB2]/50">
-          <button type="button" onclick="openRenewSubscriptionModal(${s.id})" class="px-2.5 py-1 rounded-lg bg-[#EEF1ED] hover:bg-[#3E5247] hover:text-[#FFF9F6] text-[#3E5247] text-[11px] font-bold transition cursor-pointer" title="Renew for next cycle">↻ Renew</button>
-          <button type="button" onclick="openSubscriptionModal(${s.id})" class="px-2.5 py-1 rounded-lg bg-[#FFF0E9] hover:bg-[#F2E4DC] text-[#352116] text-[11px] font-bold transition cursor-pointer">Edit</button>
-          <button type="button" onclick="deleteSubscription(${s.id})" class="px-2.5 py-1 rounded-lg text-[#6F7C6B] hover:text-[#D05D0A] hover:bg-[#FCEEED] text-[11px] font-bold transition cursor-pointer">Delete</button>
-        </div>
-      </div>
+      </details>
     `;
   }).join('');
 }
