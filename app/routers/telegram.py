@@ -1,10 +1,11 @@
+import asyncio
 import datetime
 import hmac
-import os
-from typing import Any, Dict, List, Optional, Tuple
+from typing import Any, Dict
 from fastapi import APIRouter, HTTPException, Query, Request
 
 router = APIRouter()
+VN_TZ = datetime.timezone(datetime.timedelta(hours=7))
 
 
 @router.post("/api/webhook/telegram")
@@ -23,13 +24,15 @@ async def telegram_webhook(request: Request) -> Dict[str, Any]:
         update = await request.json()
     except Exception:
         return {"ok": True}
+    if not isinstance(update, dict):
+        return {"ok": True}
 
     mutated = await handle_telegram_update(update)
     if mutated:
         sync_manager.broadcast({
             "event": "data_changed",
             "source": "telegram_bot",
-            "timestamp": datetime.datetime.now().isoformat(),
+            "timestamp": datetime.datetime.now(VN_TZ).isoformat(),
         })
     return {"ok": True}
 
@@ -54,9 +57,9 @@ async def telegram_trigger_briefing(kind: str = Query("morning")):
     if k == "morning":
         text = await build_morning_briefing()
     elif k == "evening":
-        text = build_evening_summary()
+        text = await asyncio.to_thread(build_evening_summary)
     elif k == "birthdays":
-        text = build_birthdays_list()
+        text = await asyncio.to_thread(build_birthdays_list)
     else:
         raise HTTPException(status_code=400, detail="kind must be morning, evening, or birthdays")
 

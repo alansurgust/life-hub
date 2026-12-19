@@ -1,16 +1,26 @@
 import datetime
 from typing import Any, Dict, List, Optional
 
-from fastapi import APIRouter, HTTPException
+from fastapi import APIRouter, HTTPException, Query
 
 from app.database import get_db_connection
 from app.models import NoteCreate, NoteUpdate
 
 router = APIRouter()
+VN_TZ = datetime.timezone(datetime.timedelta(hours=7))
+_ALLOWED_NOTE_FIELDS = {"title", "content", "category", "is_pinned", "color"}
+
+
+def _escape_like(q: str) -> str:
+    return q.replace("\\", "\\\\").replace("%", "\\%").replace("_", "\\_")
 
 
 @router.get("/api/notes")
-def get_notes(category: Optional[str] = None, q: Optional[str] = None) -> List[Dict[str, Any]]:
+def get_notes(
+    category: Optional[str] = None,
+    q: Optional[str] = None,
+    limit: int = Query(200, ge=1, le=500),
+) -> List[Dict[str, Any]]:
     conn = get_db_connection()
     try:
         c = conn.cursor()
@@ -22,10 +32,12 @@ def get_notes(category: Optional[str] = None, q: Optional[str] = None) -> List[D
             params.append(category)
 
         if q:
-            query += " AND (title LIKE ? OR content LIKE ?)"
-            params.extend([f"%{q}%", f"%{q}%"])
+            escaped = _escape_like(q)
+            query += " AND (title LIKE ? ESCAPE '\\' OR content LIKE ? ESCAPE '\\')"
+            params.extend([f"%{escaped}%", f"%{escaped}%"])
 
-        query += " ORDER BY is_pinned DESC, updated_at DESC"
+        query += " ORDER BY is_pinned DESC, updated_at DESC LIMIT ?"
+        params.append(limit)
         c.execute(query, params)
         return [dict(row) for row in c.fetchall()]
     finally:
@@ -34,16 +46,19 @@ def get_notes(category: Optional[str] = None, q: Optional[str] = None) -> List[D
 
 @router.post("/api/notes")
 def create_note(item: NoteCreate) -> Dict[str, Any]:
+    title = (item.title or "").strip()
+    if not title:
+        raise HTTPException(status_code=400, detail="Tiêu đề ghi chú không được để trống")
     conn = get_db_connection()
     try:
         c = conn.cursor()
-        c.execute("DELETE FROM deleted_records WHERE table_name = 'notes' AND record_uid = ?", (item.title,))
+        c.execute("DELETE FROM deleted_records WHERE table_name = 'notes' AND record_uid = ?", (title,))
         c.execute(
             """
             INSERT INTO notes (title, content, category, is_pinned, color, updated_at)
             VALUES (?, ?, ?, ?, ?, CURRENT_TIMESTAMP)
             """,
-            (item.title, item.content or "", item.category or "Ý tưởng", item.is_pinned or 0, item.color or "#FFF9F6"),
+            (title, item.content or "", item.category or "Ý tưởng", item.is_pinned or 0, item.color or "#FFFDF9"),
         )
         new_id = c.lastrowid
         conn.commit()
@@ -59,7 +74,7 @@ def create_note(item: NoteCreate) -> Dict[str, Any]:
             "tab": "notes",
             "action": "create",
             "note_id": new_id,
-            "timestamp": datetime.datetime.now().isoformat(),
+            "timestamp": datetime.datetime.now(VN_TZ).isoformat(),
         }
     )
     return created
@@ -72,12 +87,24 @@ def update_note(note_id: int, item: NoteUpdate) -> Dict[str, Any]:
         c = conn.cursor()
         c.execute("SELECT title FROM notes WHERE id = ?", (note_id,))
         existing = c.fetchone()
-        if existing and item.title and item.title != existing["title"]:
-            c.execute("INSERT OR REPLACE INTO deleted_records (table_name, record_uid) VALUES ('notes', ?)", (existing["title"],))
-            c.execute("DELETE FROM deleted_records WHERE table_name = 'notes' AND record_uid = ?", (item.title,))
+        if not existing:
+            raise HTTPException(status_code=404, detail="Không tìm thấy ghi chú")
+
+        raw_updates = item.model_dump(exclude_unset=True) if hasattr(item, "model_dump") else item.dict(exclude_unset=True)
+        if "title" in raw_updates:
+            clean_title = (raw_updates["title"] or "").strip()
+            if not clean_title:
+                raise HTTPException(status_code=400, detail="Tiêu đề ghi chú không được để trống")
+            raw_updates["title"] = clean_title
+            if clean_title != existing["title"]:
+                c.execute("INSERT OR REPLACE INTO deleted_records (table_name, record_uid) VALUES ('notes', ?)", (existing["title"],))
+                c.execute("DELETE FROM deleted_records WHERE table_name = 'notes' AND record_uid = ?", (clean_title,))
+
         updates: List[str] = []
         params: List[Any] = []
-        for f, v in item.dict(exclude_unset=True).items():
+        for f, v in raw_updates.items():
+            if f not in _ALLOWED_NOTE_FIELDS:
+                continue
             updates.append(f"{f} = ?")
             params.append(v)
 
@@ -91,8 +118,6 @@ def update_note(note_id: int, item: NoteUpdate) -> Dict[str, Any]:
         row = c.fetchone()
     finally:
         conn.close()
-    if not row:
-        raise HTTPException(status_code=404, detail="Không tìm thấy ghi chú")
     from app.main import sync_manager
 
     sync_manager.broadcast(
@@ -101,7 +126,7 @@ def update_note(note_id: int, item: NoteUpdate) -> Dict[str, Any]:
             "tab": "notes",
             "action": "update",
             "note_id": note_id,
-            "timestamp": datetime.datetime.now().isoformat(),
+            "timestamp": datetime.datetime.now(VN_TZ).isoformat(),
         }
     )
     return dict(row)
@@ -130,7 +155,7 @@ def toggle_pin_note(note_id: int) -> Dict[str, Any]:
             "tab": "notes",
             "action": "pin",
             "note_id": note_id,
-            "timestamp": datetime.datetime.now().isoformat(),
+            "timestamp": datetime.datetime.now(VN_TZ).isoformat(),
         }
     )
     return {"success": True, "note_id": note_id, "is_pinned": new_pin}
@@ -143,9 +168,10 @@ def delete_note(note_id: int) -> Dict[str, Any]:
         c = conn.cursor()
         c.execute("SELECT title FROM notes WHERE id = ?", (note_id,))
         row = c.fetchone()
-        if row:
-            c.execute("INSERT OR REPLACE INTO deleted_records (table_name, record_uid) VALUES ('notes', ?)", (row["title"],))
-            c.execute("DELETE FROM notes WHERE id = ?", (note_id,))
+        if not row:
+            raise HTTPException(status_code=404, detail="Không tìm thấy ghi chú")
+        c.execute("INSERT OR REPLACE INTO deleted_records (table_name, record_uid) VALUES ('notes', ?)", (row["title"],))
+        c.execute("DELETE FROM notes WHERE id = ?", (note_id,))
         conn.commit()
     finally:
         conn.close()
@@ -157,7 +183,7 @@ def delete_note(note_id: int) -> Dict[str, Any]:
             "tab": "notes",
             "action": "delete",
             "note_id": note_id,
-            "timestamp": datetime.datetime.now().isoformat(),
+            "timestamp": datetime.datetime.now(VN_TZ).isoformat(),
         }
     )
     return {"success": True}

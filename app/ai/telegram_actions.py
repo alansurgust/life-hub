@@ -177,6 +177,7 @@ def _execute_bot_actions(
                     "priority": target_row["priority"],
                     "status": target_row["status"],
                     "category": target_row["category"],
+                    "completed_at": target_row["completed_at"] if "completed_at" in target_row.keys() else None,
                 }
                 new_title = str(act.get("new_title") or act.get("title") or target_row["title"]).strip() or target_row["title"]
                 new_due = str(act.get("due_date") or target_row["due_date"]).strip() or target_row["due_date"]
@@ -286,7 +287,7 @@ def _execute_bot_actions(
                     notes_out.append(f"⚠️ Không tìm thấy thói quen để tick ({act.get('habit_name') or act.get('habit_id') or ''}).")
                     continue
                 hid = int(habit_id)
-                c.execute("DELETE FROM deleted_records WHERE table_name = 'habit_logs' AND record_uid LIKE ?", (f"%||{today_str}",))
+                c.execute("DELETE FROM deleted_records WHERE table_name = 'habit_logs' AND record_uid = ?", (f"{hid}||{today_str}",))
                 c.execute("INSERT OR IGNORE INTO habit_logs (habit_id, date, status) VALUES (?, ?, 1)", (hid, today_str))
                 if c.rowcount > 0:
                     c.execute("UPDATE habits SET streak = streak + 1, best_streak = MAX(best_streak, streak + 1), updated_at = CURRENT_TIMESTAMP WHERE id = ?", (hid,))
@@ -450,7 +451,10 @@ def _execute_bot_actions(
                     "SELECT id FROM hust_exams WHERE LOWER(course_name) = LOWER(?) AND exam_type = ? AND date = ?",
                     (course_name, exam_type, date_str),
                 ).fetchone()
+                exam_id: Optional[int] = None
+                is_new_exam = False
                 if existing_ex:
+                    exam_id = int(existing_ex["id"])
                     c.execute(
                         """
                         UPDATE hust_exams
@@ -470,7 +474,7 @@ def _execute_bot_actions(
                             location, location,
                             topics, topics,
                             notes_val, notes_val,
-                            existing_ex["id"],
+                            exam_id,
                         ),
                     )
                 else:
@@ -483,28 +487,57 @@ def _execute_bot_actions(
                         """,
                         (course_code, course_name, exam_type, date_str, start_time, end_time, location, topics, notes_val),
                     )
+                    if c.lastrowid:
+                        exam_id = int(c.lastrowid)
+                        is_new_exam = True
 
+                cal_mirror_id = ""
                 if len(date_str) == 10:
                     try:
                         datetime.date.fromisoformat(date_str)
                         cal_title = f"Thi {type_label}: {course_name}" + (f" ({course_code})" if course_code else "")
+                        cal_desc = f"Lịch thi {type_label}" + (f". Kiến thức: {topics}" if topics else "")
                         ex_cal = c.execute(
                             "SELECT id FROM calendar_events WHERE date = ? AND title = ?",
                             (date_str, cal_title),
                         ).fetchone()
                         if not ex_cal:
-                            cal_desc = f"Lịch thi {type_label}" + (f". Kiến thức: {topics}" if topics else "")
-                            c.execute(
-                                """
-                                INSERT INTO calendar_events (title, description, date, start_time, end_time, location, category, color, is_all_day, reminder_minutes)
-                                VALUES (?, ?, ?, ?, ?, ?, 'Study', '#B34E06', ?, 30)
-                                """,
-                                (cal_title, cal_desc, date_str, start_time or "08:00", end_time or start_time or "09:30", location, 0 if start_time else 1),
-                            )
+                            cal_cols = {str(r[1]): str(r[2] or "").upper() for r in c.execute("PRAGMA table_info(calendar_events)").fetchall()}
+                            is_int_pk = "INT" in cal_cols.get("id", "")
+                            if is_int_pk:
+                                if "is_all_day" in cal_cols:
+                                    c.execute(
+                                        "INSERT INTO calendar_events (title, description, date, start_time, end_time, location, is_all_day) VALUES (?, ?, ?, ?, ?, ?, ?)",
+                                        (cal_title, cal_desc, date_str, start_time or "08:00", end_time or start_time or "09:30", location, 0 if start_time else 1),
+                                    )
+                                else:
+                                    c.execute(
+                                        "INSERT INTO calendar_events (title, description, date, start_time, end_time, location) VALUES (?, ?, ?, ?, ?, ?)",
+                                        (cal_title, cal_desc, date_str, start_time or "08:00", end_time or start_time or "09:30", location),
+                                    )
+                                cal_mirror_id = str(c.lastrowid or "")
+                            else:
+                                cal_mirror_id = f"exam:{exam_id}" if exam_id else f"exam:{date_str}:{course_name[:32]}"
+                                c.execute(
+                                    """
+                                    INSERT INTO calendar_events (id, date, start_time, end_time, title, location, description)
+                                    VALUES (?, ?, ?, ?, ?, ?, ?)
+                                    ON CONFLICT(id) DO UPDATE SET
+                                        date = excluded.date,
+                                        start_time = excluded.start_time,
+                                        end_time = excluded.end_time,
+                                        title = excluded.title,
+                                        location = excluded.location,
+                                        description = excluded.description
+                                    """,
+                                    (cal_mirror_id, date_str, start_time or "08:00", end_time or start_time or "09:30", cal_title, location, cal_desc),
+                                )
                     except Exception:
-                        pass
+                        cal_mirror_id = ""
 
                 mutated = True
+                if is_new_exam and exam_id:
+                    _push_undo({"op": "delete_exam", "id": exam_id, "cal_id": cal_mirror_id, "label": course_name})
                 date_disp = f"{date_str[8:10]}/{date_str[5:7]}/{date_str[:4]}" if len(date_str) == 10 else "Chưa rõ ngày"
                 time_disp = f" {start_time}" + (f"-{end_time}" if end_time else "") if start_time else ""
                 loc_disp = f" • Phòng {location}" if location else ""
@@ -535,13 +568,18 @@ def _execute_bot_actions(
                 if tx_id is not None:
                     cand_by_id = c.execute("SELECT * FROM transactions WHERE id = ?", (tx_id,)).fetchone()
                     if cand_by_id:
-                        desc_ok = (not match_desc) or (match_desc.lower() in str(cand_by_id["description"] or "").lower())
+                        cand_desc_l = str(cand_by_id["description"] or "").lower()
+                        desc_ok = (not match_desc) or (match_desc.lower() in cand_desc_l)
                         id_explicitly_cited = f"#{tx_id}" in (user_text or "") or str(tx_id) in re.findall(r"\b\d+\b", user_text or "")
                         cand_amt = float(cand_by_id["amount"] or 0)
                         req_amt = float(act.get("amount") or 0)
+                        user_l = (user_text or "").lower()
+                        desc_toks = [t for t in re.findall(r"[a-zA-ZÀ-ỹ0-9]{3,}", cand_desc_l)]
+                        user_mentions_desc = bool(match_desc and desc_ok) or any(t in user_l for t in desc_toks)
+                        is_explicit_amount_edit = act.get("amount") is not None and user_mentions_desc
                         req_mismatch = req_amt > 0 and abs(cand_amt - req_amt) > max(1000.0, req_amt * 0.5)
                         hint_mismatch = bool(amt_candidates) and all(abs(cand_amt - h) >= 1.0 for h in amt_candidates)
-                        if desc_ok and (id_explicitly_cited or (not req_mismatch and not hint_mismatch)):
+                        if desc_ok and (id_explicitly_cited or is_explicit_amount_edit or (not req_mismatch and not hint_mismatch)):
                             target_tx = cand_by_id
                 if not target_tx and match_desc:
                     target_tx = c.execute(
@@ -581,6 +619,8 @@ def _execute_bot_actions(
                     "category": str(target_tx["category"] or "Other"),
                     "description": str(target_tx["description"] or ""),
                     "type": str(target_tx["type"] or "expense"),
+                    "note": str(target_tx["note"] or "") if "note" in target_tx.keys() else "",
+                    "is_manual_category": int(target_tx["is_manual_category"] or 0) if "is_manual_category" in target_tx.keys() else 0,
                 }
                 new_amt = float(act.get("amount") or target_tx["amount"] or 0)
                 new_cat = str(act.get("category") or target_tx["category"] or "Other").strip()
@@ -646,18 +686,17 @@ def _execute_bot_actions(
                         (f"%{str(act.get('match_description')).strip()}%",),
                     ).fetchone()
                 parts = act.get("parts") or act.get("splits") or []
-                if not target_tx or not isinstance(parts, list) or len(parts) < 2:
+                valid_parts = [p for p in (parts if isinstance(parts, list) else []) if isinstance(p, dict) and float(p.get("amount") or 0) > 0]
+                if not target_tx or len(valid_parts) < 2:
                     notes_out.append("⚠️ Không đủ thông tin để tách giao dịch.")
                     continue
                 orig_snap = dict(target_tx)
-                first = parts[0]
+                first = valid_parts[0]
                 f_amt = float(first.get("amount") or 0)
                 f_cat = str(first.get("category") or target_tx["category"] or "Other").strip()
                 if f_cat not in _tb.VALID_FINANCE_CATEGORIES:
                     f_cat = str(target_tx["category"] or "Other")
                 f_desc = str(first.get("description") or target_tx["description"] or "").strip()
-                if f_amt <= 0:
-                    continue
                 c.execute(
                     "UPDATE transactions SET amount = ?, category = ?, description = ?, is_manual_category = 1, updated_at = CURRENT_TIMESTAMP WHERE id = ?",
                     (f_amt, f_cat, f_desc, target_tx["id"]),
@@ -665,7 +704,7 @@ def _execute_bot_actions(
                 created_split_tx_ids: List[int] = []
                 created_split_debt_ids: List[int] = []
                 summary_parts = [f"{int(f_amt):,}đ ({f_cat})"]
-                for p in parts[1:]:
+                for p in valid_parts[1:]:
                     if not isinstance(p, dict):
                         continue
                     p_amt = float(p.get("amount") or 0)
@@ -779,9 +818,9 @@ def _execute_bot_actions(
                 rem_tst = int(target_dt.timestamp())
                 rem_str = target_dt.strftime("%H:%M %d/%m")
                 rem_chat = str(act.get("chat_id") or chat_id or "").strip()
-                if not rem_chat:
+                if not rem_chat or not rem_chat.lstrip("-").isdigit():
                     try:
-                        allowed = _tb._get_allowed_chat_ids()
+                        allowed = sorted(_tb._get_allowed_chat_ids())
                         rem_chat = str(allowed[0]) if allowed else ""
                     except Exception:
                         rem_chat = ""
@@ -1101,7 +1140,7 @@ def execute_undo_ops(undo_ops: List[Dict[str, Any]]) -> str:
                 conn.execute("DELETE FROM todos WHERE id = ?", (int(oid),))
                 reverted.append(f"Đã hủy task: {lbl}")
             elif op == "reopen_todo" and oid is not None:
-                conn.execute("UPDATE todos SET status = 'pending', completed_at = NULL WHERE id = ?", (int(oid),))
+                conn.execute("UPDATE todos SET status = 'pending', completed_at = NULL, updated_at = CURRENT_TIMESTAMP WHERE id = ?", (int(oid),))
                 reverted.append(f"Đã mở lại: {lbl}")
             elif op == "delete_transaction" and oid is not None:
                 conn.execute("DELETE FROM transactions WHERE id = ?", (int(oid),))
@@ -1112,6 +1151,11 @@ def execute_undo_ops(undo_ops: List[Dict[str, Any]]) -> str:
             elif op == "delete_reminder" and oid is not None:
                 conn.execute("DELETE FROM telegram_reminders WHERE id = ?", (int(oid),))
                 reverted.append(f"Đã hủy nhắc nhở: {lbl}")
+            elif op == "delete_exam" and oid is not None:
+                conn.execute("DELETE FROM hust_exams WHERE id = ?", (int(oid),))
+                if item.get("cal_id"):
+                    conn.execute("DELETE FROM calendar_events WHERE id = ?", (str(item["cal_id"]),))
+                reverted.append(f"Đã hủy lịch thi: {lbl}")
             elif op == "uncheck_habit" and oid is not None:
                 h_date = str(item.get("date") or _tb._get_vn_today().isoformat())
                 cur = conn.execute("DELETE FROM habit_logs WHERE habit_id = ? AND date = ?", (int(oid), h_date))
@@ -1121,16 +1165,22 @@ def execute_undo_ops(undo_ops: List[Dict[str, Any]]) -> str:
             elif op == "restore_todo" and oid is not None and isinstance(item.get("old"), dict):
                 old = item["old"]
                 conn.execute(
-                    "UPDATE todos SET title = ?, due_date = ?, priority = ?, status = ?, category = ?, updated_at = CURRENT_TIMESTAMP WHERE id = ?",
-                    (old.get("title"), old.get("due_date"), old.get("priority"), old.get("status"), old.get("category"), int(oid)),
+                    "UPDATE todos SET title = ?, due_date = ?, priority = ?, status = ?, category = ?, completed_at = ?, updated_at = CURRENT_TIMESTAMP WHERE id = ?",
+                    (old.get("title"), old.get("due_date"), old.get("priority"), old.get("status"), old.get("category"), old.get("completed_at"), int(oid)),
                 )
                 reverted.append(f"Đã khôi phục: {lbl}")
             elif op == "restore_transaction" and oid is not None and isinstance(item.get("old"), dict):
                 old = item["old"]
-                conn.execute(
-                    "UPDATE transactions SET amount = ?, category = ?, description = ?, type = ?, updated_at = CURRENT_TIMESTAMP WHERE id = ?",
-                    (old.get("amount"), old.get("category"), old.get("description"), old.get("type"), int(oid)),
-                )
+                try:
+                    conn.execute(
+                        "UPDATE transactions SET amount = ?, category = ?, description = ?, type = ?, note = ?, is_manual_category = ?, updated_at = CURRENT_TIMESTAMP WHERE id = ?",
+                        (old.get("amount"), old.get("category"), old.get("description"), old.get("type"), old.get("note") or "", int(old.get("is_manual_category") or 0), int(oid)),
+                    )
+                except Exception:
+                    conn.execute(
+                        "UPDATE transactions SET amount = ?, category = ?, description = ?, type = ?, is_manual_category = ?, updated_at = CURRENT_TIMESTAMP WHERE id = ?",
+                        (old.get("amount"), old.get("category"), old.get("description"), old.get("type"), int(old.get("is_manual_category") or 0), int(oid)),
+                    )
                 reverted.append(f"Đã khôi phục: {lbl}")
             elif op == "restore_deleted_todo" and isinstance(item.get("old"), dict):
                 old = item["old"]
@@ -1142,11 +1192,18 @@ def execute_undo_ops(undo_ops: List[Dict[str, Any]]) -> str:
                 reverted.append(f"Đã khôi phục task: {lbl}")
             elif op == "restore_deleted_transaction" and isinstance(item.get("old"), dict):
                 old = item["old"]
-                conn.execute(
-                    "INSERT OR IGNORE INTO transactions (id, date, month, week, type, amount, category, description, raw_description, ref_no, balance, ai_confidence, is_manual_category, created_at, updated_at) "
-                    "VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, CURRENT_TIMESTAMP)",
-                    (old.get("id"), old.get("date"), old.get("month"), old.get("week"), old.get("type"), old.get("amount"), old.get("category"), old.get("description"), old.get("raw_description"), old.get("ref_no"), old.get("balance"), old.get("ai_confidence") or 0.9, int(old.get("is_manual_category") or 0), old.get("created_at")),
-                )
+                try:
+                    conn.execute(
+                        "INSERT OR IGNORE INTO transactions (id, date, month, week, type, amount, category, description, raw_description, note, ref_no, balance, ai_confidence, is_manual_category, created_at, updated_at) "
+                        "VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, CURRENT_TIMESTAMP)",
+                        (old.get("id"), old.get("date"), old.get("month"), old.get("week"), old.get("type"), old.get("amount"), old.get("category"), old.get("description"), old.get("raw_description"), old.get("note") or "", old.get("ref_no"), old.get("balance"), old.get("ai_confidence") or 0.9, int(old.get("is_manual_category") or 0), old.get("created_at")),
+                    )
+                except Exception:
+                    conn.execute(
+                        "INSERT OR IGNORE INTO transactions (id, date, month, week, type, amount, category, description, raw_description, ref_no, balance, ai_confidence, is_manual_category, created_at, updated_at) "
+                        "VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, CURRENT_TIMESTAMP)",
+                        (old.get("id"), old.get("date"), old.get("month"), old.get("week"), old.get("type"), old.get("amount"), old.get("category"), old.get("description"), old.get("raw_description"), old.get("ref_no"), old.get("balance"), old.get("ai_confidence") or 0.9, int(old.get("is_manual_category") or 0), old.get("created_at")),
+                    )
                 reverted.append(f"Đã khôi phục giao dịch: {lbl}")
             elif op == "reopen_debt" and oid is not None:
                 conn.execute("UPDATE debts SET status = 'open', settled_at = NULL, updated_at = CURRENT_TIMESTAMP WHERE id = ?", (int(oid),))
@@ -1167,10 +1224,16 @@ def execute_undo_ops(undo_ops: List[Dict[str, Any]]) -> str:
                 reverted.append(f"Đã khôi phục: {lbl}")
             elif op == "restore_split_transaction" and oid is not None and isinstance(item.get("old"), dict):
                 old = item["old"]
-                conn.execute(
-                    "UPDATE transactions SET amount = ?, category = ?, description = ?, type = ?, updated_at = CURRENT_TIMESTAMP WHERE id = ?",
-                    (old.get("amount"), old.get("category"), old.get("description"), old.get("type"), int(oid)),
-                )
+                try:
+                    conn.execute(
+                        "UPDATE transactions SET amount = ?, category = ?, description = ?, type = ?, note = ?, is_manual_category = ?, updated_at = CURRENT_TIMESTAMP WHERE id = ?",
+                        (old.get("amount"), old.get("category"), old.get("description"), old.get("type"), old.get("note") or "", int(old.get("is_manual_category") or 0), int(oid)),
+                    )
+                except Exception:
+                    conn.execute(
+                        "UPDATE transactions SET amount = ?, category = ?, description = ?, type = ?, is_manual_category = ?, updated_at = CURRENT_TIMESTAMP WHERE id = ?",
+                        (old.get("amount"), old.get("category"), old.get("description"), old.get("type"), int(old.get("is_manual_category") or 0), int(oid)),
+                    )
                 for ntx_id in (item.get("new_tx_ids") or []):
                     conn.execute("DELETE FROM transactions WHERE id = ?", (int(ntx_id),))
                 for nd_id in (item.get("new_debt_ids") or []):

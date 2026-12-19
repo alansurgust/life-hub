@@ -5,6 +5,7 @@ import json
 import logging
 import os
 import re
+import threading
 import time
 from typing import Any, Dict, List, Optional, Tuple
 
@@ -15,18 +16,34 @@ from app.database import get_db_connection
 
 logger = logging.getLogger("life_hub.voice_stt")
 
+_VOICE_CTX_LOCK = threading.Lock()
 _VOICE_CTX_CACHE: Dict[str, Any] = {"ts": 0.0, "whisper_prompt": "", "domain_terms": [], "correction_pairs": []}
-_STT_ASYNC_CLIENT: Optional[httpx.AsyncClient] = None
+_STT_CLIENT_LOCK = threading.Lock()
+_STT_ASYNC_CLIENTS: Dict[int, tuple] = {}
 
 
 def _get_stt_client() -> httpx.AsyncClient:
-    global _STT_ASYNC_CLIENT
-    if _STT_ASYNC_CLIENT is None or _STT_ASYNC_CLIENT.is_closed:
-        _STT_ASYNC_CLIENT = httpx.AsyncClient(
+    try:
+        loop = asyncio.get_running_loop()
+        loop_id = id(loop)
+    except RuntimeError:
+        return httpx.AsyncClient(
             timeout=httpx.Timeout(30.0, connect=10.0),
             limits=httpx.Limits(max_connections=10, max_keepalive_connections=5),
         )
-    return _STT_ASYNC_CLIENT
+    with _STT_CLIENT_LOCK:
+        stale = [k for k, (lp, cl) in _STT_ASYNC_CLIENTS.items() if lp.is_closed() or cl.is_closed]
+        for k in stale:
+            _STT_ASYNC_CLIENTS.pop(k, None)
+        entry = _STT_ASYNC_CLIENTS.get(loop_id)
+        if entry is not None and entry[0] is loop and not entry[1].is_closed:
+            return entry[1]
+        client = httpx.AsyncClient(
+            timeout=httpx.Timeout(30.0, connect=10.0),
+            limits=httpx.Limits(max_connections=10, max_keepalive_connections=5),
+        )
+        _STT_ASYNC_CLIENTS[loop_id] = (loop, client)
+        return client
 
 _WHISPER_HALLUCINATIONS = (
     "hãy subscribe cho kênh",
@@ -48,8 +65,9 @@ def is_whisper_hallucination(text: str) -> bool:
 def build_voice_context_bundle() -> Tuple[str, List[str]]:
     """Build dynamic domain vocabulary & concise Whisper prompt (cached 10 min)."""
     now_ts = time.time()
-    if _VOICE_CTX_CACHE.get("whisper_prompt") and (now_ts - float(_VOICE_CTX_CACHE.get("ts") or 0)) < 600:
-        return str(_VOICE_CTX_CACHE["whisper_prompt"]), list(_VOICE_CTX_CACHE["domain_terms"])
+    with _VOICE_CTX_LOCK:
+        if _VOICE_CTX_CACHE.get("whisper_prompt") and (now_ts - float(_VOICE_CTX_CACHE.get("ts") or 0)) < 600:
+            return str(_VOICE_CTX_CACHE["whisper_prompt"]), list(_VOICE_CTX_CACHE["domain_terms"])
 
     core_terms = [
         "Tiếng Việt", "Life Hub OS", "HUST", "Bách khoa Hà Nội", "Cơ điện tử",
@@ -118,19 +136,24 @@ def build_voice_context_bundle() -> Tuple[str, List[str]]:
         cur_len += add_len
     whisper_prompt = ", ".join(prompt_parts)
 
-    _VOICE_CTX_CACHE["ts"] = now_ts
-    _VOICE_CTX_CACHE["whisper_prompt"] = whisper_prompt
-    _VOICE_CTX_CACHE["domain_terms"] = all_terms
-    _VOICE_CTX_CACHE["correction_pairs"] = correction_pairs
+    with _VOICE_CTX_LOCK:
+        _VOICE_CTX_CACHE["ts"] = now_ts
+        _VOICE_CTX_CACHE["whisper_prompt"] = whisper_prompt
+        _VOICE_CTX_CACHE["domain_terms"] = all_terms
+        _VOICE_CTX_CACHE["correction_pairs"] = correction_pairs
     return whisper_prompt, all_terms
 
 
 def get_voice_correction_pairs() -> List[Tuple[str, str]]:
     """Return cached user-defined wrong->right STT correction pairs from tg_voice_vocab."""
     now_ts = time.time()
-    if not _VOICE_CTX_CACHE.get("whisper_prompt") or (now_ts - float(_VOICE_CTX_CACHE.get("ts") or 0)) >= 600:
-        build_voice_context_bundle()
-    return list(_VOICE_CTX_CACHE.get("correction_pairs") or [])
+    with _VOICE_CTX_LOCK:
+        has_valid = bool(_VOICE_CTX_CACHE.get("whisper_prompt")) and (now_ts - float(_VOICE_CTX_CACHE.get("ts") or 0)) < 600
+        if has_valid:
+            return list(_VOICE_CTX_CACHE.get("correction_pairs") or [])
+    build_voice_context_bundle()
+    with _VOICE_CTX_LOCK:
+        return list(_VOICE_CTX_CACHE.get("correction_pairs") or [])
 
 
 def add_voice_vocab_entry(term_or_wrong: str, right_term: str = "") -> str:
@@ -164,9 +187,10 @@ def add_voice_vocab_entry(term_or_wrong: str, right_term: str = "") -> str:
     finally:
         conn.close()
 
-    _VOICE_CTX_CACHE["ts"] = 0.0
-    _VOICE_CTX_CACHE["whisper_prompt"] = ""
-    _VOICE_CTX_CACHE["correction_pairs"] = []
+    with _VOICE_CTX_LOCK:
+        _VOICE_CTX_CACHE["ts"] = 0.0
+        _VOICE_CTX_CACHE["whisper_prompt"] = ""
+        _VOICE_CTX_CACHE["correction_pairs"] = []
     return entry
 
 
@@ -205,7 +229,7 @@ def _post_correct_transcript(text: str) -> str:
 
 async def refine_voice_transcript(raw_text: str, recent_history: Optional[List[Tuple[str, str]]] = None) -> str:
     """Context-aware post-correction for Vietnamese STT transcripts without altering intent."""
-    cleaned = _post_correct_transcript(raw_text)
+    cleaned = await asyncio.to_thread(_post_correct_transcript, raw_text)
     if not cleaned:
         return ""
     openrouter_key = get_setting("OPENROUTER_API_KEY", "openrouter_api_key")
@@ -215,7 +239,7 @@ async def refine_voice_transcript(raw_text: str, recent_history: Optional[List[T
     try:
         from app.ai.llm_client import call_openrouter_json_async
 
-        _, domain_terms = build_voice_context_bundle()
+        _, domain_terms = await asyncio.to_thread(build_voice_context_bundle)
         hist = (recent_history or [])[-3:]
         hist_str = "\n".join(f"User: {u}\nAssistant: {a}" for u, a in hist) if hist else "None"
 
@@ -295,7 +319,7 @@ async def transcribe_telegram_voice(
             }
             mime = mime_map.get(ext, "audio/ogg")
 
-            whisper_prompt, _ = build_voice_context_bundle()
+            whisper_prompt, _ = await asyncio.to_thread(build_voice_context_bundle)
             last_status = 0
             last_err = ""
             transcript = ""

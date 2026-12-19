@@ -45,129 +45,168 @@ async def synthesize_and_save_daily_journal(
     """Aggregate all 7 daily data sources (Health, Routes, Planner, Calendar, Subscriptions, Finance, Telegram logs) into journal_entries."""
     today_vn = datetime.datetime.now(VN_TZ).date()
     target_date = (date_iso or "").strip()[:10] or today_vn.isoformat()
-    conn = get_db_connection()
-    try:
-        c = conn.cursor()
-        existing_j = c.execute(
-            "SELECT * FROM journal_entries WHERE date = ?",
-            (target_date,),
-        ).fetchone()
-        if skip_if_exists and existing_j and str(existing_j["content"] or "").strip():
-            return "", dict(existing_j)
-
-        # 1. Telegram background activity logs
-        logs = [
-            dict(r)
-            for r in c.execute(
-                "SELECT time, content FROM daily_activity_logs WHERE date = ? ORDER BY time ASC, id ASC",
-                (target_date,),
-            ).fetchall()
-        ]
-
-        # 2. Planner (Todos + Habits)
-        done_todos = [
-            dict(r)
-            for r in c.execute(
-                "SELECT title, category FROM todos WHERE status = 'completed' AND (substr(completed_at, 1, 10) = ? OR (completed_at IS NULL AND due_date = ?))",
-                (target_date, target_date),
-            ).fetchall()
-        ]
-        pending_todos = [
-            dict(r)
-            for r in c.execute(
-                "SELECT title, priority FROM todos WHERE status != 'completed' ORDER BY due_date ASC, id ASC LIMIT 8"
-            ).fetchall()
-        ]
-        total_habits = int(c.execute("SELECT COUNT(*) FROM habits").fetchone()[0] or 0)
-        done_habits = [
-            str(r["name"])
-            for r in c.execute(
-                "SELECT h.name FROM habits h JOIN habit_logs hl ON hl.habit_id = h.id WHERE hl.date = ? AND hl.status = 1",
-                (target_date,),
-            ).fetchall()
-        ]
-
-        # English speaking sessions
-        eng_cnt = int(c.execute("SELECT COUNT(*) FROM english_sessions WHERE date = ?", (target_date,)).fetchone()[0] or 0)
-
-        # 3. Finance (Expense, Income, Top transactions)
-        exp_raw = float(c.execute("SELECT COALESCE(SUM(amount), 0) FROM transactions WHERE date = ? AND type = 'expense'", (target_date,)).fetchone()[0] or 0)
-        ref_amt = float(c.execute("SELECT COALESCE(SUM(amount), 0) FROM transactions WHERE date = ? AND type = 'income' AND category = 'Refund / Excluded'", (target_date,)).fetchone()[0] or 0)
-        net_exp = max(0.0, exp_raw - ref_amt)
-        inc_amt = float(c.execute("SELECT COALESCE(SUM(amount), 0) FROM transactions WHERE date = ? AND type = 'income' AND category != 'Refund / Excluded'", (target_date,)).fetchone()[0] or 0)
-        top_txs = [
-            dict(r)
-            for r in c.execute(
-                "SELECT description, category, amount FROM transactions WHERE date = ? AND type = 'expense' ORDER BY amount DESC LIMIT 5",
-                (target_date,),
-            ).fetchall()
-        ]
-
-        # 4. Health (Daily metrics + Workouts)
-        health_row = None
-        workouts_list: List[Dict[str, Any]] = []
+    def _gather_journal_sources():
+        conn = get_db_connection()
         try:
-            hr = c.execute(
-                "SELECT steps, sleep_minutes, bed_time, wake_time, resting_hr, avg_hr, active_calories, workout_minutes FROM health_metrics WHERE date = ?",
+            c = conn.cursor()
+            existing_j = c.execute(
+                "SELECT * FROM journal_entries WHERE date = ?",
                 (target_date,),
             ).fetchone()
-            if hr:
-                health_row = dict(hr)
-            workouts_list = [
-                dict(r)
-                for r in c.execute(
-                    "SELECT sport_type, name, duration_sec, distance_m, calories, avg_hr FROM health_workouts WHERE date = ? ORDER BY start_time ASC",
-                    (target_date,),
-                ).fetchall()
-            ]
-        except Exception:
-            pass
+            if skip_if_exists and existing_j and str(existing_j["content"] or "").strip():
+                return True, dict(existing_j), None
 
-        # 5. Routes & Commute
-        try:
-            from app.routers.location import compute_day_route_summary
-            loc_sum = compute_day_route_summary(conn, target_date)
-        except Exception:
-            loc_sum = {"total_km": 0.0, "stops": []}
-        commute_rows: List[Dict[str, Any]] = []
-        try:
-            commute_rows = [
+            # 1. Telegram background activity logs
+            logs = [
                 dict(r)
                 for r in c.execute(
-                    "SELECT direction, board_time, arrive_time, total_duration_min, traffic_summary FROM commute_sessions WHERE date = ? AND status = 'completed' ORDER BY id ASC",
+                    "SELECT time, content FROM daily_activity_logs WHERE date = ? ORDER BY time ASC, id ASC",
                     (target_date,),
                 ).fetchall()
             ]
-        except Exception:
-            pass
 
-        # 6. Calendar Events
-        cal_events: List[Dict[str, Any]] = []
-        try:
-            cal_events = [
+            # 2. Planner (Todos + Habits)
+            done_todos = [
                 dict(r)
                 for r in c.execute(
-                    "SELECT title, start_time, end_time, location FROM calendar_events WHERE substr(date, 1, 10) = ? ORDER BY start_time ASC LIMIT 12",
+                    "SELECT title, category FROM todos WHERE status = 'completed' AND (substr(completed_at, 1, 10) = ? OR (completed_at IS NULL AND due_date = ?))",
+                    (target_date, target_date),
+                ).fetchall()
+            ]
+            pending_todos = [
+                dict(r)
+                for r in c.execute(
+                    "SELECT title, priority FROM todos WHERE status != 'completed' ORDER BY due_date ASC, id ASC LIMIT 8"
+                ).fetchall()
+            ]
+            total_habits = int(c.execute("SELECT COUNT(*) FROM habits").fetchone()[0] or 0)
+            done_habits = [
+                str(r["name"])
+                for r in c.execute(
+                    "SELECT h.name FROM habits h JOIN habit_logs hl ON hl.habit_id = h.id WHERE hl.date = ? AND hl.status = 1",
                     (target_date,),
                 ).fetchall()
             ]
-        except Exception:
-            pass
 
-        # 7. Subscriptions (renewals / due on target_date)
-        sub_events: List[Dict[str, Any]] = []
-        try:
-            sub_events = [
+            # English speaking sessions
+            eng_cnt = int(c.execute("SELECT COUNT(*) FROM english_sessions WHERE date = ?", (target_date,)).fetchone()[0] or 0)
+
+            # 3. Finance (Expense, Income, Top transactions)
+            exp_raw = float(c.execute("SELECT COALESCE(SUM(amount), 0) FROM transactions WHERE date = ? AND type = 'expense'", (target_date,)).fetchone()[0] or 0)
+            ref_amt = float(c.execute("SELECT COALESCE(SUM(amount), 0) FROM transactions WHERE date = ? AND type = 'income' AND category = 'Refund / Excluded'", (target_date,)).fetchone()[0] or 0)
+            net_exp = max(0.0, exp_raw - ref_amt)
+            inc_amt = float(c.execute("SELECT COALESCE(SUM(amount), 0) FROM transactions WHERE date = ? AND type = 'income' AND category != 'Refund / Excluded'", (target_date,)).fetchone()[0] or 0)
+            top_txs = [
                 dict(r)
                 for r in c.execute(
-                    "SELECT name, amount FROM subscriptions WHERE next_billing_date = ? AND status = 'active'",
+                    "SELECT description, category, amount FROM transactions WHERE date = ? AND type = 'expense' ORDER BY amount DESC LIMIT 5",
                     (target_date,),
                 ).fetchall()
             ]
-        except Exception:
-            pass
-    finally:
-        conn.close()
+
+            # 4. Health (Daily metrics + Workouts)
+            health_row = None
+            workouts_list: List[Dict[str, Any]] = []
+            try:
+                hr = c.execute(
+                    "SELECT steps, sleep_minutes, bed_time, wake_time, resting_hr, avg_hr, active_calories, workout_minutes FROM health_metrics WHERE date = ?",
+                    (target_date,),
+                ).fetchone()
+                if hr:
+                    health_row = dict(hr)
+                workouts_list = [
+                    dict(r)
+                    for r in c.execute(
+                        "SELECT sport_type, name, duration_sec, distance_m, calories, avg_hr FROM health_workouts WHERE date = ? ORDER BY start_time ASC",
+                        (target_date,),
+                    ).fetchall()
+                ]
+            except Exception:
+                pass
+
+            # 5. Routes & Commute
+            try:
+                from app.routers.location import compute_day_route_summary
+                loc_sum = compute_day_route_summary(conn, target_date)
+            except Exception:
+                loc_sum = {"total_km": 0.0, "stops": []}
+            commute_rows: List[Dict[str, Any]] = []
+            try:
+                commute_rows = [
+                    dict(r)
+                    for r in c.execute(
+                        "SELECT direction, board_time, arrive_time, total_duration_min, traffic_summary FROM commute_sessions WHERE date = ? AND status = 'completed' ORDER BY id ASC",
+                        (target_date,),
+                    ).fetchall()
+                ]
+            except Exception:
+                pass
+
+            # 6. Calendar Events
+            cal_events: List[Dict[str, Any]] = []
+            try:
+                cal_events = [
+                    dict(r)
+                    for r in c.execute(
+                        "SELECT title, start_time, end_time, location FROM calendar_events WHERE substr(date, 1, 10) = ? ORDER BY start_time ASC LIMIT 12",
+                        (target_date,),
+                    ).fetchall()
+                ]
+            except Exception:
+                pass
+
+            # 7. Subscriptions (renewals / due on target_date)
+            sub_events: List[Dict[str, Any]] = []
+            try:
+                sub_events = [
+                    dict(r)
+                    for r in c.execute(
+                        "SELECT name, amount FROM subscriptions WHERE end_date = ? AND LOWER(status) = 'active'",
+                        (target_date,),
+                    ).fetchall()
+                ]
+            except Exception:
+                pass
+
+            return False, None, {
+                "logs": logs,
+                "done_todos": done_todos,
+                "pending_todos": pending_todos,
+                "total_habits": total_habits,
+                "done_habits": done_habits,
+                "eng_cnt": eng_cnt,
+                "net_exp": net_exp,
+                "inc_amt": inc_amt,
+                "top_txs": top_txs,
+                "health_row": health_row,
+                "workouts_list": workouts_list,
+                "loc_sum": loc_sum,
+                "commute_rows": commute_rows,
+                "cal_events": cal_events,
+                "sub_events": sub_events,
+            }
+        finally:
+            conn.close()
+
+    early_skip, existing_dict, bundle = await asyncio.to_thread(_gather_journal_sources)
+    if early_skip and existing_dict is not None:
+        return "", existing_dict
+
+    logs = bundle["logs"]
+    done_todos = bundle["done_todos"]
+    pending_todos = bundle["pending_todos"]
+    total_habits = bundle["total_habits"]
+    done_habits = bundle["done_habits"]
+    eng_cnt = bundle["eng_cnt"]
+    net_exp = bundle["net_exp"]
+    inc_amt = bundle["inc_amt"]
+    top_txs = bundle["top_txs"]
+    health_row = bundle["health_row"]
+    workouts_list = bundle["workouts_list"]
+    loc_sum = bundle["loc_sum"]
+    commute_rows = bundle["commute_rows"]
+    cal_events = bundle["cal_events"]
+    sub_events = bundle["sub_events"]
 
     timeline_lines = [f"• {lg['time']}: {lg['content']}" for lg in logs]
     done_lines = [f"• {t['title']}" for t in done_todos]
@@ -255,29 +294,32 @@ async def synthesize_and_save_daily_journal(
     if override_mood and str(override_mood).strip().lower() in ("great", "good", "neutral", "stressed", "tired"):
         mood = str(override_mood).strip().lower()
 
-    conn = get_db_connection()
-    diary_ticked: List[str] = []
-    try:
-        c = conn.cursor()
-        c.execute(
-            """
-            INSERT INTO journal_entries (date, title, content, mood, gratitude, improvement, updated_at)
-            VALUES (?, ?, ?, ?, ?, ?, CURRENT_TIMESTAMP)
-            ON CONFLICT(date) DO UPDATE SET
-                title = excluded.title,
-                content = excluded.content,
-                mood = excluded.mood,
-                gratitude = excluded.gratitude,
-                improvement = excluded.improvement,
-                updated_at = CURRENT_TIMESTAMP
-            """,
-            (target_date, title, content, mood, gratitude, improvement),
-        )
-        diary_ticked = auto_tick_diary_habit(conn, target_date)
-        conn.commit()
-        saved = dict(c.execute("SELECT * FROM journal_entries WHERE date = ?", (target_date,)).fetchone())
-    finally:
-        conn.close()
+    def _save_journal_row() -> Tuple[Dict[str, Any], List[str]]:
+        conn = get_db_connection()
+        try:
+            c = conn.cursor()
+            c.execute(
+                """
+                INSERT INTO journal_entries (date, title, content, mood, gratitude, improvement, updated_at)
+                VALUES (?, ?, ?, ?, ?, ?, CURRENT_TIMESTAMP)
+                ON CONFLICT(date) DO UPDATE SET
+                    title = excluded.title,
+                    content = excluded.content,
+                    mood = excluded.mood,
+                    gratitude = excluded.gratitude,
+                    improvement = excluded.improvement,
+                    updated_at = CURRENT_TIMESTAMP
+                """,
+                (target_date, title, content, mood, gratitude, improvement),
+            )
+            ticked = auto_tick_diary_habit(conn, target_date)
+            conn.commit()
+            row_saved = dict(c.execute("SELECT * FROM journal_entries WHERE date = ?", (target_date,)).fetchone())
+            return row_saved, ticked
+        finally:
+            conn.close()
+
+    saved, diary_ticked = await asyncio.to_thread(_save_journal_row)
 
     try:
         from app.main import sync_manager
@@ -321,8 +363,8 @@ def auto_tick_diary_habit(conn, target_date: str) -> List[str]:
                 ).fetchone()
                 if not exists:
                     conn.execute(
-                        "DELETE FROM deleted_records WHERE table_name = 'habit_logs' AND record_uid LIKE ?",
-                        (f"%||{target_date}",),
+                        "DELETE FROM deleted_records WHERE table_name = 'habit_logs' AND record_uid = ?",
+                        (f"{h['id']}||{target_date}",),
                     )
                     conn.execute(
                         "INSERT OR IGNORE INTO habit_logs (habit_id, date, status) VALUES (?, ?, 1)",
@@ -348,47 +390,55 @@ async def check_and_run_midday_journal() -> Optional[str]:
     if last_done == yesterday_iso:
         return None
 
-    skip_existing = True
-    preserved_mood: Optional[str] = None
-    conn_chk = get_db_connection()
-    try:
-        ex_j = conn_chk.execute(
-            "SELECT content, mood FROM journal_entries WHERE date = ?",
-            (yesterday_iso,),
-        ).fetchone()
-        if ex_j:
-            ex_content = str(ex_j["content"] or "").lower()
-            lacks_health = (
-                "chưa đồng bộ" in ex_content
-                or not any(k in ex_content for k in ("steps", "bước", "ngủ", "sleep"))
-            )
-            if lacks_health:
-                h_row = conn_chk.execute(
-                    "SELECT steps, sleep_minutes FROM health_metrics WHERE date = ?",
-                    (yesterday_iso,),
-                ).fetchone()
-                if h_row and (int(h_row["steps"] or 0) > 0 or int(h_row["sleep_minutes"] or 0) > 0):
-                    skip_existing = False
-                    preserved_mood = str(ex_j["mood"] or "").strip() or None
-    except Exception:
-        pass
-    finally:
-        conn_chk.close()
+    def _check_existing_yesterday() -> Tuple[bool, Optional[str]]:
+        skip_ex = True
+        pres_mood: Optional[str] = None
+        conn_chk = get_db_connection()
+        try:
+            ex_j = conn_chk.execute(
+                "SELECT content, mood FROM journal_entries WHERE date = ?",
+                (yesterday_iso,),
+            ).fetchone()
+            if ex_j:
+                ex_content = str(ex_j["content"] or "").lower()
+                lacks_health = (
+                    "chưa đồng bộ" in ex_content
+                    or not any(k in ex_content for k in ("steps", "bước", "ngủ", "sleep"))
+                )
+                if lacks_health:
+                    h_row = conn_chk.execute(
+                        "SELECT steps, sleep_minutes FROM health_metrics WHERE date = ?",
+                        (yesterday_iso,),
+                    ).fetchone()
+                    if h_row and (int(h_row["steps"] or 0) > 0 or int(h_row["sleep_minutes"] or 0) > 0):
+                        skip_ex = False
+                        pres_mood = str(ex_j["mood"] or "").strip() or None
+        except Exception:
+            pass
+        finally:
+            conn_chk.close()
+        return skip_ex, pres_mood
+
+    skip_existing, preserved_mood = await asyncio.to_thread(_check_existing_yesterday)
 
     tg_msg, _ = await synthesize_and_save_daily_journal(
         yesterday_iso,
         skip_if_exists=skip_existing,
         override_mood=preserved_mood,
     )
-    conn = get_db_connection()
-    try:
-        conn.execute(
-            "INSERT INTO settings (key, value) VALUES ('last_auto_journal_date', ?) ON CONFLICT(key) DO UPDATE SET value = excluded.value",
-            (yesterday_iso,),
-        )
-        conn.commit()
-    finally:
-        conn.close()
+
+    def _mark_auto_journal_done() -> None:
+        conn = get_db_connection()
+        try:
+            conn.execute(
+                "INSERT INTO settings (key, value) VALUES ('last_auto_journal_date', ?) ON CONFLICT(key) DO UPDATE SET value = excluded.value",
+                (yesterday_iso,),
+            )
+            conn.commit()
+        finally:
+            conn.close()
+
+    await asyncio.to_thread(_mark_auto_journal_done)
 
     if tg_msg:
         try:

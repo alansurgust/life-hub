@@ -1,3 +1,30 @@
+# THÔNG TIN PHIÊN BẢN 2.103.1 (Life Hub OS)
+**Mã phiên bản (SemVer):** `v2.103.1`  
+**Cấp độ thay đổi:** `PATCH` — Kiểm toán hệ thống toàn diện & Vá lỗi Core / Routers / AI Assistant / Frontend  
+**Thời gian tạo:** 2026-12-19 13:48:00  
+**Tiêu đề:** Vá lỗi bảo mật, đồng bộ, hiệu năng và giao diện sau đợt kiểm toán toàn hệ thống
+
+---
+
+## 🛠️ Chi tiết các hạng mục sửa lỗi & tối ưu
+
+### 1. Core, Bảo mật & Đồng bộ (`app/main.py`, `app/database.py`, `app/cloud_persistence.py`, `app/core/sync_helpers.py`)
+- **Fail-closed PIN & Bảo vệ Sync:** Phân biệt lỗi DB tạm thời (`PinCheckUnavailableError` → `503`) với chưa bật PIN; bổ sung xác thực `X-Sync-Secret` cho `/api/sync/*` và `/ws/sync`; sửa `is_cloud_instance()` và giới hạn tin cậy `X-Forwarded-For` cho proxy nội bộ.
+- **Event loop & Đồng bộ Turso/Gist:** Đẩy parser sao kê, PDF `fitz.open`, `export_sync_data()` vào `asyncio.to_thread`; khóa ghi SePay bằng `asyncio.Lock`; lưu `transactions.note` và tombstone `calendar_events` khi `import_sync_data`, bỏ qua `commute_samples` không có `parent_key`; dùng `exec_chunked_batch` và `schema_version` fast-path cho cả SQLite.
+
+### 2. Routers (`app/routers/*.py`)
+- **HUST Academic, Location, Calendar & Health:** Sửa `create_hust_exam` mirror sang `calendar_events` đúng schema; loại bỏ bão Nominatim khi gọi `/api/location/stats`; tách query scalar 365 ngày vs series 30 ngày trong `get_health_summary`; kiểm tra `sid.isdigit()` cho Strava streams; giới hạn kích thước ZIP/GPX SSRF; đóng kết nối DB chuẩn `try...finally` trong `subscriptions.py`; thêm khóa cache thread-safe, `math.isfinite` cho `debts`/`budgets`, `_ALLOWED_NOTE_FIELDS` + 404 trong `planner.py`, và chống Excel formula injection (`_safe_excel_cell`).
+
+### 3. AI Assistant (`app/ai/*.py`)
+- Sửa `query_health_tool` sang `health_workouts`, `daily_journal.py` sang `end_date`, `categorizer.py` map `hoàn tiền/cashback` → `Refund / Excluded`, loại `transfer` khỏi `ledger_net` khi kiểm tra lệch số dư, sửa exact habit tombstone `f"{hid}||{today}"` và bảo toàn Undo/Confirm sau `disambig`.
+- Tối ưu `telegram_bot.py` (`sys_prompt` gọn hơn với rule theo ngữ cảnh), pool `httpx.AsyncClient` theo event loop, thêm `threading.Lock` + TTL cho state cache và chuyển DB sync trong handler async sang `asyncio.to_thread`.
+
+### 4. Frontend & Kiểm thử (`static/*`, `tests/test_system_audit_fixes.py`)
+- Sửa `uploadAiChatFile` (`_showTypingIndicator()`), sửa regex linkify URL trong `ai_chat_drawer.js`, chặn `onclick` apostrophe/XSS bằng `data-*` ở `english_tracker.js`, `location_tracker.js`, `app.js`, và validate `^https?://` cho link ngoài.
+- Sửa DOM ID sai (`#subscriptionsGrid`, `#todoQuickTitle`, `#settingsThemeToggleBtn`), dừng idle `rAF` ở AI eye tracker, tối ưu reconnect WS khi tab ẩn, dọn file mồ côi `journal_timeline.js`, đồng bộ cache-bust `?v=2.103.1` và bổ sung bộ test `tests/test_system_audit_fixes.py`.
+
+---
+
 # THÔNG TIN PHIÊN BẢN 2.103.0 (Life Hub OS)
 **Mã phiên bản (SemVer):** `v2.103.0`  
 **Cấp độ thay đổi:** `MINOR` — Đại tu toàn diện Trợ lý AI (20 hạng mục nâng cấp: Tool Calling 2 bước, Tính toán Python xác định, Actions CRUD + Undo + Xác nhận an toàn, SePay Audit & Hoàn tiền thẻ, Web AI Chat Parity & Bộ test E2E)  

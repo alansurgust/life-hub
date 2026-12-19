@@ -9,15 +9,26 @@ from app.database import get_db_connection
 from app.models import JournalEntryCreate
 
 router = APIRouter()
+VN_TZ = datetime.timezone(datetime.timedelta(hours=7))
+
+
+def _validate_date_iso(val: str) -> str:
+    d_str = (val or "").strip()[:10]
+    try:
+        datetime.date.fromisoformat(d_str)
+    except Exception:
+        raise HTTPException(status_code=400, detail="Invalid date format; expected YYYY-MM-DD")
+    return d_str
 
 
 @router.get("/api/journal")
-def get_journal(date: Optional[str] = None, limit: int = 15):
+def get_journal(date: Optional[str] = None, limit: int = Query(15, ge=1, le=200)):
+    date_iso = _validate_date_iso(date) if (date and date.strip()) else None
     conn = get_db_connection()
     try:
         c = conn.cursor()
-        if date:
-            c.execute("SELECT * FROM journal_entries WHERE date = ?", (date,))
+        if date_iso:
+            c.execute("SELECT * FROM journal_entries WHERE date = ?", (date_iso,))
             row = c.fetchone()
             return {"entry": dict(row) if row else None}
 
@@ -30,6 +41,7 @@ def get_journal(date: Optional[str] = None, limit: int = 15):
 
 @router.post("/api/journal")
 def save_journal(entry: JournalEntryCreate):
+    date_iso = _validate_date_iso(entry.date)
     conn = get_db_connection()
     try:
         c = conn.cursor()
@@ -46,7 +58,7 @@ def save_journal(entry: JournalEntryCreate):
                 updated_at = CURRENT_TIMESTAMP
             """,
             (
-                entry.date,
+                date_iso,
                 entry.title or "",
                 entry.content or "",
                 entry.mood or "good",
@@ -56,11 +68,11 @@ def save_journal(entry: JournalEntryCreate):
         )
         try:
             from app.ai.daily_journal import auto_tick_diary_habit
-            auto_tick_diary_habit(conn, entry.date)
+            auto_tick_diary_habit(conn, date_iso)
         except Exception:
             pass
         conn.commit()
-        c.execute("SELECT * FROM journal_entries WHERE date = ?", (entry.date,))
+        c.execute("SELECT * FROM journal_entries WHERE date = ?", (date_iso,))
         saved = dict(c.fetchone())
     finally:
         conn.close()
@@ -70,8 +82,8 @@ def save_journal(entry: JournalEntryCreate):
         "event": "data_changed",
         "tab": "journal",
         "action": "save",
-        "date": entry.date,
-        "timestamp": datetime.datetime.now().isoformat(),
+        "date": date_iso,
+        "timestamp": datetime.datetime.now(VN_TZ).isoformat(),
     })
     return saved
 
@@ -81,8 +93,10 @@ def delete_journal(entry_id: int):
     conn = get_db_connection()
     try:
         row = conn.execute("SELECT date FROM journal_entries WHERE id = ?", (entry_id,)).fetchone()
+        if not row:
+            raise HTTPException(status_code=404, detail="Journal entry not found")
         conn.execute("DELETE FROM journal_entries WHERE id = ?", (entry_id,))
-        if row and row["date"]:
+        if row["date"]:
             conn.execute(
                 "INSERT OR REPLACE INTO deleted_records (table_name, record_uid, deleted_at) VALUES ('journal_entries', ?, CURRENT_TIMESTAMP)",
                 (str(row["date"]),),
@@ -97,7 +111,7 @@ def delete_journal(entry_id: int):
         "tab": "journal",
         "action": "delete",
         "entry_id": entry_id,
-        "timestamp": datetime.datetime.now().isoformat(),
+        "timestamp": datetime.datetime.now(VN_TZ).isoformat(),
     })
     return {"success": True}
 
@@ -110,7 +124,7 @@ class ActivityLogCreate(BaseModel):
 
 @router.get("/api/journal/activity-logs")
 def get_journal_activity_logs(date: Optional[str] = Query(None)):
-    d_str = (date or "").strip()[:10] or datetime.datetime.now(datetime.timezone(datetime.timedelta(hours=7))).date().isoformat()
+    d_str = _validate_date_iso(date) if (date and date.strip()) else datetime.datetime.now(VN_TZ).date().isoformat()
     conn = get_db_connection()
     try:
         rows = conn.execute(
@@ -124,19 +138,32 @@ def get_journal_activity_logs(date: Optional[str] = Query(None)):
 
 @router.post("/api/journal/activity-logs")
 def create_journal_activity_log(payload: ActivityLogCreate):
+    date_iso = _validate_date_iso(payload.date) if (payload.date and payload.date.strip()) else None
     try:
         log_item = add_daily_activity_log(
             content=payload.content,
-            date_iso=payload.date,
+            date_iso=date_iso,
             time_hhmm=payload.time,
             source="web",
         )
     except ValueError as ve:
         raise HTTPException(status_code=400, detail=str(ve))
+    from app.main import sync_manager
+    sync_manager.broadcast({
+        "event": "data_changed",
+        "tab": "journal",
+        "action": "activity_log",
+        "date": log_item.get("date", ""),
+        "timestamp": datetime.datetime.now(VN_TZ).isoformat(),
+    })
     return {"status": "success", "log": log_item}
 
 
 @router.post("/api/journal/synthesize")
 async def synthesize_journal_endpoint(date: Optional[str] = Query(None)):
-    tg_msg, saved = await synthesize_and_save_daily_journal(date)
+    date_iso = _validate_date_iso(date) if (date and date.strip()) else None
+    try:
+        tg_msg, saved = await synthesize_and_save_daily_journal(date_iso)
+    except ValueError as ve:
+        raise HTTPException(status_code=400, detail=str(ve))
     return {"status": "success", "entry": saved, "message": tg_msg}

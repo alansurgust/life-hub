@@ -8,29 +8,34 @@ import hmac
 import io
 import json
 import logging
+import math
 import os
 import re
 import secrets
+import threading
 import time
 import zipfile
 from typing import Any, Dict, List, Optional, Tuple
 
 from fastapi import APIRouter, BackgroundTasks, File, Form, HTTPException, Query, Request, UploadFile
-from pydantic import BaseModel
+from pydantic import BaseModel, Field
 
 from app.database import get_db_connection
 
 logger = logging.getLogger("life_hub.health")
 router = APIRouter()
 VN_TZ = datetime.timezone(datetime.timedelta(hours=7))
+_ORIG_GET_DB_CONNECTION = get_db_connection
 
 _HEALTH_SUMMARY_CACHE: OrderedDict = OrderedDict()
+_HEALTH_SUMMARY_LOCK = threading.Lock()
 _HEALTH_SUMMARY_TTL_SEC = 60.0
 _HEALTH_SUMMARY_MAX_KEYS = 32
 
 
 def invalidate_health_summary_cache() -> None:
-    _HEALTH_SUMMARY_CACHE.clear()
+    with _HEALTH_SUMMARY_LOCK:
+        _HEALTH_SUMMARY_CACHE.clear()
 
 
 def _get_vn_today() -> datetime.date:
@@ -185,14 +190,20 @@ def _normalize_date(val: Any) -> str:
         s = str(val).strip()
         m = re.search(r"\b(\d{4}-\d{2}-\d{2})\b", s)
         if m:
-            return m.group(1)
+            try:
+                return datetime.date.fromisoformat(m.group(1)).isoformat()
+            except Exception:
+                pass
         m2 = re.search(r"\b(\d{1,2})/(\d{1,2})/(\d{2,4})\b", s)
         if m2:
-            d, mo, y = int(m2.group(1)), int(m2.group(2)), int(m2.group(3))
+            a, b, y = int(m2.group(1)), int(m2.group(2)), int(m2.group(3))
             if y < 100:
                 y += 2000
-            if 1 <= mo <= 12 and 1 <= d <= 31:
-                return f"{y:04d}-{mo:02d}-{d:02d}"
+            for mo, d in ((b, a), (a, b)):
+                try:
+                    return datetime.date(y, mo, d).isoformat()
+                except ValueError:
+                    continue
     return _get_vn_today().isoformat()
 
 
@@ -783,6 +794,7 @@ def _auto_tick_health_habits(conn, date_iso: str, merged_row: Dict[str, Any]) ->
                             parsed_dates.append(datetime.date.fromisoformat(str(lr["date"])[:10]))
                         except Exception:
                             continue
+                    today_vn = _get_vn_today()
                     cur_streak = 0
                     max_run = 0
                     run = 0
@@ -795,7 +807,7 @@ def _auto_tick_health_habits(conn, date_iso: str, merged_row: Dict[str, Any]) ->
                         if run > max_run:
                             max_run = run
                         prev_d = d_item
-                    if parsed_dates:
+                    if parsed_dates and (today_vn - parsed_dates[-1]).days <= 1:
                         cur_streak = run
                     conn.execute(
                         "UPDATE habits SET streak = ?, best_streak = MAX(COALESCE(best_streak, 0), ?), updated_at = CURRENT_TIMESTAMP WHERE id = ?",
@@ -1033,6 +1045,15 @@ async def webhook_health(request: Request, background_tasks: BackgroundTasks):
         )
     )
 
+    if raw_date and not payload.get("date"):
+        payload["date"] = raw_date
+    sleep_keys = (
+        "sleep_minutes", "sleep_hours", "bed_time", "wake_time",
+        "sleep_start", "sleep_end", "sleep_stages", "sleep_date",
+        "deep_min", "light_min", "rem_min", "awake_min",
+        "sleep_deep", "sleep_light", "sleep_rem", "sleep_awake",
+    )
+
     def _persist_health_payload() -> Tuple[Dict[str, Any], Optional[Dict[str, Any]], List[str]]:
         conn = get_db_connection()
         try:
@@ -1041,11 +1062,11 @@ async def webhook_health(request: Request, background_tasks: BackgroundTasks):
                 day_payload = {
                     k: v
                     for k, v in payload.items()
-                    if k not in ("sleep_minutes", "sleep_hours", "bed_time", "wake_time", "sleep_start", "sleep_end", "sleep_stages", "sleep_date")
+                    if k not in sleep_keys
                 }
                 sleep_payload: Dict[str, Any] = {"date": sleep_target}
-                for k in ("sleep_minutes", "sleep_hours", "bed_time", "wake_time", "sleep_start", "sleep_end", "sleep_stages", "source"):
-                    if k in payload:
+                for k in (*sleep_keys, "source"):
+                    if k != "sleep_date" and k in payload:
                         sleep_payload[k] = payload[k]
                 m_day, ticked_day = upsert_health_metrics(conn, day_payload)
                 m_sleep, ticked_sleep = upsert_health_metrics(conn, sleep_payload)
@@ -1096,48 +1117,83 @@ def get_health_summary(
     anchor_date: Optional[str] = None,
     include_series: bool = Query(False),
 ):
+    if anchor_date is not None and anchor_date.strip():
+        try:
+            anchor_date = datetime.date.fromisoformat(anchor_date.strip()[:10]).isoformat()
+        except Exception:
+            raise HTTPException(status_code=400, detail="Invalid anchor_date; expected YYYY-MM-DD")
+
     today_iso = _get_vn_today().isoformat()
+    use_cache = get_db_connection is _ORIG_GET_DB_CONNECTION
     cache_key = (today_iso, int(days), str(anchor_date or ""), bool(include_series))
     now_mono = time.monotonic()
-    cached = _HEALTH_SUMMARY_CACHE.get(cache_key)
-    if cached is not None and (now_mono - cached[0]) < _HEALTH_SUMMARY_TTL_SEC:
-        _HEALTH_SUMMARY_CACHE.move_to_end(cache_key)
-        return cached[1]
+    if use_cache:
+        with _HEALTH_SUMMARY_LOCK:
+            cached = _HEALTH_SUMMARY_CACHE.get(cache_key)
+            if cached is not None and (now_mono - cached[0]) < _HEALTH_SUMMARY_TTL_SEC:
+                _HEALTH_SUMMARY_CACHE.move_to_end(cache_key)
+                return cached[1]
 
     conn = get_db_connection()
     try:
-        rows = conn.execute(
-            """
-            SELECT date, steps, sleep_minutes, bed_time, wake_time,
-                   resting_hr, avg_hr, active_calories, distance_km,
-                   workout_minutes, water_ml, hr_series, steps_series, calories_series, sleep_stages, ai_review, source, updated_at
-            FROM health_metrics
-            ORDER BY date DESC
-            LIMIT ?
-            """,
-            (days,),
-        ).fetchall()
+        if include_series:
+            rows = conn.execute(
+                """
+                SELECT date, steps, sleep_minutes, bed_time, wake_time,
+                       resting_hr, avg_hr, active_calories, distance_km,
+                       workout_minutes, water_ml, hr_series, steps_series, calories_series, sleep_stages, ai_review, source, updated_at
+                FROM health_metrics
+                ORDER BY date DESC
+                LIMIT ?
+                """,
+                (days,),
+            ).fetchall()
+            recent_series_map: Dict[str, Dict[str, Any]] = {}
+        else:
+            scalar_sql = (
+                "SELECT date, steps, sleep_minutes, bed_time, wake_time, "
+                "resting_hr, avg_hr, active_calories, distance_km, "
+                "workout_minutes, water_ml, source, updated_at "
+                "FROM health_metrics ORDER BY date DESC LIMIT ?"
+            )
+            series_sql = (
+                "SELECT date, hr_series, steps_series, calories_series, sleep_stages, ai_review "
+                "FROM health_metrics ORDER BY date DESC LIMIT ?"
+            )
+            series_lim = min(30, int(days))
+            if hasattr(conn, "execute_batch_results"):
+                rows, series_rows = conn.execute_batch_results([
+                    (scalar_sql, (days,)),
+                    (series_sql, (series_lim,)),
+                ])
+            else:
+                rows = conn.execute(scalar_sql, (days,)).fetchall()
+                series_rows = conn.execute(series_sql, (series_lim,)).fetchall()
+            recent_series_map = {str(sr["date"]): dict(sr) for sr in series_rows}
 
         history_all: List[Dict[str, Any]] = []
-        for r in rows:
+        for idx, r in enumerate(rows):
             d = dict(r)
             sleep_m_val = int(d.get("sleep_minutes") or 0)
             d["sleep_label"] = _format_sleep_vn(sleep_m_val)
             d["sleep_label_en"] = _format_sleep_en(sleep_m_val)
-            raw_hr = d.pop("hr_series", None)
-            raw_steps = d.pop("steps_series", None)
-            raw_cal = d.pop("calories_series", None)
-            raw_stages = d.pop("sleep_stages", None)
-            raw_ai = d.pop("ai_review", None)
-            pts = _decode_hr_series(raw_hr)
-            d["hr_points"] = pts
-            d["steps_points"] = _decode_hourly_metric_series(raw_steps)
-            d["calories_points"] = _decode_hourly_metric_series(raw_cal)
-            d["min_hr"] = min((p.get("min", p["bpm"]) for p in pts), default=0)
-            d["max_hr"] = max((p.get("max", p["bpm"]) for p in pts), default=0)
-            d["sleep_stages_obj"] = _decode_sleep_stages(raw_stages)
-            d["ai_review_obj"] = _decode_ai_review(raw_ai)
-            d["daily_score"] = compute_daily_health_score(d)
+            need_heavy_parse = include_series or idx < 30
+            if need_heavy_parse:
+                src_series = d if include_series else recent_series_map.get(str(d.get("date") or ""), {})
+                raw_hr = d.pop("hr_series", None) if include_series else src_series.get("hr_series")
+                raw_steps = d.pop("steps_series", None) if include_series else src_series.get("steps_series")
+                raw_cal = d.pop("calories_series", None) if include_series else src_series.get("calories_series")
+                raw_stages = d.pop("sleep_stages", None) if include_series else src_series.get("sleep_stages")
+                raw_ai = d.pop("ai_review", None) if include_series else src_series.get("ai_review")
+                pts = _decode_hr_series(raw_hr)
+                d["hr_points"] = pts
+                d["steps_points"] = _decode_hourly_metric_series(raw_steps)
+                d["calories_points"] = _decode_hourly_metric_series(raw_cal)
+                d["min_hr"] = min((p.get("min", p["bpm"]) for p in pts), default=0)
+                d["max_hr"] = max((p.get("max", p["bpm"]) for p in pts), default=0)
+                d["sleep_stages_obj"] = _decode_sleep_stages(raw_stages)
+                d["ai_review_obj"] = _decode_ai_review(raw_ai)
+                d["daily_score"] = compute_daily_health_score(d)
             history_all.append(d)
 
         if include_series:
@@ -1202,10 +1258,12 @@ def get_health_summary(
             "analytics": analytics,
             "calories_goal": int(CALORIES_GOAL),
         }
-        _HEALTH_SUMMARY_CACHE[cache_key] = (now_mono, result)
-        _HEALTH_SUMMARY_CACHE.move_to_end(cache_key)
-        while len(_HEALTH_SUMMARY_CACHE) > _HEALTH_SUMMARY_MAX_KEYS:
-            _HEALTH_SUMMARY_CACHE.popitem(last=False)
+        if use_cache:
+            with _HEALTH_SUMMARY_LOCK:
+                _HEALTH_SUMMARY_CACHE[cache_key] = (now_mono, result)
+                _HEALTH_SUMMARY_CACHE.move_to_end(cache_key)
+                while len(_HEALTH_SUMMARY_CACHE) > _HEALTH_SUMMARY_MAX_KEYS:
+                    _HEALTH_SUMMARY_CACHE.popitem(last=False)
         return result
     finally:
         conn.close()
@@ -1213,63 +1271,75 @@ def get_health_summary(
 
 @router.post("/api/health-metrics/doctor-review")
 async def post_doctor_review(date: Optional[str] = Query(None)):
-    conn = get_db_connection()
-    try:
-        if date:
-            row = conn.execute("SELECT * FROM health_metrics WHERE date = ?", (date[:10],)).fetchone()
-        else:
-            row = conn.execute("SELECT * FROM health_metrics ORDER BY date DESC LIMIT 1").fetchone()
-        if not row:
-            raise HTTPException(status_code=404, detail="No health data found for this date")
-        d = dict(row)
-        pts = _decode_hr_series(d.get("hr_series"))
-        d["min_hr"] = min((p.get("min", p["bpm"]) for p in pts), default=0)
-        d["max_hr"] = max((p.get("max", p["bpm"]) for p in pts), default=0)
-
-        recent = conn.execute(
-            "SELECT steps, sleep_minutes, resting_hr, avg_hr, active_calories FROM health_metrics ORDER BY date DESC LIMIT 7"
-        ).fetchall()
-        def _avg_r(k: str) -> int:
-            vals = [float(x[k] or 0) for x in recent if float(x[k] or 0) > 0]
-            return int(round(sum(vals) / len(vals))) if vals else 0
-        avg_7d = {
-            "steps": _avg_r("steps"),
-            "sleep_minutes": _avg_r("sleep_minutes"),
-            "resting_hr": _avg_r("resting_hr") or _avg_r("avg_hr"),
-            "active_calories": _avg_r("active_calories"),
-        }
-        workouts_today: List[Dict[str, Any]] = []
-        workouts_7d: List[Dict[str, Any]] = []
+    def _load_context():
+        conn = get_db_connection()
         try:
-            since_7d = (datetime.date.fromisoformat(str(d["date"])[:10]) - datetime.timedelta(days=6)).isoformat()
-            w_rows = conn.execute(
-                """
-                SELECT date, start_time, sport_type, name, duration_sec, distance_m, calories, avg_hr
-                FROM health_workouts
-                WHERE date >= ? AND date <= ?
-                ORDER BY date DESC, start_time DESC LIMIT 12
-                """,
-                (since_7d, str(d["date"])[:10]),
+            if date:
+                row = conn.execute("SELECT * FROM health_metrics WHERE date = ?", (date[:10],)).fetchone()
+            else:
+                row = conn.execute("SELECT * FROM health_metrics ORDER BY date DESC LIMIT 1").fetchone()
+            if not row:
+                return None, None, [], []
+            d = dict(row)
+            pts = _decode_hr_series(d.get("hr_series"))
+            d["min_hr"] = min((p.get("min", p["bpm"]) for p in pts), default=0)
+            d["max_hr"] = max((p.get("max", p["bpm"]) for p in pts), default=0)
+
+            recent = conn.execute(
+                "SELECT steps, sleep_minutes, resting_hr, avg_hr, active_calories FROM health_metrics ORDER BY date DESC LIMIT 7"
             ).fetchall()
-            for wr in w_rows:
-                wd = dict(wr)
-                wd["duration_min"] = int(round(int(wd.get("duration_sec") or 0) / 60.0))
-                workouts_7d.append(wd)
-                if wd.get("date") == d["date"]:
-                    workouts_today.append(wd)
-        except Exception:
-            pass
-    finally:
-        conn.close()
+
+            def _avg_r(k: str) -> int:
+                vals = [float(x[k] or 0) for x in recent if float(x[k] or 0) > 0]
+                return int(round(sum(vals) / len(vals))) if vals else 0
+
+            avg_7d = {
+                "steps": _avg_r("steps"),
+                "sleep_minutes": _avg_r("sleep_minutes"),
+                "resting_hr": _avg_r("resting_hr") or _avg_r("avg_hr"),
+                "active_calories": _avg_r("active_calories"),
+            }
+            workouts_today: List[Dict[str, Any]] = []
+            workouts_7d: List[Dict[str, Any]] = []
+            try:
+                since_7d = (datetime.date.fromisoformat(str(d["date"])[:10]) - datetime.timedelta(days=6)).isoformat()
+                w_rows = conn.execute(
+                    """
+                    SELECT date, start_time, sport_type, name, duration_sec, distance_m, calories, avg_hr
+                    FROM health_workouts
+                    WHERE date >= ? AND date <= ?
+                    ORDER BY date DESC, start_time DESC LIMIT 12
+                    """,
+                    (since_7d, str(d["date"])[:10]),
+                ).fetchall()
+                for wr in w_rows:
+                    wd = dict(wr)
+                    wd["duration_min"] = int(round(int(wd.get("duration_sec") or 0) / 60.0))
+                    workouts_7d.append(wd)
+                    if wd.get("date") == d["date"]:
+                        workouts_today.append(wd)
+            except Exception:
+                pass
+            return d, avg_7d, workouts_today, workouts_7d
+        finally:
+            conn.close()
+
+    d, avg_7d, workouts_today, workouts_7d = await asyncio.to_thread(_load_context)
+    if d is None:
+        raise HTTPException(status_code=404, detail="No health data found for this date")
 
     rev = await asyncio.to_thread(generate_doctor_health_review, d, avg_7d, workouts_today, workouts_7d)
     rev_json = json.dumps(rev, ensure_ascii=False)
-    conn2 = get_db_connection()
-    try:
-        conn2.execute("UPDATE health_metrics SET ai_review = ? WHERE date = ?", (rev_json, d["date"]))
-        conn2.commit()
-    finally:
-        conn2.close()
+
+    def _save_review() -> None:
+        conn2 = get_db_connection()
+        try:
+            conn2.execute("UPDATE health_metrics SET ai_review = ? WHERE date = ?", (rev_json, d["date"]))
+            conn2.commit()
+        finally:
+            conn2.close()
+
+    await asyncio.to_thread(_save_review)
     invalidate_health_summary_cache()
 
     return {"status": "ok", "date": d["date"], "review": rev}
@@ -1308,21 +1378,24 @@ def get_health_setup(request: Request):
 
 class ManualHealthPayload(BaseModel):
     date: Optional[str] = None
-    steps: Optional[int] = None
-    sleep_minutes: Optional[int] = None
-    sleep_hours: Optional[float] = None
+    steps: Optional[int] = Field(None, ge=0, le=200_000)
+    sleep_minutes: Optional[int] = Field(None, ge=0, le=1440)
+    sleep_hours: Optional[float] = Field(None, ge=0.0, le=24.0)
     bed_time: Optional[str] = None
     wake_time: Optional[str] = None
-    resting_hr: Optional[int] = None
-    active_calories: Optional[float] = None
-    distance_km: Optional[float] = None
-    workout_minutes: Optional[int] = None
-    water_ml: Optional[int] = None
+    resting_hr: Optional[int] = Field(None, ge=25, le=240)
+    active_calories: Optional[float] = Field(None, ge=0.0, le=20_000.0)
+    distance_km: Optional[float] = Field(None, ge=0.0, le=500.0)
+    workout_minutes: Optional[int] = Field(None, ge=0, le=1440)
+    water_ml: Optional[int] = Field(None, ge=0, le=20_000)
     source: Optional[str] = "manual"
 
 
 @router.post("/api/health-metrics/manual")
 def post_manual_health(payload: ManualHealthPayload):
+    for fval in (payload.sleep_hours, payload.active_calories, payload.distance_km):
+        if fval is not None and not math.isfinite(fval):
+            raise HTTPException(status_code=400, detail="Invalid numeric metric")
     conn = get_db_connection()
     try:
         merged, ticked = upsert_health_metrics(conn, payload.model_dump(exclude_none=True))
@@ -1427,11 +1500,15 @@ async def post_sync_health_workouts(per_page: int = Query(30, ge=1, le=100)):
     sync_res = await asyncio.to_thread(sync_strava_workouts, per_page=per_page)
     if sync_res.get("status") == "error":
         raise HTTPException(status_code=502, detail=sync_res.get("error") or "Strava sync failed")
-    conn = get_db_connection()
-    try:
-        summary = get_workouts_summary(conn, limit=200, days=365)
-    finally:
-        conn.close()
+
+    def _load_summary():
+        conn = get_db_connection()
+        try:
+            return get_workouts_summary(conn, limit=200, days=365)
+        finally:
+            conn.close()
+
+    summary = await asyncio.to_thread(_load_summary)
     return {"sync": sync_res, **summary}
 
 
@@ -1760,6 +1837,8 @@ async def post_import_mifitness_zip(
     raw_bytes = await file.read()
     if not raw_bytes:
         raise HTTPException(status_code=400, detail="Uploaded file is empty")
+    if len(raw_bytes) > 60 * 1024 * 1024:
+        raise HTTPException(status_code=413, detail="File too large (max 60MB).")
     try:
         res = await asyncio.to_thread(import_mifitness_zip, raw_bytes, password)
         invalidate_health_summary_cache()

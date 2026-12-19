@@ -2,16 +2,33 @@ from __future__ import annotations
 
 import datetime
 import re
+import sqlite3
+import threading
 from typing import Any, Callable, Dict, List, Optional, Tuple
+
+_TX_COLS_LOCK = threading.Lock()
+_TURSO_TX_COLS: Optional[Tuple[bool, bool, bool]] = None
 
 
 def _tx_select_cols(conn: Any) -> Tuple[bool, bool, bool]:
-    """Probe optional columns (note, created_at, balance) safely for lightweight test DBs."""
+    """Probe optional columns (note, created_at, balance) safely; cache Turso probe to skip repeat HTTP round-trips."""
+    global _TURSO_TX_COLS
+    is_sqlite = isinstance(conn, sqlite3.Connection) or isinstance(
+        getattr(conn, "_inner", None), sqlite3.Connection
+    ) or isinstance(getattr(conn, "_conn", None), sqlite3.Connection)
+    if not is_sqlite:
+        with _TX_COLS_LOCK:
+            if _TURSO_TX_COLS is not None:
+                return _TURSO_TX_COLS
     try:
         cols = {str(r[1]) for r in conn.execute("PRAGMA table_info(transactions)").fetchall()}
+        res = ("note" in cols), ("created_at" in cols), ("balance" in cols)
     except Exception:
-        return True, True, True
-    return ("note" in cols), ("created_at" in cols), ("balance" in cols)
+        res = (True, True, True)
+    if not is_sqlite:
+        with _TX_COLS_LOCK:
+            _TURSO_TX_COLS = res
+    return res
 
 
 def _norm_time_str(raw: str) -> str:
@@ -74,9 +91,11 @@ def query_transactions_tool(
         t_hhmm = _norm_time_str(r.get("created_at") or "")
         r["time"] = t_hhmm
         r.pop("created_at", None)
-        if st_t and (not t_hhmm or t_hhmm < st_t):
+        if (st_t or en_t) and not t_hhmm:
             continue
-        if en_t and t_hhmm and t_hhmm > en_t:
+        if st_t and t_hhmm < st_t:
+            continue
+        if en_t and t_hhmm > en_t:
             continue
         if q_clean:
             hay = f"{r.get('description', '')} {r.get('note', '')} {r.get('category', '')}".lower()
@@ -213,14 +232,26 @@ def query_health_tool(conn: Any, date_from: str, date_to: str = "") -> Dict[str,
     ]
     workouts: List[Dict[str, Any]] = []
     try:
-        workouts = [
-            dict(r)
-            for r in conn.execute(
-                "SELECT date, activity_type, name, duration_min, distance_km, calories, avg_hr "
-                "FROM workouts WHERE date >= ? AND date <= ? ORDER BY date DESC LIMIT 30",
-                (d_from, d_to),
-            ).fetchall()
-        ]
+        w_rows = conn.execute(
+            "SELECT date, start_time, sport_type, name, duration_sec, distance_m, calories, avg_hr, max_hr "
+            "FROM health_workouts WHERE date >= ? AND date <= ? ORDER BY date DESC, start_time DESC LIMIT 30",
+            (d_from, d_to),
+        ).fetchall()
+        for r in w_rows:
+            d = dict(r)
+            dur_s = float(d.get("duration_sec") or 0)
+            dist_m = float(d.get("distance_m") or 0)
+            workouts.append({
+                "date": d.get("date"),
+                "start_time": d.get("start_time") or "",
+                "activity_type": d.get("sport_type") or "Workout",
+                "name": d.get("name") or "",
+                "duration_min": int(round(dur_s / 60.0)) if dur_s > 0 else 0,
+                "distance_km": round(dist_m / 1000.0, 2) if dist_m > 0 else 0.0,
+                "calories": int(round(float(d.get("calories") or 0))),
+                "avg_hr": int(round(float(d.get("avg_hr") or 0))),
+                "max_hr": int(round(float(d.get("max_hr") or 0))),
+            })
     except Exception:
         workouts = []
     return {"date_from": d_from, "date_to": d_to, "metrics": metrics, "workouts": workouts}
@@ -232,15 +263,16 @@ def detect_balance_drift_and_refund_pairs(conn: Any, today_iso: str = "") -> Dic
     drift_info: Dict[str, Any] = {"has_drift": False, "ledger_net": 0, "latest_bank_balance": None, "diff": 0}
     try:
         row_sum = conn.execute(
-            "SELECT COALESCE(SUM(CASE WHEN type='income' THEN amount ELSE -amount END), 0) AS net FROM transactions"
+            "SELECT COALESCE(SUM(CASE WHEN type='income' THEN amount WHEN type='expense' THEN -amount ELSE 0 END), 0) AS net FROM transactions"
         ).fetchone()
         ledger_net = int(round(float(row_sum["net"] or 0))) if row_sum else 0
         drift_info["ledger_net"] = ledger_net
         if has_bal:
+            order_expr = "date DESC, created_at DESC, id DESC" if has_created else "date DESC, id DESC"
             bal_row = conn.execute(
-                "SELECT id, date, amount, balance, description FROM transactions "
-                "WHERE balance IS NOT NULL AND balance > 0 AND COALESCE(ref_no, '') != 'OPENING_BALANCE_20261204' "
-                "ORDER BY date DESC, id DESC LIMIT 1"
+                f"SELECT id, date, amount, balance, description FROM transactions "
+                f"WHERE balance IS NOT NULL AND balance > 0 AND COALESCE(ref_no, '') != 'OPENING_BALANCE_20261204' "
+                f"ORDER BY {order_expr} LIMIT 1"
             ).fetchone()
             if bal_row:
                 bank_bal = int(round(float(bal_row["balance"] or 0)))
@@ -255,21 +287,49 @@ def detect_balance_drift_and_refund_pairs(conn: Any, today_iso: str = "") -> Dic
     # where the income is still categorized as Other / Salary & Income (not yet Refund / Excluded)
     unpaired_refunds: List[Dict[str, Any]] = []
     try:
+        if today_iso:
+            try:
+                base_dt = datetime.date.fromisoformat(today_iso[:10])
+            except Exception:
+                base_dt = datetime.datetime.now(datetime.timezone(datetime.timedelta(hours=7))).date()
+        else:
+            base_dt = datetime.datetime.now(datetime.timezone(datetime.timedelta(hours=7))).date()
+        cutoff_14d = (base_dt - datetime.timedelta(days=14)).isoformat()
+
         incomes = [
             dict(r)
             for r in conn.execute(
                 "SELECT id, date, amount, category, description FROM transactions "
-                "WHERE type = 'income' AND category != 'Refund / Excluded' "
-                "ORDER BY id DESC LIMIT 30"
+                "WHERE type = 'income' AND category != 'Refund / Excluded' AND date >= ? "
+                "ORDER BY date DESC, id DESC LIMIT 30",
+                (cutoff_14d,),
             ).fetchall()
         ]
         expenses = [
             dict(r)
             for r in conn.execute(
                 "SELECT id, date, amount, category, description FROM transactions "
-                "WHERE type = 'expense' ORDER BY id DESC LIMIT 60"
+                "WHERE type = 'expense' AND date >= ? ORDER BY date DESC, id DESC LIMIT 60",
+                (cutoff_14d,),
             ).fetchall()
         ]
+        already_refunded = [
+            dict(r)
+            for r in conn.execute(
+                "SELECT id, date, amount FROM transactions "
+                "WHERE type = 'income' AND category = 'Refund / Excluded' AND date >= ? "
+                "ORDER BY date DESC, id DESC LIMIT 60",
+                (cutoff_14d,),
+            ).fetchall()
+        ]
+        used_expense_ids = set()
+        for rf in already_refunded:
+            rf_amt = float(rf.get("amount") or 0)
+            for exp in expenses:
+                if exp["id"] not in used_expense_ids and abs(float(exp.get("amount") or 0) - rf_amt) < 1 and str(exp.get("date") or "") <= str(rf.get("date") or ""):
+                    used_expense_ids.add(exp["id"])
+                    break
+
         for inc in incomes:
             inc_amt = float(inc.get("amount") or 0)
             if inc_amt <= 0 or inc_amt > 500000:
@@ -279,7 +339,10 @@ def detect_balance_drift_and_refund_pairs(conn: Any, today_iso: str = "") -> Dic
             if not is_refund_hint:
                 continue
             for exp in expenses:
+                if exp["id"] in used_expense_ids:
+                    continue
                 if abs(float(exp.get("amount") or 0) - inc_amt) < 1 and str(exp.get("date") or "") <= str(inc.get("date") or ""):
+                    used_expense_ids.add(exp["id"])
                     unpaired_refunds.append({
                         "income_id": inc["id"],
                         "expense_id": exp["id"],

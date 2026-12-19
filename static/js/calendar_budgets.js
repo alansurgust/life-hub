@@ -1566,8 +1566,8 @@ function _applyThemeToggleDom() {
   const isDark = document.documentElement.classList.toggle('warm-dark');
   localStorage.setItem('lh_theme', isDark ? 'warm-dark' : 'light');
   _syncThemeColorMeta(isDark);
-  const btn = document.getElementById('themeToggleBtn');
-  if (btn) btn.textContent = isDark ? '☀️' : '🌙';
+  const legacyBtn = document.getElementById('themeToggleBtn');
+  if (legacyBtn) legacyBtn.textContent = isDark ? '☀️' : '🌙';
   _syncSettingsThemeButton(isDark);
   window.dispatchEvent(new CustomEvent('lh:themechange', { detail: { isDark } }));
 }
@@ -1575,7 +1575,7 @@ function _applyThemeToggleDom() {
 function toggleWarmDarkMode(ev) {
   let x = window.innerWidth - 36;
   let y = 28;
-  const btn = document.getElementById('themeToggleBtn');
+  const btn = document.getElementById('settingsThemeToggleBtn') || document.getElementById('themeToggleBtn');
   if (ev && typeof ev.clientX === 'number' && ev.clientX > 0) {
     x = ev.clientX;
     y = ev.clientY;
@@ -1600,7 +1600,7 @@ function toggleWarmDarkMode(ev) {
 document.addEventListener('DOMContentLoaded', () => {
   const isDark = document.documentElement.classList.contains('warm-dark');
   _syncThemeColorMeta(isDark);
-  const btn = document.getElementById('themeToggleBtn');
-  if (btn) btn.textContent = isDark ? '☀️' : '🌙';
+  const legacyBtn = document.getElementById('themeToggleBtn');
+  if (legacyBtn) legacyBtn.textContent = isDark ? '☀️' : '🌙';
   _syncSettingsThemeButton(isDark);
 });

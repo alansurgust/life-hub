@@ -101,6 +101,25 @@ let realtimeWs = null;
 let wsReconnectTimeout = null;
 let wsReconnectDelay = 1500;
 let _wsReloadDebounceTimer = null;
+let _wsVisibilityBound = false;
+
+function _scheduleWsReconnect() {
+  if (wsReconnectTimeout) clearTimeout(wsReconnectTimeout);
+  if (typeof document !== 'undefined' && document.hidden) return;
+  wsReconnectTimeout = setTimeout(initRealtimeSync, wsReconnectDelay);
+  wsReconnectDelay = Math.min(wsReconnectDelay * 1.5, 10000);
+}
+
+function _ensureWsVisibilityListener() {
+  if (_wsVisibilityBound || typeof document === 'undefined') return;
+  _wsVisibilityBound = true;
+  document.addEventListener('visibilitychange', () => {
+    if (!document.hidden && (!realtimeWs || realtimeWs.readyState === WebSocket.CLOSED)) {
+      wsReconnectDelay = 1500;
+      initRealtimeSync();
+    }
+  });
+}
 
 function _shouldReloadForSyncMsg(msg) {
   const activeTab = (typeof lifeState !== 'undefined' && lifeState.currentTab) ? lifeState.currentTab : 'dashboard';
@@ -140,6 +159,10 @@ function getRealtimeWsUrl() {
 }
 
 function initRealtimeSync() {
+  _ensureWsVisibilityListener();
+  if (typeof document !== 'undefined' && document.hidden) {
+    return;
+  }
   if (realtimeWs && (realtimeWs.readyState === WebSocket.OPEN || realtimeWs.readyState === WebSocket.CONNECTING)) {
     return;
   }
@@ -179,9 +202,7 @@ function initRealtimeSync() {
     };
 
     realtimeWs.onclose = () => {
-      if (wsReconnectTimeout) clearTimeout(wsReconnectTimeout);
-      wsReconnectTimeout = setTimeout(initRealtimeSync, wsReconnectDelay);
-      wsReconnectDelay = Math.min(wsReconnectDelay * 1.5, 10000);
+      _scheduleWsReconnect();
     };
 
     realtimeWs.onerror = () => {
@@ -189,6 +210,7 @@ function initRealtimeSync() {
     };
   } catch (err) {
     console.debug('WebSocket connection failed:', err);
+    _scheduleWsReconnect();
   }
 }
 

@@ -4,6 +4,7 @@ import logging
 import os
 import re
 import sqlite3
+import threading
 import time
 from typing import Any, Dict, List, Optional, Tuple
 
@@ -25,14 +26,24 @@ _MAX_CACHE_ENTRIES = 1000
 _TRAFFIC_THROTTLE_CACHE: OrderedDict = OrderedDict()
 _ROAD_NAME_CACHE: OrderedDict = OrderedDict()
 _ROUTE_TRAFFIC_CACHE: OrderedDict = OrderedDict()
+_CACHE_LOCK = threading.Lock()
 ROUTE_CACHE_TTL_SEC = 240.0
 
 
+def _cache_get(cache: OrderedDict, key: Any, default: Any = None) -> Any:
+    with _CACHE_LOCK:
+        if key not in cache:
+            return default
+        cache.move_to_end(key)
+        return cache[key]
+
+
 def _cache_put(cache: OrderedDict, key: Any, val: Any, maxsize: int = _MAX_CACHE_ENTRIES) -> None:
-    cache[key] = val
-    cache.move_to_end(key)
-    while len(cache) > maxsize:
-        cache.popitem(last=False)
+    with _CACHE_LOCK:
+        cache[key] = val
+        cache.move_to_end(key)
+        while len(cache) > maxsize:
+            cache.popitem(last=False)
 
 DIRECTION_LABELS: Dict[str, str] = {
     "home_to_hust": "Home -> HUST",
@@ -137,7 +148,7 @@ def query_route_traffic(
         bool(tomtom_key),
     )
     now_mono = time.monotonic()
-    cached = _ROUTE_TRAFFIC_CACHE.get(cache_key)
+    cached = _cache_get(_ROUTE_TRAFFIC_CACHE, cache_key)
     if cached and (now_mono - cached[0]) <= ROUTE_CACHE_TTL_SEC:
         return dict(cached[1])
 
@@ -219,9 +230,9 @@ def query_route_traffic(
 
 def _reverse_road_name(lat: float, lon: float, conn: Any = None) -> str:
     key = (round(lat, 4), round(lon, 4))
-    if key in _ROAD_NAME_CACHE:
-        _ROAD_NAME_CACHE.move_to_end(key)
-        return str(_ROAD_NAME_CACHE[key])
+    cached_road = _cache_get(_ROAD_NAME_CACHE, key)
+    if cached_road is not None:
+        return str(cached_road)
 
     lat_k, lon_k = f"{key[0]:.4f}", f"{key[1]:.4f}"
     if conn is not None:
@@ -258,6 +269,7 @@ def _reverse_road_name(lat: float, lon: float, conn: Any = None) -> str:
                             "INSERT OR REPLACE INTO reverse_geocode_cache (lat_key, lon_key, place_name, updated_at) VALUES (?, ?, ?, CURRENT_TIMESTAMP)",
                             (lat_k, lon_k, label),
                         )
+                        conn.commit()
                     except Exception:
                         pass
     except Exception:
@@ -331,18 +343,24 @@ def auto_close_stale_trips(conn, now_vn: Optional[datetime.datetime] = None) -> 
     closed = 0
     for r in rows:
         st = str(r["status"])
-        if st == "walking" and int(r["alight_tst"] or 0) > 0 and (now_tst - int(r["alight_tst"])) > 45 * 60:
-            conn.execute(
-                "UPDATE commute_sessions SET status = 'completed', notes = 'auto_closed_walk_timeout', updated_at = CURRENT_TIMESTAMP WHERE id = ?",
-                (r["id"],),
-            )
-            closed += 1
-        elif st == "on_bus" and int(r["board_tst"] or 0) > 0 and (now_tst - int(r["board_tst"])) > 180 * 60:
-            conn.execute(
-                "UPDATE commute_sessions SET status = 'cancelled', notes = 'auto_closed_bus_timeout', updated_at = CURRENT_TIMESTAMP WHERE id = ?",
-                (r["id"],),
-            )
-            closed += 1
+        a_tst = int(r["alight_tst"] or 0)
+        b_tst = int(r["board_tst"] or 0)
+        if st == "walking":
+            ref_tst = a_tst if a_tst > 0 else b_tst
+            timeout_sec = 45 * 60 if a_tst > 0 else 180 * 60
+            if ref_tst <= 0 or (now_tst - ref_tst) > timeout_sec:
+                conn.execute(
+                    "UPDATE commute_sessions SET status = 'completed', notes = 'auto_closed_walk_timeout', updated_at = CURRENT_TIMESTAMP WHERE id = ?",
+                    (r["id"],),
+                )
+                closed += 1
+        elif st == "on_bus":
+            if b_tst <= 0 or (now_tst - b_tst) > 180 * 60:
+                conn.execute(
+                    "UPDATE commute_sessions SET status = 'cancelled', notes = 'auto_closed_bus_timeout', updated_at = CURRENT_TIMESTAMP WHERE id = ?",
+                    (r["id"],),
+                )
+                closed += 1
     if closed:
         conn.commit()
     return closed
@@ -696,14 +714,17 @@ def alight_bus_trip(conn, now_vn: Optional[datetime.datetime] = None) -> Dict[st
     lbl = _direction_label(direction)
     dest_name = "HUST" if direction == "home_to_hust" else "nhà"
     if dist_to_dest > 2000.0:
+        prev_notes = str(sess.get("notes") or "").strip()
+        transfer_tag = f"transfer:{alight_place}" if alight_place else "transfer"
+        new_notes = f"{prev_notes};{transfer_tag}".strip(";")
         conn.execute(
             """
             UPDATE commute_sessions
-            SET arrive_place = ?,
+            SET notes = ?,
                 updated_at = CURRENT_TIMESTAMP
             WHERE id = ?
             """,
-            (alight_place, session_id),
+            (new_notes, session_id),
         )
         conn.commit()
         bp_txt = str(sess.get("board_place") or "Điểm A")
@@ -804,7 +825,7 @@ def process_location_point_for_commute(
 
         delay_min = 0.0
         map_eta = 0.0
-        last_q = _TRAFFIC_THROTTLE_CACHE.get(session_id, 0.0)
+        last_q = float(_cache_get(_TRAFFIC_THROTTLE_CACHE, session_id, 0.0) or 0.0)
         if dest and (tst - last_q) >= 180:
             _cache_put(_TRAFFIC_THROTTLE_CACHE, session_id, float(tst))
             t_res = query_route_traffic(lat, lon, float(dest["lat"]), float(dest["lon"]), mode="bus", tomtom_key=_get_tomtom_api_key(conn))
@@ -969,13 +990,20 @@ def compute_commute_eta(
     """Compute live or historical predictive ETA for bus + walking commute."""
     now = _now_vn(now_vn)
     places = _ensure_default_places(conn)
-    active = conn.execute(
-        "SELECT * FROM commute_sessions WHERE status IN ('on_bus', 'walking') ORDER BY id DESC LIMIT 1"
-    ).fetchone()
-
-    latest_pt = conn.execute(
-        "SELECT tst, lat, lon, vel, time FROM location_points ORDER BY tst DESC LIMIT 1"
-    ).fetchone()
+    if hasattr(conn, "execute_batch_results"):
+        r_act, r_pt = conn.execute_batch_results([
+            ("SELECT * FROM commute_sessions WHERE status IN ('on_bus', 'walking') ORDER BY id DESC LIMIT 1", ()),
+            ("SELECT tst, lat, lon, vel, time FROM location_points ORDER BY tst DESC LIMIT 1", ()),
+        ])
+        active = r_act[0] if r_act else None
+        latest_pt = r_pt[0] if r_pt else None
+    else:
+        active = conn.execute(
+            "SELECT * FROM commute_sessions WHERE status IN ('on_bus', 'walking') ORDER BY id DESC LIMIT 1"
+        ).fetchone()
+        latest_pt = conn.execute(
+            "SELECT tst, lat, lon, vel, time FROM location_points ORDER BY tst DESC LIMIT 1"
+        ).fetchone()
     cur_lat = float(latest_pt["lat"]) if latest_pt else 0.0
     cur_lon = float(latest_pt["lon"]) if latest_pt else 0.0
     cur_vel = float(latest_pt["vel"] or 0.0) if latest_pt else 0.0
@@ -983,19 +1011,27 @@ def compute_commute_eta(
     direction = target_direction or (str(active["direction"]) if active else _detect_direction(cur_lat, cur_lon, places, now))
     dest = _get_destination_place(places, direction)
 
-    learned_alight = conn.execute(
-        "SELECT lat, lon, avg_walk_m, avg_walk_min FROM commute_stops WHERE direction = ? AND stop_type = 'alight' LIMIT 1",
-        (direction,),
-    ).fetchone()
-
-    hist_rows = [
-        dict(r)
-        for r in conn.execute(
-            "SELECT bus_duration_min, walk_duration_min, walk_distance_m, total_duration_min, jam_minutes, day_of_week, hour_slot "
-            "FROM commute_sessions WHERE direction = ? AND status = 'completed' ORDER BY id DESC LIMIT 60",
+    if hasattr(conn, "execute_batch_results"):
+        r_al, r_hist = conn.execute_batch_results([
+            ("SELECT lat, lon, avg_walk_m, avg_walk_min FROM commute_stops WHERE direction = ? AND stop_type = 'alight' LIMIT 1", (direction,)),
+            ("SELECT bus_duration_min, walk_duration_min, walk_distance_m, total_duration_min, jam_minutes, day_of_week, hour_slot FROM commute_sessions WHERE direction = ? AND status = 'completed' ORDER BY id DESC LIMIT 60", (direction,)),
+        ])
+        learned_alight = r_al[0] if r_al else None
+        hist_rows = [dict(r) for r in r_hist]
+    else:
+        learned_alight = conn.execute(
+            "SELECT lat, lon, avg_walk_m, avg_walk_min FROM commute_stops WHERE direction = ? AND stop_type = 'alight' LIMIT 1",
             (direction,),
-        ).fetchall()
-    ]
+        ).fetchone()
+
+        hist_rows = [
+            dict(r)
+            for r in conn.execute(
+                "SELECT bus_duration_min, walk_duration_min, walk_distance_m, total_duration_min, jam_minutes, day_of_week, hour_slot "
+                "FROM commute_sessions WHERE direction = ? AND status = 'completed' ORDER BY id DESC LIMIT 60",
+                (direction,),
+            ).fetchall()
+        ]
     hist_cnt = len(hist_rows)
     avg_total = round(sum(float(r["total_duration_min"] or 0) for r in hist_rows) / hist_cnt, 1) if hist_cnt else 0.0
     avg_bus = round(sum(float(r["bus_duration_min"] or 0) for r in hist_rows) / hist_cnt, 1) if hist_cnt else 0.0
@@ -1014,7 +1050,8 @@ def compute_commute_eta(
         except Exception:
             slot_h = now.hour
         same_day_type = (int(r.get("day_of_week") or 0) < 5) == is_cur_weekday
-        hour_diff = abs(slot_h - now.hour)
+        raw_hour_diff = abs(slot_h - now.hour)
+        hour_diff = min(raw_hour_diff, 24 - raw_hour_diff)
         if same_day_type and hour_diff <= 1.5:
             w = 3.0
             matched_slot_trips += 1

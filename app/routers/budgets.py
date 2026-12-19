@@ -4,6 +4,7 @@ import calendar
 import datetime
 import json
 import logging
+import math
 import re
 from typing import Any, Dict, List, Optional, Tuple
 
@@ -26,7 +27,7 @@ class BudgetUpdatePayload(BaseModel):
     monthly_limit: float
 
 
-def compute_budgets_for_month(conn, month_iso: str) -> List[Dict[str, Any]]:
+def _compute_budgets_and_spent(conn, month_iso: str) -> Tuple[List[Dict[str, Any]], Dict[str, float]]:
     c = conn.cursor()
     c.execute("SELECT category, monthly_limit FROM category_budgets")
     limits_map = {r["category"]: float(r["monthly_limit"] or 0) for r in c.fetchall()}
@@ -68,6 +69,11 @@ def compute_budgets_for_month(conn, month_iso: str) -> List[Dict[str, Any]]:
             "pct": pct,
             "status": status,
         })
+    return items, spent_map
+
+
+def compute_budgets_for_month(conn, month_iso: str) -> List[Dict[str, Any]]:
+    items, _ = _compute_budgets_and_spent(conn, month_iso)
     return items
 
 
@@ -105,10 +111,12 @@ def _compute_month_spend_totals(conn, month_iso: str, items: List[Dict[str, Any]
 @router.get("/api/budgets")
 def get_budgets(month: Optional[str] = Query(None)):
     month_iso = (month or "").strip() or _get_vn_today().strftime("%Y-%m")
+    if not re.match(r"^\d{4}-(0[1-9]|1[0-2])$", month_iso):
+        raise HTTPException(status_code=400, detail="Invalid month format; expected YYYY-MM")
     conn = get_db_connection()
     try:
-        items = compute_budgets_for_month(conn, month_iso)
-        totals = _compute_month_spend_totals(conn, month_iso, items)
+        items, spent_map = _compute_budgets_and_spent(conn, month_iso)
+        totals = _compute_month_spend_totals(conn, month_iso, items, spent_map=spent_map)
         total_limit = sum(x["monthly_limit"] for x in items if x["monthly_limit"] > 0)
         return {
             "month": month_iso,
@@ -136,6 +144,8 @@ def upsert_budget(category: str, payload: BudgetUpdatePayload):
         raise HTTPException(status_code=400, detail=f"Invalid expense category: {cat_name}")
 
     limit_val = float(payload.monthly_limit or 0)
+    if not math.isfinite(limit_val) or limit_val < 0:
+        raise HTTPException(status_code=400, detail="monthly_limit must be a finite non-negative number")
     conn = get_db_connection()
     try:
         c = conn.cursor()
@@ -161,7 +171,7 @@ def upsert_budget(category: str, payload: BudgetUpdatePayload):
         "event": "data_changed",
         "tab": "finance",
         "action": "budget_update",
-        "timestamp": datetime.datetime.now().isoformat(),
+        "timestamp": datetime.datetime.now(VN_TZ).isoformat(),
     })
     return {"status": "success", "category": cat_name, "monthly_limit": round(max(0.0, limit_val))}
 
@@ -258,8 +268,8 @@ def compute_monthly_forecast(conn, month_iso: Optional[str] = None) -> Dict[str,
     else:
         days_elapsed = days_in_month
 
-    budgets = compute_budgets_for_month(conn, target_month)
-    totals = _compute_month_spend_totals(conn, target_month, budgets)
+    budgets, spent_map = _compute_budgets_and_spent(conn, target_month)
+    totals = _compute_month_spend_totals(conn, target_month, budgets, spent_map=spent_map)
     net_spent = float(totals["net_spent"])
     daily_burn = net_spent / days_elapsed
     projected_expense = round(daily_burn * days_in_month)

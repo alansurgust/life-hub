@@ -56,7 +56,8 @@
       .replace(/&/g, '&amp;')
       .replace(/</g, '&lt;')
       .replace(/>/g, '&gt;')
-      .replace(/"/g, '&quot;');
+      .replace(/"/g, '&quot;')
+      .replace(/'/g, '&#39;');
   }
 
   function formatDurationVi(totalMin) {
@@ -275,8 +276,8 @@
           .map((d) => {
             const pct = Math.min(100, Math.round((Number(d.km || 0) / maxKm) * 100));
             return `
-              <button type="button" onclick="loadRoutesDay('${d.date}')" class="w-full text-left flex items-center gap-3 p-1.5 rounded-lg hover:bg-[#F2E4DC]/50 transition cursor-pointer">
-                <span class="w-20 font-mono text-[11px] font-semibold text-[#352116] shrink-0">${d.date.slice(5)}</span>
+              <button type="button" data-route-date="${escapeHtml(d.date)}" onclick="loadRoutesDay(this.getAttribute('data-route-date'))" class="w-full text-left flex items-center gap-3 p-1.5 rounded-lg hover:bg-[#F2E4DC]/50 transition cursor-pointer">
+                <span class="w-20 font-mono text-[11px] font-semibold text-[#352116] shrink-0">${escapeHtml(String(d.date || '').slice(5))}</span>
                 <div class="flex-1 h-2 rounded-full bg-[#F2E4DC] overflow-hidden">
                   <div class="h-full rounded-full bg-[#3E5247]" style="width:${pct}%"></div>
                 </div>
@@ -319,8 +320,8 @@
             <div class="text-[11px] text-[#6F7C6B]">${Number(p.lat).toFixed(4)}, ${Number(p.lon).toFixed(4)} • Bán kính ${p.radius_m || 150} m</div>
           </div>
           <div class="flex items-center gap-2 shrink-0">
-            <button type="button" onclick="editSavedPlaceRadius('${escapeHtml(p.name).replace(/'/g, "\\'")}', ${p.lat}, ${p.lon}, ${p.radius_m || 150})" class="text-[11px] font-semibold text-[#3E5247] hover:underline cursor-pointer">Sửa bán kính</button>
-            <button type="button" onclick="deleteSavedPlace(${p.id}, '${escapeHtml(p.name).replace(/'/g, "\\'")}')" class="text-[11px] font-semibold text-[#A04030] hover:underline cursor-pointer">Xóa</button>
+            <button type="button" data-place-name="${escapeHtml(p.name)}" data-lat="${Number(p.lat)}" data-lon="${Number(p.lon)}" data-radius="${Number(p.radius_m || 150)}" onclick="editSavedPlaceRadius(this.getAttribute('data-place-name'), Number(this.getAttribute('data-lat')), Number(this.getAttribute('data-lon')), Number(this.getAttribute('data-radius')))" class="text-[11px] font-semibold text-[#3E5247] hover:underline cursor-pointer">Sửa bán kính</button>
+            <button type="button" data-place-id="${Number(p.id)}" data-place-name="${escapeHtml(p.name)}" onclick="deleteSavedPlace(Number(this.getAttribute('data-place-id')), this.getAttribute('data-place-name'))" class="text-[11px] font-semibold text-[#A04030] hover:underline cursor-pointer">Xóa</button>
           </div>
         </div>
       `)

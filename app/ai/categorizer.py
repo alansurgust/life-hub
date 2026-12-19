@@ -69,7 +69,8 @@ VIETNAMESE_PATTERNS: List[Tuple[str, str, float]] = [
 
     # 9. Income
     (r'(luong|lương|salary|payroll|tra luong|trả lương|thuong|thưởng|bonus|hoa hong|hoa hồng|commission)', 'Salary & Income', 0.98),
-    (r'(hoan tien|hoàn tiền|cashback|lai tien gui|lãi tiền gửi|lai tiet kiem)', 'Other', 0.92),
+    (r'(hoan tien|hoàn tiền|cashback|refund)', 'Refund / Excluded', 0.94),
+    (r'(lai tien gui|lãi tiền gửi|lai tiet kiem)', 'Other', 0.92),
 ]
 
 def load_user_rules() -> Dict[str, str]:

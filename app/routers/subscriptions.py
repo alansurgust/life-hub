@@ -1,5 +1,6 @@
 import calendar
 import datetime
+import math
 import re
 from typing import Any, Dict, List, Optional
 
@@ -10,10 +11,21 @@ from app.database import get_db_connection
 
 router = APIRouter()
 VN_TZ = datetime.timezone(datetime.timedelta(hours=7))
+VALID_CYCLES = {"monthly", "yearly", "quarterly", "weekly"}
+VALID_SUB_STATUSES = {"active", "paused", "cancelled"}
 
 
 def _get_vn_today() -> datetime.date:
     return datetime.datetime.now(VN_TZ).date()
+
+
+def _validate_iso_date(val: str, field_name: str) -> str:
+    d_str = (val or "").strip()[:10]
+    try:
+        datetime.date.fromisoformat(d_str)
+    except Exception:
+        raise HTTPException(status_code=400, detail=f"Invalid {field_name}; expected YYYY-MM-DD")
+    return d_str
 
 
 class SubscriptionPayload(BaseModel):
@@ -267,6 +279,27 @@ def find_subscription_renewal_candidates(conn, inserted_txs: List[Dict[str, Any]
     candidates: List[Dict[str, Any]] = []
     candidate_by_sub: Dict[int, Dict[str, Any]] = {}
 
+    tx_dates = []
+    for tx in grouped_txs:
+        d_s = str(tx.get("date") or "")[:10]
+        if len(d_s) == 10:
+            tx_dates.append(d_s)
+    ren_by_sub_date: Dict[tuple, Dict[str, Any]] = {}
+    if tx_dates:
+        try:
+            min_d, max_d = min(tx_dates), max(tx_dates)
+            ren_rows = c.execute(
+                "SELECT subscription_id, renewed_date, id, amount, tx_id "
+                "FROM subscription_renewals WHERE renewed_date >= ? AND renewed_date <= ? ORDER BY id DESC",
+                (min_d, max_d),
+            ).fetchall()
+            for rr in ren_rows:
+                rkey = (int(rr["subscription_id"]), str(rr["renewed_date"])[:10])
+                if rkey not in ren_by_sub_date:
+                    ren_by_sub_date[rkey] = dict(rr)
+        except Exception:
+            ren_by_sub_date = {}
+
     for tx in grouped_txs:
         tx_amt = float(tx.get("amount") or 0)
         tx_date_str = str(tx.get("date") or "")[:10]
@@ -288,14 +321,7 @@ def find_subscription_renewal_candidates(conn, inserted_txs: List[Dict[str, Any]
             except Exception:
                 continue
 
-            existing_ren = None
-            try:
-                existing_ren = c.execute(
-                    "SELECT id, amount, tx_id FROM subscription_renewals WHERE subscription_id = ? AND renewed_date = ? ORDER BY id DESC LIMIT 1",
-                    (sid, tx_date_str),
-                ).fetchone()
-            except Exception:
-                existing_ren = None
+            existing_ren = ren_by_sub_date.get((sid, tx_date_str))
 
             # If user already renewed today (e.g. confirmed base charge), allow matching a distinct split same-day fee
             is_same_day_after_confirm = (str(sub.get("start_date") or "")[:10] == tx_date_str) and (existing_ren is not None)
@@ -460,22 +486,24 @@ def auto_match_and_renew_subscriptions(conn, inserted_txs: List[Dict[str, Any]])
 @router.get("/api/subscriptions")
 def get_subscriptions():
     conn = get_db_connection()
-    c = conn.cursor()
-    c.execute("SELECT * FROM subscriptions ORDER BY end_date ASC, id DESC")
-    items = [dict(r) for r in c.fetchall()]
-    renewals_by_sub: Dict[int, List[Dict[str, Any]]] = {}
     try:
-        ren_rows = c.execute(
-            "SELECT id, subscription_id, renewed_date, amount, tx_id, note, source FROM subscription_renewals ORDER BY renewed_date DESC, id DESC"
-        ).fetchall()
-        for rr in ren_rows:
-            rd = dict(rr)
-            renewals_by_sub.setdefault(int(rd["subscription_id"]), []).append(rd)
-    except Exception:
-        pass
-    for item in items:
-        item["renewals"] = renewals_by_sub.get(int(item["id"]), [])
-    conn.close()
+        c = conn.cursor()
+        c.execute("SELECT * FROM subscriptions ORDER BY end_date ASC, id DESC")
+        items = [dict(r) for r in c.fetchall()]
+        renewals_by_sub: Dict[int, List[Dict[str, Any]]] = {}
+        try:
+            ren_rows = c.execute(
+                "SELECT id, subscription_id, renewed_date, amount, tx_id, note, source FROM subscription_renewals ORDER BY renewed_date DESC, id DESC"
+            ).fetchall()
+            for rr in ren_rows:
+                rd = dict(rr)
+                renewals_by_sub.setdefault(int(rd["subscription_id"]), []).append(rd)
+        except Exception:
+            pass
+        for item in items:
+            item["renewals"] = renewals_by_sub.get(int(item["id"]), [])
+    finally:
+        conn.close()
 
     today = _get_vn_today()
     active_items = [x for x in items if (x.get("status") or "active") == "active"]
@@ -512,76 +540,111 @@ def get_subscriptions():
 
 @router.post("/api/subscriptions")
 def create_subscription(payload: SubscriptionPayload):
+    name = (payload.name or "").strip()
+    if not name:
+        raise HTTPException(status_code=400, detail="Subscription name is required")
+    amt = float(payload.amount)
+    if not math.isfinite(amt) or amt <= 0:
+        raise HTTPException(status_code=400, detail="Subscription amount must be positive")
+    cyc = (payload.billing_cycle or "monthly").strip().lower()
+    if cyc not in VALID_CYCLES:
+        raise HTTPException(status_code=400, detail="Invalid billing_cycle; expected monthly, yearly, quarterly, or weekly")
+    st_date = _validate_iso_date(payload.start_date, "start_date")
+    en_date = _validate_iso_date(payload.end_date, "end_date")
+    sub_status = (payload.status or "active").strip().lower()
+    if sub_status not in VALID_SUB_STATUSES:
+        raise HTTPException(status_code=400, detail="Invalid status; expected active, paused, or cancelled")
+
     conn = get_db_connection()
-    c = conn.cursor()
-    uid = f"{payload.name.strip()}||{payload.start_date.strip()}"
-    c.execute("DELETE FROM deleted_records WHERE table_name = 'subscriptions' AND record_uid = ?", (uid,))
-    c.execute(
-        """
-        INSERT INTO subscriptions (name, amount, billing_cycle, start_date, end_date, category, status, notes, updated_at)
-        VALUES (?, ?, ?, ?, ?, ?, ?, ?, CURRENT_TIMESTAMP)
-        """,
-        (
-            payload.name.strip(),
-            float(payload.amount),
-            payload.billing_cycle.strip() or "monthly",
-            payload.start_date.strip(),
-            payload.end_date.strip(),
-            payload.category.strip() or "Bills & Utilities",
-            payload.status.strip() or "active",
-            payload.notes.strip(),
-        ),
-    )
-    new_id = c.lastrowid
-    conn.commit()
-    row = dict(c.execute("SELECT * FROM subscriptions WHERE id = ?", (new_id,)).fetchone())
-    conn.close()
+    try:
+        c = conn.cursor()
+        uid = f"{name}||{st_date}"
+        c.execute("DELETE FROM deleted_records WHERE table_name = 'subscriptions' AND record_uid = ?", (uid,))
+        c.execute(
+            """
+            INSERT INTO subscriptions (name, amount, billing_cycle, start_date, end_date, category, status, notes, updated_at)
+            VALUES (?, ?, ?, ?, ?, ?, ?, ?, CURRENT_TIMESTAMP)
+            """,
+            (
+                name,
+                amt,
+                cyc,
+                st_date,
+                en_date,
+                payload.category.strip() or "Bills & Utilities",
+                sub_status,
+                payload.notes.strip(),
+            ),
+        )
+        new_id = c.lastrowid
+        conn.commit()
+        row = dict(c.execute("SELECT * FROM subscriptions WHERE id = ?", (new_id,)).fetchone())
+    finally:
+        conn.close()
     from app.main import sync_manager
-    sync_manager.broadcast({"event": "data_changed", "tab": "subscriptions", "action": "create", "id": new_id, "timestamp": datetime.datetime.now().isoformat()})
+    sync_manager.broadcast({"event": "data_changed", "tab": "subscriptions", "action": "create", "id": new_id, "timestamp": datetime.datetime.now(VN_TZ).isoformat()})
     return {"status": "success", "item": row}
 
 
 @router.put("/api/subscriptions/{sub_id}")
 def update_subscription(sub_id: int, payload: SubscriptionPayload):
+    name = (payload.name or "").strip()
+    if not name:
+        raise HTTPException(status_code=400, detail="Subscription name is required")
+    amt = float(payload.amount)
+    if not math.isfinite(amt) or amt <= 0:
+        raise HTTPException(status_code=400, detail="Subscription amount must be positive")
+    cyc = (payload.billing_cycle or "monthly").strip().lower()
+    if cyc not in VALID_CYCLES:
+        raise HTTPException(status_code=400, detail="Invalid billing_cycle; expected monthly, yearly, quarterly, or weekly")
+    st_date = _validate_iso_date(payload.start_date, "start_date")
+    en_date = _validate_iso_date(payload.end_date, "end_date")
+    sub_status = (payload.status or "active").strip().lower()
+    if sub_status not in VALID_SUB_STATUSES:
+        raise HTTPException(status_code=400, detail="Invalid status; expected active, paused, or cancelled")
+
     conn = get_db_connection()
-    c = conn.cursor()
-    c.execute("SELECT id FROM subscriptions WHERE id = ?", (sub_id,))
-    if not c.fetchone():
+    try:
+        c = conn.cursor()
+        c.execute("SELECT id FROM subscriptions WHERE id = ?", (sub_id,))
+        if not c.fetchone():
+            raise HTTPException(status_code=404, detail="Subscription not found")
+        c.execute(
+            """
+            UPDATE subscriptions SET
+                name = ?, amount = ?, billing_cycle = ?, start_date = ?, end_date = ?,
+                category = ?, status = ?, notes = ?, updated_at = CURRENT_TIMESTAMP
+            WHERE id = ?
+            """,
+            (
+                name,
+                amt,
+                cyc,
+                st_date,
+                en_date,
+                payload.category.strip() or "Bills & Utilities",
+                sub_status,
+                payload.notes.strip(),
+                sub_id,
+            ),
+        )
+        conn.commit()
+        row = dict(c.execute("SELECT * FROM subscriptions WHERE id = ?", (sub_id,)).fetchone())
+    finally:
         conn.close()
-        raise HTTPException(status_code=404, detail="Subscription not found")
-    c.execute(
-        """
-        UPDATE subscriptions SET
-            name = ?, amount = ?, billing_cycle = ?, start_date = ?, end_date = ?,
-            category = ?, status = ?, notes = ?, updated_at = CURRENT_TIMESTAMP
-        WHERE id = ?
-        """,
-        (
-            payload.name.strip(),
-            float(payload.amount),
-            payload.billing_cycle.strip() or "monthly",
-            payload.start_date.strip(),
-            payload.end_date.strip(),
-            payload.category.strip() or "Bills & Utilities",
-            payload.status.strip() or "active",
-            payload.notes.strip(),
-            sub_id,
-        ),
-    )
-    conn.commit()
-    row = dict(c.execute("SELECT * FROM subscriptions WHERE id = ?", (sub_id,)).fetchone())
-    conn.close()
     from app.main import sync_manager
-    sync_manager.broadcast({"event": "data_changed", "tab": "subscriptions", "action": "update", "id": sub_id, "timestamp": datetime.datetime.now().isoformat()})
+    sync_manager.broadcast({"event": "data_changed", "tab": "subscriptions", "action": "update", "id": sub_id, "timestamp": datetime.datetime.now(VN_TZ).isoformat()})
     return {"status": "success", "item": row}
 
 
 @router.delete("/api/subscriptions/{sub_id}")
 def delete_subscription(sub_id: int):
     conn = get_db_connection()
-    c = conn.cursor()
-    row = c.execute("SELECT name, start_date FROM subscriptions WHERE id = ?", (sub_id,)).fetchone()
-    if row:
+    try:
+        c = conn.cursor()
+        row = c.execute("SELECT name, start_date FROM subscriptions WHERE id = ?", (sub_id,)).fetchone()
+        if not row:
+            raise HTTPException(status_code=404, detail="Subscription not found")
         uid = f"{row['name']}||{row['start_date']}"
         c.execute("INSERT OR REPLACE INTO deleted_records (table_name, record_uid) VALUES ('subscriptions', ?)", (uid,))
         c.execute("DELETE FROM subscriptions WHERE id = ?", (sub_id,))
@@ -589,42 +652,55 @@ def delete_subscription(sub_id: int):
             c.execute("DELETE FROM subscription_renewals WHERE subscription_id = ?", (sub_id,))
         except Exception:
             pass
-    conn.commit()
-    conn.close()
+        conn.commit()
+    finally:
+        conn.close()
     from app.main import sync_manager
-    sync_manager.broadcast({"event": "data_changed", "tab": "subscriptions", "action": "delete", "id": sub_id, "timestamp": datetime.datetime.now().isoformat()})
+    sync_manager.broadcast({"event": "data_changed", "tab": "subscriptions", "action": "delete", "id": sub_id, "timestamp": datetime.datetime.now(VN_TZ).isoformat()})
     return {"status": "success"}
 
 
 @router.post("/api/subscriptions/{sub_id}/renew")
 def renew_subscription_endpoint(sub_id: int, payload: SubscriptionRenewPayload):
+    if payload.amount is not None:
+        if not math.isfinite(payload.amount) or payload.amount <= 0:
+            raise HTTPException(status_code=400, detail="Renewal amount must be positive")
+    r_date = _validate_iso_date(payload.renewed_date, "renewed_date") if payload.renewed_date else _get_vn_today().isoformat()
+
     conn = get_db_connection()
     try:
         result = confirm_subscription_renewal(
             conn,
             sub_id,
-            renewed_date=payload.renewed_date or _get_vn_today().isoformat(),
+            renewed_date=r_date,
             amount=payload.amount,
             tx_id=payload.tx_id,
             note=payload.note,
             source="manual",
         )
         conn.commit()
-    except ValueError:
+    except ValueError as ve:
+        if "not found" in str(ve).lower():
+            raise HTTPException(status_code=404, detail="Subscription not found")
+        raise HTTPException(status_code=400, detail=str(ve))
+    finally:
         conn.close()
-        raise HTTPException(status_code=404, detail="Subscription not found")
-    conn.close()
     from app.main import sync_manager
-    sync_manager.broadcast({"event": "data_changed", "tab": "subscriptions", "action": "renew", "id": sub_id, "timestamp": datetime.datetime.now().isoformat()})
+    sync_manager.broadcast({"event": "data_changed", "tab": "subscriptions", "action": "renew", "id": sub_id, "timestamp": datetime.datetime.now(VN_TZ).isoformat()})
     return {"status": "success", "renewal": result}
 
 
 @router.delete("/api/subscriptions/renewals/{renewal_id}")
 def delete_subscription_renewal(renewal_id: int):
     conn = get_db_connection()
-    conn.execute("DELETE FROM subscription_renewals WHERE id = ?", (renewal_id,))
-    conn.commit()
-    conn.close()
+    try:
+        row = conn.execute("SELECT id FROM subscription_renewals WHERE id = ?", (renewal_id,)).fetchone()
+        if not row:
+            raise HTTPException(status_code=404, detail="Renewal record not found")
+        conn.execute("DELETE FROM subscription_renewals WHERE id = ?", (renewal_id,))
+        conn.commit()
+    finally:
+        conn.close()
     from app.main import sync_manager
-    sync_manager.broadcast({"event": "data_changed", "tab": "subscriptions", "action": "delete_renewal", "id": renewal_id, "timestamp": datetime.datetime.now().isoformat()})
+    sync_manager.broadcast({"event": "data_changed", "tab": "subscriptions", "action": "delete_renewal", "id": renewal_id, "timestamp": datetime.datetime.now(VN_TZ).isoformat()})
     return {"status": "success"}

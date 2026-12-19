@@ -221,7 +221,7 @@ def import_extra_sync_tables(conn: Any, payload: Dict[str, Any]) -> int:
     for smp in payload.get("commute_samples", []) or []:
         src_sid = int(smp.get("session_id") or 0)
         parent_key = session_key_by_src_id.get(src_sid)
-        target_sid = existing_session_id_by_key.get(parent_key, -1) if parent_key else src_sid
+        target_sid = existing_session_id_by_key.get(parent_key, -1) if parent_key else -1
         if target_sid <= 0:
             continue
         s_key = (target_sid, int(smp.get("tst") or 0))
@@ -243,24 +243,33 @@ def import_extra_sync_tables(conn: Any, payload: Dict[str, Any]) -> int:
             ),
         ))
 
-    # 5. telegram_reminders (dedup by chat_id + remind_at_tst + content)
-    existing_rems = set()
+    # 5. telegram_reminders (dedup by chat_id + remind_at_tst + content, and propagate status updates)
+    existing_rems: Dict[Tuple[str, int, str], str] = {}
     try:
-        for r in c.execute("SELECT chat_id, remind_at_tst, content FROM telegram_reminders").fetchall():
-            existing_rems.add((str(r[0] or ""), int(r[1] or 0), str(r[2] or "")))
+        for r in c.execute("SELECT chat_id, remind_at_tst, content, status FROM telegram_reminders").fetchall():
+            existing_rems[(str(r[0] or ""), int(r[1] or 0), str(r[2] or ""))] = str(r[3] or "pending")
     except Exception:
         pass
     for rem in payload.get("telegram_reminders", []) or []:
         r_key = (str(rem.get("chat_id") or ""), int(rem.get("remind_at_tst") or 0), str(rem.get("content") or ""))
-        if not r_key[0] or not r_key[1] or not r_key[2] or r_key in existing_rems:
+        if not r_key[0] or not r_key[1] or not r_key[2]:
             continue
-        existing_rems.add(r_key)
+        rem_status = str(rem.get("status") or "pending")
+        if r_key in existing_rems:
+            if existing_rems[r_key] != rem_status and rem_status in ("sent", "cancelled"):
+                existing_rems[r_key] = rem_status
+                stmts.append((
+                    "UPDATE telegram_reminders SET status = ? WHERE chat_id = ? AND remind_at_tst = ? AND content = ?",
+                    (rem_status, r_key[0], r_key[1], r_key[2]),
+                ))
+            continue
+        existing_rems[r_key] = rem_status
         stmts.append((
             """
             INSERT INTO telegram_reminders (chat_id, content, remind_at_tst, remind_time_str, status)
             VALUES (?, ?, ?, ?, ?)
             """,
-            (r_key[0], r_key[2], r_key[1], str(rem.get("remind_time_str") or ""), str(rem.get("status") or "pending")),
+            (r_key[0], r_key[2], r_key[1], str(rem.get("remind_time_str") or ""), rem_status),
         ))
 
     # 6. statements (dedup by filename + statement_month + total_in + total_out)

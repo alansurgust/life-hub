@@ -75,7 +75,8 @@ def _is_safe_retry_pipeline(requests_list: List[dict]) -> bool:
 
 def _raise_for_turso_error(err_obj: dict) -> None:
     msg = (err_obj or {}).get("message") or "Unknown Turso error"
-    if "constraint" in msg.lower():
+    code = str((err_obj or {}).get("code") or "").upper()
+    if "constraint" in msg.lower() or "CONSTRAINT" in code:
         raise sqlite3.IntegrityError(msg)
     raise sqlite3.OperationalError(msg)
 

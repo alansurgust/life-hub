@@ -4,8 +4,10 @@ from concurrent.futures import ThreadPoolExecutor
 import csv
 import datetime
 import io
+import ipaddress
 import json
 import logging
+from urllib.parse import urlparse
 import xml.etree.ElementTree as ET
 import zipfile
 from typing import Any, Dict, List, Optional, Tuple, Union
@@ -15,6 +17,7 @@ from app.database import get_db_connection
 
 logger = logging.getLogger("life_hub.mifitness")
 VN_TZ = datetime.timezone(datetime.timedelta(hours=7))
+_MAX_UNCOMPRESSED_ZIP_BYTES = 200 * 1024 * 1024
 
 _SPORT_MAP: Dict[str, Tuple[str, str]] = {
     "outdoor_running": ("Run", "Outdoor Run"),
@@ -76,11 +79,30 @@ def _safe_float(val: Any, default: float = 0.0) -> float:
         return default
 
 
+def _is_safe_public_url(url: str) -> bool:
+    try:
+        parsed = urlparse(str(url).strip())
+        if parsed.scheme not in ("http", "https"):
+            return False
+        host = (parsed.hostname or "").strip().lower()
+        if not host or host in ("localhost", "127.0.0.1", "::1") or host.endswith(".local"):
+            return False
+        try:
+            ip = ipaddress.ip_address(host)
+            if ip.is_private or ip.is_loopback or ip.is_link_local or ip.is_reserved or ip.is_multicast:
+                return False
+        except ValueError:
+            pass
+        return True
+    except Exception:
+        return False
+
+
 def _fetch_and_parse_gpx(url: str, max_points: int = 280) -> List[List[float]]:
-    if not url or not str(url).startswith("http"):
+    if not _is_safe_public_url(url):
         return []
     try:
-        r = httpx.get(str(url).strip(), timeout=8.0, follow_redirects=True)
+        r = httpx.get(str(url).strip(), timeout=8.0, follow_redirects=False)
         if r.status_code != 200 or not r.text:
             return []
         root = ET.fromstring(r.text)
@@ -139,6 +161,9 @@ def import_mifitness_zip(
         return daily[d_iso]
 
     with zipfile.ZipFile(src_obj) as zf:
+        total_uncompressed = sum(int(getattr(info, "file_size", 0) or 0) for info in zf.infolist())
+        if total_uncompressed > _MAX_UNCOMPRESSED_ZIP_BYTES:
+            raise ValueError("ZIP archive uncompressed content exceeds 200MB safety limit.")
         fitness_member = _find_member(zf, "_hlth_center_fitness_data.csv")
         agg_member = _find_member(zf, "_hlth_center_aggregated_fitness_data.csv")
         sport_member = _find_member(zf, "_hlth_center_sport_record.csv")
@@ -428,13 +453,16 @@ def import_mifitness_zip(
         exec_chunked_batch(db, stmts, chunk_size=50)
 
     try:
+        sorted_dates = sorted(daily.keys())
         existing_days: Dict[str, Dict[str, Any]] = {}
-        for r in db.execute(
-            "SELECT date, steps, sleep_minutes, bed_time, wake_time, resting_hr, avg_hr, "
-            "active_calories, distance_km, workout_minutes, hr_series, steps_series, calories_series, sleep_stages "
-            "FROM health_metrics"
-        ).fetchall():
-            existing_days[str(r["date"])] = dict(r)
+        if sorted_dates:
+            for r in db.execute(
+                "SELECT date, steps, sleep_minutes, bed_time, wake_time, resting_hr, avg_hr, "
+                "active_calories, distance_km, workout_minutes, hr_series, steps_series, calories_series, sleep_stages "
+                "FROM health_metrics WHERE date >= ? AND date <= ?",
+                (sorted_dates[0], sorted_dates[-1]),
+            ).fetchall():
+                existing_days[str(r["date"])] = dict(r)
 
         day_stmts: List[Tuple[str, Tuple[Any, ...]]] = []
         for d_iso in sorted(daily.keys()):
@@ -581,9 +609,9 @@ def import_mifitness_zip(
                     round(dist_km, 2),
                     int(d["workout_minutes"]),
                     stages_json,
-                    len(hr_json),
-                    len(st_json),
-                    len(cal_json),
+                    hr_json,
+                    st_json,
+                    cal_json,
                 )
                 old_sig = (
                     int(ex.get("steps") or 0),
@@ -596,9 +624,9 @@ def import_mifitness_zip(
                     round(float(ex.get("distance_km") or 0.0), 2),
                     int(ex.get("workout_minutes") or 0),
                     str(ex.get("sleep_stages") or ""),
-                    len(str(ex.get("hr_series") or "").strip()),
-                    len(str(ex.get("steps_series") or "").strip()),
-                    len(str(ex.get("calories_series") or "").strip()),
+                    str(ex.get("hr_series") or "").strip(),
+                    str(ex.get("steps_series") or "").strip(),
+                    str(ex.get("calories_series") or "").strip(),
                 )
                 if new_sig == old_sig:
                     days_skipped_unchanged += 1
@@ -662,14 +690,26 @@ def import_mifitness_zip(
         # Workouts deduplication & Strava enrichment (skip gracefully if table absent in minimal DBs)
         tracks_attached = 0
         has_workouts_table = True
+        w_dates = [w["date"] for w in workouts_parsed if w.get("date")]
+        for tr in track_rows:
+            ts = _safe_int(tr.get("Time"))
+            if ts > 0:
+                w_dates.append(datetime.datetime.fromtimestamp(ts, VN_TZ).strftime("%Y-%m-%d"))
+        w_min_date = min(w_dates) if w_dates else ""
+        w_max_date = max(w_dates) if w_dates else ""
+
         try:
-            existing_workouts = [
-                dict(r)
-                for r in db.execute(
-                    "SELECT id, strava_id, date, start_time, sport_type, duration_sec, distance_m, calories, avg_hr, max_hr, source, raw_json "
-                    "FROM health_workouts"
-                ).fetchall()
-            ]
+            if w_min_date and w_max_date:
+                existing_workouts = [
+                    dict(r)
+                    for r in db.execute(
+                        "SELECT id, strava_id, date, start_time, sport_type, duration_sec, distance_m, calories, avg_hr, max_hr, source, raw_json "
+                        "FROM health_workouts WHERE date >= ? AND date <= ? ORDER BY date DESC, id DESC",
+                        (w_min_date, w_max_date),
+                    ).fetchall()
+                ]
+            else:
+                existing_workouts = []
         except Exception:
             has_workouts_table = False
             existing_workouts = []
@@ -810,12 +850,16 @@ def import_mifitness_zip(
 
             # 5. Match Mi Fitness GPX tracks from *_hlth_center_sport_track_data.csv onto health_workouts
             if track_rows:
-                all_w_rows = [
-                    dict(r)
-                    for r in db.execute(
-                        "SELECT id, date, start_time, raw_json FROM health_workouts ORDER BY date DESC, id DESC"
-                    ).fetchall()
-                ]
+                if workouts_inserted > 0 or workouts_updated > 0 or workouts_enriched_strava > 0:
+                    all_w_rows = [
+                        dict(r)
+                        for r in db.execute(
+                            "SELECT id, date, start_time, raw_json FROM health_workouts WHERE date >= ? AND date <= ? ORDER BY date DESC, id DESC",
+                            (w_min_date, w_max_date),
+                        ).fetchall()
+                    ]
+                else:
+                    all_w_rows = existing_workouts
                 w_by_date: Dict[str, List[Dict[str, Any]]] = {}
                 for wr in all_w_rows:
                     w_by_date.setdefault(str(wr.get("date") or ""), []).append(wr)

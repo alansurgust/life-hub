@@ -58,10 +58,6 @@ def format_duration_short(duration_sec: int) -> str:
 
 
 def get_strava_access_token(force_refresh: bool = False) -> Tuple[str, Optional[str]]:
-    now = int(time.time())
-    if not force_refresh and _TOKEN_CACHE.get("access_token") and int(_TOKEN_CACHE.get("expires_at") or 0) > (now + 120):
-        return str(_TOKEN_CACHE["access_token"]), None
-
     with _TOKEN_LOCK:
         now = int(time.time())
         if _TOKEN_CACHE.get("access_token") and int(_TOKEN_CACHE.get("expires_at") or 0) > (now + 120):
@@ -216,15 +212,27 @@ def sync_strava_workouts(
         updated = 0
         detail_calls = 0
 
+        act_dates = [
+            _parse_strava_local_datetime(str(a.get("start_date_local") or a.get("start_date") or ""))[0]
+            for a in activities
+            if str(a.get("id") or "").strip()
+        ]
+        min_act_date = min((d for d in act_dates if d), default="")
+
         conn = get_db_connection()
         try:
             mifit_by_date: Dict[str, List[Dict[str, Any]]] = {}
             existing_by_sid: Dict[str, Dict[str, Any]] = {}
             try:
-                for mr in conn.execute(
-                    "SELECT id, strava_id, date, start_time, duration_sec, distance_m, calories, avg_hr, max_hr, source, raw_json "
-                    "FROM health_workouts"
-                ).fetchall():
+                if min_act_date:
+                    w_rows = conn.execute(
+                        "SELECT id, strava_id, date, start_time, duration_sec, distance_m, calories, avg_hr, max_hr, source, raw_json "
+                        "FROM health_workouts WHERE date >= ?",
+                        (min_act_date,),
+                    ).fetchall()
+                else:
+                    w_rows = []
+                for mr in w_rows:
                     md = dict(mr)
                     sid_key = str(md.get("strava_id") or "").strip()
                     if sid_key:
@@ -235,126 +243,139 @@ def sync_strava_workouts(
                 logger.debug(f"[Strava] Preload existing workouts failed: {ex}")
                 mifit_by_date = {}
                 existing_by_sid = {}
-
-            for act in activities:
-                sid = str(act.get("id") or "").strip()
-                if not sid:
-                    continue
-                date_iso, start_hhmm = _parse_strava_local_datetime(str(act.get("start_date_local") or act.get("start_date") or ""))
-                sport_type = str(act.get("sport_type") or act.get("type") or "Workout").strip()
-                name = str(act.get("name") or sport_type).strip()
-                duration_sec = int(act.get("moving_time") or act.get("elapsed_time") or 0)
-                distance_m = float(act.get("distance") or 0.0)
-                avg_hr = float(act.get("average_heartrate") or 0.0)
-                max_hr = float(act.get("max_heartrate") or 0.0)
-                calories = float(act.get("calories") or 0.0)
-
-                existing = existing_by_sid.get(sid)
-
-                matched_mifit: Optional[Dict[str, Any]] = None
-                if not existing and date_iso in mifit_by_date:
-                    s_min = _hhmm_to_minutes(start_hhmm)
-                    for cand in mifit_by_date[date_iso]:
-                        c_min = _hhmm_to_minutes(str(cand.get("start_time") or ""))
-                        if s_min is None or c_min is None or abs(s_min - c_min) > 10:
-                            continue
-                        ex_dur = int(cand.get("duration_sec") or 0)
-                        tol = max(300.0, ex_dur * 0.25)
-                        if abs(duration_sec - ex_dur) <= tol:
-                            matched_mifit = cand
-                            break
-
-                base_existing = existing or matched_mifit
-                if base_existing and calories <= 0 and float(base_existing["calories"] or 0) > 0:
-                    calories = float(base_existing["calories"] or 0)
-                if base_existing and avg_hr <= 0 and float(base_existing["avg_hr"] or 0) > 0:
-                    avg_hr = float(base_existing["avg_hr"] or 0)
-                if base_existing and max_hr <= 0 and float(base_existing["max_hr"] or 0) > 0:
-                    max_hr = float(base_existing["max_hr"] or 0)
-                if matched_mifit and distance_m <= 0 and float(matched_mifit["distance_m"] or 0) > 0:
-                    distance_m = float(matched_mifit["distance_m"] or 0)
-
-                if enrich_details and calories <= 0 and detail_calls < max_detail_calls:
-                    try:
-                        d_resp = client.get(
-                            f"https://www.strava.com/api/v3/activities/{sid}",
-                            headers={"Authorization": f"Bearer {token}"},
-                        )
-                        detail_calls += 1
-                        if d_resp.status_code == 200:
-                            det = d_resp.json()
-                            if isinstance(det, dict):
-                                act = det
-                                calories = float(det.get("calories") or calories or 0.0)
-                                if avg_hr <= 0:
-                                    avg_hr = float(det.get("average_heartrate") or 0.0)
-                                if max_hr <= 0:
-                                    max_hr = float(det.get("max_heartrate") or 0.0)
-                    except Exception as det_err:
-                        logger.debug(f"[Strava] Detail enrich skipped for {sid}: {det_err}")
-
-                if calories <= 0 and float(act.get("kilojoules") or 0) > 0:
-                    calories = round(float(act.get("kilojoules") or 0), 1)
-
-                if existing:
-                    prev_source = str(existing["source"] or "strava")
-                    try:
-                        prev_raw = json.loads(str(existing["raw_json"] or "{}"))
-                        if isinstance(prev_raw, dict) and isinstance(prev_raw.get("mi_fitness"), dict):
-                            act["mi_fitness"] = prev_raw["mi_fitness"]
-                        if isinstance(prev_raw, dict) and isinstance(prev_raw.get("mi_fitness_track"), list):
-                            act["mi_fitness_track"] = prev_raw["mi_fitness_track"]
-                    except Exception:
-                        pass
-                    raw_str = json.dumps(act, ensure_ascii=False)
-                    keep_source = "strava+mi_fitness" if prev_source == "strava+mi_fitness" else "strava"
-                    conn.execute(
-                        """
-                        UPDATE health_workouts
-                        SET date = ?, start_time = ?, sport_type = ?, name = ?,
-                            duration_sec = ?, distance_m = ?, calories = ?, avg_hr = ?, max_hr = ?,
-                            source = ?, raw_json = ?, updated_at = CURRENT_TIMESTAMP
-                        WHERE strava_id = ?
-                        """,
-                        (date_iso, start_hhmm, sport_type, name, duration_sec, distance_m, calories, avg_hr, max_hr, keep_source, raw_str, sid),
-                    )
-                    updated += 1
-                elif matched_mifit is not None:
-                    try:
-                        mf_raw = json.loads(str(matched_mifit.get("raw_json") or "{}"))
-                        if isinstance(mf_raw, dict):
-                            if isinstance(mf_raw.get("mi_fitness_track"), list):
-                                act["mi_fitness_track"] = mf_raw["mi_fitness_track"]
-                            act["mi_fitness"] = mf_raw
-                    except Exception:
-                        pass
-                    raw_str = json.dumps(act, ensure_ascii=False)
-                    conn.execute(
-                        """
-                        UPDATE health_workouts
-                        SET strava_id = ?, date = ?, start_time = ?, sport_type = ?, name = ?,
-                            duration_sec = ?, distance_m = ?, calories = ?, avg_hr = ?, max_hr = ?,
-                            source = 'strava+mi_fitness', raw_json = ?, updated_at = CURRENT_TIMESTAMP
-                        WHERE id = ?
-                        """,
-                        (sid, date_iso, start_hhmm, sport_type, name, duration_sec, distance_m, calories, avg_hr, max_hr, raw_str, matched_mifit["id"]),
-                    )
-                    mifit_by_date[date_iso] = [c for c in mifit_by_date[date_iso] if c["id"] != matched_mifit["id"]]
-                    updated += 1
-                else:
-                    raw_str = json.dumps(act, ensure_ascii=False)
-                    conn.execute(
-                        """
-                        INSERT INTO health_workouts
-                        (strava_id, date, start_time, sport_type, name, duration_sec, distance_m, calories, avg_hr, max_hr, source, raw_json)
-                        VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'strava', ?)
-                        """,
-                        (sid, date_iso, start_hhmm, sport_type, name, duration_sec, distance_m, calories, avg_hr, max_hr, raw_str),
-                    )
-                    inserted += 1
-            conn.commit()
         finally:
             conn.close()
+
+        # Enrich missing calories/HR via Strava detail endpoint WITHOUT holding DB connection open
+        prepared: List[Tuple[Dict[str, Any], str, str, str, str, str, int, float, float, float, float, Optional[Dict[str, Any]], Optional[Dict[str, Any]]]] = []
+        for act in activities:
+            sid = str(act.get("id") or "").strip()
+            if not sid:
+                continue
+            date_iso, start_hhmm = _parse_strava_local_datetime(str(act.get("start_date_local") or act.get("start_date") or ""))
+            sport_type = str(act.get("sport_type") or act.get("type") or "Workout").strip()
+            name = str(act.get("name") or sport_type).strip()
+            duration_sec = int(act.get("moving_time") or act.get("elapsed_time") or 0)
+            distance_m = float(act.get("distance") or 0.0)
+            avg_hr = float(act.get("average_heartrate") or 0.0)
+            max_hr = float(act.get("max_heartrate") or 0.0)
+            calories = float(act.get("calories") or 0.0)
+
+            existing = existing_by_sid.get(sid)
+
+            matched_mifit: Optional[Dict[str, Any]] = None
+            if not existing and date_iso in mifit_by_date:
+                s_min = _hhmm_to_minutes(start_hhmm)
+                for cand in mifit_by_date[date_iso]:
+                    c_min = _hhmm_to_minutes(str(cand.get("start_time") or ""))
+                    if s_min is None or c_min is None or abs(s_min - c_min) > 10:
+                        continue
+                    ex_dur = int(cand.get("duration_sec") or 0)
+                    tol = max(300.0, ex_dur * 0.25)
+                    if abs(duration_sec - ex_dur) <= tol:
+                        matched_mifit = cand
+                        mifit_by_date[date_iso] = [c for c in mifit_by_date[date_iso] if c["id"] != matched_mifit["id"]]
+                        break
+
+            base_existing = existing or matched_mifit
+            if base_existing and calories <= 0 and float(base_existing["calories"] or 0) > 0:
+                calories = float(base_existing["calories"] or 0)
+            if base_existing and avg_hr <= 0 and float(base_existing["avg_hr"] or 0) > 0:
+                avg_hr = float(base_existing["avg_hr"] or 0)
+            if base_existing and max_hr <= 0 and float(base_existing["max_hr"] or 0) > 0:
+                max_hr = float(base_existing["max_hr"] or 0)
+            if matched_mifit and distance_m <= 0 and float(matched_mifit["distance_m"] or 0) > 0:
+                distance_m = float(matched_mifit["distance_m"] or 0)
+
+            if enrich_details and calories <= 0 and detail_calls < max_detail_calls:
+                try:
+                    d_resp = client.get(
+                        f"https://www.strava.com/api/v3/activities/{sid}",
+                        headers={"Authorization": f"Bearer {token}"},
+                    )
+                    detail_calls += 1
+                    if d_resp.status_code == 200:
+                        det = d_resp.json()
+                        if isinstance(det, dict):
+                            act = det
+                            calories = float(det.get("calories") or calories or 0.0)
+                            if avg_hr <= 0:
+                                avg_hr = float(det.get("average_heartrate") or 0.0)
+                            if max_hr <= 0:
+                                max_hr = float(det.get("max_heartrate") or 0.0)
+                except Exception as det_err:
+                    logger.debug(f"[Strava] Detail enrich skipped for {sid}: {det_err}")
+
+            if calories <= 0 and float(act.get("kilojoules") or 0) > 0:
+                calories = round(float(act.get("kilojoules") or 0), 1)
+
+            prepared.append((act, sid, date_iso, start_hhmm, sport_type, name, duration_sec, distance_m, calories, avg_hr, max_hr, existing, matched_mifit))
+
+    batch_stmts: List[Tuple[str, Tuple[Any, ...]]] = []
+    for act, sid, date_iso, start_hhmm, sport_type, name, duration_sec, distance_m, calories, avg_hr, max_hr, existing, matched_mifit in prepared:
+        if existing:
+            prev_source = str(existing["source"] or "strava")
+            try:
+                prev_raw = json.loads(str(existing["raw_json"] or "{}"))
+                if isinstance(prev_raw, dict) and isinstance(prev_raw.get("mi_fitness"), dict):
+                    act["mi_fitness"] = prev_raw["mi_fitness"]
+                if isinstance(prev_raw, dict) and isinstance(prev_raw.get("mi_fitness_track"), list):
+                    act["mi_fitness_track"] = prev_raw["mi_fitness_track"]
+            except Exception:
+                pass
+            raw_str = json.dumps(act, ensure_ascii=False)
+            keep_source = "strava+mi_fitness" if prev_source == "strava+mi_fitness" else "strava"
+            batch_stmts.append((
+                """
+                UPDATE health_workouts
+                SET date = ?, start_time = ?, sport_type = ?, name = ?,
+                    duration_sec = ?, distance_m = ?, calories = ?, avg_hr = ?, max_hr = ?,
+                    source = ?, raw_json = ?, updated_at = CURRENT_TIMESTAMP
+                WHERE strava_id = ?
+                """,
+                (date_iso, start_hhmm, sport_type, name, duration_sec, distance_m, calories, avg_hr, max_hr, keep_source, raw_str, sid),
+            ))
+            updated += 1
+        elif matched_mifit is not None:
+            try:
+                mf_raw = json.loads(str(matched_mifit.get("raw_json") or "{}"))
+                if isinstance(mf_raw, dict):
+                    if isinstance(mf_raw.get("mi_fitness_track"), list):
+                        act["mi_fitness_track"] = mf_raw["mi_fitness_track"]
+                    act["mi_fitness"] = mf_raw
+            except Exception:
+                pass
+            raw_str = json.dumps(act, ensure_ascii=False)
+            batch_stmts.append((
+                """
+                UPDATE health_workouts
+                SET strava_id = ?, date = ?, start_time = ?, sport_type = ?, name = ?,
+                    duration_sec = ?, distance_m = ?, calories = ?, avg_hr = ?, max_hr = ?,
+                    source = 'strava+mi_fitness', raw_json = ?, updated_at = CURRENT_TIMESTAMP
+                WHERE id = ?
+                """,
+                (sid, date_iso, start_hhmm, sport_type, name, duration_sec, distance_m, calories, avg_hr, max_hr, raw_str, matched_mifit["id"]),
+            ))
+            updated += 1
+        else:
+            raw_str = json.dumps(act, ensure_ascii=False)
+            batch_stmts.append((
+                """
+                INSERT INTO health_workouts
+                (strava_id, date, start_time, sport_type, name, duration_sec, distance_m, calories, avg_hr, max_hr, source, raw_json)
+                VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'strava', ?)
+                """,
+                (sid, date_iso, start_hhmm, sport_type, name, duration_sec, distance_m, calories, avg_hr, max_hr, raw_str),
+            ))
+            inserted += 1
+
+    if batch_stmts:
+        conn2 = get_db_connection()
+        try:
+            from app.core.sync_helpers import exec_chunked_batch
+            exec_chunked_batch(conn2, batch_stmts, chunk_size=50)
+        finally:
+            conn2.close()
 
     return {
         "status": "ok",
@@ -380,6 +401,7 @@ def get_workouts_summary(conn, limit: int = 200, days: int = 365) -> Dict[str, A
     week_start = (today_vn - datetime.timedelta(days=6)).isoformat()
     month_start = (today_vn - datetime.timedelta(days=29)).isoformat()
 
+    eff_limit = max(1, min(300, int(limit)))
     rows = conn.execute(
         """
         SELECT id, strava_id, date, start_time, sport_type, name,
@@ -389,7 +411,7 @@ def get_workouts_summary(conn, limit: int = 200, days: int = 365) -> Dict[str, A
         ORDER BY date DESC, start_time DESC
         LIMIT ?
         """,
-        (since_iso, max(1, min(300, int(limit)))),
+        (since_iso, eff_limit),
     ).fetchall()
 
     workouts: List[Dict[str, Any]] = []
@@ -469,14 +491,17 @@ def get_workouts_summary(conn, limit: int = 200, days: int = 365) -> Dict[str, A
         d["steps"] = int(round(float(mf_obj.get("steps") or 0))) if mf_obj.get("steps") else 0
         workouts.append(d)
 
-    agg_rows = conn.execute(
-        """
-        SELECT date, duration_sec, distance_m, calories
-        FROM health_workouts
-        WHERE date >= ?
-        """,
-        (month_start,),
-    ).fetchall()
+    if int(days) >= 30 and len(rows) < eff_limit:
+        agg_rows = rows
+    else:
+        agg_rows = conn.execute(
+            """
+            SELECT date, duration_sec, distance_m, calories
+            FROM health_workouts
+            WHERE date >= ?
+            """,
+            (month_start,),
+        ).fetchall()
 
     def _agg(since_d: str) -> Dict[str, Any]:
         sub = [dict(x) for x in agg_rows if str(x["date"] or "") >= since_d]
@@ -539,7 +564,7 @@ def _compute_km_splits(time_arr: List[Any], dist_arr: List[Any]) -> List[Dict[st
             })
             prev_t = t
             prev_d = d
-            target_km += 1
+            target_km = max(target_km + 1, int(d // 1000.0) + 1)
 
     rem_d = float(dist_arr[n - 1] or 0) - prev_d
     rem_t = float(time_arr[n - 1] or 0) - prev_t
@@ -558,7 +583,7 @@ def _compute_km_splits(time_arr: List[Any], dist_arr: List[Any]) -> List[Dict[st
 
 def get_or_fetch_workout_streams(strava_id: str) -> Dict[str, Any]:
     sid = str(strava_id or "").strip()
-    if not sid or sid.startswith(("mifit_", "mifit:")):
+    if not sid or not sid.isdigit():
         return {"available": False, "time_labels": [], "speed_kmh": [], "altitude": [], "heartrate": [], "cadence": [], "splits_km": []}
 
     conn = get_db_connection()

@@ -1288,7 +1288,13 @@
       .replace(/&/g, '&amp;')
       .replace(/</g, '&lt;')
       .replace(/>/g, '&gt;')
-      .replace(/"/g, '&quot;');
+      .replace(/"/g, '&quot;')
+      .replace(/'/g, '&#39;');
+  }
+
+  function safeHttpUrl(val) {
+    const s = String(val || '').trim();
+    return /^https?:\/\//i.test(s) ? s : '';
   }
 
   function decodeGooglePolyline(encoded) {
@@ -1333,10 +1339,17 @@
         document.head.appendChild(link);
       }
       if (document.getElementById('leaflet-js')) {
+        if (window.L) { resolve(window.L); return; }
         const wait = setInterval(() => {
           if (window.L) { clearInterval(wait); resolve(window.L); }
         }, 60);
-        setTimeout(() => { clearInterval(wait); reject(new Error('Leaflet load timeout')); }, 8000);
+        setTimeout(() => {
+          clearInterval(wait);
+          if (!window.L) {
+            _workoutLeafletLoading = null;
+            reject(new Error('Leaflet load timeout'));
+          }
+        }, 8000);
         return;
       }
       const script = document.createElement('script');
@@ -1347,7 +1360,11 @@
         const fb = document.createElement('script');
         fb.src = 'https://unpkg.com/leaflet@1.9.4/dist/leaflet.js';
         fb.onload = () => resolve(window.L);
-        fb.onerror = reject;
+        fb.onerror = (err) => {
+          _workoutLeafletLoading = null;
+          script.remove();
+          reject(err);
+        };
         document.head.appendChild(fb);
       };
       document.head.appendChild(script);
@@ -1689,7 +1706,7 @@
             </div>
           </div>
         </div>
-        ${w.strava_url ? `<a href="${escapeHtmlStr(w.strava_url)}" target="_blank" rel="noopener" class="px-2.5 py-1 rounded-xl border border-[#BABDB2] text-[11px] font-bold text-[#D05D0A] hover:bg-[#FCF0E3] transition shrink-0">Strava ↗</a>` : ''}
+        ${safeHttpUrl(w.strava_url) ? `<a href="${escapeHtmlStr(safeHttpUrl(w.strava_url))}" target="_blank" rel="noopener noreferrer" class="px-2.5 py-1 rounded-xl border border-[#BABDB2] text-[11px] font-bold text-[#D05D0A] hover:bg-[#FCF0E3] transition shrink-0">Strava ↗</a>` : ''}
       </div>
 
       <div class="grid grid-cols-2 sm:grid-cols-3 gap-2.5">

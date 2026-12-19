@@ -143,13 +143,13 @@ def _resolve_gdrive_webhook() -> str:
 
 
 async def run_encrypted_gdrive_backup(export_fn: Callable[[], Dict[str, Any]]) -> Dict[str, Any]:
-    webhook = _resolve_gdrive_webhook()
+    webhook = await asyncio.to_thread(_resolve_gdrive_webhook)
     if not webhook:
         return {"ok": False, "error": "GDRIVE_WEBHOOK_URL not configured"}
 
     data_dict = await asyncio.to_thread(export_fn)
     try:
-        secret = _get_encryption_secret()
+        secret = await asyncio.to_thread(_get_encryption_secret)
     except ValueError as exc:
         return {"ok": False, "error": str(exc)}
     raw_json = await asyncio.to_thread(lambda: json.dumps(data_dict, ensure_ascii=False, separators=(",", ":")).encode("utf-8"))
@@ -166,32 +166,40 @@ async def run_encrypted_gdrive_backup(export_fn: Callable[[], Dict[str, Any]]) -
         "retentionDays": 30,
     }
 
-    async with httpx.AsyncClient(timeout=30.0, follow_redirects=True) as client:
-        res = await client.post(webhook, json=payload)
-        if res.status_code != 200:
-            return {"ok": False, "error": f"Apps Script HTTP {res.status_code}"}
-        body = res.json()
+    try:
+        async with httpx.AsyncClient(timeout=30.0, follow_redirects=True) as client:
+            res = await client.post(webhook, json=payload)
+            if res.status_code != 200:
+                return {"ok": False, "error": f"Apps Script HTTP {res.status_code}"}
+            body = res.json()
+    except (httpx.HTTPError, ValueError) as exc:
+        return {"ok": False, "error": f"Google Drive backup request failed: {exc}"}
 
-    if not body.get("ok"):
-        return {"ok": False, "error": body.get("error") or "Google Drive upload failed"}
+    if not isinstance(body, dict) or not body.get("ok"):
+        err_msg = body.get("error") if isinstance(body, dict) else "Invalid Apps Script response"
+        return {"ok": False, "error": err_msg or "Google Drive upload failed"}
 
     file_url = str(body.get("url") or "")
-    conn = get_db_connection()
-    try:
-        c = conn.cursor()
-        c.execute(
-            "INSERT INTO settings (key, value) VALUES ('last_gdrive_backup_date', ?) "
-            "ON CONFLICT(key) DO UPDATE SET value = excluded.value",
-            (today_iso,),
-        )
-        c.execute(
-            "INSERT INTO settings (key, value) VALUES ('last_gdrive_backup_url', ?) "
-            "ON CONFLICT(key) DO UPDATE SET value = excluded.value",
-            (file_url,),
-        )
-        conn.commit()
-    finally:
-        conn.close()
+
+    def _save_backup_meta() -> None:
+        conn = get_db_connection()
+        try:
+            c = conn.cursor()
+            c.execute(
+                "INSERT INTO settings (key, value) VALUES ('last_gdrive_backup_date', ?) "
+                "ON CONFLICT(key) DO UPDATE SET value = excluded.value",
+                (today_iso,),
+            )
+            c.execute(
+                "INSERT INTO settings (key, value) VALUES ('last_gdrive_backup_url', ?) "
+                "ON CONFLICT(key) DO UPDATE SET value = excluded.value",
+                (file_url,),
+            )
+            conn.commit()
+        finally:
+            conn.close()
+
+    await asyncio.to_thread(_save_backup_meta)
 
     return {"ok": True, "date": today_iso, "filename": filename, "url": file_url, "bytes": len(encrypted)}
 
@@ -200,17 +208,21 @@ async def check_and_run_nightly_backup(export_fn: Callable[[], Dict[str, Any]]) 
     now_vn = _get_vn_now()
     if not (now_vn.hour == 2 and now_vn.minute <= 55):
         return False
-    if not _resolve_gdrive_webhook():
-        return False
 
     today_iso = now_vn.date().isoformat()
-    conn = get_db_connection()
-    try:
-        row = conn.execute("SELECT value FROM settings WHERE key = 'last_gdrive_backup_date'").fetchone()
-        if row and str(row["value"] or "").strip() == today_iso:
-            return False
-    finally:
-        conn.close()
+
+    def _should_skip() -> bool:
+        if not _resolve_gdrive_webhook():
+            return True
+        conn = get_db_connection()
+        try:
+            row = conn.execute("SELECT value FROM settings WHERE key = 'last_gdrive_backup_date'").fetchone()
+            return bool(row and str(row["value"] or "").strip() == today_iso)
+        finally:
+            conn.close()
+
+    if await asyncio.to_thread(_should_skip):
+        return False
 
     res = await run_encrypted_gdrive_backup(export_fn)
     if res.get("ok"):

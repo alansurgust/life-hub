@@ -12,9 +12,13 @@ from app.database import get_db_connection, get_db_status, is_turso_enabled
 
 router = APIRouter()
 VN_TZ = datetime.timezone(datetime.timedelta(hours=7))
+_ORIG_GET_DB_CONNECTION = get_db_connection
 
 WORKER_HEARTBEATS: Dict[str, Dict[str, Any]] = {}
 _HEARTBEAT_LOCK = threading.Lock()
+_HEALTH_SNAP_CACHE: Dict[str, Any] = {"ts": 0.0, "data": None}
+_HEALTH_SNAP_LOCK = threading.Lock()
+_HEALTH_SNAP_TTL_SEC = 10.0
 
 
 def record_worker_heartbeat(job_name: str, ok: bool, error: str = "") -> None:
@@ -81,25 +85,48 @@ def compute_system_health(conn: Any = None) -> Dict[str, Any]:
         db_info = get_db_status()
         turso_on = is_turso_enabled()
 
-        # Settings lookup
-        settings_map: Dict[str, str] = {}
-        for row in _safe_fetchall(
-            conn,
+        settings_sql = (
             "SELECT key, value FROM settings WHERE key IN ("
             "'schema_version', 'sepay_last_sync', 'sepay_api_token', "
             "'sepay_account_number', 'tomtom_api_key'"
-            ")",
-        ):
+            ")"
+        )
+        loc_sql = "SELECT tst, date, time, place_name, batt FROM location_points ORDER BY tst DESC LIMIT 1"
+        hm_sql = "SELECT date, steps, sleep_minutes, updated_at FROM health_metrics ORDER BY date DESC LIMIT 1"
+        union_sql = " UNION ALL ".join(
+            f"SELECT '{tbl}' AS tbl, COUNT(*) AS cnt FROM {tbl}" for tbl in _COUNT_TABLES
+        )
+
+        if hasattr(conn, "execute_batch_results"):
+            try:
+                settings_rows, loc_rows, hm_rows, cnt_rows = conn.execute_batch_results([
+                    (settings_sql, ()),
+                    (loc_sql, ()),
+                    (hm_sql, ()),
+                    (union_sql, ()),
+                ])
+                loc_row = loc_rows[0] if loc_rows else None
+                hm_row = hm_rows[0] if hm_rows else None
+            except Exception:
+                settings_rows = _safe_fetchall(conn, settings_sql)
+                loc_row = _safe_fetchone(conn, loc_sql)
+                hm_row = _safe_fetchone(conn, hm_sql)
+                cnt_rows = _safe_fetchall(conn, union_sql)
+        else:
+            settings_rows = _safe_fetchall(conn, settings_sql)
+            loc_row = _safe_fetchone(conn, loc_sql)
+            hm_row = _safe_fetchone(conn, hm_sql)
+            cnt_rows = _safe_fetchall(conn, union_sql)
+
+        # Settings lookup
+        settings_map: Dict[str, str] = {}
+        for row in settings_rows:
             try:
                 settings_map[str(row[0])] = str(row[1] or "").strip()
             except Exception:
                 continue
 
         # OwnTracks latest GPS point
-        loc_row = _safe_fetchone(
-            conn,
-            "SELECT tst, date, time, place_name, batt FROM location_points ORDER BY tst DESC LIMIT 1",
-        )
         owntracks: Dict[str, Any] = {
             "ok": False,
             "latest_tst": None,
@@ -111,8 +138,9 @@ def compute_system_health(conn: Any = None) -> Dict[str, Any]:
         }
         if loc_row is not None:
             try:
-                tst_val = int(loc_row[0]) if loc_row[0] is not None else None
-                age_min = round(max(0.0, time.time() - tst_val) / 60.0, 1) if tst_val else None
+                raw_tst = int(loc_row[0]) if loc_row[0] is not None else None
+                tst_val = (raw_tst // 1000) if (raw_tst is not None and raw_tst > 10_000_000_000) else raw_tst
+                age_min = round(max(0.0, time.time() - tst_val) / 60.0, 1) if (tst_val and tst_val > 0) else None
                 batt_val = int(loc_row[4]) if loc_row[4] is not None and int(loc_row[4]) >= 0 else None
                 owntracks = {
                     "ok": True,
@@ -127,10 +155,6 @@ def compute_system_health(conn: Any = None) -> Dict[str, Any]:
                 pass
 
         # Apple Health latest date
-        hm_row = _safe_fetchone(
-            conn,
-            "SELECT date, steps, sleep_minutes, updated_at FROM health_metrics ORDER BY date DESC LIMIT 1",
-        )
         apple_health: Dict[str, Any] = {
             "ok": False,
             "latest_date": "",
@@ -191,10 +215,6 @@ def compute_system_health(conn: Any = None) -> Dict[str, Any]:
 
         # Row counts (single UNION ALL query to avoid N+1 Turso HTTP round-trips)
         row_counts: Dict[str, int] = {tbl: 0 for tbl in _COUNT_TABLES}
-        union_sql = " UNION ALL ".join(
-            f"SELECT '{tbl}' AS tbl, COUNT(*) AS cnt FROM {tbl}" for tbl in _COUNT_TABLES
-        )
-        cnt_rows = _safe_fetchall(conn, union_sql)
         if cnt_rows:
             for r in cnt_rows:
                 try:
@@ -297,8 +317,21 @@ def format_system_status_for_telegram(conn: Any = None) -> str:
 
 @router.get("/api/system/health")
 def get_system_health() -> Dict[str, Any]:
+    use_cache = get_db_connection is _ORIG_GET_DB_CONNECTION
+    now_mono = time.monotonic()
+    if use_cache:
+        with _HEALTH_SNAP_LOCK:
+            if _HEALTH_SNAP_CACHE["data"] is not None and (now_mono - float(_HEALTH_SNAP_CACHE["ts"])) < _HEALTH_SNAP_TTL_SEC:
+                return _HEALTH_SNAP_CACHE["data"]
+
     conn = get_db_connection()
     try:
-        return compute_system_health(conn)
+        snap = compute_system_health(conn)
     finally:
         conn.close()
+
+    if use_cache:
+        with _HEALTH_SNAP_LOCK:
+            _HEALTH_SNAP_CACHE["ts"] = now_mono
+            _HEALTH_SNAP_CACHE["data"] = snap
+    return snap

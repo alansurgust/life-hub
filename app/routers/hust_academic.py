@@ -1,4 +1,6 @@
 import datetime
+import logging
+import math
 import re
 from typing import Any, Dict, List, Optional
 
@@ -7,7 +9,10 @@ from pydantic import BaseModel
 
 from app.database import get_db_connection
 
+logger = logging.getLogger("life_hub.hust")
 router = APIRouter()
+VALID_MODULE_GROUPS = {"LLCT", "TKHCB", "CSCLN", "KTBT", "MOD", "TT_DATN", "GDTC", "GDQP"}
+VALID_COURSE_STATUSES = {"completed", "in_progress", "planned"}
 
 HUST_GRADE_MAP: Dict[str, float] = {
     "A+": 4.0,
@@ -188,18 +193,22 @@ def _classify_cpa(cpa: float) -> str:
 
 def ensure_hust_seeded(conn) -> None:
     cur = conn.cursor()
-    prof = cur.execute("SELECT id FROM hust_profile WHERE id = 1").fetchone()
-    if not prof:
+    chk = cur.execute(
+        "SELECT "
+        "(SELECT COUNT(*) FROM hust_profile WHERE id = 1) AS has_prof, "
+        "(SELECT COUNT(*) FROM hust_courses) AS course_cnt"
+    ).fetchone()
+    has_prof = int(chk[0] or 0) if chk else 0
+    cnt = int(chk[1] or 0) if chk else 0
+    if has_prof == 0:
         cur.execute(
             """
-            INSERT INTO hust_profile (id, program_name, cohort, current_semester, selected_module, target_cpa, total_required_credits)
+            INSERT OR IGNORE INTO hust_profile (id, program_name, cohort, current_semester, selected_module, target_cpa, total_required_credits)
             VALUES (1, 'Kỹ thuật Cơ điện tử 2025 (K70 - Cử nhân)', 'K70', '20261', 'MOD1', 3.20, 132)
             """
         )
         conn.commit()
 
-    cnt_row = cur.execute("SELECT COUNT(*) FROM hust_courses").fetchone()
-    cnt = int(cnt_row[0]) if cnt_row else 0
     if cnt == 0:
         insert_sql = """
             INSERT OR IGNORE INTO hust_courses (
@@ -295,7 +304,10 @@ def compute_hust_summary(conn) -> Dict:
             blk_courses = [
                 c for c in courses
                 if c.get("module_group") == "MOD"
-                and (selected_mod in (c.get("module_tags") or "").split(",") or c.get("status") in ("completed", "in_progress"))
+                and (
+                    selected_mod in [t.strip().upper() for t in (c.get("module_tags") or "").split(",") if t.strip()]
+                    or c.get("status") in ("completed", "in_progress")
+                )
             ]
         else:
             blk_courses = [c for c in courses if c.get("module_group") == key]
@@ -469,6 +481,16 @@ def update_hust_profile(payload: HustProfileUpdate):
 
 @router.put("/api/hust/courses/{course_id}")
 def update_hust_course(course_id: int, payload: HustCourseUpdate):
+    if payload.status is not None and payload.status not in VALID_COURSE_STATUSES:
+        raise HTTPException(status_code=400, detail="Invalid status; expected completed, in_progress, or planned")
+    for score_name, score_val in (("qt_score", payload.qt_score), ("exam_score", payload.exam_score)):
+        if score_val is not None and (not math.isfinite(score_val) or score_val < 0.0 or score_val > 10.0):
+            raise HTTPException(status_code=400, detail=f"Invalid {score_name}; expected 0.0 - 10.0")
+    if payload.letter_grade is not None:
+        lg_norm = payload.letter_grade.strip().upper()
+        if lg_norm != "" and lg_norm not in HUST_GRADE_MAP:
+            raise HTTPException(status_code=400, detail=f"Invalid letter_grade: {payload.letter_grade}")
+
     conn = get_db_connection()
     try:
         ensure_hust_seeded(conn)
@@ -478,7 +500,7 @@ def update_hust_course(course_id: int, payload: HustCourseUpdate):
             raise HTTPException(status_code=404, detail="Course not found")
         row = dict(existing)
 
-        status = payload.status if payload.status in ("completed", "in_progress", "planned") else row["status"]
+        status = payload.status if payload.status in VALID_COURSE_STATUSES else row["status"]
         semester = payload.semester.strip() if payload.semester is not None else (row.get("semester") or "")
         qt_score = payload.qt_score if payload.qt_score is not None else row.get("qt_score")
         exam_score = payload.exam_score if payload.exam_score is not None else row.get("exam_score")
@@ -512,21 +534,34 @@ def create_hust_course(payload: HustCourseCreate):
     name = (payload.name or "").strip()
     if not code or not name:
         raise HTTPException(status_code=400, detail="Course code and name are required")
+    credits = int(payload.credits)
+    if credits < 0 or credits > 20:
+        raise HTTPException(status_code=400, detail="Credits must be between 0 and 20")
+    mod_group = (payload.module_group or "KTBT").strip().upper()
+    if mod_group not in VALID_MODULE_GROUPS:
+        raise HTTPException(status_code=400, detail=f"Invalid module_group: {mod_group}")
+    status = (payload.status or "planned").strip()
+    if status not in VALID_COURSE_STATUSES:
+        raise HTTPException(status_code=400, detail="Invalid status; expected completed, in_progress, or planned")
+
     conn = get_db_connection()
     try:
         ensure_hust_seeded(conn)
         cur = conn.cursor()
+        dup = cur.execute("SELECT id FROM hust_courses WHERE code = ?", (code,)).fetchone()
+        if dup:
+            raise HTTPException(status_code=409, detail=f"Course code {code} already exists")
         cur.execute(
             """
             INSERT INTO hust_courses (code, name, credits, module_group, module_tags, recommended_term, is_elective, status, semester, class_code, schedule_info, notes)
             VALUES (?, ?, ?, ?, ?, ?, 1, ?, ?, ?, ?, ?)
             """,
             (
-                code, name, max(0, int(payload.credits)),
-                payload.module_group or "KTBT",
-                payload.module_tags or "",
-                payload.recommended_term or 3,
-                payload.status if payload.status in ("completed", "in_progress", "planned") else "planned",
+                code, name, credits,
+                mod_group,
+                (payload.module_tags or "").strip(),
+                max(1, min(12, int(payload.recommended_term or 3))),
+                status,
                 (payload.semester or "").strip(),
                 (payload.class_code or "").strip(),
                 (payload.schedule_info or "").strip(),
@@ -535,7 +570,13 @@ def create_hust_course(payload: HustCourseCreate):
         )
         conn.commit()
         return {"status": "success", "summary": compute_hust_summary(conn)}
+    except HTTPException:
+        raise
     except Exception as e:
+        try:
+            conn.rollback()
+        except Exception:
+            pass
         raise HTTPException(status_code=400, detail=f"Could not add course: {e}")
     finally:
         conn.close()
@@ -760,18 +801,6 @@ class HustExamCreate(BaseModel):
     source: str = "manual"
 
 
-class HustExamUpdate(BaseModel):
-    course_name: Optional[str] = None
-    course_code: Optional[str] = None
-    exam_type: Optional[str] = None
-    date: Optional[str] = None
-    start_time: Optional[str] = None
-    end_time: Optional[str] = None
-    location: Optional[str] = None
-    topics: Optional[str] = None
-    notes: Optional[str] = None
-
-
 @router.get("/api/hust/exams")
 def list_hust_exams():
     vn_tz = datetime.timezone(datetime.timedelta(hours=7))
@@ -828,13 +857,24 @@ def create_hust_exam(payload: HustExamCreate):
                         cal_desc += f". Kiến thức: {topics}"
                     cur.execute(
                         """
-                        INSERT INTO calendar_events (title, description, date, start_time, end_time, location, category, color, is_all_day, reminder_minutes)
-                        VALUES (?, ?, ?, ?, ?, ?, 'Study', '#B34E06', ?, 30)
+                        INSERT INTO calendar_events (
+                            id, google_event_id, date, start_time, end_time, all_day,
+                            title, location, description, synced_to_google, updated_at
+                        ) VALUES (?, '', ?, ?, ?, ?, ?, ?, ?, 0, CURRENT_TIMESTAMP)
                         """,
-                        (cal_title, cal_desc, date_str, start_time or "08:00", end_time or start_time or "09:30", location, 0 if start_time else 1),
+                        (
+                            f"exam:{new_id}",
+                            date_str,
+                            start_time or "08:00",
+                            end_time or start_time or "09:30",
+                            0 if start_time else 1,
+                            cal_title,
+                            location,
+                            cal_desc,
+                        ),
                     )
-            except Exception:
-                pass
+            except Exception as cal_exc:
+                logger.warning(f"[HUST Exam] Failed to mirror exam {new_id} to calendar_events: {cal_exc}")
 
         conn.commit()
         return {"status": "success", "id": new_id, "exams": _load_upcoming_hust_exams(conn)}

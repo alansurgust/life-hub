@@ -5,6 +5,7 @@ import math
 import os
 import re
 import secrets
+import threading
 import time
 from typing import Any, Dict, List, Optional, Set, Tuple
 from urllib.parse import quote_plus
@@ -16,9 +17,11 @@ from app.routers.location import VN_TZ, _ensure_default_places, _haversine_m
 
 logger = logging.getLogger("life_hub.route_planner")
 
+_ROUTE_LOCK = threading.Lock()
 _PENDING_ROUTE_QUERIES: Dict[str, Dict[str, Any]] = {}
 _LAST_ROUTE_TOKEN_BY_CHAT: Dict[str, str] = {}
 PENDING_TTL_SEC = 600.0
+_LAST_ROUTE_DB_SWEEP_AT = 0.0
 
 MODE_LABELS: Dict[str, str] = {
     "bus": "Xe buýt",
@@ -30,18 +33,22 @@ MODE_LABELS: Dict[str, str] = {
 def _cleanup_expired_pending() -> None:
     now_m = time.monotonic()
     now_e = time.time()
-    expired = [
-        k
-        for k, v in _PENDING_ROUTE_QUERIES.items()
-        if (now_m - float(v.get("created_at") or 0)) > PENDING_TTL_SEC
-        or (v.get("expires_at") is not None and float(v["expires_at"]) < now_e)
-    ]
-    for k in expired:
-        _PENDING_ROUTE_QUERIES.pop(k, None)
+    with _ROUTE_LOCK:
+        expired = [
+            k
+            for k, v in _PENDING_ROUTE_QUERIES.items()
+            if (now_m - float(v.get("created_at") or 0)) > PENDING_TTL_SEC
+            or (v.get("expires_at") is not None and float(v["expires_at"]) < now_e)
+        ]
+        for k in expired:
+            _PENDING_ROUTE_QUERIES.pop(k, None)
+        while len(_PENDING_ROUTE_QUERIES) > 100:
+            _PENDING_ROUTE_QUERIES.pop(next(iter(_PENDING_ROUTE_QUERIES)), None)
 
 
 def _persist_pending_route(token: str, chat_id: str, entry: Dict[str, Any]) -> None:
     """Persist pending route query to Turso/SQLite pending_actions table (best-effort)."""
+    global _LAST_ROUTE_DB_SWEEP_AT
     try:
         payload = {
             "chat_id": str(chat_id),
@@ -50,7 +57,11 @@ def _persist_pending_route(token: str, chat_id: str, entry: Dict[str, Any]) -> N
             "mode": entry.get("mode"),
             "mode_label": entry.get("mode_label"),
         }
-        expires_at = float(entry.get("expires_at") or (time.time() + PENDING_TTL_SEC))
+        now_e = time.time()
+        expires_at = float(entry.get("expires_at") or (now_e + PENDING_TTL_SEC))
+        do_sweep = (now_e - _LAST_ROUTE_DB_SWEEP_AT) >= 300.0
+        if do_sweep:
+            _LAST_ROUTE_DB_SWEEP_AT = now_e
         conn = get_db_connection()
         try:
             conn.execute(
@@ -64,6 +75,8 @@ def _persist_pending_route(token: str, chat_id: str, entry: Dict[str, Any]) -> N
                 """,
                 (token, str(chat_id), json.dumps(payload, ensure_ascii=False), expires_at),
             )
+            if do_sweep:
+                conn.execute("DELETE FROM pending_actions WHERE expires_at < ?", (now_e,))
             conn.commit()
         finally:
             conn.close()
@@ -570,8 +583,9 @@ def create_pending_route(chat_id: str, text: str) -> Dict[str, Any]:
         "created_at": time.monotonic(),
         "expires_at": time.time() + PENDING_TTL_SEC,
     }
-    _PENDING_ROUTE_QUERIES[token] = entry
-    _LAST_ROUTE_TOKEN_BY_CHAT[str(chat_id)] = token
+    with _ROUTE_LOCK:
+        _PENDING_ROUTE_QUERIES[token] = entry
+        _LAST_ROUTE_TOKEN_BY_CHAT[str(chat_id)] = token
     _persist_pending_route(token, str(chat_id), entry)
 
     reply = (
@@ -598,20 +612,24 @@ def create_pending_route(chat_id: str, text: str) -> Dict[str, Any]:
 def get_pending_route_for_chat(chat_id: str) -> Optional[Tuple[str, Dict[str, Any]]]:
     _cleanup_expired_pending()
     cid = str(chat_id)
-    tok = _LAST_ROUTE_TOKEN_BY_CHAT.get(cid)
-    if tok and tok in _PENDING_ROUTE_QUERIES:
-        return tok, _PENDING_ROUTE_QUERIES[tok]
+    with _ROUTE_LOCK:
+        tok = _LAST_ROUTE_TOKEN_BY_CHAT.get(cid)
+        if tok and tok in _PENDING_ROUTE_QUERIES:
+            return tok, _PENDING_ROUTE_QUERIES[tok]
     loaded = _load_latest_pending_route_for_chat_from_db(cid)
     if loaded:
         db_tok, db_entry = loaded
-        _PENDING_ROUTE_QUERIES[db_tok] = db_entry
-        _LAST_ROUTE_TOKEN_BY_CHAT[cid] = db_tok
+        with _ROUTE_LOCK:
+            _PENDING_ROUTE_QUERIES[db_tok] = db_entry
+            _LAST_ROUTE_TOKEN_BY_CHAT[cid] = db_tok
         return db_tok, db_entry
     return None
 
 
 def cancel_pending_route(token: str) -> str:
-    _PENDING_ROUTE_QUERIES.pop(token, None)
+    _cleanup_expired_pending()
+    with _ROUTE_LOCK:
+        _PENDING_ROUTE_QUERIES.pop(token, None)
     _delete_pending_route_from_db(token)
     return "Đã hủy yêu cầu tìm đường. Bạn có thể nhắn lại điểm đi A và điểm đến B rõ hơn nhé."
 
@@ -700,7 +718,8 @@ def _query_overpass_bus_around(lat: float, lon: float, radius_m: int = 750) -> T
     """Query nearby bus stops and parent bus route relations around (lat, lon) with 110m spatial grid cache."""
     grid_key = (round(float(lat), 3), round(float(lon), 3), int(radius_m))
     now_m = time.monotonic()
-    cached = _OVERPASS_AROUND_CACHE.get(grid_key)
+    with _ROUTE_LOCK:
+        cached = _OVERPASS_AROUND_CACHE.get(grid_key)
     if cached:
         ttl = _OVERPASS_AROUND_TTL_SEC if cached[1] else _OVERPASS_AROUND_EMPTY_TTL_SEC
         if (now_m - cached[0]) < ttl:
@@ -719,7 +738,8 @@ def _query_overpass_bus_around(lat: float, lon: float, radius_m: int = 750) -> T
         with httpx.Client(timeout=12.0) as client:
             r = client.post("https://overpass-api.de/api/interpreter", data={"data": q})
         if r.status_code != 200:
-            _OVERPASS_AROUND_CACHE[grid_key] = (now_m, {}, {})
+            with _ROUTE_LOCK:
+                _OVERPASS_AROUND_CACHE[grid_key] = (now_m, {}, {})
             return routes, rel_ids
         elements = r.json().get("elements") or []
         stops_by_id: Dict[int, Dict[str, Any]] = {}
@@ -757,9 +777,10 @@ def _query_overpass_bus_around(lat: float, lon: float, radius_m: int = 750) -> T
                     rel_ids[ref] = str(el["id"])
     except Exception as e:
         logger.debug(f"[RoutePlanner] Overpass around error: {e}")
-    if len(_OVERPASS_AROUND_CACHE) > 256:
-        _OVERPASS_AROUND_CACHE.pop(next(iter(_OVERPASS_AROUND_CACHE)), None)
-    _OVERPASS_AROUND_CACHE[grid_key] = (now_m, dict(routes), dict(rel_ids))
+    with _ROUTE_LOCK:
+        while len(_OVERPASS_AROUND_CACHE) >= 128:
+            _OVERPASS_AROUND_CACHE.pop(next(iter(_OVERPASS_AROUND_CACHE)), None)
+        _OVERPASS_AROUND_CACHE[grid_key] = (now_m, dict(routes), dict(rel_ids))
     return routes, rel_ids
 
 
@@ -860,7 +881,11 @@ def _query_road_route(lat1: float, lon1: float, lat2: float, lon2: float, mode: 
 
 
 def compute_confirmed_route(token: str, mode_override: Optional[str] = None) -> str:
-    pending = _PENDING_ROUTE_QUERIES.pop(token, None)
+    _cleanup_expired_pending()
+    with _ROUTE_LOCK:
+        pending = _PENDING_ROUTE_QUERIES.pop(token, None)
+    if pending and pending.get("expires_at") is not None and float(pending["expires_at"]) < time.time():
+        pending = None
     if not pending:
         pending = _load_pending_route_from_db(token)
     _delete_pending_route_from_db(token)

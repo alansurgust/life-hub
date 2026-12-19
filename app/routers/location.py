@@ -10,6 +10,7 @@ import math
 import os
 import secrets
 import sqlite3
+import threading
 from typing import Any, Dict, List, Optional, Tuple
 
 from fastapi import APIRouter, HTTPException, Query, Request
@@ -23,13 +24,23 @@ router = APIRouter()
 VN_TZ = datetime.timezone(datetime.timedelta(hours=7))
 _MAX_REVERSE_GEO_CACHE = 1000
 _REVERSE_GEO_CACHE: OrderedDict = OrderedDict()
+_REVERSE_GEO_LOCK = threading.Lock()
+
+
+def _reverse_cache_get(key: Tuple[float, float]) -> Optional[str]:
+    with _REVERSE_GEO_LOCK:
+        val = _REVERSE_GEO_CACHE.get(key)
+        if val is not None:
+            _REVERSE_GEO_CACHE.move_to_end(key)
+        return val
 
 
 def _reverse_cache_put(key: Tuple[float, float], val: str) -> None:
-    _REVERSE_GEO_CACHE[key] = val
-    _REVERSE_GEO_CACHE.move_to_end(key)
-    while len(_REVERSE_GEO_CACHE) > _MAX_REVERSE_GEO_CACHE:
-        _REVERSE_GEO_CACHE.popitem(last=False)
+    with _REVERSE_GEO_LOCK:
+        _REVERSE_GEO_CACHE[key] = val
+        _REVERSE_GEO_CACHE.move_to_end(key)
+        while len(_REVERSE_GEO_CACHE) > _MAX_REVERSE_GEO_CACHE:
+            _REVERSE_GEO_CACHE.popitem(last=False)
 
 
 def _get_vn_today() -> datetime.date:
@@ -135,6 +146,8 @@ def _compute_day_from_points(
     points: List[Dict[str, Any]],
     places: List[Dict[str, Any]],
     include_overnight: bool = True,
+    resolve_geocodes: bool = True,
+    geo_budget: Optional[List[int]] = None,
 ) -> Dict[str, Any]:
     if not points:
         return {
@@ -298,12 +311,13 @@ def _compute_day_from_points(
         except Exception:
             pass
 
-    geo_budget = [5]
-    for s in merged:
-        if not s["is_named"]:
-            resolved = _resolve_stop_place_name(conn, float(s["lat"]), float(s["lon"]), geo_budget)
-            if resolved:
-                s["place_name"] = f"Overnight • {resolved}" if s.get("is_overnight") else resolved
+    if resolve_geocodes:
+        budget = geo_budget if geo_budget is not None else [5]
+        for s in merged:
+            if not s["is_named"]:
+                resolved = _resolve_stop_place_name(conn, float(s["lat"]), float(s["lon"]), budget)
+                if resolved:
+                    s["place_name"] = f"Overnight • {resolved}" if s.get("is_overnight") else resolved
 
     stops: List[Dict[str, Any]] = [
         {
@@ -387,7 +401,17 @@ async def owntracks_webhook(request: Request):
     try:
         lat = float(payload["lat"])
         lon = float(payload["lon"])
-        tst = int(payload.get("tst") or datetime.datetime.now(datetime.timezone.utc).timestamp())
+        if not (math.isfinite(lat) and math.isfinite(lon) and -90.0 <= lat <= 90.0 and -180.0 <= lon <= 180.0):
+            return []
+        raw_tst = payload.get("tst")
+        if raw_tst is not None:
+            tst = int(float(raw_tst))
+            if tst > 10_000_000_000:
+                tst //= 1000
+            if tst < 946684800 or tst > 4102444800:
+                tst = int(datetime.datetime.now(datetime.timezone.utc).timestamp())
+        else:
+            tst = int(datetime.datetime.now(datetime.timezone.utc).timestamp())
     except Exception:
         return []
 
@@ -458,7 +482,7 @@ async def owntracks_webhook(request: Request):
             "event": "data_changed",
             "tab": "routes",
             "date": date_iso,
-            "timestamp": datetime.datetime.now().isoformat(),
+            "timestamp": datetime.datetime.now(VN_TZ).isoformat(),
         })
     except Exception:
         pass
@@ -497,7 +521,7 @@ def get_location_stats(days: int = Query(14, ge=1, le=60)):
 
         date_km: Dict[str, Dict[str, Any]] = {}
         for d, pts in grouped.items():
-            s = _compute_day_from_points(conn, d, pts, places, include_overnight=False)
+            s = _compute_day_from_points(conn, d, pts, places, include_overnight=False, resolve_geocodes=False)
             date_km[d] = {"km": s["total_km"], "points": s["point_count"], "stops": len(s["stops"])}
 
         daily_list = []
@@ -541,6 +565,10 @@ def create_saved_place(payload: SavedPlaceCreate):
     name = (payload.name or "").strip()
     if not name:
         raise HTTPException(status_code=400, detail="Place name is required")
+    p_lat = float(payload.lat)
+    p_lon = float(payload.lon)
+    if not (math.isfinite(p_lat) and math.isfinite(p_lon) and -90.0 <= p_lat <= 90.0 and -180.0 <= p_lon <= 180.0):
+        raise HTTPException(status_code=400, detail="Invalid latitude or longitude")
     rad = max(30, min(5000, int(payload.radius_m or 150)))
     conn = get_db_connection()
     try:
@@ -549,11 +577,9 @@ def create_saved_place(payload: SavedPlaceCreate):
             INSERT INTO saved_places (name, lat, lon, radius_m) VALUES (?, ?, ?, ?)
             ON CONFLICT(name) DO UPDATE SET lat = excluded.lat, lon = excluded.lon, radius_m = excluded.radius_m
             """,
-            (name, float(payload.lat), float(payload.lon), rad),
+            (name, p_lat, p_lon, rad),
         )
         # Tag matching points via bounding box + batch update (eliminates N+1 queries)
-        p_lat = float(payload.lat)
-        p_lon = float(payload.lon)
         d_lat = (rad / 111000.0) * 1.25
         d_lon = d_lat / max(0.2, math.cos(math.radians(p_lat)))
         pts = conn.execute(
@@ -587,7 +613,9 @@ def delete_saved_place(place_id: int):
     conn = get_db_connection()
     try:
         row = conn.execute("SELECT name FROM saved_places WHERE id = ?", (place_id,)).fetchone()
-        place_name = str(row["name"] or "").strip() if row else ""
+        if not row:
+            raise HTTPException(status_code=404, detail="Saved place not found")
+        place_name = str(row["name"] or "").strip()
         conn.execute("DELETE FROM saved_places WHERE id = ?", (place_id,))
         if place_name:
             conn.execute("UPDATE location_points SET place_name = '' WHERE place_name = ?", (place_name,))
@@ -643,11 +671,9 @@ def _extract_nominatim_label(data: Dict[str, Any]) -> str:
 
 def _resolve_stop_place_name(conn: Any, lat: float, lon: float, budget: List[int]) -> str:
     key = (round(lat, 4), round(lon, 4))
-    if key in _REVERSE_GEO_CACHE:
-        _REVERSE_GEO_CACHE.move_to_end(key)
-        cached_val = _REVERSE_GEO_CACHE[key]
-        if cached_val and not cached_val.startswith(f"{lat:.4f}"):
-            return cached_val
+    cached_val = _reverse_cache_get(key)
+    if cached_val and not cached_val.startswith(f"{lat:.4f}"):
+        return cached_val
 
     lat_k, lon_k = f"{key[0]:.4f}", f"{key[1]:.4f}"
     try:
@@ -691,60 +717,81 @@ def _resolve_stop_place_name(conn: Any, lat: float, lon: float, budget: List[int
 
 
 @router.get("/api/location/reverse")
-async def reverse_geocode_stop(lat: float = Query(...), lon: float = Query(...)):
+async def reverse_geocode_stop(lat: float = Query(..., ge=-90.0, le=90.0), lon: float = Query(..., ge=-180.0, le=180.0)):
+    if not (math.isfinite(lat) and math.isfinite(lon)):
+        raise HTTPException(status_code=400, detail="Invalid coordinates")
     key = (round(lat, 4), round(lon, 4))
-    if key in _REVERSE_GEO_CACHE:
-        _REVERSE_GEO_CACHE.move_to_end(key)
-        return {"address": _REVERSE_GEO_CACHE[key], "cached": True}
+    cached_addr = _reverse_cache_get(key)
+    if cached_addr is not None:
+        return {"address": cached_addr, "cached": True}
 
     lat_k, lon_k = f"{key[0]:.4f}", f"{key[1]:.4f}"
-    conn = get_db_connection()
-    try:
+
+    def _read_db_cache() -> Optional[str]:
+        conn = get_db_connection()
         try:
             row = conn.execute(
                 "SELECT place_name FROM reverse_geocode_cache WHERE lat_key = ? AND lon_key = ?",
                 (lat_k, lon_k),
             ).fetchone()
             if row and row["place_name"]:
-                _reverse_cache_put(key, str(row["place_name"]))
-                return {"address": str(row["place_name"]), "cached": True}
+                return str(row["place_name"])
+            return None
         except Exception:
-            pass
+            return None
+        finally:
+            conn.close()
 
-        addr_label = f"{lat:.4f}, {lon:.4f}"
-        try:
-            async with httpx.AsyncClient(
-                timeout=8.0,
-                headers={"User-Agent": "LifeHubOS/2.81 (personal route tracker)"},
-            ) as client:
-                r = await client.get(
-                    "https://nominatim.openstreetmap.org/reverse",
-                    params={"format": "json", "lat": lat, "lon": lon, "zoom": 17, "accept-language": "vi"},
+    db_cached = await asyncio.to_thread(_read_db_cache)
+    if db_cached:
+        _reverse_cache_put(key, db_cached)
+        return {"address": db_cached, "cached": True}
+
+    addr_label = f"{lat:.4f}, {lon:.4f}"
+    resolved_clean = ""
+    try:
+        async with httpx.AsyncClient(
+            timeout=8.0,
+            headers={"User-Agent": "LifeHubOS/2.81 (personal route tracker)"},
+        ) as client:
+            r = await client.get(
+                "https://nominatim.openstreetmap.org/reverse",
+                params={"format": "json", "lat": lat, "lon": lon, "zoom": 17, "accept-language": "vi"},
+            )
+            if r.status_code == 200:
+                clean = _extract_nominatim_label(r.json())
+                if clean:
+                    addr_label = clean
+                    resolved_clean = clean
+    except Exception:
+        pass
+
+    if resolved_clean:
+        def _write_db_cache() -> None:
+            conn = get_db_connection()
+            try:
+                conn.execute(
+                    "INSERT OR REPLACE INTO reverse_geocode_cache (lat_key, lon_key, place_name, updated_at) VALUES (?, ?, ?, CURRENT_TIMESTAMP)",
+                    (lat_k, lon_k, resolved_clean),
                 )
-                if r.status_code == 200:
-                    clean = _extract_nominatim_label(r.json())
-                    if clean:
-                        addr_label = clean
-                        try:
-                            conn.execute(
-                                "INSERT OR REPLACE INTO reverse_geocode_cache (lat_key, lon_key, place_name, updated_at) VALUES (?, ?, ?, CURRENT_TIMESTAMP)",
-                                (lat_k, lon_k, addr_label),
-                            )
-                            conn.commit()
-                        except Exception:
-                            pass
-        except Exception:
-            pass
-        _reverse_cache_put(key, addr_label)
-        return {"address": addr_label, "cached": False}
-    finally:
-        conn.close()
+                conn.commit()
+            except Exception:
+                pass
+            finally:
+                conn.close()
+
+        await asyncio.to_thread(_write_db_cache)
+
+    _reverse_cache_put(key, addr_label)
+    return {"address": addr_label, "cached": False}
 
 
 @router.delete("/api/location/day")
 def delete_location_day(date: str = Query(...)):
     date_iso = (date or "").strip()[:10]
-    if len(date_iso) != 10:
+    try:
+        datetime.date.fromisoformat(date_iso)
+    except Exception:
         raise HTTPException(status_code=400, detail="Valid date (YYYY-MM-DD) required")
     conn = get_db_connection()
     try:

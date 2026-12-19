@@ -83,14 +83,6 @@ def prune_old_records(
                 pruned[key] = max(0, int(rc)) if rc is not None else 0
             except Exception as exc:
                 logger.debug(f"[Maintenance] Skipped pruning {key}: {exc}")
-        if pruned.get("deleted_records", 0) > 0:
-            try:
-                db.execute(
-                    "INSERT INTO settings (key, value) VALUES ('min_sync_cutoff', ?) ON CONFLICT(key) DO UPDATE SET value = excluded.value",
-                    (cutoff_dt_str,),
-                )
-            except Exception:
-                pass
         db.commit()
     finally:
         if owns_conn:

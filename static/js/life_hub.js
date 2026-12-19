@@ -729,28 +729,6 @@ function renderHabitSkeletons() {
   `).join('');
 }
 
-function renderNotesSkeletons() {
-  const container = document.getElementById('notesGridContainer');
-  if (!container) return;
-  container.innerHTML = [1, 2, 3, 4].map(() => `
-    <div class="p-4 rounded-2xl bg-[#FFF9F6] border border-[#BABDB2]/70 shadow-xs space-y-3">
-      <div class="flex items-center justify-between">
-        <div class="h-3.5 w-16 rounded-full skeleton"></div>
-        <div class="h-3.5 w-12 rounded-md skeleton"></div>
-      </div>
-      <div class="h-4 w-3/4 rounded-md skeleton"></div>
-      <div class="space-y-1.5">
-        <div class="h-3 w-full rounded skeleton"></div>
-        <div class="h-3 w-5/6 rounded skeleton"></div>
-      </div>
-      <div class="pt-2 border-t border-[#BABDB2]/40 flex justify-between">
-        <div class="h-2.5 w-20 rounded skeleton"></div>
-        <div class="h-2.5 w-14 rounded skeleton"></div>
-      </div>
-    </div>
-  `).join('');
-}
-
 function renderTodoSkeletons() {
   const container = document.getElementById('todoListItems') || document.getElementById('todoListContainer');
   if (!container) return;
@@ -766,31 +744,6 @@ function renderTodoSkeletons() {
 }
 
 let tabSwitchTransitionId = 0;
-
-
-function switchNotebookSubTab(sub) {
-  lifeState.notebookSubTab = sub;
-  const jView = document.getElementById('notebookJournalView');
-  const nView = document.getElementById('notebookNotesView');
-  const jBtn = document.getElementById('subtabBtnJournal');
-  const nBtn = document.getElementById('subtabBtnNotes');
-
-  if (sub === 'journal') {
-    if (jView) jView.classList.remove('hidden');
-    if (nView) nView.classList.add('hidden');
-    if (jBtn) jBtn.className = 'flex items-center gap-1.5 px-4 py-1.5 rounded-xl text-xs font-bold transition cursor-pointer bg-[#FFF9F6] text-[#3E5247] shadow-2xs border border-[#BABDB2]/80';
-    if (nBtn) nBtn.className = 'flex items-center gap-1.5 px-4 py-1.5 rounded-xl text-xs font-medium transition cursor-pointer text-[#6F7C6B] hover:text-[#352116]';
-    loadJournal(lifeState.currentJournalDate);
-    loadJournalHistory();
-  } else {
-    if (jView) jView.classList.add('hidden');
-    if (nView) nView.classList.remove('hidden');
-    if (nBtn) nBtn.className = 'flex items-center gap-1.5 px-4 py-1.5 rounded-xl text-xs font-bold transition cursor-pointer bg-[#FFF9F6] text-[#3E5247] shadow-2xs border border-[#BABDB2]/80';
-    if (jBtn) jBtn.className = 'flex items-center gap-1.5 px-4 py-1.5 rounded-xl text-xs font-medium transition cursor-pointer text-[#6F7C6B] hover:text-[#352116]';
-    loadNotes();
-  }
-  if (window.lucide) lucide.createIcons({ root: document.getElementById(`section-${lifeState.currentTab || 'dashboard'}`) || document.body });
-}
 
 function switchPlannerSubTab(sub) {
   const target = sub === 'habits' ? 'habits' : 'todos';
@@ -1401,17 +1354,9 @@ function renderDashboard(data) {
   // 2. Pulse metric cards
   const pulseBalance = document.getElementById('dashPulseBalance');
   const pulseExpenseSub = document.getElementById('dashPulseExpenseSub');
-  const overviewIncome = document.getElementById('dashOverviewIncome');
-  const overviewExpense = document.getElementById('dashOverviewExpense');
   if (pulseBalance && data.finance) {
     animateNumberValue(pulseBalance, data.finance.balance, 700, v => formatVND(v));
     pulseBalance.className = `text-sm sm:text-base font-extrabold mt-2 whitespace-nowrap tabular-nums ${data.finance.balance >= 0 ? 'text-[#6F7C6B]' : 'text-[#D05D0A]'}`;
-  }
-  if (overviewIncome && data.finance) {
-    overviewIncome.textContent = `+${formatVND(Math.abs(data.finance.total_income || 0))}`;
-  }
-  if (overviewExpense && data.finance) {
-    overviewExpense.textContent = `-${formatVND(Math.abs(data.finance.total_expense || 0))}`;
   }
   if (pulseExpenseSub && data.finance) {
     pulseExpenseSub.textContent = `Spent ${formatVND(data.finance.total_expense)} (${data.finance.month_label})`;
@@ -1562,92 +1507,6 @@ function renderDashboard(data) {
           </button>
         </div>
       ` : '');
-    }
-  }
-
-  // 5. Finance Card
-  if (data.finance) {
-    const finMonthLabel = document.getElementById('dashFinanceMonthLabel');
-    const finIncome = document.getElementById('dashFinIncome');
-    const finExpense = document.getElementById('dashFinExpense');
-    const finBalance = document.getElementById('dashFinBalance');
-    if (finMonthLabel) finMonthLabel.textContent = data.finance.month_label;
-    if (finIncome) finIncome.textContent = formatVND(data.finance.total_income);
-    if (finExpense) finExpense.textContent = formatVND(data.finance.total_expense);
-    if (finBalance) {
-      finBalance.textContent = formatVND(data.finance.balance);
-      finBalance.className = `text-xs sm:text-sm font-extrabold truncate ${data.finance.balance >= 0 ? 'text-[#3E5247]' : 'text-[#D05D0A]'}`;
-    }
-
-    const recentList = document.getElementById('dashRecentTransList');
-    if (recentList) {
-      if (!data.finance.recent_transactions || data.finance.recent_transactions.length === 0) {
-        recentList.innerHTML = '<p class="text-xs text-[#6F7C6B] text-center py-3">No recent transactions</p>';
-      } else {
-        const allRecentTx = data.finance.recent_transactions || [];
-        const displayTx = allRecentTx.slice(0, 3);
-        const remainingTxCount = allRecentTx.length - displayTx.length;
-
-        recentList.innerHTML = displayTx.map(tx => {
-          const isIncome = tx.type === 'income';
-          return `
-            <div class="flex items-center justify-between p-2 rounded-xl bg-[#FFF0E9]/60 border border-[#BABDB2]/40 hover:bg-[#FFF0E9] transition text-xs">
-              <div class="flex items-center gap-2 min-w-0">
-                <div class="w-6 h-6 rounded-lg ${isIncome ? 'bg-[#EEF1ED] text-[#6F7C6B]' : 'bg-[#FCEEED] text-[#D05D0A]'} flex items-center justify-center shrink-0">
-                  <i data-lucide="${isIncome ? 'arrow-down-left' : 'arrow-up-right'}" class="w-3.5 h-3.5"></i>
-                </div>
-                <div class="min-w-0">
-                  <div class="font-bold text-[#352116] truncate text-[11px]">${escapeHtml(tx.description)}</div>
-                  <div class="text-[10px] text-[#6F7C6B]">${escapeHtml(typeof displayCategoryName === 'function' ? displayCategoryName(tx.category) : tx.category)} • ${formatDisplayDate(tx.date)}</div>
-                </div>
-              </div>
-              <span class="font-extrabold tabular-nums shrink-0 ml-2 text-xs ${isIncome ? 'text-[#6F7C6B]' : 'text-[#D05D0A]'}">
-                ${isIncome ? '+' : '-'}${formatVND(tx.amount)}
-              </span>
-            </div>
-          `;
-        }).join('') + (remainingTxCount > 0 ? `
-          <button onclick="switchLifeTab('finance')" class="w-full text-center py-1.5 text-xs font-bold text-[#6F7C6B] hover:text-[#3E5247] hover:bg-[#FFF0E9] rounded-xl transition cursor-pointer border border-dashed border-[#BABDB2]/80">
-            View all transactions →
-          </button>
-        ` : '');
-      }
-    }
-  }
-
-  // 6. Journal Card
-  const journalContainer = document.getElementById('dashJournalContainer');
-  if (journalContainer) {
-    if (!data.journal) {
-      journalContainer.innerHTML = `
-        <div class="text-center py-4 px-3 bg-[#FFF0E9] rounded-xl border border-[#BABDB2]/60">
-          <p class="text-xs font-bold text-[#352116]">No journal entry today</p>
-          <p class="text-[11px] text-[#6F7C6B] mt-0.5 mb-2">Take 2 minutes to jot down gratitude & thoughts</p>
-          <button onclick="switchLifeTab('journal')" class="px-3 py-1.5 rounded-xl bg-[#6F7C6B] text-white text-xs font-bold hover:bg-[#3E5247] transition cursor-pointer">
-            Write journal now
-          </button>
-        </div>
-      `;
-    } else {
-      journalContainer.innerHTML = `
-        <div class="p-3 bg-[#FCF0E3]/70 rounded-xl border border-[#F5D7B8] space-y-1.5">
-          <div class="flex items-center gap-1.5 text-[11px] font-bold text-[#9E4405]">
-            <i data-lucide="heart" class="w-3.5 h-3.5 text-[#D05D0A]"></i>
-            <span>Today's gratitude</span>
-          </div>
-          <p class="text-xs text-[#352116] italic leading-relaxed">"${escapeHtml(data.journal.gratitude || 'Not written yet')}"</p>
-        </div>
-
-        ${data.journal.improvement ? `
-          <div class="p-3 bg-[#FFF0E9] rounded-xl border border-[#BABDB2]/60 space-y-1">
-            <div class="flex items-center gap-1.5 text-[11px] font-bold text-[#3E5247]">
-              <i data-lucide="target" class="w-3.5 h-3.5 text-[#6F7C6B]"></i>
-              <span>Lessons / Improvements</span>
-            </div>
-            <p class="text-xs text-[#352116] leading-relaxed">${escapeHtml(data.journal.improvement)}</p>
-          </div>
-        ` : ''}
-      `;
     }
   }
 
@@ -2059,71 +1918,6 @@ function renderTodoList() {
   if (window.lucide) lucide.createIcons({ root: document.getElementById(`section-${lifeState.currentTab || 'dashboard'}`) || document.body });
 }
 
-function renderTodoKanban() {
-  const pendingCol = document.getElementById('kanbanColPending');
-  const inProgCol = document.getElementById('kanbanColInProgress');
-  const doneCol = document.getElementById('kanbanColCompleted');
-  if (!pendingCol || !inProgCol || !doneCol) return;
-
-  const priorityMeta = {
-    urgent: { label: 'Urgent', bg: 'bg-[#FCEEED]', text: 'text-[#D05D0A]', border: 'border-[#BABDB2]' },
-    high: { label: 'High', bg: 'bg-[#FCF0E3]', text: 'text-[#E7A366]', border: 'border-[#BABDB2]' },
-    normal: { label: 'Normal', bg: 'bg-[#EEF1ED]', text: 'text-[#6F7C6B]', border: 'border-[#BABDB2]' },
-    low: { label: 'Low', bg: 'bg-[#F2E4DC]', text: 'text-[#6F7C6B]', border: 'border-[#BABDB2]' }
-  };
-
-  const cols = { pending: [], in_progress: [], completed: [] };
-  lifeState.todos.forEach(t => {
-    if (cols[t.status]) cols[t.status].push(t);
-    else cols.pending.push(t);
-  });
-
-  const renderCard = (t) => {
-    const isDone = t.status === 'completed';
-    const pri = priorityMeta[t.priority] || priorityMeta.normal;
-    return `
-      <div class="p-3.5 bg-[#FFF9F6] border border-[#BABDB2] rounded-2xl shadow-2xs space-y-2.5 hover:border-[#6F7C6B] transition group">
-        <div class="flex items-start justify-between gap-2">
-          <span class="font-bold text-xs text-[#352116] ${isDone ? 'line-through text-[#6F7C6B] opacity-80' : ''}">${escapeHtml(t.title)}</span>
-          <div class="flex items-center gap-1 opacity-0 group-hover:opacity-100 transition">
-            <button onclick="openTodoModal(${t.id})" class="p-1 text-[#6F7C6B] hover:text-[#6F7C6B] rounded-lg transition" title="Edit"><i data-lucide="edit-3" class="w-3 h-3"></i></button>
-            <button onclick="deleteTodo(${t.id})" class="p-1 text-[#9BA59D] hover:text-[#D05D0A] rounded-lg transition" title="Delete"><i data-lucide="trash-2" class="w-3 h-3"></i></button>
-          </div>
-        </div>
-        ${t.description ? `<p class="text-[11px] text-[#6F7C6B] line-clamp-2 leading-relaxed">${escapeHtml(t.description)}</p>` : ''}
-        <div class="flex items-center justify-between text-[10px] text-[#6F7C6B]">
-          <div class="flex items-center gap-1.5">
-            ${getCategoryBadgeHtml(t.category)} <span class="px-2 py-0.5 rounded-full border ${pri.bg} ${pri.text} ${pri.border} font-bold">${pri.label}</span>
-            ${!isDone && t.due_date && t.due_date < new Date().toISOString().split('T')[0] ? '<span class="px-1.5 py-0.2 rounded border font-semibold bg-[#FCEEED] text-[#D05D0A] border-[#F7D9C4]">Overdue</span>' : ''}
-          </div>
-          <span>${formatDisplayDate(t.due_date)}</span>
-        </div>
-        <div class="flex items-center justify-end pt-2 border-t border-[#BABDB2]/40 text-[11px]">
-          <div class="flex items-center gap-1">
-            ${t.status === 'pending' ? `
-              <button onclick="updateTodoStatus(${t.id}, 'in_progress')" class="text-[10px] font-bold text-[#E7A366] hover:bg-[#FCF0E3] px-2 py-1 rounded-lg transition cursor-pointer">▶ Start</button>
-              <button onclick="updateTodoStatus(${t.id}, 'completed')" class="text-[10px] font-bold text-[#6F7C6B] hover:bg-[#EEF1ED] px-2 py-1 rounded-lg transition cursor-pointer">✓ Xong</button>
-            ` : ''}
-            ${t.status === 'in_progress' ? `
-              <button onclick="updateTodoStatus(${t.id}, 'pending')" class="text-[10px] font-semibold text-[#6F7C6B] hover:bg-[#F2E4DC] px-2 py-1 rounded-lg transition cursor-pointer">⏸ Pause</button>
-              <button onclick="updateTodoStatus(${t.id}, 'completed')" class="text-[10px] font-bold text-[#6F7C6B] hover:bg-[#EEF1ED] px-2 py-1 rounded-lg transition cursor-pointer">✓ Xong</button>
-            ` : ''}
-            ${t.status === 'completed' ? `
-              <button onclick="updateTodoStatus(${t.id}, 'pending')" class="text-[10px] font-bold text-[#6F7C6B] hover:underline cursor-pointer">↺ Reopen</button>
-            ` : ''}
-          </div>
-        </div>
-      </div>
-    `;
-  };
-
-  pendingCol.innerHTML = cols.pending.map(renderCard).join('') || '<p class="text-xs text-[#9BA59D] text-center py-4">Empty</p>';
-  inProgCol.innerHTML = cols.in_progress.map(renderCard).join('') || '<p class="text-xs text-[#9BA59D] text-center py-4">Empty</p>';
-  doneCol.innerHTML = cols.completed.map(renderCard).join('') || '<p class="text-xs text-[#9BA59D] text-center py-4">Empty</p>';
-
-  if (window.lucide) lucide.createIcons({ root: document.getElementById(`section-${lifeState.currentTab || 'dashboard'}`) || document.body });
-}
-
 function setTodoFilter(filter) {
   lifeState.todoFilter = filter;
   const filters = ['all', 'today', 'week', 'urgent', 'completed'];
@@ -2138,27 +1932,6 @@ function setTodoFilter(filter) {
     }
   });
   loadTodos();
-}
-
-function setTodoView(mode) {
-  lifeState.todoView = mode;
-  const listBtn = document.getElementById('todoViewListBtn');
-  const kanbanBtn = document.getElementById('todoViewKanbanBtn');
-  const listContainer = document.getElementById('todoListItems');
-  const kanbanContainer = document.getElementById('todoKanbanContainer');
-
-  if (mode === 'kanban') {
-    if (listBtn) listBtn.className = 'px-2.5 py-1 text-xs font-semibold text-[#6F7C6B] hover:text-[#352116] cursor-pointer';
-    if (kanbanBtn) kanbanBtn.className = 'px-2.5 py-1 text-xs font-bold rounded-lg bg-[#FFF9F6] text-[#352116] shadow-2xs cursor-pointer';
-    if (listContainer) listContainer.classList.add('hidden');
-    if (kanbanContainer) kanbanContainer.classList.remove('hidden');
-  } else {
-    if (listBtn) listBtn.className = 'px-2.5 py-1 text-xs font-bold rounded-lg bg-[#FFF9F6] text-[#352116] shadow-2xs cursor-pointer';
-    if (kanbanBtn) kanbanBtn.className = 'px-2.5 py-1 text-xs font-semibold text-[#6F7C6B] hover:text-[#352116] cursor-pointer';
-    if (listContainer) listContainer.classList.remove('hidden');
-    if (kanbanContainer) kanbanContainer.classList.add('hidden');
-  }
-  renderTodos();
 }
 
 async function quickAddTodo(e) {
@@ -3156,223 +2929,6 @@ async function loadJournalHistory() {
 }
 
 // =========================================================================
-// SECTION 5: NOTES & SECOND BRAIN (AppFlowy & Vikunja)
-// =========================================================================
-
-async function loadNotes() {
-  try {
-    let url = `/api/notes?category=${encodeURIComponent(lifeState.notesCategory)}`;
-    if (lifeState.notesSearch) url += `&q=${encodeURIComponent(lifeState.notesSearch)}`;
-    const res = await fetch(url);
-    if (!res.ok) throw new Error('Failed to load notes');
-    lifeState.notes = await res.json();
-    renderNotes();
-  } catch (err) {
-    console.error('loadNotes error:', err);
-  }
-}
-
-function renderNotes() {
-  const container = document.getElementById('notesGridContainer');
-  if (!container) return;
-
-  const badge = document.getElementById('sidebarNotebookBadge') || document.getElementById('sidebarNotesBadge');
-  if (badge) badge.textContent = lifeState.notes.length;
-
-  if (lifeState.notes.length === 0) {
-    container.innerHTML = `
-      <div class="col-span-full text-center py-16 text-[#9BA59D]">
-        <i data-lucide="sticky-note" class="w-12 h-12 mx-auto mb-2 opacity-40"></i>
-        <p class="font-bold text-sm text-[#6F7C6B]">No notes found</p>
-        <p class="text-xs">Click "+ New Note" to capture your ideas!</p>
-      </div>
-    `;
-    if (window.lucide) lucide.createIcons({ root: document.getElementById(`section-${lifeState.currentTab || 'dashboard'}`) || document.body });
-    return;
-  }
-
-  container.innerHTML = lifeState.notes.map(n => `
-    <div class="p-3.5 sm:p-4 rounded-2xl bg-[#FFF9F6] border ${n.is_pinned ? 'border-[#E7A366]' : 'border-[#BABDB2]'} hover:border-[#6F7C6B] transition shadow-xs flex flex-col justify-between space-y-2.5 sm:space-y-3 group">
-      <div class="space-y-2">
-        <div class="flex items-center justify-between">
-          <span class="text-[10px] font-bold px-2 py-0.5 rounded-full bg-[#F2E4DC] text-[#3E5247] border border-[#BABDB2]">${escapeHtml(n.category)}</span>
-          <div class="flex items-center gap-1">
-            <button onclick="copyNoteContent(${n.id})" class="p-1.5 rounded-lg text-[#6F7C6B] hover:text-[#6F7C6B] hover:bg-[#EEF1ED] transition cursor-pointer" title="Copy content">
-              <i data-lucide="copy" class="w-3.5 h-3.5"></i>
-            </button>
-            <button onclick="togglePinNote(${n.id})" class="p-1.5 rounded-lg text-[#6F7C6B] hover:text-[#E7A366] hover:bg-[#FCF0E3] transition cursor-pointer" title="${n.is_pinned ? 'Unpin' : 'Pin to top'}">
-              <i data-lucide="pin" class="w-3.5 h-3.5 ${n.is_pinned ? 'fill-[#E7A366] text-[#E7A366]' : ''}"></i>
-            </button>
-            <button onclick="deleteNote(${n.id})" class="p-1.5 rounded-lg text-[#9BA59D] hover:text-[#D05D0A] hover:bg-[#FCEEED] transition md:opacity-0 md:group-hover:opacity-100 cursor-pointer" title="Delete note">
-              <i data-lucide="trash-2" class="w-3.5 h-3.5"></i>
-            </button>
-          </div>
-        </div>
-        <h4 class="font-bold text-sm sm:text-base text-[#352116] tracking-tight hover:text-[#6F7C6B] cursor-pointer" onclick="openNoteModal(${n.id})">${escapeHtml(n.title)}</h4>
-        <p class="text-xs text-[#6F7C6B] whitespace-pre-line line-clamp-3 leading-relaxed">${escapeHtml(n.content)}</p>
-      </div>
-
-      <div class="pt-2 border-t border-[#BABDB2]/40 flex items-center justify-between text-[11px] text-[#9BA59D]">
-        <span>${formatDisplayDate(n.updated_at || n.created_at)}</span>
-        <button onclick="openNoteModal(${n.id})" class="font-semibold text-[#6F7C6B] hover:text-[#3E5247] hover:underline cursor-pointer">Open note →</button>
-      </div>
-    </div>
-  `).join('');
-  if (window.lucide) lucide.createIcons({ root: document.getElementById(`section-${lifeState.currentTab || 'dashboard'}`) || document.body });
-}
-
-function openNoteModal(noteId = null) {
-  const modal = document.getElementById('noteModal');
-  const idInput = document.getElementById('noteModalId');
-  const header = document.getElementById('noteModalHeader');
-  const title = document.getElementById('noteModalTitle');
-  const cat = document.getElementById('noteModalCategory');
-  const pinned = document.getElementById('noteModalIsPinned');
-  const content = document.getElementById('noteModalContent');
-
-  if (!modal) return;
-
-  if (noteId) {
-    const note = lifeState.notes.find(n => n.id === noteId);
-    if (!note) return;
-    if (idInput) idInput.value = note.id;
-    if (header) header.textContent = 'Edit Note';
-    if (title) title.value = note.title;
-    if (cat) cat.value = note.category || 'Ý tưởng';
-    if (pinned) pinned.checked = !!note.is_pinned;
-    if (content) content.value = note.content || '';
-  } else {
-    if (idInput) idInput.value = '';
-    if (header) header.textContent = 'New Note';
-    if (title) title.value = '';
-    if (cat) cat.value = 'Ý tưởng';
-    if (pinned) pinned.checked = false;
-    if (content) content.value = '';
-  }
-
-  openAnimatedModal('noteModal');
-  setTimeout(() => title?.focus(), 80);
-}
-
-function closeNoteModal() {
-  closeAnimatedModal('noteModal');
-}
-
-async function saveNoteModalAction() {
-  const idInput = document.getElementById('noteModalId');
-  const title = document.getElementById('noteModalTitle')?.value.trim();
-  const category = document.getElementById('noteModalCategory')?.value || 'Ý tưởng';
-  const is_pinned = document.getElementById('noteModalIsPinned')?.checked ? 1 : 0;
-  const content = document.getElementById('noteModalContent')?.value.trim() || '';
-
-  if (!title) {
-    showToast('Please enter a note title!', 'error');
-    return;
-  }
-
-  const isEdit = idInput && idInput.value;
-  const payload = { title, category, is_pinned, content };
-
-  try {
-    let res;
-    if (isEdit) {
-      res = await fetch(`/api/notes/${idInput.value}`, {
-        method: 'PUT',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify(payload)
-      });
-    } else {
-      res = await fetch('/api/notes', {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify(payload)
-      });
-    }
-
-    if (!res.ok) throw new Error('Failed to save note');
-    closeNoteModal();
-    showToast(isEdit ? 'Note updated!' : 'Note created!', 'success');
-    loadNotes();
-    loadDashboard();
-    if (window.scheduleAutoSync) window.scheduleAutoSync();
-  } catch (err) {
-    showToast(err.message, 'error');
-  }
-}
-
-function copyNoteContent(id) {
-  const note = lifeState.notes.find(n => n.id === id);
-  if (!note) return;
-  const text = `${note.title}\n\n${note.content || ''}`;
-  navigator.clipboard.writeText(text).then(() => {
-    showToast('Note copied to clipboard!', 'success');
-  }).catch(() => {
-    showToast('Failed to copy to clipboard', 'error');
-  });
-}
-
-async function quickAddNote() {
-  openNoteModal();
-}
-
-async function editNotePrompt(id) {
-  openNoteModal(id);
-}
-
-async function togglePinNote(id) {
-  try {
-    const res = await fetch(`/api/notes/${id}/pin`, { method: 'PATCH' });
-    if (!res.ok) throw new Error('Failed to pin note');
-    loadNotes();
-    loadDashboard();
-    if (window.scheduleAutoSync) window.scheduleAutoSync(300);
-  } catch (err) {
-    showToast(err.message, 'error');
-  }
-}
-
-async function deleteNote(id) {
-  const ok = await window.openConfirmDialog({
-    title: 'Delete Note',
-    message: 'Delete this note?',
-    confirmText: 'Delete',
-    danger: true
-  });
-  if (!ok) return;
-  try {
-    const res = await fetch(`/api/notes/${id}`, { method: 'DELETE' });
-    if (!res.ok) throw new Error('Failed to delete note');
-    showToast('Note deleted', 'success');
-    loadNotes();
-    loadDashboard();
-    if (window.scheduleAutoSync) window.scheduleAutoSync();
-  } catch (err) {
-    showToast(err.message, 'error');
-  }
-}
-
-function setNoteFilter(cat) {
-  lifeState.notesCategory = cat;
-  const cats = ['all', 'Ý tưởng', 'Công việc', 'Học tập', 'Tài chính'];
-  cats.forEach(c => {
-    const btn = document.getElementById(`noteFilterBtn_${c}`);
-    if (btn) {
-      if (c === cat) {
-        btn.className = 'px-2.5 py-1 text-xs font-bold rounded-lg bg-[#3E5247] text-[#FFF9F6] shadow-2xs transition cursor-pointer';
-      } else {
-        btn.className = 'px-2.5 py-1 text-xs font-semibold text-[#6F7C6B] hover:text-[#352116] hover:bg-[#FFF9F6] transition cursor-pointer';
-      }
-    }
-  });
-  loadNotes();
-}
-
-function searchNotes(q) {
-  lifeState.notesSearch = q.trim();
-  loadNotes();
-}
-
-// =========================================================================
 // POMODORO FOCUS TIMER (Super Productivity) & RETRO AUDIO CHIME
 // =========================================================================
 
@@ -3545,10 +3101,6 @@ function updatePomoUI() {
   const display = document.getElementById('pomoTimeDisplay');
   const icon = document.getElementById('pomoPlayIcon');
   const sessions = document.getElementById('pomoSessionCount');
-  const banner = document.getElementById('pomoActiveTaskBanner');
-  const activeTitle = document.getElementById('pomoActiveTaskTitle');
-  const mobilePomoTime = document.getElementById('mobilePomoHeaderTime');
-  const mobilePomoBtn = document.getElementById('mobilePomoHeaderBtn');
 
   const mins = Math.floor(lifeState.pomoTimeLeft / 60);
   const secs = lifeState.pomoTimeLeft % 60;
@@ -3556,18 +3108,6 @@ function updatePomoUI() {
 
   if (display) {
     display.textContent = timeStr;
-  }
-
-  if (mobilePomoTime) {
-    mobilePomoTime.textContent = timeStr;
-  }
-
-  if (mobilePomoBtn) {
-    if (lifeState.pomoIsRunning) {
-      mobilePomoBtn.classList.add('bg-[#EEF1ED]', 'border-[#6F7C6B]', 'text-[#3E5247]');
-    } else {
-      mobilePomoBtn.classList.remove('bg-[#EEF1ED]', 'border-[#6F7C6B]', 'text-[#3E5247]');
-    }
   }
 
   if (icon) {
@@ -3581,19 +3121,6 @@ function updatePomoUI() {
   if (sessions) {
     sessions.textContent = `${lifeState.pomoSessions} sessions`;
   }
-
-  if (banner && activeTitle) {
-    if (lifeState.pomoActiveTodo) {
-      activeTitle.textContent = lifeState.pomoActiveTodo.title;
-      banner.classList.remove('hidden');
-    } else {
-      banner.classList.add('hidden');
-    }
-  }
-}
-
-function toggleMobilePomodoro() {
-  togglePomo();
 }
 
 // Helper formatting functions
@@ -3604,63 +3131,16 @@ function formatDisplayDate(dateStr) {
   return dateStr;
 }
 
-function escapeHtml(str) {
-  if (!str) return '';
-  return String(str)
-    .replace(/&/g, '&amp;')
-    .replace(/</g, '&lt;')
-    .replace(/>/g, '&gt;')
-    .replace(/"/g, '&quot;')
-    .replace(/'/g, '&#039;');
-}
-
-// Mobile Connection & QR Code Modal
-async function openMobileConnectModal() {
-  const modal = document.getElementById('mobileConnectModal');
-  if (!modal) return;
-  openAnimatedModal('mobileConnectModal');
-
-  try {
-    const res = await fetch('/api/system/network-info');
-    if (res.ok) {
-      const data = await res.json();
-      const input = document.getElementById('mobileConnectUrlInput');
-      const img = document.getElementById('mobileQrImg');
-      if (input) input.value = data.url;
-      if (img) {
-        img.src = `https://api.qrserver.com/v1/create-qr-code/?size=200x200&format=svg&data=${encodeURIComponent(data.url)}`;
-      }
-    }
-  } catch (e) {
-    console.error('Error fetching network info:', e);
-  }
-  if (window.lucide) lucide.createIcons({ root: document.getElementById(`section-${lifeState.currentTab || 'dashboard'}`) || document.body });
-}
-
-function closeMobileConnectModal() {
-  closeAnimatedModal('mobileConnectModal');
-}
-
-function copyMobileUrl() {
-  const input = document.getElementById('mobileConnectUrlInput');
-  const btn = document.getElementById('mobileCopyBtn');
-  if (!input) return;
-  navigator.clipboard.writeText(input.value).then(() => {
-    if (btn) {
-      const oldText = btn.textContent;
-      btn.textContent = 'Copied! ✓';
-      btn.classList.add('bg-[#6F7C6B]');
-      setTimeout(() => {
-        btn.textContent = oldText;
-        btn.classList.remove('bg-[#6F7C6B]');
-      }, 2000);
-    }
-    showToast('Copied URL: ' + input.value, 'success');
-  }).catch(() => {
-    input.select();
-    document.execCommand('copy');
-    showToast('URL copied!', 'success');
-  });
+if (typeof window.escapeHtml !== 'function') {
+  window.escapeHtml = function escapeHtml(str) {
+    if (!str) return '';
+    return String(str)
+      .replace(/&/g, '&amp;')
+      .replace(/</g, '&lt;')
+      .replace(/>/g, '&gt;')
+      .replace(/"/g, '&quot;')
+      .replace(/'/g, '&#039;');
+  };
 }
 
 // Cloud Run 2-way Sync
@@ -3777,157 +3257,7 @@ document.addEventListener('DOMContentLoaded', () => {
   });
 });
 
-// =========================================================================
-// HEADER SYNC ACTIONS: TẢI LÊN & TẢI VỀ (Mobile & Desktop)
-// =========================================================================
-
-// 1. Tải lên (Push to Cloud / Import Backup)
-async function headerPushData() {
-  const btn = document.getElementById('btnHeaderPush');
-  const icon = document.getElementById('headerPushIcon');
-  const isLocal = isLocalEnvironment();
-
-  if (icon) icon.classList.add('animate-spin');
-  if (btn) btn.disabled = true;
-
-  try {
-    if (isLocal) {
-      showToast('Uploading data to Cloud...', 'info');
-      const res = await fetch('/api/sync/push', {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({})
-      });
-      let data = {};
-      try {
-        data = await res.json();
-      } catch (_) {
-        data = { detail: `HTTP ${res.status}: ${res.statusText || 'Server error'}` };
-      }
-      if (!res.ok) throw new Error(data.detail || 'Cloud upload failed');
-
-      const badge = document.getElementById('syncLastTimeBadge');
-      if (badge && data.last_synced) badge.textContent = `Synced: ${data.last_synced}`;
-
-      showToast(data.message || '✅ Uploaded to Cloud!', 'success');
-    } else {
-      const proceed = await window.openConfirmDialog({
-        title: 'Upload Backup',
-        message: 'Upload a backup (.json) file to restore data?',
-        confirmText: 'Choose File',
-        danger: false
-      });
-      if (proceed) {
-        const fileInput = document.getElementById('headerBackupFileInput');
-        if (fileInput) fileInput.click();
-      }
-    }
-  } catch (err) {
-    showToast(`Error: ${err.message}`, 'error');
-  } finally {
-    if (icon) icon.classList.remove('animate-spin');
-    if (btn) btn.disabled = false;
-  }
-}
-
-// 2. Tải về (Pull from Cloud / Export Backup)
-async function headerPullData() {
-  const btn = document.getElementById('btnHeaderPull');
-  const icon = document.getElementById('headerPullIcon');
-  const isLocal = isLocalEnvironment();
-
-  if (icon) icon.classList.add('animate-spin');
-  if (btn) btn.disabled = true;
-
-  try {
-    if (isLocal) {
-      showToast('Downloading data from Cloud...', 'info');
-      const res = await fetch('/api/sync/pull', {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({})
-      });
-      let data = {};
-      try {
-        data = await res.json();
-      } catch (_) {
-        data = { detail: `HTTP ${res.status}: ${res.statusText || 'Server error'}` };
-      }
-      if (!res.ok) throw new Error(data.detail || 'Cloud download failed');
-
-      const badge = document.getElementById('syncLastTimeBadge');
-      if (badge && data.last_synced) badge.textContent = `Synced: ${data.last_synced}`;
-
-      showToast(data.message || '✅ Downloaded from Cloud!', 'success');
-      reloadActiveTabData(true);
-    } else {
-      showToast('Exporting backup file...', 'info');
-      const res = await fetch('/api/sync/export-data');
-      if (!res.ok) throw new Error('Failed to export data');
-      const data = await res.json();
-
-      const blob = new Blob([JSON.stringify(data, null, 2)], { type: 'application/json' });
-      const url = URL.createObjectURL(blob);
-      const a = document.createElement('a');
-      const now = new Date();
-      const dateStr = `${now.getFullYear()}-${String(now.getMonth() + 1).padStart(2, '0')}-${String(now.getDate()).padStart(2, '0')}`;
-      a.href = url;
-      a.download = `life_hub_backup_${dateStr}.json`;
-      document.body.appendChild(a);
-      a.click();
-      document.body.removeChild(a);
-      URL.revokeObjectURL(url);
-
-      reloadActiveTabData(true);
-      showToast('✅ Backup exported!', 'success');
-    }
-  } catch (err) {
-    showToast(`Error: ${err.message}`, 'error');
-  } finally {
-    if (icon) icon.classList.remove('animate-spin');
-    if (btn) btn.disabled = false;
-  }
-}
-
-// 3. Handle upload of backup JSON file
-async function handleHeaderBackupUpload(event) {
-  const file = event.target.files?.[0];
-  if (!file) return;
-
-  const btn = document.getElementById('btnHeaderPush');
-  const icon = document.getElementById('headerPushIcon');
-  if (icon) icon.classList.add('animate-spin');
-  if (btn) btn.disabled = true;
-
-  try {
-    showToast('Reading and importing backup file...', 'info');
-    const text = await file.text();
-    const payload = JSON.parse(text);
-
-    const res = await fetch('/api/sync/import-data', {
-      method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify(payload)
-    });
-
-    let data = {};
-    try {
-      data = await res.json();
-    } catch (_) {
-      data = { detail: `HTTP ${res.status}: ${res.statusText || 'Import error'}` };
-    }
-    if (!res.ok) throw new Error(data.detail || 'Import failed');
-
-    showToast('✅ Backup imported!', 'success');
-    reloadActiveTabData(true);
-  } catch (err) {
-    showToast(`Import error: ${err.message}`, 'error');
-  } finally {
-    if (icon) icon.classList.remove('animate-spin');
-    if (btn) btn.disabled = false;
-    event.target.value = '';
-  }
-}
+// Universal modern vintage custom dropdown engine below
 
 
 // =========================================================================
@@ -4287,7 +3617,7 @@ async function loadSubscriptions() {
     renderSubscriptions();
   } catch (err) {
     console.error('Failed to load subscriptions', err);
-    const listEl = document.getElementById('subListContainer');
+    const listEl = document.getElementById('subscriptionsGrid');
     if (listEl && typeof window.renderErrorRetry === 'function') {
       window.renderErrorRetry(listEl, 'Could not load subscriptions.', loadSubscriptions);
     }

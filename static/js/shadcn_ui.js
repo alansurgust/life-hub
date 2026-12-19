@@ -180,7 +180,7 @@
         keywords: 'add todo task viec can lam planner',
         run: () => {
           _safeSwitchTab('todos', { subPlanner: 'todos' });
-          setTimeout(() => document.getElementById('quickTodoTitle')?.focus(), 80);
+          setTimeout(() => document.getElementById('todoQuickTitle')?.focus(), 80);
         },
       },
       {

@@ -1,12 +1,14 @@
 from __future__ import annotations
 
+import hashlib
 import os
 import json
 import time
 import logging
-import asyncio
 import threading
 from typing import Optional
+
+import httpx
 
 logger = logging.getLogger("life_hub.cloud_storage")
 
@@ -31,15 +33,28 @@ _load_env_fallback()
 GITHUB_TOKEN = os.environ.get("GITHUB_TOKEN", "").strip()
 GITHUB_GIST_ID = os.environ.get("GITHUB_GIST_ID", "").strip()
 
+_GIST_HTTP_CLIENT = httpx.Client(
+    timeout=25.0,
+    limits=httpx.Limits(max_keepalive_connections=10, max_connections=20),
+)
+
 _push_timer = None
+_schedule_gen = 0
 _timer_lock = threading.Lock()
 _last_gist_save_ok: Optional[bool] = None
 _last_gist_error: str = ""
+_last_gist_payload_hash: str = ""
+
+
+def get_gist_id() -> str:
+    return os.environ.get("GITHUB_GIST_ID", "").strip() or GITHUB_GIST_ID
+
 
 def get_gist_status() -> dict:
+    gist_id = get_gist_id()
     return {
-        "configured": bool(get_token() and GITHUB_GIST_ID),
-        "gist_id": GITHUB_GIST_ID,
+        "configured": bool(get_token() and gist_id),
+        "gist_id": gist_id,
         "last_save_ok": _last_gist_save_ok,
         "last_error": _last_gist_error,
     }
@@ -94,22 +109,27 @@ def _get_github_headers(token: str) -> dict:
     }
 
 def _http_request_with_retry(method: str, url: str, headers: dict, json_payload: Optional[dict] = None, timeout: float = 20.0, max_retries: int = 2):
-    import httpx
     last_exc: Optional[Exception] = None
     for attempt in range(max_retries + 1):
         try:
             if method == "GET":
-                res = httpx.get(url, headers=headers, timeout=timeout, follow_redirects=True)
+                res = _GIST_HTTP_CLIENT.get(url, headers=headers, timeout=timeout, follow_redirects=True)
             else:
-                res = httpx.patch(url, headers=headers, json=json_payload, timeout=timeout)
-        except (httpx.TimeoutException, httpx.ConnectError) as exc:
+                res = _GIST_HTTP_CLIENT.patch(url, headers=headers, json=json_payload, timeout=timeout)
+        except (httpx.TimeoutException, httpx.ConnectError, httpx.RemoteProtocolError, httpx.ReadError) as exc:
             last_exc = exc
             if attempt < max_retries:
                 time.sleep(0.5 * (2 ** attempt))
                 continue
             raise
-        if res.status_code in (502, 503, 504) and attempt < max_retries:
-            time.sleep(0.5 * (2 ** attempt))
+        if res.status_code in (429, 500, 502, 503, 504) and attempt < max_retries:
+            retry_after = 0.5 * (2 ** attempt)
+            if res.status_code == 429:
+                try:
+                    retry_after = min(10.0, max(0.5, float(res.headers.get("Retry-After", retry_after))))
+                except Exception:
+                    pass
+            time.sleep(retry_after)
             continue
         return res
     if last_exc is not None:
@@ -119,12 +139,13 @@ def _http_request_with_retry(method: str, url: str, headers: dict, json_payload:
 
 def load_data_from_gist() -> Optional[dict]:
     token = get_token()
-    if not token or not GITHUB_GIST_ID:
+    gist_id = get_gist_id()
+    if not token or not gist_id:
         logger.info("[Gist-Storage] GITHUB_TOKEN or GITHUB_GIST_ID not set. Skipping cloud restore.")
         return None
 
     try:
-        url = f"https://api.github.com/gists/{GITHUB_GIST_ID}"
+        url = f"https://api.github.com/gists/{gist_id}"
         headers = _get_github_headers(token)
         res = _http_request_with_retry("GET", url, headers=headers, timeout=15.0)
         if res is not None and res.status_code == 200:
@@ -154,24 +175,51 @@ def load_data_from_gist() -> Optional[dict]:
 _gist_write_lock = threading.Lock()
 
 
-def save_data_to_gist_sync(data_dict: dict) -> bool:
-    global _last_gist_save_ok, _last_gist_error, _push_timer
+def _compute_payload_hash(data_dict: dict) -> str:
+    if isinstance(data_dict, dict) and "timestamp" in data_dict:
+        stable = {k: v for k, v in data_dict.items() if k != "timestamp"}
+    else:
+        stable = data_dict
+    raw = json.dumps(stable, ensure_ascii=False, sort_keys=True, separators=(",", ":"))
+    return hashlib.sha256(raw.encode("utf-8")).hexdigest()
+
+
+def save_data_to_gist_sync(data_dict: dict, _from_timer_gen: Optional[int] = None) -> bool:
+    global _last_gist_save_ok, _last_gist_error, _push_timer, _schedule_gen, _last_gist_payload_hash
     with _timer_lock:
-        if _push_timer is not None:
-            try:
-                _push_timer.cancel()
-            except Exception:
-                pass
+        if _from_timer_gen is None:
+            _schedule_gen += 1
+            if _push_timer is not None:
+                try:
+                    _push_timer.cancel()
+                except Exception:
+                    pass
+                _push_timer = None
+        else:
+            if _schedule_gen != _from_timer_gen:
+                return True
             _push_timer = None
+
     with _gist_write_lock:
+        if _from_timer_gen is not None:
+            with _timer_lock:
+                if _schedule_gen != _from_timer_gen:
+                    return True
+
         token = get_token()
-        if not token or not GITHUB_GIST_ID:
+        gist_id = get_gist_id()
+        if not token or not gist_id:
             _last_gist_save_ok = False
             _last_gist_error = "missing_token" if not token else "missing_gist_id"
             return False
 
         try:
-            url = f"https://api.github.com/gists/{GITHUB_GIST_ID}"
+            payload_hash = _compute_payload_hash(data_dict)
+            if _last_gist_save_ok is True and payload_hash == _last_gist_payload_hash:
+                logger.debug("[Gist-Storage] Skipping Gist PATCH (unchanged payload hash).")
+                return True
+
+            url = f"https://api.github.com/gists/{gist_id}"
             headers = _get_github_headers(token)
             headers["Content-Type"] = "application/json"
             payload = {
@@ -185,6 +233,7 @@ def save_data_to_gist_sync(data_dict: dict) -> bool:
             if res is not None and res.status_code == 200:
                 _last_gist_save_ok = True
                 _last_gist_error = ""
+                _last_gist_payload_hash = payload_hash
                 logger.info("[Gist-Storage] Successfully backed up state to GitHub Gist!")
                 return True
             else:
@@ -198,15 +247,31 @@ def save_data_to_gist_sync(data_dict: dict) -> bool:
             logger.error(f"[Gist-Storage] Error saving to Gist: {e}")
         return False
 
+
+def cancel_gist_backup() -> None:
+    global _push_timer, _schedule_gen
+    with _timer_lock:
+        _schedule_gen += 1
+        if _push_timer is not None:
+            try:
+                _push_timer.cancel()
+            except Exception:
+                pass
+            _push_timer = None
+
+
 def schedule_gist_backup(export_fn, delay_sec: float = 2.0):
     """Debounced background backup to Gist that works from ANY thread (sync FastAPI threadpool, async loop, or background task)."""
     token = get_token()
-    if not token or not GITHUB_GIST_ID:
+    gist_id = get_gist_id()
+    if not token or not gist_id:
         logger.debug("[Gist-Storage] Cannot schedule backup: token or GIST_ID missing.")
         return
 
-    global _push_timer
+    global _push_timer, _schedule_gen
     with _timer_lock:
+        _schedule_gen += 1
+        my_gen = _schedule_gen
         if _push_timer is not None:
             try:
                 _push_timer.cancel()
@@ -215,9 +280,12 @@ def schedule_gist_backup(export_fn, delay_sec: float = 2.0):
 
         def _do_backup():
             try:
+                with _timer_lock:
+                    if _schedule_gen != my_gen:
+                        return
                 logger.info("[Gist-Storage] Executing background Gist backup...")
                 data = export_fn()
-                success = save_data_to_gist_sync(data)
+                success = save_data_to_gist_sync(data, _from_timer_gen=my_gen)
                 if success:
                     logger.info("⚡ [Gist-Storage] Gist backup completed successfully!")
             except Exception as e:

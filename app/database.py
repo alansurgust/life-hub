@@ -5,7 +5,7 @@ import os
 import sqlite3
 import threading
 import time
-from typing import Any, Dict, List, Optional, Tuple
+from typing import Any, Dict, List, Tuple
 
 
 CURRENT_SCHEMA_VERSION = "2026-12-17-v8"
@@ -299,7 +299,6 @@ def get_db_connection():
         )
     conn = sqlite3.connect(DB_PATH, timeout=30.0)
     conn.row_factory = sqlite3.Row
-    conn.execute("PRAGMA journal_mode = WAL")
     conn.execute("PRAGMA busy_timeout = 30000")
     conn.execute("PRAGMA foreign_keys = ON")
     return conn
@@ -465,16 +464,27 @@ def _ensure_trans_ref_no_unique_index(conn):
 
 def init_db():
     conn = get_db_connection()
+    try:
+        _init_db_inner(conn)
+    finally:
+        conn.close()
+
+
+def _init_db_inner(conn):
     cursor = conn.cursor()
 
-    if is_turso_enabled() and not isinstance(conn, sqlite3.Connection):
+    try:
+        row = cursor.execute(
+            "SELECT value FROM settings WHERE key = 'schema_version'"
+        ).fetchone()
+        if row and str(row[0] or "").strip() == CURRENT_SCHEMA_VERSION:
+            return
+    except Exception:
+        pass
+
+    if isinstance(conn, sqlite3.Connection):
         try:
-            row = cursor.execute(
-                "SELECT value FROM settings WHERE key = 'schema_version'"
-            ).fetchone()
-            if row and str(row[0] or "").strip() == CURRENT_SCHEMA_VERSION:
-                conn.close()
-                return
+            conn.execute("PRAGMA journal_mode = WAL")
         except Exception:
             pass
 
@@ -1152,13 +1162,12 @@ def init_db():
         pass
 
     conn.commit()
-    conn.close()
+
 
 def _seed_initial_life_hub_data(cursor):
     if os.environ.get("SKIP_INITIAL_SEED") == "1":
         return
     import json
-    import datetime
 
     # 1. If initial_seed.json exists and database is fresh, populate full authentic seed
     seed_file = os.path.join(os.path.dirname(__file__), "data", "initial_seed.json")

@@ -1,10 +1,7 @@
 import os
-import time
-from typing import Dict, Tuple
+from typing import Tuple
 
-from app.database import get_db_connection
-
-_CFG_CACHE: Dict[Tuple[str, str], Tuple[float, str]] = {}
+from app.database import cache_get, cache_invalidate, cache_set, get_db_connection
 
 
 def get_setting(env_key: str, db_key: str = "", default: str = "", ttl: int = 60) -> str:
@@ -14,11 +11,10 @@ def get_setting(env_key: str, db_key: str = "", default: str = "", ttl: int = 60
         return env_val
 
     if db_key:
-        cache_k = (env_key, db_key)
-        now = time.time()
-        cached = _CFG_CACHE.get(cache_k)
-        if cached and (now - cached[0]) < ttl:
-            return cached[1]
+        cache_k = f"cfg:{env_key}:{db_key}"
+        cached = cache_get(cache_k)
+        if cached is not None:
+            return cached or default
         conn = get_db_connection()
         try:
             row = conn.execute("SELECT value FROM settings WHERE key = ?", (db_key,)).fetchone()
@@ -27,12 +23,11 @@ def get_setting(env_key: str, db_key: str = "", default: str = "", ttl: int = 60
             val = ""
         finally:
             conn.close()
-        final_val = val or default
-        _CFG_CACHE[cache_k] = (now, final_val)
-        return final_val
+        cache_set(cache_k, val, ttl_sec=float(max(1, ttl)))
+        return val or default
 
     return default
 
 
 def invalidate_setting_cache() -> None:
-    _CFG_CACHE.clear()
+    cache_invalidate("cfg:")

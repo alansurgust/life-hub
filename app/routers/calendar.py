@@ -3,8 +3,10 @@ import calendar
 from collections import OrderedDict
 import datetime
 import logging
+import re
 import time
 import uuid
+import weakref
 from typing import Any, Dict, List, Optional
 
 from fastapi import APIRouter, HTTPException, Query
@@ -18,6 +20,30 @@ VN_TZ = datetime.timezone(datetime.timedelta(hours=7))
 _SYNCED_MONTHS_CACHE: OrderedDict = OrderedDict()
 _MONTH_SYNC_TTL_SEC = 900.0
 _MAX_SYNCED_MONTHS_CACHE = 128
+_GCAL_SYNC_LOCKS: "weakref.WeakKeyDictionary[asyncio.AbstractEventLoop, asyncio.Lock]" = weakref.WeakKeyDictionary()
+_HHMM_RE = re.compile(r"^([01]\d|2[0-3]):([0-5]\d)$")
+
+
+def _get_gcal_sync_lock() -> asyncio.Lock:
+    loop = asyncio.get_running_loop()
+    lock = _GCAL_SYNC_LOCKS.get(loop)
+    if lock is None:
+        lock = asyncio.Lock()
+        _GCAL_SYNC_LOCKS[loop] = lock
+    return lock
+
+
+def _validate_date_and_times(date_raw: str, start_raw: str, end_raw: str) -> tuple[str, str, str]:
+    date_str = (date_raw or "").strip()[:10]
+    try:
+        datetime.date.fromisoformat(date_str)
+    except Exception:
+        raise HTTPException(status_code=400, detail="Title and valid date (YYYY-MM-DD) are required")
+    st = (start_raw or "09:00").strip()[:5]
+    en = (end_raw or "10:00").strip()[:5]
+    if not _HHMM_RE.match(st) or not _HHMM_RE.match(en):
+        raise HTTPException(status_code=400, detail="Invalid time format; expected HH:MM")
+    return date_str, st, en
 
 
 def _is_month_recently_synced(month_iso: str) -> bool:
@@ -153,6 +179,11 @@ def _get_holidays_for_month(year: int, month_num: int) -> List[Dict[str, str]]:
 
 async def sync_google_calendar_to_turso(months: Optional[List[str]] = None) -> Dict[str, Any]:
     """2-way sync: push any local unsynced events to Google Calendar and pull Google events into Turso."""
+    async with _get_gcal_sync_lock():
+        return await _sync_google_calendar_to_turso_impl(months)
+
+
+async def _sync_google_calendar_to_turso_impl(months: Optional[List[str]] = None) -> Dict[str, Any]:
     from app.ai.telegram_bot import _call_gworkspace, _get_gworkspace_config
 
     gw_url, _ = _get_gworkspace_config()
@@ -169,13 +200,15 @@ async def sync_google_calendar_to_turso(months: Optional[List[str]] = None) -> D
 
     # 1. Push any local events not yet synced to Google Calendar
     pushed_count = 0
-    conn = get_db_connection()
-    try:
-        pending_rows = conn.execute(
-            "SELECT * FROM calendar_events WHERE synced_to_google = 0"
-        ).fetchall()
-    finally:
-        conn.close()
+
+    def _load_pending_local():
+        conn = get_db_connection()
+        try:
+            return [dict(r) for r in conn.execute("SELECT * FROM calendar_events WHERE synced_to_google = 0").fetchall()]
+        finally:
+            conn.close()
+
+    pending_rows = await asyncio.to_thread(_load_pending_local)
 
     pushed_updates: List[tuple] = []
     for row in pending_rows:
@@ -199,23 +232,22 @@ async def sync_google_calendar_to_turso(months: Optional[List[str]] = None) -> D
             pushed_count += 1
 
     if pushed_updates:
-        conn = get_db_connection()
-        try:
-            stmts = [
-                (
-                    "UPDATE calendar_events SET google_event_id = ?, synced_to_google = 1, updated_at = CURRENT_TIMESTAMP WHERE id = ?",
-                    pair,
-                )
-                for pair in pushed_updates
-            ]
-            if hasattr(conn, "execute_transaction"):
-                conn.execute_transaction(stmts)
-            else:
-                for sql, params in stmts:
-                    conn.execute(sql, params)
-                conn.commit()
-        finally:
-            conn.close()
+        def _mark_pushed() -> None:
+            conn = get_db_connection()
+            try:
+                from app.core.sync_helpers import exec_chunked_batch
+                stmts = [
+                    (
+                        "UPDATE calendar_events SET google_event_id = ?, synced_to_google = 1, updated_at = CURRENT_TIMESTAMP WHERE id = ?",
+                        pair,
+                    )
+                    for pair in pushed_updates
+                ]
+                exec_chunked_batch(conn, stmts, chunk_size=75)
+            finally:
+                conn.close()
+
+        await asyncio.to_thread(_mark_pushed)
 
     # 2. Pull Google Calendar events in 5-day parallel windows per month (bypasses Apps Script 25-event cap)
     synced_count = 0
@@ -272,8 +304,8 @@ async def sync_google_calendar_to_turso(months: Optional[List[str]] = None) -> D
             remote_ids.add(row_id)
             remote_gids.add(gid)
             all_day = 1 if ev.get("all_day") else 0
-            st_time = "00:00" if all_day else st[11:16]
-            en_time = "23:59" if all_day else en[11:16]
+            st_time = "00:00" if all_day else (st[11:16] if len(st) >= 16 and "T" in st else "00:00")
+            en_time = "23:59" if all_day else (en[11:16] if len(en) >= 16 and "T" in en else "23:59")
             batch_stmts.append((
                 """
                 INSERT INTO calendar_events (
@@ -306,49 +338,51 @@ async def sync_google_calendar_to_turso(months: Optional[List[str]] = None) -> D
             ))
             synced_count += 1
 
-        conn = get_db_connection()
-        try:
-            if month_ok:
-                existing_synced = conn.execute(
-                    "SELECT id FROM calendar_events WHERE date LIKE ? AND synced_to_google = 1",
+        def _apply_month_sync() -> None:
+            conn = get_db_connection()
+            try:
+                if month_ok:
+                    existing_synced = conn.execute(
+                        "SELECT id FROM calendar_events WHERE date LIKE ? AND synced_to_google = 1",
+                        (f"{m_iso}-%",),
+                    ).fetchall()
+                    for r in existing_synced:
+                        if r["id"] not in remote_ids:
+                            batch_stmts.append(("DELETE FROM calendar_events WHERE id = ?", (r["id"],)))
+
+                local_dups = conn.execute(
+                    "SELECT id, google_event_id FROM calendar_events WHERE date LIKE ? AND id NOT LIKE 'gcal:%' AND google_event_id != ''",
                     (f"{m_iso}-%",),
                 ).fetchall()
-                for r in existing_synced:
-                    if r["id"] not in remote_ids:
+                for r in local_dups:
+                    if str(r["google_event_id"] or "").strip() in remote_gids:
                         batch_stmts.append(("DELETE FROM calendar_events WHERE id = ?", (r["id"],)))
 
-            local_dups = conn.execute(
-                "SELECT id, google_event_id FROM calendar_events WHERE date LIKE ? AND id NOT LIKE 'gcal:%' AND google_event_id != ''",
-                (f"{m_iso}-%",),
-            ).fetchall()
-            for r in local_dups:
-                if str(r["google_event_id"] or "").strip() in remote_gids:
-                    batch_stmts.append(("DELETE FROM calendar_events WHERE id = ?", (r["id"],)))
+                if batch_stmts:
+                    from app.core.sync_helpers import exec_chunked_batch
+                    exec_chunked_batch(conn, batch_stmts, chunk_size=75)
+            finally:
+                conn.close()
 
-            if batch_stmts:
-                if hasattr(conn, "execute_batch"):
-                    conn.execute_batch(batch_stmts)
-                else:
-                    c = conn.cursor()
-                    for sql, params in batch_stmts:
-                        c.execute(sql, params)
-                    conn.commit()
-        finally:
-            conn.close()
+        await asyncio.to_thread(_apply_month_sync)
 
         if month_ok:
             _mark_month_synced(m_iso)
 
     now_str = _get_vn_now().strftime("%H:%M %d/%m/%Y")
-    conn = get_db_connection()
-    try:
-        conn.execute(
-            "INSERT INTO settings (key, value) VALUES ('last_gcal_sync', ?) ON CONFLICT(key) DO UPDATE SET value = excluded.value",
-            (now_str,),
-        )
-        conn.commit()
-    finally:
-        conn.close()
+
+    def _save_last_sync() -> None:
+        conn = get_db_connection()
+        try:
+            conn.execute(
+                "INSERT INTO settings (key, value) VALUES ('last_gcal_sync', ?) ON CONFLICT(key) DO UPDATE SET value = excluded.value",
+                (now_str,),
+            )
+            conn.commit()
+        finally:
+            conn.close()
+
+    await asyncio.to_thread(_save_last_sync)
 
     return {
         "ok": len(errors) == 0,
@@ -412,8 +446,8 @@ async def sync_google_calendar_upcoming(days: int = 3) -> Dict[str, Any]:
                 """,
                 (
                     row_id, gid, date_part,
-                    "00:00" if all_day else st[11:16],
-                    "23:59" if all_day else en[11:16],
+                    "00:00" if all_day else (st[11:16] if len(st) >= 16 and "T" in st else "00:00"),
+                    "23:59" if all_day else (en[11:16] if len(en) >= 16 and "T" in en else "23:59"),
                     all_day,
                     str(ev.get("title") or "Event"),
                     str(ev.get("location") or "").strip(),
@@ -426,13 +460,8 @@ async def sync_google_calendar_upcoming(days: int = 3) -> Dict[str, Any]:
         ))
         conn = get_db_connection()
         try:
-            if hasattr(conn, "execute_batch"):
-                conn.execute_batch(stmts)
-            else:
-                c = conn.cursor()
-                for s, p in stmts:
-                    c.execute(s, p)
-                conn.commit()
+            from app.core.sync_helpers import exec_chunked_batch
+            exec_chunked_batch(conn, stmts, chunk_size=75)
         finally:
             conn.close()
         return len(seen)
@@ -485,6 +514,8 @@ async def get_calendar_month(month: Optional[str] = Query(None)):
         sync_res = await sync_google_calendar_to_turso([month_iso])
         if sync_res.get("last_sync"):
             last_sync = sync_res["last_sync"]
+        if sync_res.get("ok"):
+            _mark_month_synced(month_iso)
 
     def _read_month_rows():
         conn = get_db_connection()
@@ -602,7 +633,7 @@ async def trigger_calendar_sync(month: Optional[str] = Query(None)):
         "event": "data_changed",
         "tab": "calendar",
         "action": "sync",
-        "timestamp": datetime.datetime.now().isoformat(),
+        "timestamp": _get_vn_now().isoformat(),
     })
     return res
 
@@ -610,30 +641,31 @@ async def trigger_calendar_sync(month: Optional[str] = Query(None)):
 @router.post("/api/calendar/events")
 async def create_calendar_event(payload: CalendarEventCreate):
     title = (payload.title or "").strip()
-    date_str = (payload.date or "").strip()[:10]
-    if not title or len(date_str) != 10:
+    if not title:
         raise HTTPException(status_code=400, detail="Title and valid date (YYYY-MM-DD) are required")
-
-    st = (payload.start_time or "09:00").strip()[:5]
-    en = (payload.end_time or "10:00").strip()[:5]
+    date_str, st, en = _validate_date_and_times(payload.date, payload.start_time, payload.end_time)
     loc = (payload.location or "").strip()
     desc = (payload.description or "").strip()
 
     local_id = f"local:{uuid.uuid4()}"
-    conn = get_db_connection()
-    try:
-        conn.execute(
-            """
-            INSERT INTO calendar_events (
-                id, google_event_id, date, start_time, end_time, all_day,
-                title, location, description, synced_to_google, updated_at
-            ) VALUES (?, '', ?, ?, ?, 0, ?, ?, ?, 0, CURRENT_TIMESTAMP)
-            """,
-            (local_id, date_str, st, en, title, loc, desc),
-        )
-        conn.commit()
-    finally:
-        conn.close()
+
+    def _insert_local() -> None:
+        conn = get_db_connection()
+        try:
+            conn.execute(
+                """
+                INSERT INTO calendar_events (
+                    id, google_event_id, date, start_time, end_time, all_day,
+                    title, location, description, synced_to_google, updated_at
+                ) VALUES (?, '', ?, ?, ?, 0, ?, ?, ?, 0, CURRENT_TIMESTAMP)
+                """,
+                (local_id, date_str, st, en, title, loc, desc),
+            )
+            conn.commit()
+        finally:
+            conn.close()
+
+    await asyncio.to_thread(_insert_local)
 
     synced = False
     google_id = ""
@@ -652,22 +684,26 @@ async def create_calendar_event(payload: CalendarEventCreate):
             ev = res.get("event") or {}
             google_id = str(ev.get("id") or "")
             synced = True
-            conn = get_db_connection()
-            try:
-                conn.execute(
-                    "UPDATE calendar_events SET google_event_id = ?, synced_to_google = 1, updated_at = CURRENT_TIMESTAMP WHERE id = ?",
-                    (google_id, local_id),
-                )
-                conn.commit()
-            finally:
-                conn.close()
+
+            def _mark_created_synced() -> None:
+                conn = get_db_connection()
+                try:
+                    conn.execute(
+                        "UPDATE calendar_events SET google_event_id = ?, synced_to_google = 1, updated_at = CURRENT_TIMESTAMP WHERE id = ?",
+                        (google_id, local_id),
+                    )
+                    conn.commit()
+                finally:
+                    conn.close()
+
+            await asyncio.to_thread(_mark_created_synced)
 
     from app.main import sync_manager
     sync_manager.broadcast({
         "event": "data_changed",
         "tab": "calendar",
         "action": "create",
-        "timestamp": datetime.datetime.now().isoformat(),
+        "timestamp": _get_vn_now().isoformat(),
     })
 
     return {"status": "success", "id": local_id, "google_event_id": google_id, "synced_to_google": synced}
@@ -676,12 +712,9 @@ async def create_calendar_event(payload: CalendarEventCreate):
 @router.put("/api/calendar/events/{event_id:path}")
 async def update_calendar_event(event_id: str, payload: CalendarEventCreate):
     title = (payload.title or "").strip()
-    date_str = (payload.date or "").strip()[:10]
-    if not title or len(date_str) != 10:
+    if not title:
         raise HTTPException(status_code=400, detail="Title and valid date (YYYY-MM-DD) are required")
-
-    st = (payload.start_time or "09:00").strip()[:5]
-    en = (payload.end_time or "10:00").strip()[:5]
+    date_str, st, en = _validate_date_and_times(payload.date, payload.start_time, payload.end_time)
     loc = (payload.location or "").strip()
     desc = (payload.description or "").strip()
 
@@ -695,7 +728,7 @@ async def update_calendar_event(event_id: str, payload: CalendarEventCreate):
             conn.execute(
                 """
                 UPDATE calendar_events
-                SET date = ?, start_time = ?, end_time = ?, title = ?, location = ?, description = ?, updated_at = CURRENT_TIMESTAMP
+                SET date = ?, start_time = ?, end_time = ?, all_day = 0, title = ?, location = ?, description = ?, updated_at = CURRENT_TIMESTAMP
                 WHERE id = ?
                 """,
                 (date_str, st, en, title, loc, desc, event_id),
@@ -737,7 +770,7 @@ async def update_calendar_event(event_id: str, payload: CalendarEventCreate):
         "event": "data_changed",
         "tab": "calendar",
         "action": "update",
-        "timestamp": datetime.datetime.now().isoformat(),
+        "timestamp": _get_vn_now().isoformat(),
     })
     return {"status": "success", "id": event_id, "synced_to_google": google_synced}
 
@@ -748,7 +781,9 @@ async def delete_calendar_event(event_id: str):
         conn = get_db_connection()
         try:
             row = conn.execute("SELECT google_event_id FROM calendar_events WHERE id = ?", (event_id,)).fetchone()
-            gid = str(row["google_event_id"] or "") if row else ""
+            if not row:
+                return None
+            gid = str(row["google_event_id"] or "")
             conn.execute("DELETE FROM calendar_events WHERE id = ?", (event_id,))
             conn.commit()
             return gid
@@ -756,6 +791,8 @@ async def delete_calendar_event(event_id: str):
             conn.close()
 
     gid = await asyncio.to_thread(_delete_local)
+    if gid is None:
+        raise HTTPException(status_code=404, detail="Calendar event not found")
     google_deleted = False
     if gid:
         from app.ai.telegram_bot import _call_gworkspace, _get_gworkspace_config
@@ -776,6 +813,6 @@ async def delete_calendar_event(event_id: str):
         "event": "data_changed",
         "tab": "calendar",
         "action": "delete",
-        "timestamp": datetime.datetime.now().isoformat(),
+        "timestamp": _get_vn_now().isoformat(),
     })
     return {"status": "success", "google_deleted": google_deleted}

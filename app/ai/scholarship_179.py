@@ -12,6 +12,7 @@ from urllib.parse import quote_plus
 
 import httpx
 
+from app.config import get_setting
 from app.database import get_db_connection
 
 logger = logging.getLogger("life_hub.scholarship_179")
@@ -108,19 +109,23 @@ async def check_scholarship_179_status() -> str:
 
     all_items.sort(key=lambda x: (x["dt"], x["score"]), reverse=True)
 
-    prev_seen: set[str] = set()
-    prev_checked = ""
-    conn = get_db_connection()
-    try:
-        row = conn.execute("SELECT value FROM settings WHERE key = 'tg_179_seen_items'").fetchone()
-        if row and row["value"]:
-            saved = json.loads(str(row["value"]))
-            prev_seen = set(saved.get("seen_norms") or [])
-            prev_checked = str(saved.get("last_checked") or "")
-    except Exception:
-        pass
-    finally:
-        conn.close()
+    def _load_seen_179() -> Tuple[set[str], str]:
+        p_seen: set[str] = set()
+        p_chk = ""
+        conn = get_db_connection()
+        try:
+            row = conn.execute("SELECT value FROM settings WHERE key = 'tg_179_seen_items'").fetchone()
+            if row and row["value"]:
+                saved = json.loads(str(row["value"]))
+                p_seen = set(saved.get("seen_norms") or [])
+                p_chk = str(saved.get("last_checked") or "")
+        except Exception:
+            pass
+        finally:
+            conn.close()
+        return p_seen, p_chk
+
+    prev_seen, prev_checked = await asyncio.to_thread(_load_seen_179)
 
     if not all_items:
         return (
@@ -132,17 +137,21 @@ async def check_scholarship_179_status() -> str:
     is_first_check = len(prev_seen) == 0
 
     merged_seen = list((prev_seen | {it["norm"] for it in all_items[:30]}))[:80]
-    conn = get_db_connection()
-    try:
-        conn.execute(
-            "INSERT INTO settings (key, value) VALUES ('tg_179_seen_items', ?) ON CONFLICT(key) DO UPDATE SET value = excluded.value",
-            (json.dumps({"seen_norms": merged_seen, "last_checked": now_label}, ensure_ascii=False),),
-        )
-        conn.commit()
-    except Exception:
-        pass
-    finally:
-        conn.close()
+
+    def _save_seen_179() -> None:
+        conn = get_db_connection()
+        try:
+            conn.execute(
+                "INSERT INTO settings (key, value) VALUES ('tg_179_seen_items', ?) ON CONFLICT(key) DO UPDATE SET value = excluded.value",
+                (json.dumps({"seen_norms": merged_seen, "last_checked": now_label}, ensure_ascii=False),),
+            )
+            conn.commit()
+        except Exception:
+            pass
+        finally:
+            conn.close()
+
+    await asyncio.to_thread(_save_seen_179)
 
     if not is_first_check and not new_items:
         latest = all_items[0]
@@ -164,7 +173,7 @@ async def check_scholarship_179_status() -> str:
     other_items = [it for it in target_items if not it["is_hust"]]
 
     ai_brief = ""
-    openrouter_key = os.environ.get("OPENROUTER_API_KEY", "").strip()
+    openrouter_key = get_setting("OPENROUTER_API_KEY", "openrouter_api_key")
     if openrouter_key:
         try:
             from app.ai.llm_client import call_openrouter_json_async

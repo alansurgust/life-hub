@@ -292,7 +292,7 @@ function formatDate(isoStr) {
 }
 
 function escapeHtml(text) {
-  if (!text) return '';
+  if (text === null || text === undefined) return '';
   return String(text)
     .replace(/&/g, '&amp;')
     .replace(/</g, '&lt;')
@@ -300,6 +300,7 @@ function escapeHtml(text) {
     .replace(/"/g, '&quot;')
     .replace(/'/g, '&#039;');
 }
+window.escapeHtml = escapeHtml;
 
 function showToast(message, type = 'info') {
   if (typeof window.__scShowToast === 'function') {
@@ -912,295 +913,6 @@ async function refreshDashboard() {
   return overviewOk;
 }
 
-// ----------------- VIEW MODE SWITCHER -----------------
-
-function switchMainView(mode) {
-  state.viewMode = mode;
-  const colCont = document.getElementById('threeColumnsContainer');
-  const tblCont = document.getElementById('tableViewContainer');
-
-  const colBtns = document.querySelectorAll('.btn-switch-columns');
-  const tblBtns = document.querySelectorAll('.btn-switch-table');
-
-  if (mode === 'columns') {
-    if (colCont) colCont.classList.remove('hidden');
-    if (tblCont) tblCont.classList.add('hidden');
-
-    colBtns.forEach(b => {
-      b.className = 'btn-switch-columns px-2.5 py-1 rounded-lg font-bold bg-[#FFF9F6] text-[#352116] shadow-2xs transition flex items-center gap-1.5';
-      const icon = b.querySelector('i');
-      if (icon) icon.className = 'w-3.5 h-3.5 text-[#6F7C6B]';
-    });
-    tblBtns.forEach(b => {
-      b.className = 'btn-switch-table px-2.5 py-1 rounded-lg font-semibold text-[#6F7C6B] hover:text-[#352116] transition flex items-center gap-1.5';
-      const icon = b.querySelector('i');
-      if (icon) icon.className = 'w-3.5 h-3.5 text-[#6F7C6B]';
-    });
-
-    loadTransactionColumns();
-  } else {
-    if (colCont) colCont.classList.add('hidden');
-    if (tblCont) tblCont.classList.remove('hidden');
-
-    colBtns.forEach(b => {
-      b.className = 'btn-switch-columns px-2.5 py-1 rounded-lg font-semibold text-[#6F7C6B] hover:text-[#352116] transition flex items-center gap-1.5';
-      const icon = b.querySelector('i');
-      if (icon) icon.className = 'w-3.5 h-3.5 text-[#6F7C6B]';
-    });
-    tblBtns.forEach(b => {
-      b.className = 'btn-switch-table px-2.5 py-1 rounded-lg font-bold bg-[#FFF9F6] text-[#352116] shadow-2xs transition flex items-center gap-1.5';
-      const icon = b.querySelector('i');
-      if (icon) icon.className = 'w-3.5 h-3.5 text-[#6F7C6B]';
-    });
-
-    loadTransactions();
-  }
-  const finSec = document.getElementById('section-finance');
-  if (window.lucide) lucide.createIcons({ root: finSec || document.body });
-}
-
-// ----------------- 3-COLUMN KANBAN BOARD -----------------
-
-async function loadTransactionColumns() {
-  const monthVal = state.selectedMonth || 'all';
-  let url = `/api/transactions/columns?month=${encodeURIComponent(monthVal)}`;
-  if (state.columnSearchQuery) {
-    url += `&search=${encodeURIComponent(state.columnSearchQuery)}`;
-  }
-
-  try {
-    const res = await window.apiFetch(url);
-    const data = await res.json();
-    state.columnsData = data;
-
-    const stats = data.stats || {};
-    const totalBadge = document.getElementById('columnsTotalBadge');
-    if (totalBadge) totalBadge.textContent = `${stats.total_count || 0} items`;
-
-    // 1. Column: Categorized (Đã phân loại)
-    const catCountEl = document.getElementById('colCountCategorized');
-    if (catCountEl) catCountEl.textContent = `${stats.categorized_count || 0} transactions`;
-    const catAmountEl = document.getElementById('colAmountCategorized');
-    if (catAmountEl) catAmountEl.textContent = formatCurrency(stats.categorized_amount || 0);
-    renderColumnList('colListCategorized', data.categorized || [], 'categorized');
-
-    // 2. Column: Unclassified (Chưa phân loại < 65%)
-    const unclassCountEl = document.getElementById('colCountUnclassified');
-    if (unclassCountEl) unclassCountEl.textContent = `${stats.unclassified_count || 0} to review`;
-    const mColBadge = document.getElementById('mColBadge_unclassified');
-    if (mColBadge) mColBadge.textContent = stats.unclassified_count || 0;
-    const unclassAmountEl = document.getElementById('colAmountUnclassified');
-    if (unclassAmountEl) unclassAmountEl.textContent = formatCurrency(stats.unclassified_amount || 0);
-    renderColumnList('colListUnclassified', data.unclassified || [], 'unclassified');
-
-    // 3. Column: Other (Khác)
-    const otherCountEl = document.getElementById('colCountOther');
-    if (otherCountEl) otherCountEl.textContent = `${stats.other_count || 0} transactions`;
-    const otherAmountEl = document.getElementById('colAmountOther');
-    if (otherAmountEl) otherAmountEl.textContent = formatCurrency(stats.other_amount || 0);
-    renderColumnList('colListOther', data.other || [], 'other');
-
-  } catch (err) {
-    console.error('Failed to load transaction columns', err);
-  }
-}
-
-function renderColumnList(containerId, items, columnType) {
-  const container = document.getElementById(containerId);
-  if (!container) return;
-  container.innerHTML = '';
-
-  if (items.length === 0) {
-    let emptyMsg = 'No transactions found';
-    let emptyIcon = 'check-circle';
-    if (columnType === 'unclassified') {
-      emptyMsg = 'All caught up! No pending transactions';
-      emptyIcon = 'party-popper';
-    } else if (columnType === 'other') {
-      emptyMsg = 'No transactions in Other';
-      emptyIcon = 'inbox';
-    }
-    container.innerHTML = `
-      <div class="h-64 flex flex-col items-center justify-center text-[#9BA59D] text-xs text-center px-4">
-        <i data-lucide="${emptyIcon}" class="w-8 h-8 mb-2 opacity-40"></i>
-        <span class="font-medium">${emptyMsg}</span>
-      </div>
-    `;
-    lucide.createIcons({ root: container });
-    return;
-  }
-
-  items.forEach(t => {
-    const card = document.createElement('div');
-    card.id = `trans-card-${t.id}`;
-
-    const isExp = t.type === 'expense';
-    const isTransfer = t.type === 'transfer';
-    const amountSign = isTransfer ? '⇄ ' : (isExp ? '-' : '+');
-    const amountFormatted = `${amountSign}${formatMoney(t.amount)} ₫`;
-
-    const amountBadgeClass = isTransfer
-      ? 'inline-flex items-center justify-end font-black text-xs sm:text-[13px] text-[#3E5247] bg-[#F2E4DC] border border-[#BABDB2] px-2.5 py-1 rounded-lg tabular-nums tracking-tight whitespace-nowrap'
-      : (isExp
-        ? 'inline-flex items-center justify-end font-black text-xs sm:text-[13px] text-[#D05D0A] bg-[#FCEEED] border border-[#F7D9C4] px-2.5 py-1 rounded-lg tabular-nums tracking-tight whitespace-nowrap'
-        : 'inline-flex items-center justify-end font-black text-xs sm:text-[13px] text-[#6F7C6B] bg-[#EEF1ED] border border-[#CFD5CE] px-2.5 py-1 rounded-lg tabular-nums tracking-tight whitespace-nowrap');
-
-    // Different card styling based on column
-    let cardBorder = 'border-[#BABDB2] hover:border-[#9BA59D] bg-[#FFF9F6]';
-    let statusBanner = '';
-
-    if (columnType === 'unclassified') {
-      cardBorder = 'border border-[#3E5247]/40 bg-[#FFF9F6] hover:border-[#3E5247] shadow-xs';
-      const confPct = Math.round((t.ai_confidence || 0.4) * 100);
-      statusBanner = `
-        <div class="flex items-center justify-between gap-1 text-[11px] font-bold text-[#352116] bg-[#F2E4DC] px-2.5 py-1 rounded-lg border border-[#BABDB2]">
-          <div class="flex items-center gap-1.5">
-            <i data-lucide="sparkles" class="w-3.5 h-3.5 text-[#6F7C6B]"></i>
-            <span>AI confidence: ${confPct}%</span>
-          </div>
-          <span class="text-[10px] uppercase tracking-wider text-[#6F7C6B] bg-[#FFF9F6] px-1.5 py-0.5 rounded font-extrabold border border-[#BABDB2]">&lt; 65%</span>
-        </div>
-      `;
-    }
-
-    card.className = `p-3.5 rounded-2xl border ${cardBorder} shadow-2xs hover:shadow-xs transition duration-200 text-xs space-y-2.5 card-hover group`;
-
-    // Soft Category Button
-    let catButtonHtml = '';
-    const catColor = window.getCategorySoftColor ? window.getCategorySoftColor(t.category) : '#18181B';
-
-    if (columnType === 'unclassified') {
-      catButtonHtml = `
-        <button type="button" onclick="openCardCategoryPicker(event, ${t.id}, '${columnType}')" id="cardCatBtn-${t.id}" class="w-full flex items-center justify-between bg-[#F2E4DC] hover:bg-[#E2E5DE] border border-[#3E5247]/40 text-[#352116] font-extrabold rounded-xl px-3 py-2 text-xs transition shadow-2xs cursor-pointer">
-          <span class="flex items-center gap-1.5 truncate">
-            <i data-lucide="sparkles" class="w-3.5 h-3.5 text-[#6F7C6B] shrink-0"></i>
-            <span class="truncate">Select category</span>
-          </span>
-          <i data-lucide="chevron-down" class="w-3.5 h-3.5 text-[#6F7C6B] shrink-0"></i>
-        </button>
-      `;
-    } else {
-      catButtonHtml = `
-        <button type="button" onclick="openCardCategoryPicker(event, ${t.id}, '${columnType}')" id="cardCatBtn-${t.id}" class="w-full flex items-center justify-between bg-[#FFF0E9] hover:bg-[#F2E4DC] border border-[#BABDB2] rounded-xl px-3 py-1.5 text-xs font-bold text-[#352116] transition cursor-pointer">
-          <span class="flex items-center gap-2 truncate">
-            <span class="w-2.5 h-2.5 rounded-full shrink-0 shadow-2xs" style="background-color: ${catColor}"></span>
-            <span class="truncate">${escapeHtml(t.category)}</span>
-          </span>
-          <i data-lucide="chevron-down" class="w-3.5 h-3.5 text-[#6F7C6B] shrink-0"></i>
-        </button>
-      `;
-    }
-
-    card.innerHTML = `
-      <div class="flex items-center justify-between gap-2">
-        <div class="flex items-center gap-2">
-          <div class="flex items-center gap-1.5 text-[#6F7C6B] font-semibold text-[11px]">
-            <i data-lucide="calendar" class="w-3.5 h-3.5 text-[#9BA59D] shrink-0"></i>
-            <span>${formatDate(t.date)}</span>
-          </div>
-          <button onclick="handleDeleteFromColumn(${t.id})" title="Delete this transaction" class="opacity-0 group-hover:opacity-100 hover:text-[#D05D0A] text-[#9BA59D] p-0.5 rounded transition">
-            <i data-lucide="trash-2" class="w-3.5 h-3.5"></i>
-          </button>
-        </div>
-        <div class="${amountBadgeClass}">
-          ${amountFormatted}
-        </div>
-      </div>
-
-      <div>
-        <p class="font-bold text-[#352116] text-[13px] leading-snug line-clamp-2" title="${escapeHtml(t.raw_description || t.description)}">
-          ${escapeHtml(t.description || t.raw_description)}
-        </p>
-        ${t.raw_description && t.raw_description !== t.description ? `
-          <p class="text-[11px] text-[#6F7C6B] truncate mt-1" title="${escapeHtml(t.raw_description)}">
-            ${escapeHtml(t.raw_description)}
-          </p>
-        ` : ''}
-      </div>
-
-      ${statusBanner}
-
-      <!-- Interactive Category Select: Soft Vintage Popover -->
-      <div class="pt-0.5">
-        ${catButtonHtml}
-      </div>
-    `;
-
-    container.appendChild(card);
-  });
-
-  lucide.createIcons({ root: container });
-}
-
-// Handles instant auto-move when user picks a category
-async function handleColumnCategoryChange(transId, newCategory, sourceColumn) {
-  if (!newCategory) return;
-
-  const card = document.getElementById(`trans-card-${transId}`);
-  if (card) {
-    card.style.transition = 'all 0.25s ease-out';
-    card.style.opacity = '0';
-    card.style.transform = 'scale(0.92)';
-  }
-
-  try {
-    const res = await fetch(`/api/transactions/${transId}/category`, {
-      method: 'PUT',
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ category: newCategory })
-    });
-    const data = await res.json();
-    if (!res.ok) throw new Error(data.detail || 'Failed to update category');
-
-    const destName = (newCategory === 'Other' || newCategory === 'Khác') ? '"Other"' : '"Categorized"';
-    showToast(`Moved to ${destName} ("${displayCategoryName(newCategory)}") & rule learned!`, 'success');
-
-    // Smoothly reload the 3 columns and refresh overview
-    await loadTransactionColumns();
-    await loadOverview();
-    await renderCategoryPieChart();
-    if (window.scheduleAutoSync) window.scheduleAutoSync(300);
-
-  } catch (err) {
-    if (card) {
-      card.style.opacity = '1';
-      card.style.transform = 'scale(1)';
-    }
-    showToast(err.message || 'Failed to change category', 'error');
-  }
-}
-
-async function handleDeleteFromColumn(transId) {
-  const ok = await window.openConfirmDialog({
-    title: 'Delete Transaction',
-    message: 'Are you sure you want to delete this transaction?',
-    confirmText: 'Delete',
-    danger: true
-  });
-  if (!ok) return;
-  try {
-    const res = await fetch(`/api/transactions/${transId}`, { method: 'DELETE' });
-    if (!res.ok) throw new Error('Failed to delete transaction');
-    showToast('Transaction deleted!', 'info');
-    if (window.scheduleAutoSync) window.scheduleAutoSync();
-    await loadTransactionColumns();
-    await loadOverview();
-    await renderCategoryPieChart();
-  } catch (err) {
-    showToast(err.message || 'Failed to delete transaction', 'error');
-  }
-}
-
-let columnSearchDebounce = null;
-function onColumnSearchChange() {
-  clearTimeout(columnSearchDebounce);
-  columnSearchDebounce = setTimeout(() => {
-    const input = document.getElementById('columnSearchInput');
-    if (input) state.columnSearchQuery = input.value.trim();
-    loadTransactionColumns();
-  }, 250);
-}
-
 // ----------------- ACTION MENU & TABS -----------------
 
 function toggleActionMenu() {
@@ -1438,13 +1150,9 @@ function closeCardCategoryPicker() {
   activePickerTransId = null;
 }
 
-async function onSelectCardCategory(transId, newCat, columnType) {
+async function onSelectCardCategory(transId, newCat, _columnType) {
   closeCardCategoryPicker();
-  if (columnType === 'table') {
-    await handleInlineCategoryChange(transId, newCat);
-  } else {
-    await handleColumnCategoryChange(transId, newCat, columnType);
-  }
+  await handleInlineCategoryChange(transId, newCat);
 }
 
 // ----------------- CATEGORIES -----------------
@@ -2204,7 +1912,7 @@ async function loadTransactions() {
               ${escapeHtml(t.description || t.raw_description)}
             </div>
             <div class="mt-0.5 flex items-center gap-1.5">
-              <button type="button" onclick="editTransactionNote(${t.id}, ${JSON.stringify(t.note || '').replace(/"/g, '&quot;')})" class="inline-flex items-center gap-1 text-[11px] leading-snug rounded-md px-1.5 py-0.5 transition cursor-pointer ${safeNote ? 'bg-[#EEF1ED] text-[#3E5247] font-semibold' : 'text-[#9BA59D] hover:text-[#352116] hover:bg-[#F2E4DC]/60'}" title="Click to add or edit note">
+              <button type="button" data-tx-id="${t.id}" data-tx-note="${escapeHtml(t.note || '')}" onclick="editTransactionNoteFromEl(this)" class="inline-flex items-center gap-1 text-[11px] leading-snug rounded-md px-1.5 py-0.5 transition cursor-pointer ${safeNote ? 'bg-[#EEF1ED] text-[#3E5247] font-semibold' : 'text-[#9BA59D] hover:text-[#352116] hover:bg-[#F2E4DC]/60'}" title="Click to add or edit note">
                 <i data-lucide="sticky-note" class="w-3 h-3 shrink-0"></i>
                 <span class="break-words text-left">${safeNote || 'Add note...'}</span>
               </button>
@@ -2285,6 +1993,13 @@ async function toggleRefundTransaction(transId, isCurrentlyRefund) {
   } catch (err) {
     showToast(err.message, 'error');
   }
+}
+
+function editTransactionNoteFromEl(el) {
+  if (!el) return;
+  const transId = Number(el.getAttribute('data-tx-id'));
+  const currentNote = el.getAttribute('data-tx-note') || '';
+  return editTransactionNote(transId, currentNote);
 }
 
 async function editTransactionNote(transId, currentNote = '') {
@@ -2469,134 +2184,7 @@ async function deleteTransaction(id) {
   }
 }
 
-// ----------------- STATEMENT UPLOAD -----------------
-
-function openUploadModal() {
-  if (typeof openAnimatedModal === 'function') openAnimatedModal('uploadModal');
-  else {
-    const modal = document.getElementById('uploadModal');
-    if (modal) modal.classList.remove('hidden');
-  }
-}
-
-function closeUploadModal() {
-  if (typeof closeAnimatedModal === 'function') closeAnimatedModal('uploadModal');
-  else {
-    const modal = document.getElementById('uploadModal');
-    if (modal) modal.classList.add('hidden');
-  }
-  state.selectedFile = null;
-  const fileNameBox = document.getElementById('selectedFileName');
-  if (fileNameBox) fileNameBox.classList.add('hidden');
-  const submitBtn = document.getElementById('uploadSubmitBtn');
-  if (submitBtn) submitBtn.disabled = true;
-}
-
-function handleDragOver(e) {
-  e.preventDefault();
-  const dz = document.getElementById('dropZone');
-  if (dz) dz.classList.add('border-[#6F7C6B]', 'bg-[#EEF1ED]');
-}
-
-function handleDragLeave(e) {
-  e.preventDefault();
-  const dz = document.getElementById('dropZone');
-  if (dz) dz.classList.remove('border-[#6F7C6B]', 'bg-[#EEF1ED]');
-}
-
-function handleDrop(e) {
-  e.preventDefault();
-  handleDragLeave(e);
-  if (e.dataTransfer.files && e.dataTransfer.files.length > 0) {
-    processSelectedFile(e.dataTransfer.files[0]);
-  }
-}
-
-function handleFileSelect(e) {
-  if (e.target.files && e.target.files.length > 0) {
-    processSelectedFile(e.target.files[0]);
-  }
-}
-
-function processSelectedFile(file) {
-  state.selectedFile = file;
-  const nameBox = document.getElementById('selectedFileName');
-  const nameText = document.getElementById('selectedFileNameText');
-  const submitBtn = document.getElementById('uploadSubmitBtn');
-
-  if (nameBox && nameText) {
-    nameText.textContent = `${file.name} (${(file.size / 1024).toFixed(1)} KB)`;
-    nameBox.classList.remove('hidden');
-    lucide.createIcons({ root: nameBox });
-  }
-  if (submitBtn) submitBtn.disabled = false;
-}
-
-async function submitUploadStatement() {
-  if (!state.selectedFile) return;
-
-  const btn = document.getElementById('uploadSubmitBtn');
-  btn.disabled = true;
-  btn.innerHTML = `<i data-lucide="loader-2" class="w-3.5 h-3.5 animate-spin"></i><span>Processing & saving...</span>`;
-  lucide.createIcons({ root: btn });
-
-  try {
-    const formData = new FormData();
-    formData.append('file', state.selectedFile);
-
-    const res = await fetch('/api/upload/statement', {
-      method: 'POST',
-      body: formData
-    });
-
-    const data = await res.json();
-    if (!res.ok) throw new Error(data.detail || 'Statement parsing error');
-
-    let msg = `Success: Imported ${data.transaction_count} new transactions!`;
-    if (data.duplicate_count > 0) {
-      msg += ` (Skipped ${data.duplicate_count} duplicates)`;
-    }
-    showToast(msg, 'success');
-
-    closeUploadModal();
-    if (data.latest_month) {
-      state.selectedMonth = data.latest_month;
-    } else {
-      state.selectedMonth = null;
-    }
-    await refreshDashboard();
-    if (window.scheduleAutoSync) window.scheduleAutoSync();
-
-  } catch (err) {
-    showToast(err.message || 'File processing error', 'error');
-  } finally {
-    btn.disabled = false;
-    btn.innerHTML = `<i data-lucide="arrow-right" class="w-3.5 h-3.5"></i><span>Process & Categorize</span>`;
-    lucide.createIcons({ root: btn });
-  }
-}
-
 // ----------------- BULK ACTIONS -----------------
-
-async function seedDemoData() {
-  const ok = await window.openConfirmDialog({
-    title: 'Load Sample Data',
-    message: 'Load 32 sample transactions for testing?',
-    confirmText: 'Load Samples',
-    danger: false
-  });
-  if (!ok) return;
-
-  try {
-    const res = await fetch('/api/seed-demo', { method: 'POST' });
-    const data = await res.json();
-    showToast(`Loaded ${data.count} sample transactions!`, 'success');
-    state.selectedMonth = null;
-    await refreshDashboard();
-  } catch (err) {
-    showToast(err.message, 'error');
-  }
-}
 
 async function triggerAICategorize() {
   try {

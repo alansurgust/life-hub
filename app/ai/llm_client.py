@@ -5,6 +5,7 @@ import json
 import logging
 import os
 import re
+import threading
 import time
 from typing import Any, Dict, List, Optional
 
@@ -14,7 +15,8 @@ from app.config import get_setting
 
 logger = logging.getLogger("life_hub.llm_client")
 
-_SHARED_ASYNC_CLIENT: Optional[httpx.AsyncClient] = None
+_CLIENT_LOCK = threading.Lock()
+_SHARED_ASYNC_CLIENTS: Dict[int, tuple] = {}
 _SHARED_SYNC_CLIENT: Optional[httpx.Client] = None
 
 DEFAULT_OPENROUTER_MODELS = (
@@ -25,23 +27,38 @@ DEFAULT_OPENROUTER_MODELS = (
 
 
 def _get_async_client() -> httpx.AsyncClient:
-    global _SHARED_ASYNC_CLIENT
-    if _SHARED_ASYNC_CLIENT is None or _SHARED_ASYNC_CLIENT.is_closed:
-        _SHARED_ASYNC_CLIENT = httpx.AsyncClient(
+    try:
+        loop = asyncio.get_running_loop()
+        loop_id = id(loop)
+    except RuntimeError:
+        return httpx.AsyncClient(
             timeout=httpx.Timeout(45.0, connect=10.0),
             limits=httpx.Limits(max_connections=20, max_keepalive_connections=10),
         )
-    return _SHARED_ASYNC_CLIENT
+    with _CLIENT_LOCK:
+        stale = [k for k, (lp, cl) in _SHARED_ASYNC_CLIENTS.items() if lp.is_closed() or cl.is_closed]
+        for k in stale:
+            _SHARED_ASYNC_CLIENTS.pop(k, None)
+        entry = _SHARED_ASYNC_CLIENTS.get(loop_id)
+        if entry is not None and entry[0] is loop and not entry[1].is_closed:
+            return entry[1]
+        client = httpx.AsyncClient(
+            timeout=httpx.Timeout(45.0, connect=10.0),
+            limits=httpx.Limits(max_connections=20, max_keepalive_connections=10),
+        )
+        _SHARED_ASYNC_CLIENTS[loop_id] = (loop, client)
+        return client
 
 
 def _get_sync_client() -> httpx.Client:
     global _SHARED_SYNC_CLIENT
-    if _SHARED_SYNC_CLIENT is None or _SHARED_SYNC_CLIENT.is_closed:
-        _SHARED_SYNC_CLIENT = httpx.Client(
-            timeout=httpx.Timeout(45.0, connect=10.0),
-            limits=httpx.Limits(max_connections=20, max_keepalive_connections=10),
-        )
-    return _SHARED_SYNC_CLIENT
+    with _CLIENT_LOCK:
+        if _SHARED_SYNC_CLIENT is None or _SHARED_SYNC_CLIENT.is_closed:
+            _SHARED_SYNC_CLIENT = httpx.Client(
+                timeout=httpx.Timeout(45.0, connect=10.0),
+                limits=httpx.Limits(max_connections=20, max_keepalive_connections=10),
+            )
+        return _SHARED_SYNC_CLIENT
 
 
 def _parse_json_lenient(raw_text: str) -> Dict[str, Any]:
@@ -153,6 +170,10 @@ def call_openrouter_json_sync(
             latency_ms = int((time.monotonic() - t0) * 1000)
             if res.status_code == 200:
                 body = res.json()
+                if isinstance(body, dict) and body.get("error") and not body.get("choices"):
+                    err_obj = body["error"]
+                    err_msg = err_obj.get("message") if isinstance(err_obj, dict) else str(err_obj)
+                    raise ValueError(f"OpenRouter upstream error: {str(err_msg)[:200]}")
                 usage = body.get("usage") or {}
                 logger.info(
                     "[LLM] feature=%s model=%s prompt_tokens=%s completion_tokens=%s latency_ms=%d fallback=%s",
@@ -167,9 +188,9 @@ def call_openrouter_json_sync(
                 return _parse_json_lenient(raw_text)
 
             last_err = f"OpenRouter API lỗi HTTP {res.status_code}: {res.text[:200]}"
-            if res.status_code in (401, 402):
+            if res.status_code in (401, 402, 403):
                 raise RuntimeError(last_err)
-            if res.status_code == 429:
+            if res.status_code == 429 and idx < len(candidates) - 1:
                 retry_after = float(res.headers.get("Retry-After") or 1.0)
                 time.sleep(min(max(retry_after, 0.4), 2.5))
             logger.warning(f"[LLM] feature={feature} model={target_model} HTTP {res.status_code} ({latency_ms}ms), trying fallback...")
@@ -229,6 +250,10 @@ async def call_openrouter_json_async(
             latency_ms = int((time.monotonic() - t0) * 1000)
             if res.status_code == 200:
                 body = res.json()
+                if isinstance(body, dict) and body.get("error") and not body.get("choices"):
+                    err_obj = body["error"]
+                    err_msg = err_obj.get("message") if isinstance(err_obj, dict) else str(err_obj)
+                    raise ValueError(f"OpenRouter upstream error: {str(err_msg)[:200]}")
                 usage = body.get("usage") or {}
                 logger.info(
                     "[LLM] feature=%s model=%s prompt_tokens=%s completion_tokens=%s latency_ms=%d fallback=%s",
@@ -243,9 +268,9 @@ async def call_openrouter_json_async(
                 return _parse_json_lenient(raw_text)
 
             last_err = f"OpenRouter API lỗi HTTP {res.status_code}: {res.text[:200]}"
-            if res.status_code in (401, 402):
+            if res.status_code in (401, 402, 403):
                 raise RuntimeError(last_err)
-            if res.status_code == 429:
+            if res.status_code == 429 and idx < len(candidates) - 1:
                 retry_after = float(res.headers.get("Retry-After") or 1.0)
                 await asyncio.sleep(min(max(retry_after, 0.4), 2.5))
             logger.warning(f"[LLM] feature={feature} model={target_model} HTTP {res.status_code} ({latency_ms}ms), trying fallback...")
@@ -256,6 +281,84 @@ async def call_openrouter_json_async(
             logger.warning(f"[LLM] feature={feature} {last_err}, trying fallback...")
 
     raise RuntimeError(last_err or "Không có model OpenRouter khả dụng.")
+
+
+async def call_openrouter_vision_async(
+    content_parts: List[Dict[str, Any]],
+    api_key: str = "",
+    models: Optional[List[str]] = None,
+    *,
+    feature: str = "vision",
+    temperature: float = 0.2,
+    max_tokens: int = 1024,
+    json_mode: bool = False,
+) -> Any:
+    """Shared async OpenRouter multimodal/vision helper with fallback, 401/402/403 fast-fail, 429 backoff & telemetry."""
+    key = (api_key or get_setting("OPENROUTER_API_KEY", "openrouter_api_key") or "").strip()
+    if not key:
+        raise RuntimeError("Thiếu OPENROUTER_API_KEY.")
+
+    candidates = list(models) if models else ["google/gemini-2.5-flash-lite", "openai/gpt-4o-mini", "google/gemini-2.5-flash"]
+    client = _get_async_client()
+    last_err = ""
+
+    for idx, target_model in enumerate(candidates):
+        t0 = time.monotonic()
+        payload: Dict[str, Any] = {
+            "model": target_model,
+            "temperature": temperature,
+            "max_tokens": max_tokens,
+            "messages": [{"role": "user", "content": content_parts}],
+        }
+        if json_mode:
+            payload["response_format"] = {"type": "json_object"}
+        try:
+            res = await client.post(
+                "https://openrouter.ai/api/v1/chat/completions",
+                headers={
+                    "Authorization": f"Bearer {key}",
+                    "Content-Type": "application/json",
+                    "HTTP-Referer": "https://surgust.io.vn",
+                    "X-Title": "Life Hub OS",
+                },
+                json=payload,
+            )
+            latency_ms = int((time.monotonic() - t0) * 1000)
+            if res.status_code == 200:
+                body = res.json()
+                if isinstance(body, dict) and body.get("error") and not body.get("choices"):
+                    err_obj = body["error"]
+                    err_msg = err_obj.get("message") if isinstance(err_obj, dict) else str(err_obj)
+                    raise ValueError(f"OpenRouter upstream error: {str(err_msg)[:200]}")
+                usage = body.get("usage") or {}
+                logger.info(
+                    "[LLM] feature=%s model=%s prompt_tokens=%s completion_tokens=%s latency_ms=%d fallback=%s",
+                    feature,
+                    target_model,
+                    usage.get("prompt_tokens", 0),
+                    usage.get("completion_tokens", 0),
+                    latency_ms,
+                    idx > 0,
+                )
+                raw_text = (((body.get("choices") or [{}])[0]).get("message") or {}).get("content") or ""
+                if not raw_text.strip():
+                    raise ValueError("Empty Vision completion")
+                return _parse_json_lenient(raw_text) if json_mode else raw_text.strip()
+
+            last_err = f"OpenRouter Vision HTTP {res.status_code}: {res.text[:200]}"
+            if res.status_code in (401, 402, 403):
+                raise RuntimeError(last_err)
+            if res.status_code == 429 and idx < len(candidates) - 1:
+                retry_after = float(res.headers.get("Retry-After") or 1.0)
+                await asyncio.sleep(min(max(retry_after, 0.4), 2.5))
+            logger.warning(f"[LLM] feature={feature} model={target_model} HTTP {res.status_code} ({latency_ms}ms), trying fallback...")
+        except RuntimeError:
+            raise
+        except Exception as e:
+            last_err = f"OpenRouter Vision error ({target_model}): {e}"
+            logger.warning(f"[LLM] feature={feature} {last_err}, trying fallback...")
+
+    raise RuntimeError(last_err or "Không có model Vision OpenRouter khả dụng.")
 
 async def call_gemini_categorizer(
     transactions: List[Dict[str, Any]],

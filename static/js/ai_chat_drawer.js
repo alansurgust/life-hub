@@ -59,10 +59,25 @@
   }
 
   function _renderRichText(raw) {
-    const escaped = _esc(raw);
-    return escaped.replace(/(https?:\/\/[^\s&lt;]+)/g, (m) => {
-      return `<a href="${m}" target="_blank" rel="noopener noreferrer" class="underline text-[#3E5247] hover:text-[#2F4037] break-all">${m}</a>`;
-    });
+    const str = String(raw ?? '');
+    const urlRe = /https?:\/\/[^\s<>"'`]+/g;
+    let out = '';
+    let last = 0;
+    for (const match of str.matchAll(urlRe)) {
+      const idx = match.index ?? 0;
+      let url = match[0];
+      // Trim trailing sentence punctuation commonly attached to prose links
+      const trailing = url.match(/[.,!?;:)]+$/);
+      if (trailing && !url.endsWith('/')) {
+        url = url.slice(0, -trailing[0].length);
+      }
+      out += _esc(str.slice(last, idx));
+      const safeUrl = _esc(url);
+      out += `<a href="${safeUrl}" target="_blank" rel="noopener noreferrer" class="underline text-[#3E5247] hover:text-[#2F4037] break-all">${safeUrl}</a>`;
+      last = idx + url.length;
+    }
+    out += _esc(str.slice(last));
+    return out;
   }
 
   async function _triggerAiAction(kind, token, choiceId, containerEl) {
@@ -489,7 +504,7 @@
     }
 
     _appendBubble('user', caption ? `📎 ${file.name}\n${caption}` : `📎 ${file.name}`, false);
-    const typingEl = _appendTyping();
+    const typingEl = _showTypingIndicator();
     _sending = true;
     if (sendBtn) sendBtn.disabled = true;
     if (uploadBtn) uploadBtn.disabled = true;
@@ -551,13 +566,31 @@
     let raf = 0;
     let prev = 0;
     let blink = 0;
+    let blinkTimer = 0;
     let nextBlink = performance.now() + 2200;
     let seen = true;
+
+    const clearBlinkTimer = () => {
+      if (blinkTimer) {
+        window.clearTimeout(blinkTimer);
+        blinkTimer = 0;
+      }
+    };
+
+    const scheduleBlinkWake = (now) => {
+      clearBlinkTimer();
+      if (reduced() || !seen || document.hidden) return;
+      const waitMs = Math.max(250, Math.round(nextBlink - now));
+      blinkTimer = window.setTimeout(() => {
+        blinkTimer = 0;
+        resume();
+      }, waitMs);
+    };
 
     const draw = (now) => {
       let lid = 1;
       if (!reduced()) {
-        if (now > nextBlink) {
+        if (now >= nextBlink) {
           blink = now;
           nextBlink = now + 2600 + Math.random() * 3200;
         }
@@ -606,6 +639,7 @@
       if (!seen || document.hidden) {
         raf = 0;
         prev = 0;
+        clearBlinkTimer();
         return;
       }
       const dt = prev ? Math.min(2.5, (now - prev) / 16.67) : 1;
@@ -622,11 +656,34 @@
         t.y += t.vy * dt;
       }
       draw(now);
+
+      const springSettled =
+        reduced() ||
+        (Math.abs(t.tx - t.x) < 0.001 &&
+          Math.abs(t.ty - t.y) < 0.001 &&
+          Math.abs(t.vx) < 0.001 &&
+          Math.abs(t.vy) < 0.001);
+      const blinking = !reduced() && (now - blink) < 160;
+      if (springSettled && !blinking) {
+        t.x = t.tx;
+        t.y = t.ty;
+        t.vx = 0;
+        t.vy = 0;
+        raf = 0;
+        prev = 0;
+        scheduleBlinkWake(now);
+        return;
+      }
       raf = requestAnimationFrame(tick);
     };
 
     const resume = () => {
-      if (!raf && seen && !document.hidden) raf = requestAnimationFrame(tick);
+      if (!raf && seen && !document.hidden) {
+        clearBlinkTimer();
+        raf = requestAnimationFrame(tick);
+      } else if (!seen || document.hidden) {
+        clearBlinkTimer();
+      }
     };
 
     if (typeof IntersectionObserver !== 'undefined') {
@@ -650,6 +707,7 @@
         const far = Math.min(0.85, Math.tanh(d / reach) * 0.9);
         t.tx = (dx / d) * far;
         t.ty = (dy / d) * far;
+        resume();
       },
       { passive: true }
     );
@@ -657,6 +715,7 @@
     const rest = () => {
       t.tx = 0;
       t.ty = 0;
+      resume();
     };
     document.documentElement.addEventListener('pointerleave', rest);
     window.addEventListener('blur', rest);

@@ -1,7 +1,8 @@
 import datetime
 import io
+import math
 import re
-from typing import Optional
+from typing import Any, Optional
 
 import openpyxl
 from openpyxl.styles import Alignment, Font, PatternFill
@@ -35,7 +36,8 @@ def list_debts():
         rows = [
             dict(r)
             for r in conn.execute(
-                "SELECT * FROM debts ORDER BY CASE status WHEN 'open' THEN 0 ELSE 1 END, due_date ASC, id DESC"
+                "SELECT * FROM debts ORDER BY CASE status WHEN 'open' THEN 0 ELSE 1 END, "
+                "CASE WHEN COALESCE(due_date, '') = '' THEN 1 ELSE 0 END, due_date ASC, id DESC"
             ).fetchall()
         ]
     finally:
@@ -59,9 +61,17 @@ def list_debts():
 def create_debt(payload: DebtCreatePayload):
     person = (payload.person or "").strip()
     amt = float(payload.amount or 0)
-    if not person or amt <= 0:
-        raise HTTPException(status_code=400, detail="Person and positive amount are required")
-    direction = payload.direction if payload.direction in ("owed_to_me", "i_owe") else "owed_to_me"
+    if not person or not math.isfinite(amt) or amt <= 0:
+        raise HTTPException(status_code=400, detail="Person and positive finite amount are required")
+    direction = (payload.direction or "").strip()
+    if direction not in ("owed_to_me", "i_owe"):
+        raise HTTPException(status_code=400, detail="Invalid direction; expected owed_to_me or i_owe")
+    due_date = (payload.due_date or "").strip()[:10]
+    if due_date:
+        try:
+            datetime.date.fromisoformat(due_date)
+        except Exception:
+            raise HTTPException(status_code=400, detail="Invalid due_date; expected YYYY-MM-DD")
 
     conn = get_db_connection()
     try:
@@ -71,7 +81,7 @@ def create_debt(payload: DebtCreatePayload):
             INSERT INTO debts (person, amount, direction, note, due_date, status, updated_at)
             VALUES (?, ?, ?, ?, ?, 'open', CURRENT_TIMESTAMP)
             """,
-            (person, amt, direction, (payload.note or "").strip(), (payload.due_date or "").strip()[:10]),
+            (person, amt, direction, (payload.note or "").strip(), due_date),
         )
         new_id = c.lastrowid
         conn.commit()
@@ -84,7 +94,7 @@ def create_debt(payload: DebtCreatePayload):
         "event": "data_changed",
         "tab": "finance",
         "action": "debt_create",
-        "timestamp": datetime.datetime.now().isoformat(),
+        "timestamp": datetime.datetime.now(VN_TZ).isoformat(),
     })
     return {"status": "success", "item": row}
 
@@ -118,7 +128,7 @@ def toggle_settle_debt(debt_id: int):
         "event": "data_changed",
         "tab": "finance",
         "action": "debt_settle",
-        "timestamp": datetime.datetime.now().isoformat(),
+        "timestamp": datetime.datetime.now(VN_TZ).isoformat(),
     })
     return {"status": "success", "item": updated}
 
@@ -128,8 +138,10 @@ def delete_debt(debt_id: int):
     conn = get_db_connection()
     try:
         row = conn.execute("SELECT person, amount, direction, created_at FROM debts WHERE id = ?", (debt_id,)).fetchone()
+        if not row:
+            raise HTTPException(status_code=404, detail="Debt not found")
         conn.execute("DELETE FROM debts WHERE id = ?", (debt_id,))
-        if row and row["person"]:
+        if row["person"]:
             d_uid = f"{str(row['person'] or '').strip()}||{float(row['amount'] or 0)}||{str(row['direction'] or 'owed_to_me')}||{str(row['created_at'] or '')}"
             conn.execute(
                 "INSERT OR REPLACE INTO deleted_records (table_name, record_uid, deleted_at) VALUES ('debts', ?, CURRENT_TIMESTAMP)",
@@ -144,9 +156,15 @@ def delete_debt(debt_id: int):
         "event": "data_changed",
         "tab": "finance",
         "action": "debt_delete",
-        "timestamp": datetime.datetime.now().isoformat(),
+        "timestamp": datetime.datetime.now(VN_TZ).isoformat(),
     })
     return {"status": "success"}
+
+
+def _safe_excel_cell(val: Any) -> Any:
+    if isinstance(val, str) and val and val[0] in ("=", "+", "-", "@", "\t", "\r"):
+        return f"'{val}"
+    return val
 
 
 def _style_sheet_headers(ws):
@@ -221,10 +239,10 @@ def export_excel_report(month: Optional[str] = Query(None)):
         ws2.append([
             t.get("date", ""),
             t.get("type", ""),
-            t.get("category", ""),
+            _safe_excel_cell(t.get("category", "")),
             round(float(t.get("amount") or 0)),
-            t.get("description", ""),
-            t.get("ref_no", ""),
+            _safe_excel_cell(t.get("description", "")),
+            _safe_excel_cell(t.get("ref_no", "")),
         ])
     for row_idx in range(2, ws2.max_row + 1):
         ws2.cell(row=row_idx, column=4).number_format = "#,##0"
@@ -234,9 +252,9 @@ def export_excel_report(month: Optional[str] = Query(None)):
     ws3 = wb.create_sheet("Budgets & Subscriptions")
     ws3.append(["Section", "Name / Category", "Amount / Spent (VND)", "Limit / Cycle", "Progress / End Date", "Status"])
     for b in budgets:
-        ws3.append(["Budget", b["category"], b["spent"], b["monthly_limit"], f"{b['pct']}%", b["status"]])
+        ws3.append([f"Budget ({budget_month})", _safe_excel_cell(b["category"]), b["spent"], b["monthly_limit"], f"{b['pct']}%", b["status"]])
     for s in subs:
-        ws3.append(["Subscription", s["name"], round(float(s.get("amount") or 0)), s.get("billing_cycle", ""), s.get("end_date", ""), s.get("status", "")])
+        ws3.append(["Subscription", _safe_excel_cell(s["name"]), round(float(s.get("amount") or 0)), s.get("billing_cycle", ""), s.get("end_date", ""), s.get("status", "")])
     for row_idx in range(2, ws3.max_row + 1):
         ws3.cell(row=row_idx, column=3).number_format = "#,##0"
     _style_sheet_headers(ws3)

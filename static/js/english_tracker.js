@@ -54,6 +54,17 @@ function _engEsc(str) {
     .replace(/'/g, '&#39;');
 }
 
+function _engSafeHttpUrl(url) {
+  const s = String(url ?? '').trim();
+  return /^https?:\/\//i.test(s) ? s : '';
+}
+
+function speakEnglishFromEl(el) {
+  if (!el) return;
+  const txt = el.getAttribute('data-speak-text') || '';
+  speakEnglishText(txt);
+}
+
 function _engToast(msg, type = 'success') {
   if (typeof showToast === 'function') {
     showToast(msg, type);
@@ -381,7 +392,7 @@ function renderEnglishLatestSession(ordered = _engSortedSessions()) {
           <p class="text-[11px] text-[#6F7C6B] mt-0.5">${_engEsc(s.date)}${s.duration ? ' • ' + _engEsc(s.duration) : ''}</p>
         </div>
         <div class="flex items-center gap-1.5 shrink-0">
-          ${s.audio_url ? `<a href="${_engEsc(s.audio_url)}" target="_blank" rel="noopener" class="px-2.5 py-1 rounded-xl bg-[#EEF1ED] text-[#3E5247] border border-[#CFD5CE] text-[11px] font-bold hover:bg-[#E2E8E0]">🎧 Listen</a>` : ''}
+          ${_engSafeHttpUrl(s.audio_url) ? `<a href="${_engEsc(_engSafeHttpUrl(s.audio_url))}" target="_blank" rel="noopener noreferrer" class="px-2.5 py-1 rounded-xl bg-[#EEF1ED] text-[#3E5247] border border-[#CFD5CE] text-[11px] font-bold hover:bg-[#E2E8E0]">🎧 Listen</a>` : ''}
           <span class="px-2.5 py-1 rounded-xl bg-[#3E5247] text-[#FFF9F6] text-xs font-extrabold tabular-nums">${avg} / 10</span>
         </div>
       </div>
@@ -414,7 +425,7 @@ function renderEnglishReviewVocab() {
         </div>
         <p class="text-[11px] text-[#6F7C6B] mt-0.5 line-clamp-2">${_engEsc(v.meaning)}</p>
       </div>
-      <button type="button" onclick="speakEnglishText('${_engEsc(v.word).replace(/'/g, "\\'")}')" title="Listen"
+      <button type="button" data-speak-text="${_engEsc(v.word)}" onclick="speakEnglishFromEl(this)" title="Listen"
         class="p-1.5 rounded-lg bg-[#FFF9F6] border border-[#BABDB2] text-[#3E5247] hover:bg-[#EEF1ED] shrink-0 cursor-pointer">
         <i data-lucide="volume-2" class="w-3.5 h-3.5"></i>
       </button>
@@ -458,7 +469,7 @@ function renderEnglishSessions() {
             <p class="text-xs text-[#6F7C6B] mt-0.5">${_engEsc(s.date)}${s.duration ? ' • ' + _engEsc(s.duration) : ''}</p>
           </div>
           <div class="flex items-center gap-1.5">
-            ${s.audio_url ? `<a href="${_engEsc(s.audio_url)}" target="_blank" rel="noopener" class="px-2.5 py-1 rounded-xl bg-[#EEF1ED] hover:bg-[#E2E8E0] border border-[#CFD5CE] text-xs font-bold text-[#3E5247]">🎧 Listen (Drive)</a>` : ''}
+            ${_engSafeHttpUrl(s.audio_url) ? `<a href="${_engEsc(_engSafeHttpUrl(s.audio_url))}" target="_blank" rel="noopener noreferrer" class="px-2.5 py-1 rounded-xl bg-[#EEF1ED] hover:bg-[#E2E8E0] border border-[#CFD5CE] text-xs font-bold text-[#3E5247]">🎧 Listen (Drive)</a>` : ''}
             <button type="button" onclick="openEnglishSessionModal('${s.id}')" class="px-2.5 py-1 rounded-xl bg-[#FFF0E9] hover:bg-[#F2E4DC] border border-[#BABDB2] text-xs font-semibold text-[#352116] cursor-pointer">Edit</button>
             <button type="button" onclick="deleteEnglishSession('${s.id}')" class="px-2.5 py-1 rounded-xl bg-[#FFF0E9] hover:bg-[#FCEEED] border border-[#BABDB2] text-xs font-semibold text-[#D05D0A] cursor-pointer">Delete</button>
           </div>
@@ -543,7 +554,7 @@ function renderEnglishVocabulary() {
               <h4 class="font-extrabold text-sm text-[#352116] break-words">${_engEsc(v.word)}</h4>
               ${v.phonetic ? `<p class="text-[11px] text-[#6F7C6B] font-mono">${_engEsc(v.phonetic)}</p>` : ''}
             </div>
-            <button type="button" onclick="speakEnglishText('${_engEsc(v.word).replace(/'/g, "\\'")}')" title="Pronounce"
+            <button type="button" data-speak-text="${_engEsc(v.word)}" onclick="speakEnglishFromEl(this)" title="Pronounce"
               class="p-1.5 rounded-lg bg-[#FFF0E9] border border-[#BABDB2] text-[#3E5247] hover:bg-[#EEF1ED] shrink-0 cursor-pointer">
               <i data-lucide="volume-2" class="w-3.5 h-3.5"></i>
             </button>
@@ -669,7 +680,7 @@ function renderEnglishFlashcards() {
         <span class="text-[11px] uppercase tracking-wider font-bold text-[#6F7C6B]">Tap to flip</span>
         <h3 class="text-2xl sm:text-3xl font-extrabold text-[#352116]">${_engEsc(card.word)}</h3>
         ${card.phonetic ? `<p class="text-sm font-mono text-[#6F7C6B]">${_engEsc(card.phonetic)}</p>` : ''}
-        <button type="button" onclick="event.stopPropagation(); speakEnglishText('${_engEsc(card.word).replace(/'/g, "\\'")}')"
+        <button type="button" data-speak-text="${_engEsc(card.word)}" onclick="event.stopPropagation(); speakEnglishFromEl(this)"
           class="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl bg-[#EEF1ED] text-[#3E5247] border border-[#CFD5CE] text-xs font-bold cursor-pointer">
           <i data-lucide="volume-2" class="w-4 h-4"></i> Listen
         </button>
@@ -1038,14 +1049,14 @@ async function generateEnglishPassage() {
       card.innerHTML = `
         <div class="flex flex-wrap items-center justify-between gap-2 border-b border-[#F2E4DC] pb-2">
           <h4 class="font-extrabold text-sm text-[#352116]">${_engEsc(p.title)}</h4>
-          <button type="button" onclick="speakEnglishText('${_engEsc(p.passage).replace(/'/g, "\\'")}')" class="px-3 py-1 rounded-xl bg-[#EEF1ED] text-[#3E5247] border border-[#CFD5CE] text-xs font-bold cursor-pointer">🔊 Listen to Sample</button>
+          <button type="button" data-speak-text="${_engEsc(p.passage)}" onclick="speakEnglishFromEl(this)" class="px-3 py-1 rounded-xl bg-[#EEF1ED] text-[#3E5247] border border-[#CFD5CE] text-xs font-bold cursor-pointer">🔊 Listen to Sample</button>
         </div>
         <p class="text-sm sm:text-base text-[#352116] leading-relaxed font-medium select-text">${_engEsc(p.passage)}</p>
         ${p.focus_tip ? `<p class="text-xs text-[#D05D0A] bg-[#FFF0E9] rounded-xl px-3 py-2 border border-[#E7A366]/60">💡 ${_engEsc(p.focus_tip)}</p>` : ''}
         ${kws.length ? `
           <div class="flex flex-wrap gap-1.5 pt-1">
             ${kws.map(k => `
-              <button type="button" onclick="speakEnglishText('${_engEsc(k.word).replace(/'/g, "\\'")}')" title="${_engEsc(k.meaning)}"
+              <button type="button" data-speak-text="${_engEsc(k.word)}" onclick="speakEnglishFromEl(this)" title="${_engEsc(k.meaning)}"
                 class="inline-flex items-center gap-1 px-2.5 py-1 rounded-lg bg-[#FFF0E9] border border-[#BABDB2] text-[11px] text-[#352116] hover:bg-[#F2E4DC] cursor-pointer">
                 <strong>${_engEsc(k.word)}</strong>
                 ${k.ipa ? `<span class="font-mono text-[#6F7C6B]">${_engEsc(k.ipa)}</span>` : ''}
@@ -1193,7 +1204,7 @@ function renderEnglishAssessment(r) {
           ${r.mode === 'read_aloud' && r.accuracy_pct !== undefined ? `<span class="px-2.5 py-1 rounded-xl bg-[#EEF1ED] border border-[#CFD5CE] text-[11px] font-extrabold text-[#3E5247] tabular-nums">🎯 Match: ${r.accuracy_pct}%</span>` : ''}
           <span class="px-2.5 py-1 rounded-xl bg-[#FFF0E9] border border-[#BABDB2] text-[11px] font-bold text-[#352116] tabular-nums">${m.wpm || 0} WPM</span>
           <span class="px-2.5 py-1 rounded-xl bg-[#FFF0E9] border border-[#BABDB2] text-[11px] font-bold text-[#D05D0A] tabular-nums">${m.hesitations || 0} hesitations</span>
-          ${r.drive?.saved ? `<a href="${_engEsc(r.drive.url || '#')}" target="_blank" rel="noopener" class="px-2.5 py-1 rounded-xl bg-[#EEF1ED] border border-[#CFD5CE] text-[11px] font-bold text-[#3E5247] hover:underline">☁️ Drive</a>` : ''}
+          ${r.drive?.saved && _engSafeHttpUrl(r.drive.url) ? `<a href="${_engEsc(_engSafeHttpUrl(r.drive.url))}" target="_blank" rel="noopener noreferrer" class="px-2.5 py-1 rounded-xl bg-[#EEF1ED] border border-[#CFD5CE] text-[11px] font-bold text-[#3E5247] hover:underline">☁️ Drive</a>` : ''}
         </div>
         <button type="button" onclick="saveAssessmentAsSession()" class="px-3.5 py-1.5 rounded-xl bg-[#3E5247] hover:bg-[#2F4037] text-[#FFF9F6] text-xs font-bold shadow-2xs cursor-pointer">💾 Save to Sessions</button>
       </div>
@@ -1244,7 +1255,7 @@ function renderEnglishAssessment(r) {
           <div class="space-y-1">
             <div class="flex items-center justify-between">
               <span class="text-[11px] font-extrabold uppercase tracking-wider text-[#6F7C6B]">Transcript</span>
-              <button type="button" onclick="speakEnglishText('${_engEsc(r.transcript).replace(/'/g, "\\'")}')" class="text-[11px] font-bold text-[#3E5247] hover:underline cursor-pointer">🔊 Play TTS</button>
+              <button type="button" data-speak-text="${_engEsc(r.transcript)}" onclick="speakEnglishFromEl(this)" class="text-[11px] font-bold text-[#3E5247] hover:underline cursor-pointer">🔊 Play TTS</button>
             </div>
             <p class="text-xs text-[#352116] leading-relaxed">${_engEsc(r.transcript)}</p>
           </div>
@@ -1267,7 +1278,7 @@ function renderEnglishAssessment(r) {
                       <p class="text-[11px] text-[#6F7C6B] mt-0.5 leading-snug">${_engEsc(u.tip)}</p>
                     </div>
                     <div class="flex items-center gap-1 shrink-0">
-                      <button type="button" onclick="speakEnglishText('${_engEsc(u.word).replace(/'/g, "\\'")}')" class="p-1 rounded-lg bg-[#FFF0E9] border border-[#BABDB2] text-[#3E5247] cursor-pointer" title="Listen">
+                      <button type="button" data-speak-text="${_engEsc(u.word)}" onclick="speakEnglishFromEl(this)" class="p-1 rounded-lg bg-[#FFF0E9] border border-[#BABDB2] text-[#3E5247] cursor-pointer" title="Listen">
                         <i data-lucide="volume-2" class="w-3 h-3"></i>
                       </button>
                       <button type="button" onclick="saveUnclearWordByIndex(${idx})" class="p-1 rounded-lg bg-[#EEF1ED] border border-[#CFD5CE] text-[#3E5247] hover:bg-[#3E5247] hover:text-[#FFF9F6] cursor-pointer" title="Save to Flashcards">
@@ -1303,14 +1314,14 @@ function renderEnglishAssessment(r) {
               <div class="bg-[#EEF1ED]/70 rounded-xl p-2.5 border border-[#CFD5CE] text-xs space-y-1">
                 <div class="flex items-center justify-between">
                   <span class="text-[11px] font-extrabold uppercase tracking-wider text-[#3E5247]">Native Vibe • Casual</span>
-                  <button type="button" onclick="speakEnglishText('${_engEsc(nat.casual || '').replace(/'/g, "\\'")}')" class="text-[11px] font-bold text-[#3E5247] cursor-pointer">🔊 Listen</button>
+                  <button type="button" data-speak-text="${_engEsc(nat.casual || '')}" onclick="speakEnglishFromEl(this)" class="text-[11px] font-bold text-[#3E5247] cursor-pointer">🔊 Listen</button>
                 </div>
                 <p class="text-[#352116] leading-relaxed">${_engEsc(nat.casual || '')}</p>
               </div>
               <div class="bg-[#FFF9F6] rounded-xl p-2.5 border border-[#BABDB2] text-xs space-y-1">
                 <div class="flex items-center justify-between">
                   <span class="text-[11px] font-extrabold uppercase tracking-wider text-[#352116]">Native Vibe • Polite</span>
-                  <button type="button" onclick="speakEnglishText('${_engEsc(nat.polite || '').replace(/'/g, "\\'")}')" class="text-[11px] font-bold text-[#3E5247] cursor-pointer">🔊 Listen</button>
+                  <button type="button" data-speak-text="${_engEsc(nat.polite || '')}" onclick="speakEnglishFromEl(this)" class="text-[11px] font-bold text-[#3E5247] cursor-pointer">🔊 Listen</button>
                 </div>
                 <p class="text-[#352116] leading-relaxed">${_engEsc(nat.polite || '')}</p>
               </div>

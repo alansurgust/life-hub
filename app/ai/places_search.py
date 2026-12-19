@@ -138,13 +138,17 @@ def _get_google_maps_key() -> str:
 async def resolve_anchor_location(near_place: str) -> Dict[str, Any]:
     """Resolve either user's latest OwnTracks GPS point or a named place."""
     if not near_place:
-        conn = get_db_connection()
-        try:
-            row = conn.execute(
-                "SELECT date, time, lat, lon, place_name FROM location_points ORDER BY tst DESC, id DESC LIMIT 1"
-            ).fetchone()
-        finally:
-            conn.close()
+        def _load_latest_gps():
+            conn = get_db_connection()
+            try:
+                r = conn.execute(
+                    "SELECT date, time, lat, lon, place_name FROM location_points ORDER BY tst DESC, id DESC LIMIT 1"
+                ).fetchone()
+                return dict(r) if r else None
+            finally:
+                conn.close()
+
+        row = await asyncio.to_thread(_load_latest_gps)
 
         if not row:
             return {
@@ -189,22 +193,25 @@ async def resolve_anchor_location(near_place: str) -> Dict[str, Any]:
 
     # Named location: check saved_places first
     norm_q = _strip_accents(near_place)
-    conn = get_db_connection()
-    try:
-        rows = conn.execute("SELECT name, lat, lon FROM saved_places").fetchall()
-        for r in rows:
-            if norm_q in _strip_accents(str(r["name"])):
-                return {
-                    "ok": True,
-                    "lat": float(r["lat"]),
-                    "lon": float(r["lon"]),
-                    "label": str(r["name"]),
-                    "is_gps": False,
-                }
-    except Exception:
-        pass
-    finally:
-        conn.close()
+
+    def _load_saved_places():
+        conn = get_db_connection()
+        try:
+            return [dict(r) for r in conn.execute("SELECT name, lat, lon FROM saved_places").fetchall()]
+        except Exception:
+            return []
+        finally:
+            conn.close()
+
+    for r in await asyncio.to_thread(_load_saved_places):
+        if norm_q in _strip_accents(str(r["name"])):
+            return {
+                "ok": True,
+                "lat": float(r["lat"]),
+                "lon": float(r["lon"]),
+                "label": str(r["name"]),
+                "is_gps": False,
+            }
 
     # Geocode via Nominatim
     try:
@@ -417,7 +424,7 @@ async def _search_osm_places(what: str, lat: float, lon: float, radius_m: int) -
 
 
 async def search_places_near(what: str, lat: float, lon: float, radius_m: int = 2000) -> Tuple[List[Dict[str, Any]], str]:
-    g_key = _get_google_maps_key()
+    g_key = await asyncio.to_thread(_get_google_maps_key)
     if g_key:
         try:
             res = await _search_google_places(what, lat, lon, radius_m, g_key)
