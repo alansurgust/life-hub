@@ -1,3 +1,30 @@
+# THÔNG TIN PHIÊN BẢN 2.105.0 (Life Hub OS)
+**Mã phiên bản (SemVer):** `v2.105.0`  
+**Cấp độ thay đổi:** `MINOR` — Nâng cấp AI Assistant Groups 4–7 (#26–#50: Proactive Copilot, Cross-Domain Insights, Multimodal Web & Observability)  
+**Thời gian tạo:** 2026-12-19 21:50:00  
+**Tiêu đề:** Hoàn thiện hệ sinh thái Trợ lý AI: Lập lịch ôn thi & What-If CPA, Cross-Domain Copilot, Multimodal Smart Uploads/Voice/Roleplay & Golden Evals
+
+---
+
+## 🛠️ Chi tiết các nhóm nâng cấp (v2.105.0)
+
+### 1. Group 4 (#26–#30) — Proactive Planning, Academic Copilot & Reminders
+- **Lập lịch ôn thi & Mô phỏng CPA (`app/ai/ai_tools.py`, `app/routers/hust_academic.py`):** Thêm `plan_exam_study_schedule`, `query_gpa_what_if` và `GET /api/hust/what-if` tính điểm thi cuối kỳ cần đạt theo môn/tín chỉ/trọng số QT.
+- **Xung đột lịch, Lặp tuần & Nhắc việc (`app/ai/telegram_actions.py`, `app/ai/telegram_briefings.py`, `app/main.py`):** Cảnh báo trùng lịch/giờ thi (`check_calendar_time_conflicts`), lặp lịch hàng tuần (`repeat_weeks`) kèm Undo gộp (`delete_calendar_events`), quét tồn đọng quá hạn (`find_overdue_backlog_todos`), quét email cần xử lý (`scan_actionable_emails`), và polling nhắc nhở trên Web (`GET /api/reminders/due`, `POST /api/reminders/{id}/ack`).
+
+### 2. Group 5 (#31–#39) — Cross-Domain Coaching, Commute & Places Fallback
+- **Phân tích liên miền & Sức khỏe (`app/ai/ai_tools.py`, `app/routers/health.py`):** Thêm `query_cross_domain_insights` (giấc ngủ ↔ ăn uống & tỷ lệ thói quen), `get_sleep_stage_coaching` + `GET /api/health/sleep-coach`, và `build_habit_micro_coaching`.
+- **Commute Copilot & Vị trí dự phòng (`app/routers/commute.py`, `app/ai/places_search.py`):** Thêm `detect_stale_alight_candidates`, `build_commute_copilot_advice` + `GET /api/commute/copilot`, và fallback `saved_places` trong `resolve_anchor_location`.
+
+### 3. Group 6 (#40–#46) — Multimodal Smart Uploads, Voice Chat, Deep-Links & English Roleplay
+- **Smart Upload Cards & F5 Persistence (`app/ai/telegram_bot.py`, `app/main.py`, `static/js/ai_chat_drawer.js`):** Phân loại `health_ocr`, `schedule_ocr`, `bulk_batch` qua `/api/ai/chat/upload`, xác nhận 1 chạm/chọn lọc (`save_health_ocr`, `save_schedule_ocr`, `confirm_batch`, `dismiss_card`) qua `/api/ai/action`, và khôi phục card khi F5 qua `active_pending_cards`.
+- **Voice Chat, Kéo-thả, Deep-link & Roleplay (`static/index.html`, `static/sw.js`, `app/routers/english.py`, `app/ai/speaking_assessor.py`):** Ghi âm (`MediaRecorder` → `POST /api/ai/chat/voice` + Web Speech fallback), kéo-thả/Ctrl+V ảnh, chip deep-link `[[tab:...|...]]`, và chế độ hội thoại tiếng Anh (`POST /api/ai/speaking/roleplay`) tự lưu từ vựng mới vào `english_vocab`.
+
+### 4. Group 7 (#47–#50) — Observability, Budget Fallback, Retry & Golden Evals
+- **Theo dõi Token, Ngưỡng Offline & Retry (`app/ai/llm_client.py`, `app/main.py`, `static/js/system_health.js`):** Lưu telemetry vào `ai_usage_logs`, hiển thị trên System Health & AI Memory Panel (`GET /api/ai/usage`, `PUT /api/ai/usage/budget`), tự chuyển `try_local_rule_fallback` khi chạm ngưỡng token ngày, hỗ trợ nút `retry_ai`, và bổ sung bộ kiểm thử `tests/evals/golden_assistant_eval.py` (34 case) + `tests/test_ai_groups4_7_upgrades.py`.
+
+---
+
 # THÔNG TIN PHIÊN BẢN 2.104.0 (Life Hub OS)
 **Mã phiên bản (SemVer):** `v2.104.0`  
 **Cấp độ thay đổi:** `MINOR` — Nâng cấp AI Assistant 25 hạng mục (Groups 1–3: ReAct 4 bước, SSE Streaming, Trí nhớ dài hạn, Persona & SePay Intelligence)  

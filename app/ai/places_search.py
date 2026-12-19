@@ -135,20 +135,27 @@ def _get_google_maps_key() -> str:
     return ""
 
 
-async def resolve_anchor_location(near_place: str) -> Dict[str, Any]:
-    """Resolve either user's latest OwnTracks GPS point or a named place."""
-    if not near_place:
-        def _load_latest_gps():
+async def resolve_anchor_location(near_place: str = "") -> Dict[str, Any]:
+    """Resolve either user's latest OwnTracks GPS point, saved_places fallback, or a named place."""
+    if not (near_place or "").strip():
+        def _load_latest_gps_or_saved():
             conn = get_db_connection()
             try:
                 r = conn.execute(
                     "SELECT date, time, lat, lon, place_name FROM location_points ORDER BY tst DESC, id DESC LIMIT 1"
                 ).fetchone()
-                return dict(r) if r else None
+                if r:
+                    return ("gps", dict(r))
+                sp = conn.execute(
+                    "SELECT name, lat, lon FROM saved_places ORDER BY CASE WHEN LOWER(name) LIKE '%home%' OR LOWER(name) LIKE '%nha%' OR LOWER(name) LIKE '%nhà%' THEN 0 ELSE 1 END, id ASC LIMIT 1"
+                ).fetchone()
+                if sp:
+                    return ("saved", dict(sp))
+                return (None, None)
             finally:
                 conn.close()
 
-        row = await asyncio.to_thread(_load_latest_gps)
+        kind_src, row = await asyncio.to_thread(_load_latest_gps_or_saved)
 
         if not row:
             return {
@@ -157,6 +164,15 @@ async def resolve_anchor_location(near_place: str) -> Dict[str, Any]:
                     "Chưa có dữ liệu vị trí GPS từ OwnTracks trên iPhone.\n"
                     "Bạn có thể gửi ghim vị trí (Location) trực tiếp trên Telegram hoặc hỏi kèm địa điểm (vd: \"Tìm quán ăn gần Bách Khoa\")."
                 ),
+            }
+
+        if kind_src == "saved":
+            return {
+                "ok": True,
+                "lat": float(row["lat"]),
+                "lon": float(row["lon"]),
+                "label": str(row.get("name") or "Địa điểm đã lưu"),
+                "is_gps": False,
             }
 
         lat = float(row["lat"])
@@ -482,3 +498,6 @@ async def search_and_format_places_for_telegram(text: str) -> str:
 
     lines.extend(["", f"👉 Xem tất cả trên Google Maps:\n{gmaps_overview}"])
     return "\n".join(lines).replace("**", "").strip()
+
+
+_resolve_anchor = resolve_anchor_location

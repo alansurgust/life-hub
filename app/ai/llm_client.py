@@ -26,6 +26,88 @@ DEFAULT_OPENROUTER_MODELS = (
 )
 
 
+def _estimate_cost_usd(model: str, input_tokens: int, output_tokens: int) -> float:
+    """Rough per-million-token USD cost estimate for OpenRouter models."""
+    m = (model or "").lower()
+    if "flash-lite" in m:
+        in_rate, out_rate = 0.075, 0.30
+    elif "gpt-4o-mini" in m:
+        in_rate, out_rate = 0.15, 0.60
+    elif "gemini-2.5-flash" in m or "gemini-2.0-flash" in m:
+        in_rate, out_rate = 0.15, 0.60
+    else:
+        in_rate, out_rate = 0.30, 1.20
+    return round((max(0, int(input_tokens)) * in_rate + max(0, int(output_tokens)) * out_rate) / 1_000_000.0, 6)
+
+
+def _log_ai_usage_safe(
+    feature: str,
+    model: str,
+    *,
+    input_tokens: int = 0,
+    output_tokens: int = 0,
+    latency_ms: int = 0,
+    success: bool = True,
+    error_text: str = "",
+    fallback_used: bool = False,
+) -> None:
+    """Persists OpenRouter telemetry into `ai_usage_logs` safely (no-op if table missing)."""
+    try:
+        from app.database import get_db_connection
+        conn = get_db_connection()
+        try:
+            cost_usd = _estimate_cost_usd(model, input_tokens, output_tokens)
+            conn.execute(
+                """
+                INSERT INTO ai_usage_logs (
+                    feature, model, input_tokens, output_tokens, cost_usd,
+                    latency_ms, success, error_text, fallback_used
+                ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)
+                """,
+                (
+                    str(feature or "general")[:60],
+                    str(model or "")[:100],
+                    int(input_tokens or 0),
+                    int(output_tokens or 0),
+                    float(cost_usd),
+                    int(latency_ms or 0),
+                    1 if success else 0,
+                    str(error_text or "")[:300],
+                    1 if fallback_used else 0,
+                ),
+            )
+            conn.commit()
+        finally:
+            conn.close()
+    except Exception:
+        pass
+
+
+def check_daily_token_budget() -> tuple[bool, int, int]:
+    """Checks today's total tokens against `settings['ai_daily_token_budget']`. Returns (exceeded, used, budget)."""
+    try:
+        import datetime
+        from app.database import get_db_connection
+        vn_today = (datetime.datetime.now(datetime.timezone(datetime.timedelta(hours=7)))).date().isoformat()
+        conn = get_db_connection()
+        try:
+            b_row = conn.execute("SELECT value FROM settings WHERE key = 'ai_daily_token_budget'").fetchone()
+            budget = int(float(b_row["value"] or 0)) if (b_row and b_row["value"]) else 0
+            if budget <= 0:
+                return False, 0, 0
+            u_row = conn.execute(
+                "SELECT COALESCE(SUM(input_tokens + output_tokens), 0) AS total_tok FROM ai_usage_logs "
+                "WHERE substr(datetime(created_at, '+7 hours'), 1, 10) = ?",
+                (vn_today,),
+            ).fetchone()
+            used = int(float(u_row["total_tok"] or 0)) if u_row else 0
+            return (used >= budget), used, budget
+        finally:
+            conn.close()
+    except Exception:
+        return False, 0, 0
+
+
 def _get_async_client() -> httpx.AsyncClient:
     try:
         loop = asyncio.get_running_loop()
@@ -175,20 +257,32 @@ def call_openrouter_json_sync(
                     err_msg = err_obj.get("message") if isinstance(err_obj, dict) else str(err_obj)
                     raise ValueError(f"OpenRouter upstream error: {str(err_msg)[:200]}")
                 usage = body.get("usage") or {}
+                in_tok = int(usage.get("prompt_tokens") or 0)
+                out_tok = int(usage.get("completion_tokens") or 0)
                 logger.info(
                     "[LLM] feature=%s model=%s prompt_tokens=%s completion_tokens=%s latency_ms=%d fallback=%s",
                     feature,
                     target_model,
-                    usage.get("prompt_tokens", 0),
-                    usage.get("completion_tokens", 0),
+                    in_tok,
+                    out_tok,
                     latency_ms,
                     idx > 0,
+                )
+                _log_ai_usage_safe(
+                    feature,
+                    target_model,
+                    input_tokens=in_tok,
+                    output_tokens=out_tok,
+                    latency_ms=latency_ms,
+                    success=True,
+                    fallback_used=(idx > 0),
                 )
                 raw_text = (((body.get("choices") or [{}])[0]).get("message") or {}).get("content") or ""
                 return _parse_json_lenient(raw_text)
 
             last_err = f"OpenRouter API lỗi HTTP {res.status_code}: {res.text[:200]}"
             if res.status_code in (401, 402, 403):
+                _log_ai_usage_safe(feature, target_model, latency_ms=latency_ms, success=False, error_text=last_err, fallback_used=(idx > 0))
                 raise RuntimeError(last_err)
             if res.status_code == 429 and idx < len(candidates) - 1:
                 retry_after = float(res.headers.get("Retry-After") or 1.0)
@@ -200,6 +294,7 @@ def call_openrouter_json_sync(
             last_err = f"OpenRouter error ({target_model}): {e}"
             logger.warning(f"[LLM] feature={feature} {last_err}, trying fallback...")
 
+    _log_ai_usage_safe(feature, candidates[-1] if candidates else "", success=False, error_text=last_err, fallback_used=(len(candidates) > 1))
     raise RuntimeError(last_err or "Không có model OpenRouter khả dụng.")
 
 
@@ -255,20 +350,33 @@ async def call_openrouter_json_async(
                     err_msg = err_obj.get("message") if isinstance(err_obj, dict) else str(err_obj)
                     raise ValueError(f"OpenRouter upstream error: {str(err_msg)[:200]}")
                 usage = body.get("usage") or {}
+                in_tok = int(usage.get("prompt_tokens") or 0)
+                out_tok = int(usage.get("completion_tokens") or 0)
                 logger.info(
                     "[LLM] feature=%s model=%s prompt_tokens=%s completion_tokens=%s latency_ms=%d fallback=%s",
                     feature,
                     target_model,
-                    usage.get("prompt_tokens", 0),
-                    usage.get("completion_tokens", 0),
+                    in_tok,
+                    out_tok,
                     latency_ms,
                     idx > 0,
+                )
+                await asyncio.to_thread(
+                    _log_ai_usage_safe,
+                    feature,
+                    target_model,
+                    input_tokens=in_tok,
+                    output_tokens=out_tok,
+                    latency_ms=latency_ms,
+                    success=True,
+                    fallback_used=(idx > 0),
                 )
                 raw_text = (((body.get("choices") or [{}])[0]).get("message") or {}).get("content") or ""
                 return _parse_json_lenient(raw_text)
 
             last_err = f"OpenRouter API lỗi HTTP {res.status_code}: {res.text[:200]}"
             if res.status_code in (401, 402, 403):
+                await asyncio.to_thread(_log_ai_usage_safe, feature, target_model, latency_ms=latency_ms, success=False, error_text=last_err, fallback_used=(idx > 0))
                 raise RuntimeError(last_err)
             if res.status_code == 429 and idx < len(candidates) - 1:
                 retry_after = float(res.headers.get("Retry-After") or 1.0)
@@ -280,6 +388,7 @@ async def call_openrouter_json_async(
             last_err = f"OpenRouter error ({target_model}): {e}"
             logger.warning(f"[LLM] feature={feature} {last_err}, trying fallback...")
 
+    await asyncio.to_thread(_log_ai_usage_safe, feature, candidates[-1] if candidates else "", success=False, error_text=last_err, fallback_used=(len(candidates) > 1))
     raise RuntimeError(last_err or "Không có model OpenRouter khả dụng.")
 
 
@@ -319,6 +428,7 @@ async def call_openrouter_stream_async(
             payload["response_format"] = {"type": "json_object"}
 
         chunks: List[str] = []
+        stream_usage: Dict[str, Any] = {}
         try:
             async with client.stream(
                 "POST",
@@ -335,6 +445,7 @@ async def call_openrouter_stream_async(
                     err_body = (await res.aread()).decode("utf-8", errors="ignore")[:200]
                     last_err = f"OpenRouter Stream API lỗi HTTP {res.status_code}: {err_body}"
                     if res.status_code in (401, 402, 403):
+                        await asyncio.to_thread(_log_ai_usage_safe, feature, target_model, latency_ms=int((time.monotonic() - t0) * 1000), success=False, error_text=last_err, fallback_used=(idx > 0))
                         raise RuntimeError(last_err)
                     if res.status_code == 429 and idx < len(candidates) - 1:
                         retry_after = float(res.headers.get("Retry-After") or 1.0)
@@ -353,6 +464,8 @@ async def call_openrouter_stream_async(
                         evt = json.loads(data_str)
                     except Exception:
                         continue
+                    if isinstance(evt, dict) and evt.get("usage"):
+                        stream_usage = evt["usage"]
                     if isinstance(evt, dict) and evt.get("error") and not evt.get("choices"):
                         raise ValueError(f"OpenRouter stream error: {str(evt['error'])[:200]}")
                     delta = (((evt.get("choices") or [{}])[0]).get("delta") or {}).get("content")
@@ -364,6 +477,8 @@ async def call_openrouter_stream_async(
             if not full_text.strip():
                 raise ValueError("Empty OpenRouter stream response")
             latency_ms = int((time.monotonic() - t0) * 1000)
+            in_tok = int(stream_usage.get("prompt_tokens") or max(1, (len(system_prompt) + len(user_prompt)) // 4))
+            out_tok = int(stream_usage.get("completion_tokens") or max(1, len(full_text) // 4))
             logger.info(
                 "[LLM-Stream] feature=%s model=%s chars=%d latency_ms=%d fallback=%s",
                 feature,
@@ -372,18 +487,39 @@ async def call_openrouter_stream_async(
                 latency_ms,
                 idx > 0,
             )
+            await asyncio.to_thread(
+                _log_ai_usage_safe,
+                feature,
+                target_model,
+                input_tokens=in_tok,
+                output_tokens=out_tok,
+                latency_ms=latency_ms,
+                success=True,
+                fallback_used=(idx > 0),
+            )
             yield {"type": "final", "text": full_text, "model": target_model}
             return
         except RuntimeError:
             raise
         except Exception as e:
             if chunks:
-                # Partial content already streamed to caller; emit final with what we have rather than duplicating via fallback
-                yield {"type": "final", "text": "".join(chunks), "model": target_model}
+                partial_txt = "".join(chunks)
+                await asyncio.to_thread(
+                    _log_ai_usage_safe,
+                    feature,
+                    target_model,
+                    input_tokens=max(1, (len(system_prompt) + len(user_prompt)) // 4),
+                    output_tokens=max(1, len(partial_txt) // 4),
+                    latency_ms=int((time.monotonic() - t0) * 1000),
+                    success=True,
+                    fallback_used=(idx > 0),
+                )
+                yield {"type": "final", "text": partial_txt, "model": target_model}
                 return
             last_err = f"OpenRouter stream error ({target_model}): {e}"
             logger.warning(f"[LLM-Stream] feature={feature} {last_err}, trying fallback...")
 
+    await asyncio.to_thread(_log_ai_usage_safe, feature, candidates[-1] if candidates else "", success=False, error_text=last_err, fallback_used=(len(candidates) > 1))
     raise RuntimeError(last_err or "Không có model OpenRouter stream khả dụng.")
 
 
@@ -435,14 +571,26 @@ async def call_openrouter_vision_async(
                     err_msg = err_obj.get("message") if isinstance(err_obj, dict) else str(err_obj)
                     raise ValueError(f"OpenRouter upstream error: {str(err_msg)[:200]}")
                 usage = body.get("usage") or {}
+                in_tok = int(usage.get("prompt_tokens") or 0)
+                out_tok = int(usage.get("completion_tokens") or 0)
                 logger.info(
                     "[LLM] feature=%s model=%s prompt_tokens=%s completion_tokens=%s latency_ms=%d fallback=%s",
                     feature,
                     target_model,
-                    usage.get("prompt_tokens", 0),
-                    usage.get("completion_tokens", 0),
+                    in_tok,
+                    out_tok,
                     latency_ms,
                     idx > 0,
+                )
+                await asyncio.to_thread(
+                    _log_ai_usage_safe,
+                    feature,
+                    target_model,
+                    input_tokens=in_tok,
+                    output_tokens=out_tok,
+                    latency_ms=latency_ms,
+                    success=True,
+                    fallback_used=(idx > 0),
                 )
                 raw_text = (((body.get("choices") or [{}])[0]).get("message") or {}).get("content") or ""
                 if not raw_text.strip():
@@ -451,6 +599,7 @@ async def call_openrouter_vision_async(
 
             last_err = f"OpenRouter Vision HTTP {res.status_code}: {res.text[:200]}"
             if res.status_code in (401, 402, 403):
+                await asyncio.to_thread(_log_ai_usage_safe, feature, target_model, latency_ms=latency_ms, success=False, error_text=last_err, fallback_used=(idx > 0))
                 raise RuntimeError(last_err)
             if res.status_code == 429 and idx < len(candidates) - 1:
                 retry_after = float(res.headers.get("Retry-After") or 1.0)
@@ -462,6 +611,7 @@ async def call_openrouter_vision_async(
             last_err = f"OpenRouter Vision error ({target_model}): {e}"
             logger.warning(f"[LLM] feature={feature} {last_err}, trying fallback...")
 
+    await asyncio.to_thread(_log_ai_usage_safe, feature, candidates[-1] if candidates else "", success=False, error_text=last_err, fallback_used=(len(candidates) > 1))
     raise RuntimeError(last_err or "Không có model Vision OpenRouter khả dụng.")
 
 async def call_gemini_categorizer(

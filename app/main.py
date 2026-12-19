@@ -167,6 +167,7 @@ from app.routers.commute import router as commute_router
 from app.routers.health import router as health_router
 from app.routers.system_health import router as system_health_router
 from app.routers.planner import router as planner_router
+from app.routers.english import router as english_router
 from app.routers.auth_utils import _hash_pin, _verify_pin
 
 app.include_router(budgets_router)
@@ -182,6 +183,7 @@ app.include_router(commute_router)
 app.include_router(health_router)
 app.include_router(system_health_router)
 app.include_router(planner_router)
+app.include_router(english_router)
 
 # Enable CORS with explicit trusted origins
 _cors_origins = [
@@ -2420,6 +2422,10 @@ class AiPersonaPayload(BaseModel):
     unified_session: Optional[bool] = None
 
 
+class AiUsageBudgetPayload(BaseModel):
+    budget_tokens: int = 0
+
+
 def _get_ai_session_prefs() -> Dict[str, Any]:
     vals = _load_settings_keys(("ai_persona_mode", "ai_unified_session"))
     mode = vals.get("ai_persona_mode", "warm").strip().lower() or "warm"
@@ -2457,7 +2463,57 @@ def get_web_ai_chat_history(limit: int = 30):
             (*chat_ids, safe_limit),
         ).fetchall()
         items = [dict(r) for r in reversed(rows)]
-        return {"messages": items, "unified_session": prefs["unified_session"], "persona_mode": prefs["persona_mode"]}
+
+        active_pending_cards: List[Dict[str, Any]] = []
+        try:
+            now_ts = time.time()
+            card_kinds = ("confirm_ops", "disambig", "ocr_tx", "health_ocr", "schedule_ocr", "bulk_batch", "retry_ai")
+            k_ph = ",".join("?" for _ in card_kinds)
+            p_rows = conn.execute(
+                f"SELECT token, kind, payload_json, created_at FROM pending_actions "
+                f"WHERE chat_id IN ({placeholders}) AND kind IN ({k_ph}) AND expires_at > ? "
+                f"ORDER BY created_at DESC, rowid DESC LIMIT 10",
+                (*chat_ids, *card_kinds, now_ts),
+            ).fetchall()
+            for pr in p_rows:
+                try:
+                    p_obj = json.loads(pr["payload_json"] or "{}")
+                except Exception:
+                    p_obj = {}
+                if not isinstance(p_obj, dict):
+                    p_obj = {}
+                k_name = str(pr["kind"] or "")
+                card: Dict[str, Any] = {
+                    "kind": k_name,
+                    "token": str(pr["token"] or ""),
+                    "created_at": str(pr["created_at"] or ""),
+                }
+                if k_name == "confirm_ops":
+                    card["summaries"] = p_obj.get("summaries") or []
+                elif k_name == "disambig":
+                    card["choices"] = p_obj.get("options") or p_obj.get("choices") or []
+                elif k_name == "ocr_tx":
+                    card["items"] = p_obj.get("items") or []
+                    card["summary"] = f"{p_obj.get('desc') or p_obj.get('cat') or 'Hóa đơn'}: {int(float(p_obj.get('amt') or 0)):,}đ"
+                elif k_name == "health_ocr":
+                    card["health_preview"] = p_obj.get("health_preview") or p_obj
+                elif k_name == "schedule_ocr":
+                    card["schedule_preview"] = p_obj.get("schedule_preview") or p_obj
+                elif k_name == "bulk_batch":
+                    card["items"] = p_obj.get("items") or []
+                    card["summary"] = p_obj.get("summary") or ""
+                elif k_name == "retry_ai":
+                    card["summary"] = str(p_obj.get("prompt") or p_obj.get("text") or "")[:160]
+                active_pending_cards.append(card)
+        except Exception:
+            pass
+
+        return {
+            "messages": items,
+            "active_pending_cards": active_pending_cards,
+            "unified_session": prefs["unified_session"],
+            "persona_mode": prefs["persona_mode"],
+        }
     finally:
         conn.close()
 
@@ -2524,6 +2580,7 @@ async def post_web_ai_chat(payload: WebAiChatRequest):
         "confirm_summaries": meta.get("confirm_summaries") or [],
         "pending_choice_token": meta.get("pending_choice_token") or "",
         "choices": meta.get("choices") or [],
+        "pending_retry_token": meta.get("pending_retry_token") or "",
         "unified_session": prefs["unified_session"],
         "persona_mode": prefs["persona_mode"],
     }
@@ -2583,6 +2640,7 @@ async def post_web_ai_chat_stream(payload: WebAiChatRequest):
                         ev.setdefault("confirm_summaries", meta.get("confirm_summaries") or [])
                         ev.setdefault("pending_choice_token", meta.get("pending_choice_token") or "")
                         ev.setdefault("choices", meta.get("choices") or [])
+                        ev.setdefault("pending_retry_token", meta.get("pending_retry_token") or "")
                         ev.setdefault("unified_session", prefs["unified_session"])
                         ev.setdefault("persona_mode", prefs["persona_mode"])
                     yield f"data: {json.dumps(ev, ensure_ascii=False)}\n\n"
@@ -2612,6 +2670,7 @@ async def post_web_ai_chat_stream(payload: WebAiChatRequest):
                 "confirm_summaries": meta.get("confirm_summaries") or [],
                 "pending_choice_token": meta.get("pending_choice_token") or "",
                 "choices": meta.get("choices") or [],
+                "pending_retry_token": meta.get("pending_retry_token") or "",
                 "unified_session": prefs["unified_session"],
                 "persona_mode": prefs["persona_mode"],
             }
@@ -2836,6 +2895,213 @@ def update_ai_persona(payload: AiPersonaPayload):
     return {"status": "ok", **_get_ai_session_prefs()}
 
 
+@app.get("/api/ai/usage")
+def get_ai_usage_stats():
+    today_utc = datetime.datetime.now(datetime.timezone.utc).date().isoformat()
+    conn = get_db_connection()
+    try:
+        budget_tokens = 0
+        try:
+            row_b = conn.execute("SELECT value FROM settings WHERE key = 'ai_daily_token_budget'").fetchone()
+            if row_b and row_b["value"] is not None:
+                budget_tokens = max(0, int(str(row_b["value"]).strip() or 0))
+        except Exception:
+            budget_tokens = 0
+
+        agg = {"input_tokens": 0, "output_tokens": 0, "total_tokens": 0, "calls_today": 0, "avg_latency_ms": 0.0, "fallback_rate": 0.0}
+        by_feature: List[Dict[str, Any]] = []
+        recent_logs: List[Dict[str, Any]] = []
+        try:
+            row_agg = conn.execute(
+                """
+                SELECT
+                    COALESCE(SUM(input_tokens), 0) AS in_tok,
+                    COALESCE(SUM(output_tokens), 0) AS out_tok,
+                    COUNT(*) AS cnt,
+                    COALESCE(AVG(latency_ms), 0) AS avg_lat,
+                    COALESCE(SUM(fallback_used), 0) AS fb_cnt
+                FROM ai_usage_logs
+                WHERE substr(created_at, 1, 10) = ?
+                """,
+                (today_utc,),
+            ).fetchone()
+            if row_agg:
+                in_tok = int(row_agg["in_tok"] or 0)
+                out_tok = int(row_agg["out_tok"] or 0)
+                cnt = int(row_agg["cnt"] or 0)
+                fb_cnt = int(row_agg["fb_cnt"] or 0)
+                agg = {
+                    "input_tokens": in_tok,
+                    "output_tokens": out_tok,
+                    "total_tokens": in_tok + out_tok,
+                    "calls_today": cnt,
+                    "avg_latency_ms": round(float(row_agg["avg_lat"] or 0), 1),
+                    "fallback_rate": round((fb_cnt / cnt) if cnt > 0 else 0.0, 4),
+                }
+
+            f_rows = conn.execute(
+                """
+                SELECT
+                    feature,
+                    COUNT(*) AS calls,
+                    COALESCE(SUM(input_tokens), 0) AS input_tokens,
+                    COALESCE(SUM(output_tokens), 0) AS output_tokens,
+                    COALESCE(SUM(input_tokens + output_tokens), 0) AS total_tokens,
+                    COALESCE(AVG(latency_ms), 0) AS avg_latency_ms
+                FROM ai_usage_logs
+                WHERE substr(created_at, 1, 10) = ?
+                GROUP BY feature
+                ORDER BY total_tokens DESC
+                """,
+                (today_utc,),
+            ).fetchall()
+            by_feature = [
+                {
+                    "feature": str(r["feature"] or ""),
+                    "calls": int(r["calls"] or 0),
+                    "input_tokens": int(r["input_tokens"] or 0),
+                    "output_tokens": int(r["output_tokens"] or 0),
+                    "total_tokens": int(r["total_tokens"] or 0),
+                    "avg_latency_ms": round(float(r["avg_latency_ms"] or 0), 1),
+                }
+                for r in f_rows
+            ]
+
+            r_logs = conn.execute(
+                "SELECT id, feature, model, input_tokens, output_tokens, cost_usd, latency_ms, success, error_text, fallback_used, created_at "
+                "FROM ai_usage_logs ORDER BY id DESC LIMIT 20"
+            ).fetchall()
+            recent_logs = [dict(r) for r in r_logs]
+        except Exception:
+            pass
+
+        return {
+            **agg,
+            "budget_tokens": budget_tokens,
+            "budget_exceeded": bool(budget_tokens > 0 and agg["total_tokens"] >= budget_tokens),
+            "by_feature": by_feature,
+            "recent_logs": recent_logs,
+        }
+    finally:
+        conn.close()
+
+
+@app.put("/api/ai/usage/budget")
+def update_ai_usage_budget(payload: AiUsageBudgetPayload):
+    budget = int(payload.budget_tokens)
+    if budget < 0:
+        raise HTTPException(status_code=400, detail="budget_tokens must be >= 0")
+    conn = get_db_connection()
+    try:
+        conn.execute(
+            "INSERT INTO settings (key, value) VALUES ('ai_daily_token_budget', ?) "
+            "ON CONFLICT(key) DO UPDATE SET value = excluded.value",
+            (str(budget),),
+        )
+        conn.commit()
+    finally:
+        conn.close()
+    from app.config import invalidate_setting_cache
+    invalidate_setting_cache()
+    return {"status": "ok", "budget_tokens": budget}
+
+
+@app.post("/api/ai/chat/voice")
+async def post_web_ai_chat_voice(
+    file: Optional[UploadFile] = File(None),
+    transcript: str = Form(""),
+):
+    text = (transcript or "").strip()
+    if file is not None:
+        audio_bytes = await file.read()
+        if not audio_bytes and not text:
+            raise HTTPException(status_code=400, detail="Empty audio upload")
+        if len(audio_bytes) > 15 * 1024 * 1024:
+            raise HTTPException(status_code=413, detail="Audio file exceeds 15MB limit")
+        if audio_bytes and not text:
+            from app.ai import voice_stt as _vstt
+            transcribe_fn = getattr(_vstt, "transcribe_audio_bytes", None)
+            if callable(transcribe_fn):
+                res_tr = transcribe_fn(audio_bytes, file.filename or "voice.webm", file.content_type or "audio/webm")
+                if asyncio.iscoroutine(res_tr):
+                    res_tr = await res_tr
+                if isinstance(res_tr, tuple):
+                    text, err_msg = str(res_tr[0] or "").strip(), str(res_tr[1] or "").strip()
+                    if err_msg and not text:
+                        raise HTTPException(status_code=400, detail=err_msg)
+                else:
+                    text = str(res_tr or "").strip()
+            else:
+                raise HTTPException(status_code=501, detail="Voice STT byte transcription is unavailable")
+
+    if not text:
+        raise HTTPException(status_code=400, detail="Transcript or audio file is required")
+    if len(text) > 4000:
+        raise HTTPException(status_code=400, detail="Transcript is too long")
+
+    from app.ai.telegram_bot import _handle_ai_message, _LAST_UNDO_BY_CHAT, _LAST_INTERACTION_META
+
+    prefs = await asyncio.to_thread(_get_ai_session_prefs)
+    reply, mutated, created_expenses, created_todos = await _handle_ai_message(WEB_AI_CHAT_ID, text)
+    meta = _LAST_INTERACTION_META.get(WEB_AI_CHAT_ID) or {}
+    if mutated:
+        cache_invalidate("stats:")
+        sync_manager.broadcast({
+            "event": "data_changed",
+            "tab": "all",
+            "action": "ai_chat_voice",
+            "timestamp": datetime.datetime.now().isoformat(),
+        })
+    return {
+        "transcript": text,
+        "reply": reply,
+        "mutated": bool(mutated),
+        "can_undo": bool(_LAST_UNDO_BY_CHAT.get(WEB_AI_CHAT_ID)),
+        "created_expenses": created_expenses or [],
+        "created_todos": created_todos or [],
+        "pending_confirm_token": meta.get("pending_confirm_token") or "",
+        "confirm_summaries": meta.get("confirm_summaries") or [],
+        "pending_choice_token": meta.get("pending_choice_token") or "",
+        "choices": meta.get("choices") or [],
+        "pending_retry_token": meta.get("pending_retry_token") or "",
+        "unified_session": prefs["unified_session"],
+        "persona_mode": prefs["persona_mode"],
+    }
+
+
+@app.get("/api/reminders/due")
+def get_due_web_reminders():
+    now_tst = int(time.time())
+    conn = get_db_connection()
+    try:
+        rows = conn.execute(
+            "SELECT id, content, remind_at_tst, remind_time_str, created_at FROM telegram_reminders "
+            "WHERE chat_id = ? AND status = 'pending' AND remind_at_tst <= ? "
+            "ORDER BY remind_at_tst ASC LIMIT 20",
+            (WEB_AI_CHAT_ID, now_tst),
+        ).fetchall()
+        return {"items": [dict(r) for r in rows]}
+    finally:
+        conn.close()
+
+
+@app.post("/api/reminders/{rem_id}/ack")
+def ack_web_reminder(rem_id: int):
+    conn = get_db_connection()
+    try:
+        c = conn.cursor()
+        c.execute(
+            "UPDATE telegram_reminders SET status = 'sent' WHERE id = ? AND chat_id = ?",
+            (rem_id, WEB_AI_CHAT_ID),
+        )
+        if int(c.rowcount or 0) == 0:
+            raise HTTPException(status_code=404, detail="Reminder not found")
+        conn.commit()
+        return {"status": "ok", "id": rem_id}
+    finally:
+        conn.close()
+
+
 @app.post("/api/ai/action")
 async def post_web_ai_action(payload: Dict[str, Any]):
     from app.ai.telegram_bot import (
@@ -2852,7 +3118,7 @@ async def post_web_ai_action(payload: Dict[str, Any]):
 
     kind = str(payload.get("kind") or "").strip().lower()
     tok = str(payload.get("token") or "").strip()
-    if not tok and kind not in ("adjustbal", "dismissrefund"):
+    if not tok and kind not in ("adjustbal", "dismissrefund", "dismiss_card"):
         raise HTTPException(status_code=400, detail="Missing action token")
 
     mutated = False
@@ -3015,6 +3281,166 @@ async def post_web_ai_action(payload: Dict[str, Any]):
         await asyncio.to_thread(_do_dismiss_refund)
         mutated = False
         reply = "✅ Đã bỏ qua gợi ý cặp hoàn tiền này."
+    elif kind == "save_health_ocr":
+        item = await asyncio.to_thread(_pop_pending_action_db, tok, "health_ocr")
+        if not item:
+            return {"ok": False, "mutated": False, "reply": "Phiên dữ liệu sức khỏe đã hết hạn."}
+        hp = item.get("health_preview") if isinstance(item.get("health_preview"), dict) else item
+        act = {
+            "type": "log_health",
+            "date": str(hp.get("date") or get_vn_today().isoformat()),
+            "steps": hp.get("steps"),
+            "sleep_minutes": hp.get("sleep_minutes"),
+            "bed_time": hp.get("bed_time"),
+            "wake_time": hp.get("wake_time"),
+            "resting_hr": hp.get("resting_hr"),
+            "avg_hr": hp.get("avg_hr"),
+            "active_calories": hp.get("active_calories"),
+            "distance_km": hp.get("distance_km"),
+            "workout_minutes": hp.get("workout_minutes"),
+            "water_ml": hp.get("water_ml"),
+            "note": hp.get("note") or hp.get("summary") or "",
+        }
+        u_ops = []
+        mutated, notes = await asyncio.to_thread(
+            lambda: _execute_bot_actions([act], undo_ops_out=u_ops, chat_id=WEB_AI_CHAT_ID, confirm_destructive=False)
+        )
+        if not mutated and hp.get("note"):
+            def _save_health_note():
+                cn = get_db_connection()
+                try:
+                    cn.execute(
+                        "INSERT INTO daily_activity_logs (date, time, content, source) VALUES (?, ?, ?, 'health_ocr')",
+                        (get_vn_today().isoformat(), get_vn_now().strftime("%H:%M"), str(hp.get("note"))[:500]),
+                    )
+                    cn.commit()
+                finally:
+                    cn.close()
+            await asyncio.to_thread(_save_health_note)
+            mutated = True
+            notes = [f"Đã lưu ghi chú sức khỏe: {hp.get('note')}"]
+        if u_ops:
+            import secrets as _sec_ho
+            ut = _sec_ho.token_hex(5)
+            _LAST_UNDO_BY_CHAT[WEB_AI_CHAT_ID] = ut
+            _PENDING_UNDO[ut] = u_ops
+            await asyncio.to_thread(_save_pending_action_db, ut, "undo_ops", WEB_AI_CHAT_ID, {"ops": u_ops}, 1800.0)
+        reply = "\n".join(notes) if notes else "✅ Đã lưu thông tin sức khỏe."
+    elif kind == "save_schedule_ocr":
+        item = await asyncio.to_thread(_pop_pending_action_db, tok, "schedule_ocr")
+        if not item:
+            return {"ok": False, "mutated": False, "reply": "Phiên lịch trình đã hết hạn."}
+        sp = item.get("schedule_preview") if isinstance(item.get("schedule_preview"), dict) else item
+        events = sp.get("events") if isinstance(sp.get("events"), list) else ([sp] if sp.get("title") else [])
+        actions_list = [
+            {
+                "type": "add_calendar_event",
+                "title": str(ev.get("title") or "Sự kiện"),
+                "date": str(ev.get("date") or get_vn_today().isoformat()),
+                "start_time": str(ev.get("start_time") or ""),
+                "end_time": str(ev.get("end_time") or ""),
+                "location": str(ev.get("location") or ""),
+                "description": str(ev.get("description") or ""),
+                "all_day": bool(ev.get("all_day")),
+            }
+            for ev in events if isinstance(ev, dict) and str(ev.get("title") or "").strip()
+        ]
+        u_ops = []
+        mutated, notes = await asyncio.to_thread(
+            lambda: _execute_bot_actions(actions_list, undo_ops_out=u_ops, chat_id=WEB_AI_CHAT_ID, confirm_destructive=False)
+        )
+        if u_ops:
+            import secrets as _sec_so
+            ut = _sec_so.token_hex(5)
+            _LAST_UNDO_BY_CHAT[WEB_AI_CHAT_ID] = ut
+            _PENDING_UNDO[ut] = u_ops
+            await asyncio.to_thread(_save_pending_action_db, ut, "undo_ops", WEB_AI_CHAT_ID, {"ops": u_ops}, 1800.0)
+        reply = "\n".join(notes) if notes else "✅ Đã lưu vào Lịch."
+    elif kind == "confirm_batch":
+        item = await asyncio.to_thread(_pop_pending_action_db, tok, "bulk_batch")
+        if not item:
+            return {"ok": False, "mutated": False, "reply": "Phiên nhập hàng loạt đã hết hạn."}
+        all_items = item.get("items") or []
+        sel_idx = payload.get("selected_indices")
+        if isinstance(sel_idx, list):
+            chosen = [all_items[i] for i in sel_idx if isinstance(i, int) and 0 <= i < len(all_items)]
+        else:
+            chosen = list(all_items)
+        if not chosen:
+            return {"ok": True, "mutated": False, "reply": "Không có mục nào được chọn."}
+        u_ops: List[Dict[str, Any]] = []
+        actions_list = []
+        for it in chosen:
+            if not isinstance(it, dict):
+                continue
+            item_kind = str(it.get("kind") or it.get("type") or "").strip().lower()
+            if item_kind in ("exam", "hust_exam") or it.get("course_name"):
+                actions_list.append({
+                    "type": "add_exam",
+                    "course_code": str(it.get("course_code") or "").strip(),
+                    "course_name": str(it.get("course_name") or it.get("title") or "Môn thi").strip(),
+                    "exam_type": str(it.get("exam_type") or "final").strip(),
+                    "date": str(it.get("date") or it.get("due_date") or "").strip(),
+                    "start_time": str(it.get("start_time") or "").strip(),
+                    "end_time": str(it.get("end_time") or "").strip(),
+                    "location": str(it.get("location") or "").strip(),
+                    "topics": str(it.get("topics") or "").strip(),
+                    "notes": str(it.get("notes") or "").strip(),
+                })
+            elif item_kind in ("calendar", "calendar_event", "event", "schedule") or (it.get("start_time") and it.get("title")):
+                actions_list.append({
+                    "type": "add_calendar_event",
+                    "title": str(it.get("title") or "Sự kiện").strip(),
+                    "date": str(it.get("date") or it.get("due_date") or get_vn_today().isoformat()).strip(),
+                    "start_time": str(it.get("start_time") or "09:00").strip(),
+                    "end_time": str(it.get("end_time") or "10:30").strip(),
+                    "location": str(it.get("location") or "").strip(),
+                    "description": str(it.get("description") or "").strip(),
+                })
+            else:
+                actions_list.append({
+                    "type": "add_todo",
+                    "title": str(it.get("title") or it.get("name") or "Nhiệm vụ").strip(),
+                    "due_date": str(it.get("date") or it.get("due_date") or get_vn_today().isoformat()).strip(),
+                    "priority": str(it.get("priority") or "normal").strip(),
+                    "category": str(it.get("category") or "Study").strip(),
+                })
+        mutated, notes = await asyncio.to_thread(
+            lambda: _execute_bot_actions(actions_list, undo_ops_out=u_ops, chat_id=WEB_AI_CHAT_ID, confirm_destructive=False)
+        )
+        if u_ops:
+            import secrets as _sec_bb
+            ut = _sec_bb.token_hex(5)
+            _LAST_UNDO_BY_CHAT[WEB_AI_CHAT_ID] = ut
+            _PENDING_UNDO[ut] = u_ops
+            await asyncio.to_thread(_save_pending_action_db, ut, "undo_ops", WEB_AI_CHAT_ID, {"ops": u_ops}, 1800.0)
+        reply = "✅ Đã lưu các mục đã chọn:\n• " + "\n• ".join(notes) if notes else "✅ Đã lưu các mục đã chọn."
+    elif kind == "retry_ai":
+        saved = await asyncio.to_thread(_pop_pending_action_db, tok, "retry_ai")
+        if not saved:
+            return {"ok": False, "mutated": False, "reply": "Phiên thử lại đã hết hạn."}
+        prompt_retry = str(saved.get("prompt") or saved.get("text") or "").strip()
+        if not prompt_retry:
+            return {"ok": False, "mutated": False, "reply": "Không tìm thấy nội dung tin nhắn để thử lại."}
+        from app.ai.telegram_bot import _handle_ai_message
+        reply, mutated, _, _ = await _handle_ai_message(WEB_AI_CHAT_ID, prompt_retry)
+        from app.ai.telegram_bot import _LAST_INTERACTION_META
+        meta = _LAST_INTERACTION_META.get(WEB_AI_CHAT_ID) or {}
+        if meta.get("pending_retry_token"):
+            extra_resp["pending_retry_token"] = meta["pending_retry_token"]
+        if meta.get("pending_confirm_token"):
+            extra_resp["pending_confirm_token"] = meta["pending_confirm_token"]
+            extra_resp["confirm_summaries"] = meta.get("confirm_summaries") or []
+    elif kind == "dismiss_card":
+        if tok:
+            for k_pop in ("confirm_ops", "disambig", "ocr_tx", "health_ocr", "schedule_ocr", "bulk_batch", "retry_ai"):
+                if await asyncio.to_thread(_pop_pending_action_db, tok, k_pop):
+                    break
+        _PENDING_CONFIRM_OPS.pop(tok, None)
+        _PENDING_DISAMBIG.pop(tok, None)
+        _PENDING_OCR_TX.pop(tok, None)
+        mutated = False
+        reply = "Đã đóng thẻ."
     else:
         raise HTTPException(status_code=400, detail="Unsupported action kind")
 
@@ -3029,17 +3455,17 @@ async def post_web_ai_chat_upload(
     file: UploadFile = File(...),
     caption: str = Form(""),
 ):
-    from app.ai.telegram_bot import (
-        _extract_receipt_from_photo,
-        _analyze_general_photo,
-        _append_chat_history,
-        _save_pending_action_db,
-        _handle_ai_message,
-        _LAST_UNDO_BY_CHAT,
-        _PENDING_OCR_TX,
-        VALID_FINANCE_CATEGORIES,
-        parse_vietnamese_date,
-    )
+    from app.ai import telegram_bot as _tb
+    _extract_receipt_from_photo = _tb._extract_receipt_from_photo
+    _analyze_general_photo = _tb._analyze_general_photo
+    _append_chat_history = _tb._append_chat_history
+    _save_pending_action_db = _tb._save_pending_action_db
+    _handle_ai_message = _tb._handle_ai_message
+    _LAST_UNDO_BY_CHAT = _tb._LAST_UNDO_BY_CHAT
+    _PENDING_OCR_TX = _tb._PENDING_OCR_TX
+    VALID_FINANCE_CATEGORIES = _tb.VALID_FINANCE_CATEGORIES
+    parse_vietnamese_date = _tb.parse_vietnamese_date
+
     raw = await file.read()
     if not raw:
         raise HTTPException(status_code=400, detail="Empty upload")
@@ -3053,15 +3479,63 @@ async def post_web_ai_chat_upload(
 
     if ctype.startswith("image/") or ext in (".jpg", ".jpeg", ".png", ".webp"):
         mime = ctype if ctype.startswith("image/") else ("image/png" if ext == ".png" else "image/jpeg")
+        classify_fn = getattr(_tb, "classify_and_extract_upload", None)
+        if callable(classify_fn) and not cap:
+            try:
+                cls_res = classify_fn(raw, mime, fname, cap)
+                if asyncio.iscoroutine(cls_res):
+                    cls_res = await cls_res
+                if isinstance(cls_res, dict) and cls_res.get("upload_kind") in ("health_ocr", "schedule_ocr", "bulk_batch", "ocr_tx", "general"):
+                    ukind = cls_res["upload_kind"]
+                    import secrets as _sec_cls
+                    pid = _sec_cls.token_hex(6)
+                    if ukind == "health_ocr":
+                        hp = cls_res.get("health_preview") or {}
+                        await asyncio.to_thread(_save_pending_action_db, pid, "health_ocr", WEB_AI_CHAT_ID, {"health_preview": hp}, 3600.0)
+                        return {
+                            "upload_kind": "health_ocr",
+                            "reply": cls_res.get("reply") or "🩺 Nhận diện thông tin sức khỏe từ ảnh.",
+                            "mutated": False,
+                            "pending_health_token": pid,
+                            "health_preview": hp,
+                        }
+                    if ukind == "schedule_ocr":
+                        sp = cls_res.get("schedule_preview") or {}
+                        await asyncio.to_thread(_save_pending_action_db, pid, "schedule_ocr", WEB_AI_CHAT_ID, {"schedule_preview": sp}, 3600.0)
+                        return {
+                            "upload_kind": "schedule_ocr",
+                            "reply": cls_res.get("reply") or "📅 Nhận diện lịch trình từ ảnh.",
+                            "mutated": False,
+                            "pending_schedule_token": pid,
+                            "schedule_preview": sp,
+                        }
+                    if ukind == "bulk_batch" and isinstance(cls_res.get("bulk_items"), list) and len(cls_res["bulk_items"]) >= 2:
+                        b_items = cls_res["bulk_items"]
+                        await asyncio.to_thread(_save_pending_action_db, pid, "bulk_batch", WEB_AI_CHAT_ID, {"items": b_items, "summary": cls_res.get("reply") or ""}, 3600.0)
+                        return {
+                            "upload_kind": "bulk_batch",
+                            "reply": cls_res.get("reply") or f"📋 Trích xuất được {len(b_items)} mục:",
+                            "mutated": False,
+                            "pending_batch_token": pid,
+                            "bulk_items": b_items,
+                        }
+                    if ukind == "general":
+                        ans = str(cls_res.get("reply") or "")
+                        if ans:
+                            await asyncio.to_thread(_append_chat_history, WEB_AI_CHAT_ID, f"[Ảnh {fname}]", ans[:1200])
+                            return {"upload_kind": "general", "reply": ans, "mutated": False}
+            except Exception as cls_ex:
+                logger.debug(f"[WebUploadClassify] Fallback to receipt OCR: {cls_ex}")
+
         if cap:
             ans = await _analyze_general_photo("", cap, img_bytes=raw, img_mime=mime)
             await asyncio.to_thread(_append_chat_history, WEB_AI_CHAT_ID, f"[Ảnh] {cap}", ans[:1200])
-            return {"reply": ans, "mutated": False}
+            return {"upload_kind": "general", "reply": ans, "mutated": False}
         parsed, err = await _extract_receipt_from_photo("", img_bytes=raw, img_mime=mime)
         if err or not parsed:
             ans = await _analyze_general_photo("", cap, img_bytes=raw, img_mime=mime)
             await asyncio.to_thread(_append_chat_history, WEB_AI_CHAT_ID, f"[Ảnh {fname}]", ans[:1200])
-            return {"reply": ans, "mutated": False}
+            return {"upload_kind": "general", "reply": ans, "mutated": False}
         amt = float(parsed.get("amount") or 0)
         cat = str(parsed.get("category") or "Other").strip()
         if cat not in VALID_FINANCE_CATEGORIES:
@@ -3087,7 +3561,7 @@ async def post_web_ai_chat_upload(
                 for it in sub_items[:6]
             )
         reply = f"🧾 Nhận diện hóa đơn:\n• Số tiền: {int(amt):,} VND ({cat})\n• Nội dung: {desc}\n• Ngày: {date_iso}{items_line}"
-        return {"reply": reply, "mutated": False, "pending_ocr_token": pid, "ocr_items": sub_items}
+        return {"upload_kind": "ocr_tx", "reply": reply, "mutated": False, "pending_ocr_token": pid, "ocr_items": sub_items}
 
     if ext in (".txt", ".md", ".csv", ".pdf"):
         def _extract_upload_doc_text() -> str:
@@ -3104,6 +3578,29 @@ async def post_web_ai_chat_upload(
         if not txt:
             return {"reply": "File không có nội dung chữ để đọc.", "mutated": False}
         excerpt = txt[:10000] if len(txt) <= 10000 else (txt[:6500] + "\n...[lược bớt]...\n" + txt[-3200:])
+
+        extract_bulk_fn = getattr(_tb, "_extract_schedule_bulk_from_content", None) or getattr(_tb, "extract_bulk_items_from_doc", None)
+        if callable(extract_bulk_fn) and not cap:
+            try:
+                b_res = extract_bulk_fn(excerpt, fname)
+                if asyncio.iscoroutine(b_res):
+                    b_res = await b_res
+                b_items = b_res.get("items") if isinstance(b_res, dict) else (b_res if isinstance(b_res, list) else [])
+                if isinstance(b_items, list) and len(b_items) >= 2:
+                    import secrets as _sec_bk
+                    pid = _sec_bk.token_hex(6)
+                    summary_txt = f"📋 Trích xuất được {len(b_items)} mục từ `{fname}`. Chọn các mục muốn lưu:"
+                    await asyncio.to_thread(_save_pending_action_db, pid, "bulk_batch", WEB_AI_CHAT_ID, {"items": b_items, "summary": summary_txt}, 3600.0)
+                    return {
+                        "upload_kind": "bulk_batch",
+                        "reply": summary_txt,
+                        "mutated": False,
+                        "pending_batch_token": pid,
+                        "bulk_items": b_items,
+                    }
+            except Exception as bk_ex:
+                logger.debug(f"[WebUploadBulk] Fallback to AI chat: {bk_ex}")
+
         prompt_text = f"[Nội dung file {fname}]:\n{excerpt}\n\nYêu cầu: {cap or 'Tóm tắt ngắn gọn và trích xuất lịch thi/hạn chót quan trọng nếu có.'}"
         reply, mutated, created_expenses, created_todos = await _handle_ai_message(WEB_AI_CHAT_ID, prompt_text)
         if mutated:

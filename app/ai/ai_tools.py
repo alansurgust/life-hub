@@ -1025,6 +1025,24 @@ def try_deterministic_finance_answer(
             lines.append(f"\nTổng chi: {net_exp:,} VND ({len(exp_items)} giao dịch).")
         return "\n".join(lines)
 
+    # 1b. Whole-today spending question ("Hôm nay tôi chi bao nhiêu?")
+    if (
+        not win
+        and "hom nay" in fold
+        and any(p in fold for p in ("chi bao nhieu", "tieu bao nhieu", "chi tieu hom nay", "hom nay tieu gi", "hom nay chi gi"))
+        and not any(k in fold for k in ("thang", "tuan", "grab", "so sanh", "ngan sach"))
+    ):
+        qres = query_transactions_tool(conn, today_iso, today_iso)
+        exp_items = [it for it in qres.get("items") or [] if str(it.get("type") or "").lower() == "expense"]
+        if not exp_items:
+            return f"Hôm nay ({today_iso}), bạn chưa có giao dịch chi tiêu nào được ghi nhận."
+        lines = [f"Chi tiêu hôm nay ({today_iso}):"]
+        for it in exp_items[:10]:
+            amt = int(round(float(it.get("amount") or 0)))
+            lines.append(f"• {it.get('category', 'Other')}: {amt:,} VND — {it.get('description', '')}")
+        lines.append(f"\nTổng chi ròng hôm nay: {int(qres.get('net_expense', 0)):,} VND ({len(exp_items)} giao dịch).")
+        return "\n".join(lines)
+
     # 2. Month-vs-month comparison (#25)
     if any(p in fold for p in ("so sanh chi tieu thang", "thang nay vs thang truoc", "nhieu hon thang truoc", "thang truoc so voi thang nay")):
         try:
@@ -1097,6 +1115,43 @@ def try_deterministic_finance_answer(
             pass
 
     # 6. HUST GPA/CPA summary (#6)
+    # 6. HUST GPA/CPA summary (#6) & GPA/CPA What-If (#27)
+    if any(p in fold for p in ("what if", "can gpa", "de dat cpa", "dat cpa", "muon dat cpa", "muon cpa", "giua ky", "cuoi ky", "midterm")):
+        try:
+            m_cpa = re.search(r"cpa\s*(?:>=|dat|len|muon)?\s*(\d(?:[.,]\d{1,2})?)", fold)
+            m_gk = re.search(
+                r"(?:giua ky|gk|midterm)\s*(?:duoc|la|=)?\s*(\d+(?:[.,]\d{1,2})?)"
+                r"|(\d+(?:[.,]\d{1,2})?)\s*(?:diem\s*)?(?:giua ky|gk|midterm)",
+                fold,
+            )
+            target_cpa = float(m_cpa.group(1).replace(",", ".")) if m_cpa else None
+            gk_raw = (m_gk.group(1) or m_gk.group(2)) if m_gk else None
+            midterm_score = float(gk_raw.replace(",", ".")) if gk_raw else None
+            if target_cpa is not None or midterm_score is not None:
+                from app.routers.hust_academic import compute_gpa_what_if
+                wi = compute_gpa_what_if(conn, target_cpa=target_cpa, midterm_score=midterm_score)
+                lines = [f"🎯 Phân tích GPA/CPA What-If (CPA hiện tại {float(wi.get('current_cpa') or 0):.2f}):"]
+                if target_cpa is not None:
+                    req = wi.get("needed_gpa_current_term")
+                    req_all = wi.get("needed_gpa_remaining_all")
+                    if req is not None:
+                        feas = "khả thi" if wi.get("current_term_feasible", True) else "vượt quá 4.0 trong kỳ này"
+                        lines.append(f"• Để đạt CPA {float(wi['target_cpa']):.2f}: cần GPA kỳ này ≈ {float(req):.2f} ({feas}).")
+                    elif req_all is not None:
+                        lines.append(f"• Để đạt CPA {float(wi['target_cpa']):.2f}: cần GPA TB các TC còn lại ≈ {float(req_all):.2f}.")
+                c_ctx = wi.get("course_context") or {}
+                scenarios = wi.get("course_scenarios") or []
+                if c_ctx.get("midterm_score") is not None and scenarios:
+                    top_sc = [s for s in scenarios if s.get("letter_grade") in ("A+", "A", "B+", "B") and s.get("required_final_exam") is not None]
+                    parts_f = ", ".join(
+                        f"{s['letter_grade']}: >= {float(s['required_final_exam']):.1f}"
+                        for s in top_sc[:4]
+                    )
+                    lines.append(f"• Với điểm GK {c_ctx['midterm_score']}: điểm cuối kỳ cần đạt ({parts_f}).")
+                return "\n".join(lines)
+        except Exception:
+            pass
+
     if any(p in fold for p in ("cpa hien tai", "diem cpa", "tong tin chi tich luy", "cpa cua toi")):
         try:
             from app.routers.hust_academic import compute_hust_summary
@@ -1110,6 +1165,478 @@ def try_deterministic_finance_answer(
             )
         except Exception:
             pass
+
+    return None
+
+
+def _hhmm_to_min(hhmm: str) -> Optional[int]:
+    m = re.match(r"^(\d{1,2}):(\d{2})", (hhmm or "").strip())
+    if not m:
+        return None
+    h, mn = int(m.group(1)), int(m.group(2))
+    if 0 <= h <= 23 and 0 <= mn <= 59:
+        return h * 60 + mn
+    return None
+
+
+def _min_to_hhmm(minutes: int) -> str:
+    minutes = max(0, min(23 * 60 + 59, int(minutes)))
+    return f"{minutes // 60:02d}:{minutes % 60:02d}"
+
+
+def plan_exam_study_schedule(
+    conn: Any,
+    exam_id: Optional[int] = None,
+    days_ahead: int = 14,
+) -> Dict[str, Any]:
+    """Generate non-overlapping study blocks ahead of upcoming HUST exams (#26)."""
+    vn_tz = datetime.timezone(datetime.timedelta(hours=7))
+    today = datetime.datetime.now(vn_tz).date()
+    days_ahead = max(1, min(30, int(days_ahead or 14)))
+    end_date = (today + datetime.timedelta(days=days_ahead)).isoformat()
+    today_iso = today.isoformat()
+
+    if exam_id is not None:
+        exams = [
+            dict(r)
+            for r in conn.execute(
+                "SELECT * FROM hust_exams WHERE id = ?",
+                (int(exam_id),),
+            ).fetchall()
+        ]
+    else:
+        exams = [
+            dict(r)
+            for r in conn.execute(
+                "SELECT * FROM hust_exams WHERE date >= ? AND date <= ? ORDER BY date ASC, start_time ASC LIMIT 8",
+                (today_iso, end_date),
+            ).fetchall()
+        ]
+    if not exams:
+        return {"study_blocks": [], "note": "Không có kỳ thi nào trong khoảng thời gian tới."}
+
+    # Map course_code/name -> credits for weighting study blocks
+    credits_map: Dict[str, int] = {}
+    try:
+        for cr in conn.execute("SELECT code, name, credits FROM hust_courses").fetchall():
+            c_tc = int(cr["credits"] or 2)
+            if cr["code"]:
+                credits_map[str(cr["code"]).strip().lower()] = c_tc
+            if cr["name"]:
+                credits_map[str(cr["name"]).strip().lower()] = c_tc
+    except Exception:
+        pass
+
+    # Build busy intervals per date from calendar_events and hust_exams
+    busy_by_day: Dict[str, List[Tuple[int, int]]] = {}
+    try:
+        for ev in conn.execute(
+            "SELECT date, start_time, end_time, all_day FROM calendar_events WHERE date >= ? AND date <= ?",
+            (today_iso, end_date),
+        ).fetchall():
+            if int(ev["all_day"] or 0) == 1:
+                continue
+            s_m = _hhmm_to_min(str(ev["start_time"] or ""))
+            e_m = _hhmm_to_min(str(ev["end_time"] or ""))
+            if s_m is not None:
+                busy_by_day.setdefault(str(ev["date"])[:10], []).append((s_m, e_m if (e_m and e_m > s_m) else s_m + 60))
+    except Exception:
+        pass
+
+    for ex in exams:
+        d_s = str(ex.get("date") or "")[:10]
+        s_m = _hhmm_to_min(str(ex.get("start_time") or ""))
+        e_m = _hhmm_to_min(str(ex.get("end_time") or ""))
+        if d_s and s_m is not None:
+            busy_by_day.setdefault(d_s, []).append((s_m, e_m if (e_m and e_m > s_m) else s_m + 90))
+
+    preferred_windows = [(19 * 60 + 30, 21 * 60), (20 * 60, 21 * 60 + 30), (14 * 60, 15 * 60 + 30), (9 * 60, 10 * 60 + 30)]
+    study_blocks: List[Dict[str, Any]] = []
+
+    for ex in exams:
+        ex_date_s = str(ex.get("date") or "")[:10]
+        try:
+            ex_date = datetime.date.fromisoformat(ex_date_s)
+        except Exception:
+            continue
+        code = str(ex.get("course_code") or "").strip()
+        name = str(ex.get("course_name") or "Môn học").strip()
+        tc = credits_map.get(code.lower()) or credits_map.get(name.lower()) or 3
+        sessions_needed = max(2, min(5, tc))
+        placed = 0
+        days_left = max(1, (ex_date - today).days)
+        for offset in range(1, min(days_left + 1, days_ahead + 1)):
+            if placed >= sessions_needed:
+                break
+            cand_day = (ex_date - datetime.timedelta(days=offset))
+            if cand_day < today:
+                continue
+            cand_iso = cand_day.isoformat()
+            day_busy = list(busy_by_day.get(cand_iso) or [])
+            for w_start, w_end in preferred_windows:
+                overlap = any(not (w_end <= b_s or w_start >= b_e) for b_s, b_e in day_busy)
+                if not overlap:
+                    block = {
+                        "exam_id": ex.get("id"),
+                        "course_code": code,
+                        "course_name": name,
+                        "title": f"Ôn thi {code or name}" + (f" ({ex.get('exam_type')})" if ex.get("exam_type") else ""),
+                        "date": cand_iso,
+                        "start_time": _min_to_hhmm(w_start),
+                        "end_time": _min_to_hhmm(w_end),
+                        "duration_minutes": w_end - w_start,
+                        "topics": str(ex.get("topics") or ""),
+                    }
+                    study_blocks.append(block)
+                    busy_by_day.setdefault(cand_iso, []).append((w_start, w_end))
+                    placed += 1
+                    break
+
+    study_blocks.sort(key=lambda b: (b["date"], b["start_time"]))
+    return {
+        "exam_count": len(exams),
+        "study_blocks": study_blocks,
+        "recommended_actions": [
+            {
+                "type": "batch_add_calendar_events",
+                "events": [
+                    {
+                        "title": b["title"],
+                        "date": b["date"],
+                        "start_time": b["start_time"],
+                        "end_time": b["end_time"],
+                        "description": f"Ôn thi {b['course_name']}. {b['topics']}".strip(),
+                    }
+                    for b in study_blocks
+                ],
+            }
+        ]
+        if study_blocks
+        else [],
+    }
+
+
+def query_gpa_what_if(
+    conn: Any,
+    target_cpa: Optional[float] = None,
+    current_midterm: Optional[float] = None,
+    midterm_weight: float = 0.3,
+    credits: Optional[int] = None,
+    course_name: str = "",
+) -> Dict[str, Any]:
+    """Tool wrapper for GPA/CPA What-If analysis (#27)."""
+    from app.routers.hust_academic import compute_gpa_what_if
+    return compute_gpa_what_if(
+        conn,
+        target_cpa=target_cpa,
+        midterm_score=current_midterm,
+        midterm_weight=midterm_weight,
+        course_credits=credits,
+        course_name=course_name,
+    )
+
+
+def find_overdue_backlog_todos(conn: Any, days: int = 7) -> Dict[str, Any]:
+    """Finds pending todos overdue by >= N days for backlog triage (#33)."""
+    vn_tz = datetime.timezone(datetime.timedelta(hours=7))
+    today = datetime.datetime.now(vn_tz).date()
+    cutoff = (today - datetime.timedelta(days=max(1, int(days or 7)))).isoformat()
+    today_iso = today.isoformat()
+    rows = conn.execute(
+        """
+        SELECT id, title, due_date, priority, category
+        FROM todos
+        WHERE status != 'completed'
+          AND due_date IS NOT NULL AND due_date != ''
+          AND due_date <= ?
+        ORDER BY due_date ASC, id ASC
+        LIMIT 20
+        """,
+        (today_iso,),
+    ).fetchall()
+    all_overdue = []
+    stale_backlog = []
+    for r in rows:
+        d_s = str(r["due_date"] or "")[:10]
+        if not d_s or d_s >= today_iso:
+            continue
+        try:
+            days_late = (today - datetime.date.fromisoformat(d_s)).days
+        except Exception:
+            days_late = 1
+        item = {
+            "id": int(r["id"]),
+            "title": str(r["title"] or ""),
+            "due_date": d_s,
+            "priority": str(r["priority"] or "normal"),
+            "category": str(r["category"] or "Personal"),
+            "days_overdue": days_late,
+        }
+        all_overdue.append(item)
+        if d_s <= cutoff or days_late >= int(days or 7):
+            stale_backlog.append(item)
+    return {
+        "today": today_iso,
+        "overdue_count": len(all_overdue),
+        "stale_count": len(stale_backlog),
+        "items": stale_backlog if stale_backlog else all_overdue,
+    }
+
+
+def query_cross_domain_insights(conn: Any, days: int = 30) -> Dict[str, Any]:
+    """Correlate short sleep (<6h) vs Food/Beverage spending & habit completion rate (#34)."""
+    vn_tz = datetime.timezone(datetime.timedelta(hours=7))
+    today = datetime.datetime.now(vn_tz).date()
+    days = max(7, min(90, int(days or 30)))
+    start_iso = (today - datetime.timedelta(days=days - 1)).isoformat()
+    today_iso = today.isoformat()
+
+    health_by_date: Dict[str, int] = {}
+    for hr in conn.execute(
+        "SELECT date, sleep_minutes FROM health_metrics WHERE date >= ? AND date <= ? AND sleep_minutes > 0",
+        (start_iso, today_iso),
+    ).fetchall():
+        health_by_date[str(hr["date"])[:10]] = int(hr["sleep_minutes"] or 0)
+
+    food_by_date: Dict[str, float] = {}
+    for tr in conn.execute(
+        "SELECT date, COALESCE(SUM(amount), 0) AS amt FROM transactions "
+        "WHERE date >= ? AND date <= ? AND type = 'expense' AND category IN ('Food', 'Beverage') GROUP BY date",
+        (start_iso, today_iso),
+    ).fetchall():
+        food_by_date[str(tr["date"])[:10]] = float(tr["amt"] or 0)
+
+    total_habits = int(conn.execute("SELECT COUNT(*) FROM habits").fetchone()[0] or 0)
+    habits_by_date: Dict[str, int] = {}
+    for hb in conn.execute(
+        "SELECT date, COUNT(*) AS cnt FROM habit_logs WHERE date >= ? AND date <= ? AND status = 1 GROUP BY date",
+        (start_iso, today_iso),
+    ).fetchall():
+        habits_by_date[str(hb["date"])[:10]] = int(hb["cnt"] or 0)
+
+    short_sleep_food: List[float] = []
+    normal_sleep_food: List[float] = []
+    short_sleep_hab_pct: List[float] = []
+    normal_sleep_hab_pct: List[float] = []
+
+    for d_s, s_min in health_by_date.items():
+        f_val = food_by_date.get(d_s, 0.0)
+        h_pct = (min(total_habits, habits_by_date.get(d_s, 0)) / total_habits * 100.0) if total_habits > 0 else None
+        if s_min < 360:
+            short_sleep_food.append(f_val)
+            if h_pct is not None:
+                short_sleep_hab_pct.append(h_pct)
+        else:
+            normal_sleep_food.append(f_val)
+            if h_pct is not None:
+                normal_sleep_hab_pct.append(h_pct)
+
+    avg_short_food = round(sum(short_sleep_food) / len(short_sleep_food)) if short_sleep_food else 0
+    avg_norm_food = round(sum(normal_sleep_food) / len(normal_sleep_food)) if normal_sleep_food else 0
+    avg_short_hab = round(sum(short_sleep_hab_pct) / len(short_sleep_hab_pct), 1) if short_sleep_hab_pct else None
+    avg_norm_hab = round(sum(normal_sleep_hab_pct) / len(normal_sleep_hab_pct), 1) if normal_sleep_hab_pct else None
+
+    insights: List[str] = []
+    if short_sleep_food and normal_sleep_food and avg_norm_food > 0:
+        diff_pct = round(((avg_short_food - avg_norm_food) / avg_norm_food) * 100.0, 1)
+        if abs(diff_pct) >= 10:
+            verb = "cao hơn" if diff_pct > 0 else "thấp hơn"
+            insights.append(
+                f"Những ngày ngủ <6h ({len(short_sleep_food)} ngày), chi ăn uống/đồ uống TB {avg_short_food:,}đ/ngày ({verb} {abs(diff_pct):.0f}% so với ngày ngủ đủ {avg_norm_food:,}đ)."
+            )
+    if avg_short_hab is not None and avg_norm_hab is not None and len(short_sleep_hab_pct) >= 1:
+        insights.append(
+            f"Tỉ lệ hoàn thành thói quen: ngày ngủ đủ đạt {avg_norm_hab}% vs ngày thiếu ngủ <6h chỉ đạt {avg_short_hab}%."
+        )
+
+    return {
+        "days": days,
+        "sleep_days_analyzed": len(health_by_date),
+        "short_sleep_days": len(short_sleep_food),
+        "normal_sleep_days": len(normal_sleep_food),
+        "avg_food_bev_short_sleep": avg_short_food,
+        "avg_food_bev_normal_sleep": avg_norm_food,
+        "avg_habit_pct_short_sleep": avg_short_hab,
+        "avg_habit_pct_normal_sleep": avg_norm_hab,
+        "insights": insights,
+    }
+
+
+def get_sleep_stage_coaching(conn: Any, today_iso: str = "") -> Dict[str, Any]:
+    """Tool wrapper for sleep stages & bedtime recovery coaching (#35)."""
+    from app.routers.health import compute_sleep_recovery_coaching
+    return compute_sleep_recovery_coaching(conn)
+
+
+def build_commute_copilot_advice(conn: Any) -> Dict[str, Any]:
+    """Tool wrapper for proactive commute departure advice & stale alight detection (#36, #38)."""
+    from app.routers.commute import get_commute_copilot_summary
+    summary = get_commute_copilot_summary(conn)
+    nxt = summary.get("next_event")
+    dep = summary.get("recommended_departure")
+    advice = ""
+    if nxt and dep:
+        advice = (
+            f"Sự kiện sắp tới: {nxt['title']} lúc {nxt['start_time']} ({nxt['date']}). "
+            f"Khuyến nghị xuất phát lúc {dep['leave_time']} (ETA ~{dep['estimated_commute_min']}p + đệm {dep['buffer_min']}p)."
+        )
+    elif nxt:
+        advice = f"Sự kiện sắp tới: {nxt['title']} lúc {nxt['start_time']} ({nxt['date']})."
+    else:
+        advice = "Không có sự kiện cần di chuyển gấp trong 24h tới."
+    summary["advice_text"] = advice
+    return summary
+
+
+def build_habit_micro_coaching(conn: Any, now_vn: Optional[datetime.datetime] = None) -> Dict[str, Any]:
+    """Generate micro-coaching nudges for pending habits based on streaks and time of day (#40)."""
+    vn_tz = datetime.timezone(datetime.timedelta(hours=7))
+    now = now_vn or datetime.datetime.now(vn_tz)
+    today_iso = now.date().isoformat()
+    habits = [
+        dict(r)
+        for r in conn.execute("SELECT id, name, streak, target_days FROM habits ORDER BY streak DESC, id ASC").fetchall()
+    ]
+    done_ids = {
+        int(r["habit_id"])
+        for r in conn.execute("SELECT habit_id FROM habit_logs WHERE date = ? AND status = 1", (today_iso,)).fetchall()
+    }
+    pending = [h for h in habits if int(h["id"]) not in done_ids]
+    done_cnt = len(habits) - len(pending)
+
+    nudges: List[str] = []
+    if pending:
+        streak_risk = [h for h in pending if int(h.get("streak") or 0) >= 3]
+        if streak_risk and now.hour >= 18:
+            top = streak_risk[0]
+            nudges.append(f"🔥 Chuỗi {top['streak']} ngày '{top['name']}' sắp đứt hôm nay — dành 5 phút giữ streak trước khi ngủ!")
+        elif now.hour >= 20 and len(pending) <= 2:
+            names = ", ".join(h["name"] for h in pending)
+            nudges.append(f"🎯 Chỉ còn {len(pending)} thói quen cuối ngày ({names}) là hoàn thành 100% hôm nay!")
+        elif pending and now.hour >= 15:
+            nudges.append(f"💪 Bạn đã xong {done_cnt}/{len(habits)} thói quen; ưu tiên hoàn thành '{pending[0]['name']}' trong khung rảnh tiếp theo.")
+    return {
+        "today": today_iso,
+        "done_count": done_cnt,
+        "total_count": len(habits),
+        "pending_names": [h["name"] for h in pending],
+        "nudges": nudges,
+    }
+
+
+def try_local_rule_fallback(conn: Any, user_text: str, today_iso: str) -> Optional[Tuple[str, bool]]:
+    """
+    Deterministic offline / token-budget-exceeded rule parser (#50).
+    Handles basic logging & queries without calling OpenRouter.
+    Returns (reply_text, mutated) or None if not matched cleanly.
+    """
+    raw = (user_text or "").strip()
+    low = raw.lower()
+    fold = _strip_vn_accents(low)
+    if not raw:
+        return None
+
+    # 1. Basic deterministic finance / sleep / debt queries first
+    det_q = try_deterministic_finance_answer(conn, raw, today_iso, "")
+    if det_q:
+        return det_q, False
+
+    # 2. Daily expense summary ("chi tiêu hôm nay", "hôm nay tiêu gì")
+    if any(p in fold for p in ("chi tieu hom nay", "hom nay tieu gi", "hom nay chi gi", "hom nay het bao nhieu")):
+        qres = query_transactions_tool(conn, today_iso, today_iso)
+        return (
+            f"💸 Chi tiêu hôm nay ({today_iso}): -{int(qres.get('net_expense', 0)):,} VND ({len(qres.get('items') or [])} giao dịch) | Thu: +{int(qres.get('income_total', 0)):,} VND.\n"
+            f"[[tab:finance|Mở Tài chính]]",
+            False,
+        )
+
+    # 3. Today's calendar ("lịch hôm nay", "hôm nay có lịch gì")
+    if any(p in fold for p in ("lich hom nay", "hom nay co lich", "su kien hom nay")):
+        cal = query_calendar_tool(conn, today_iso, today_iso)
+        cal_events = cal.get("events") or []
+        cal_exams = cal.get("exams") or []
+        if not cal_events and not cal_exams:
+            return f"📅 Hôm nay ({today_iso}) chưa có sự kiện nào trên Lịch.\n[[tab:calendar|Mở Lịch]]", False
+        lines = [f"📅 Lịch hôm nay ({today_iso}):"]
+        for ev in cal_events[:8]:
+            t_s = f"{ev['start_time']}–{ev['end_time']}" if ev.get("start_time") else "Cả ngày"
+            lines.append(f"• {t_s}: {ev.get('title', 'Sự kiện')}")
+        for ex in cal_exams[:4]:
+            t_s = f"{ex['start_time']}–{ex['end_time']}" if ex.get("start_time") else "Thi"
+            lines.append(f"• 📝 {t_s}: {ex.get('course_name', '')}")
+        lines.append("[[tab:calendar|Mở Lịch]]")
+        return "\n".join(lines), False
+
+    # 4. Quick habit checkin ("checkin <name>" / "tick <name>" / "xong thói quen <name>")
+    m_hab = re.match(r"^(?:check[\s-]?in|tick|hoàn thành|xong)\s+(?:thói quen\s+|habit\s+)?(.+)$", low, flags=re.IGNORECASE)
+    if m_hab:
+        q_h = m_hab.group(1).strip()
+        row_h = conn.execute("SELECT id, name, streak FROM habits WHERE LOWER(name) LIKE ? LIMIT 1", (f"%{q_h}%",)).fetchone()
+        if row_h:
+            hid = int(row_h["id"])
+            ex_log = conn.execute("SELECT id FROM habit_logs WHERE habit_id = ? AND date = ? AND status = 1", (hid, today_iso)).fetchone()
+            if not ex_log:
+                conn.execute("INSERT INTO habit_logs (habit_id, date, status) VALUES (?, ?, 1)", (hid, today_iso))
+                conn.execute("UPDATE habits SET streak = streak + 1, updated_at = CURRENT_TIMESTAMP WHERE id = ?", (hid,))
+                conn.commit()
+                return f"✅ Đã check-in thói quen '{row_h['name']}' (streak {int(row_h['streak'] or 0) + 1} ngày)!", True
+            return f"• Thói quen '{row_h['name']}' đã hoàn thành hôm nay rồi.", False
+
+    # 5. Quick todo add ("thêm việc <title>" / "nhắc việc <title>")
+    m_todo = re.match(r"^(?:thêm việc|them viec|tạo việc|tao viec|thêm task|them task)\s*[:\-]?\s*(.+)$", raw, flags=re.IGNORECASE)
+    if m_todo:
+        title_t = m_todo.group(1).strip()[:160]
+        if title_t:
+            conn.execute(
+                "INSERT INTO todos (title, due_date, priority, status, category) VALUES (?, ?, 'normal', 'pending', 'Personal')",
+                (title_t, today_iso),
+            )
+            conn.commit()
+            return f"✅ Đã thêm công việc: '{title_t}' (hạn {today_iso}).\n[[tab:tasks|Mở Công việc]]", True
+
+    # 6. Quick expense logging ("chi/mua/ăn/uống/đổ xăng ... 35k / 50000")
+    m_exp = re.search(
+        r"^(?:chi|mua|ăn|an|uống|uong|đổ xăng|do xang|trả|tra|nạp|nap|gửi|gui)\s+(.+?)\s+(?:hết\s+|mất\s+)?(\d+(?:[.,]\d+)?)\s*(k|nghìn|nghin|ngàn|ngan|tr|triệu|trieu|đ|d|vnd)?\s*$",
+        low,
+    )
+    if m_exp:
+        desc_e = m_exp.group(1).strip()
+        num_e = float(m_exp.group(2).replace(",", "."))
+        unit_e = (m_exp.group(3) or "").strip()
+        if unit_e in ("k", "nghìn", "nghin", "ngàn", "ngan"):
+            amt_e = num_e * 1000.0
+        elif unit_e in ("tr", "triệu", "trieu"):
+            amt_e = num_e * 1_000_000.0
+        else:
+            amt_e = num_e
+        if amt_e > 0 and desc_e:
+            cat_e = "Food"
+            if any(k in _strip_vn_accents(desc_e) for k in ("cafe", "ca phe", "tra sua", "nuoc", "coffee")):
+                cat_e = "Beverage"
+            elif any(k in _strip_vn_accents(desc_e) for k in ("xang", "grab", "be ", "bus", "xe")):
+                cat_e = "Transport"
+            elif any(k in _strip_vn_accents(desc_e) for k in ("mua", "shopee", "lazada", "quan ao")):
+                cat_e = "Shopping"
+            try:
+                from app.ai.categorizer import categorize_single_transaction, load_user_rules, load_category_rules
+                cat_guess, _ = categorize_single_transaction(
+                    {"description": desc_e, "type": "expense"},
+                    load_user_rules(),
+                    category_rules=load_category_rules(),
+                )
+                if cat_guess:
+                    cat_e = cat_guess
+            except Exception:
+                pass
+            dt_e = datetime.date.fromisoformat(today_iso)
+            iy, iw, _ = dt_e.isocalendar()
+            conn.execute(
+                "INSERT INTO transactions (date, month, week, type, amount, category, description, raw_description, ai_confidence, is_manual_category, created_at, updated_at) "
+                "VALUES (?, ?, ?, 'expense', ?, ?, ?, ?, 0.85, 0, ?, CURRENT_TIMESTAMP)",
+                (today_iso, today_iso[:7], f"{iy}-W{iw:02d}", amt_e, cat_e, desc_e.capitalize(), raw, f"{today_iso} 12:00:00"),
+            )
+            conn.commit()
+            return f"💸 Đã ghi chi tiêu offline: -{int(round(amt_e)):,} VND ({cat_e}) — {desc_e}.\n[[tab:finance|Mở Tài chính]]", True
 
     return None
 
@@ -1196,6 +1723,32 @@ def execute_ai_tool_calls(conn: Any, tool_calls: List[Dict[str, Any]], today_iso
             conn,
             month=str(a.get("month") or today_iso[:7]),
             months_back=int(a.get("months_back") or 3),
+        ),
+        "plan_exam_study_schedule": lambda a: plan_exam_study_schedule(
+            conn,
+            exam_id=int(a["exam_id"]) if a.get("exam_id") is not None else None,
+            days_ahead=int(a.get("days_ahead") or 14),
+        ),
+        "query_gpa_what_if": lambda a: query_gpa_what_if(
+            conn,
+            target_cpa=float(a["target_cpa"]) if a.get("target_cpa") is not None else None,
+            current_midterm=float(a["current_midterm"]) if a.get("current_midterm") is not None else None,
+            midterm_weight=float(a.get("midterm_weight") or 0.3),
+            credits=int(a["credits"]) if a.get("credits") is not None else None,
+            course_name=str(a.get("course_name") or ""),
+        ),
+        "query_cross_domain_insights": lambda a: query_cross_domain_insights(
+            conn,
+            days=int(a.get("days") or 30),
+        ),
+        "get_sleep_stage_coaching": lambda a: get_sleep_stage_coaching(
+            conn,
+            today_iso=str(a.get("today_iso") or today_iso),
+        ),
+        "build_commute_copilot_advice": lambda _a: build_commute_copilot_advice(conn),
+        "find_overdue_backlog_todos": lambda a: find_overdue_backlog_todos(
+            conn,
+            days=int(a.get("days") or 7),
         ),
     }
 

@@ -271,6 +271,100 @@ async def refine_voice_transcript(raw_text: str, recent_history: Optional[List[T
         return cleaned
 
 
+async def transcribe_audio_bytes(
+    audio_bytes: bytes,
+    filename: str = "voice.webm",
+    mime_type: str = "",
+    *,
+    recent_history: Optional[List[Tuple[str, str]]] = None,
+    duration_sec: int = 0,
+    skip_llm_refine: bool = True,
+) -> Tuple[str, str]:
+    """Transcribe raw audio bytes via Groq Whisper and apply deterministic /addstt rules."""
+    if not audio_bytes:
+        return "", "Dữ liệu âm thanh trống."
+    if len(audio_bytes) > 25 * 1024 * 1024:
+        return "", "File thoại vượt quá giới hạn 25MB của Groq Whisper."
+
+    groq_key = get_setting("GROQ_API_KEY", "groq_api_key")
+    if not groq_key:
+        return "", "Chưa cấu hình GROQ_API_KEY để nhận dạng tin nhắn thoại."
+
+    raw_ext = (os.path.splitext(filename or "")[1] or ".webm").lower()
+    allowed_exts = {".flac", ".mp3", ".mp4", ".mpeg", ".mpga", ".m4a", ".ogg", ".opus", ".wav", ".webm"}
+    ext = ".ogg" if raw_ext == ".oga" or raw_ext not in allowed_exts else raw_ext
+    mime_map = {
+        ".ogg": "audio/ogg",
+        ".opus": "audio/ogg",
+        ".mp3": "audio/mpeg",
+        ".mpga": "audio/mpeg",
+        ".mpeg": "audio/mpeg",
+        ".m4a": "audio/mp4",
+        ".mp4": "audio/mp4",
+        ".wav": "audio/wav",
+        ".webm": "audio/webm",
+        ".flac": "audio/flac",
+    }
+    mime = (mime_type or "").split(";")[0].strip() or mime_map.get(ext, "audio/webm")
+
+    try:
+        client = _get_stt_client()
+        whisper_prompt, _ = await asyncio.to_thread(build_voice_context_bundle)
+        last_status = 0
+        last_err = ""
+        transcript = ""
+        is_short_voice = (0 < duration_sec < 15) or (duration_sec <= 0 and len(audio_bytes) < 120_000)
+        model_order = (
+            ("whisper-large-v3-turbo", "whisper-large-v3")
+            if is_short_voice
+            else ("whisper-large-v3", "whisper-large-v3-turbo")
+        )
+        for w_model in model_order:
+            form_data = {
+                "model": w_model,
+                "temperature": "0",
+                "prompt": whisper_prompt,
+                "response_format": "json",
+            }
+            whisper_res = await client.post(
+                "https://api.groq.com/openai/v1/audio/transcriptions",
+                headers={"Authorization": f"Bearer {groq_key}"},
+                files={"file": (f"voice{ext}", audio_bytes, mime)},
+                data=form_data,
+            )
+            if whisper_res.status_code == 400:
+                form_no_prompt = {"model": w_model, "language": "vi", "temperature": "0", "response_format": "json"}
+                whisper_res = await client.post(
+                    "https://api.groq.com/openai/v1/audio/transcriptions",
+                    headers={"Authorization": f"Bearer {groq_key}"},
+                    files={"file": (f"voice{ext}", audio_bytes, mime)},
+                    data=form_no_prompt,
+                )
+            last_status = whisper_res.status_code
+            if whisper_res.status_code == 200:
+                transcript = str(whisper_res.json().get("text") or "").strip()
+                break
+            try:
+                err_body = whisper_res.json()
+                last_err = str(((err_body.get("error") or {}).get("message")) or "").strip()
+            except Exception:
+                last_err = whisper_res.text[:160].strip()
+            logger.warning(f"[Voice STT] Groq {w_model} HTTP {whisper_res.status_code}: {whisper_res.text[:250]}")
+
+        if last_status != 200:
+            detail = f": {last_err[:140]}" if last_err else ""
+            return "", f"Groq Whisper lỗi HTTP {last_status}{detail}"
+        if not transcript or is_whisper_hallucination(transcript):
+            return "", "Không nghe rõ giọng nói (file thoại quá nhỏ hoặc nhiễu). Bạn thử nói lại gần mic hơn nhé."
+        if skip_llm_refine:
+            return _post_correct_transcript(transcript), ""
+        refined = await refine_voice_transcript(transcript, recent_history=recent_history)
+        return refined, ""
+    except Exception as e:
+        logger.warning(f"[Voice STT] Transcribe bytes error: {e}")
+        return "", f"Lỗi xử lý tin nhắn thoại: {e}"
+
+
 async def transcribe_telegram_voice(
     file_id: str,
     bot_token: str,
@@ -282,95 +376,25 @@ async def transcribe_telegram_voice(
     if not bot_token:
         return "", "Thiếu TELEGRAM_BOT_TOKEN."
 
-    groq_key = get_setting("GROQ_API_KEY", "groq_api_key")
-    if not groq_key:
-        return "", "Chưa cấu hình GROQ_API_KEY để nhận dạng tin nhắn thoại."
-
     try:
         client = _get_stt_client()
-        if True:
-            meta_res = await client.get(f"https://api.telegram.org/bot{bot_token}/getFile", params={"file_id": file_id})
-            if meta_res.status_code != 200:
-                return "", f"Không tải được metadata file thoại (HTTP {meta_res.status_code})."
-            file_path = (meta_res.json().get("result") or {}).get("file_path") or ""
-            if not file_path:
-                return "", "Không tìm thấy đường dẫn file thoại trên Telegram."
+        meta_res = await client.get(f"https://api.telegram.org/bot{bot_token}/getFile", params={"file_id": file_id})
+        if meta_res.status_code != 200:
+            return "", f"Không tải được metadata file thoại (HTTP {meta_res.status_code})."
+        file_path = (meta_res.json().get("result") or {}).get("file_path") or ""
+        if not file_path:
+            return "", "Không tìm thấy đường dẫn file thoại trên Telegram."
 
-            audio_res = await client.get(f"https://api.telegram.org/file/bot{bot_token}/{file_path}")
-            if audio_res.status_code != 200 or not audio_res.content:
-                return "", f"Không tải được nội dung file thoại (HTTP {audio_res.status_code})."
-            if len(audio_res.content) > 25 * 1024 * 1024:
-                return "", "File thoại vượt quá giới hạn 25MB của Groq Whisper."
-
-            raw_ext = (os.path.splitext(file_path)[1] or ".ogg").lower()
-            allowed_exts = {".flac", ".mp3", ".mp4", ".mpeg", ".mpga", ".m4a", ".ogg", ".opus", ".wav", ".webm"}
-            ext = ".ogg" if raw_ext == ".oga" or raw_ext not in allowed_exts else raw_ext
-            mime_map = {
-                ".ogg": "audio/ogg",
-                ".opus": "audio/ogg",
-                ".mp3": "audio/mpeg",
-                ".mpga": "audio/mpeg",
-                ".mpeg": "audio/mpeg",
-                ".m4a": "audio/mp4",
-                ".mp4": "audio/mp4",
-                ".wav": "audio/wav",
-                ".webm": "audio/webm",
-                ".flac": "audio/flac",
-            }
-            mime = mime_map.get(ext, "audio/ogg")
-
-            whisper_prompt, _ = await asyncio.to_thread(build_voice_context_bundle)
-            last_status = 0
-            last_err = ""
-            transcript = ""
-            # Prioritize faster whisper-large-v3-turbo for short voice notes (<15s or <120KB)
-            is_short_voice = (0 < duration_sec < 15) or (duration_sec <= 0 and len(audio_res.content) < 120_000)
-            model_order = (
-                ("whisper-large-v3-turbo", "whisper-large-v3")
-                if is_short_voice
-                else ("whisper-large-v3", "whisper-large-v3-turbo")
-            )
-            for w_model in model_order:
-                form_data = {
-                    "model": w_model,
-                    "temperature": "0",
-                    "prompt": whisper_prompt,
-                    "response_format": "json",
-                }
-                whisper_res = await client.post(
-                    "https://api.groq.com/openai/v1/audio/transcriptions",
-                    headers={"Authorization": f"Bearer {groq_key}"},
-                    files={"file": (f"voice{ext}", audio_res.content, mime)},
-                    data=form_data,
-                )
-                if whisper_res.status_code == 400:
-                    form_no_prompt = {"model": w_model, "language": "vi", "temperature": "0", "response_format": "json"}
-                    whisper_res = await client.post(
-                        "https://api.groq.com/openai/v1/audio/transcriptions",
-                        headers={"Authorization": f"Bearer {groq_key}"},
-                        files={"file": (f"voice{ext}", audio_res.content, mime)},
-                        data=form_no_prompt,
-                    )
-                last_status = whisper_res.status_code
-                if whisper_res.status_code == 200:
-                    transcript = str(whisper_res.json().get("text") or "").strip()
-                    break
-                try:
-                    err_body = whisper_res.json()
-                    last_err = str(((err_body.get("error") or {}).get("message")) or "").strip()
-                except Exception:
-                    last_err = whisper_res.text[:160].strip()
-                logger.warning(f"[Voice STT] Groq {w_model} HTTP {whisper_res.status_code}: {whisper_res.text[:250]}")
-
-            if last_status != 200:
-                detail = f": {last_err[:140]}" if last_err else ""
-                return "", f"Groq Whisper lỗi HTTP {last_status}{detail}"
-            if not transcript or is_whisper_hallucination(transcript):
-                return "", "Không nghe rõ giọng nói (file thoại quá nhỏ hoặc nhiễu). Bạn thử nói lại gần mic hơn nhé."
-            if skip_llm_refine:
-                return _post_correct_transcript(transcript), ""
-            refined = await refine_voice_transcript(transcript, recent_history=recent_history)
-            return refined, ""
+        audio_res = await client.get(f"https://api.telegram.org/file/bot{bot_token}/{file_path}")
+        if audio_res.status_code != 200 or not audio_res.content:
+            return "", f"Không tải được nội dung file thoại (HTTP {audio_res.status_code})."
+        return await transcribe_audio_bytes(
+            audio_res.content,
+            filename=file_path,
+            recent_history=recent_history,
+            duration_sec=duration_sec,
+            skip_llm_refine=skip_llm_refine,
+        )
     except Exception as e:
         logger.warning(f"[Voice STT] Transcribe error: {e}")
         return "", f"Lỗi xử lý tin nhắn thoại: {e}"

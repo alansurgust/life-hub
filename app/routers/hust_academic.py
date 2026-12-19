@@ -2,9 +2,9 @@ import datetime
 import logging
 import math
 import re
-from typing import Any, Dict, List, Optional
+from typing import Any, Dict, List, Optional, Tuple
 
-from fastapi import APIRouter, HTTPException
+from fastapi import APIRouter, HTTPException, Query
 from pydantic import BaseModel
 
 from app.database import get_db_connection
@@ -610,6 +610,168 @@ def simulate_hust_cpa(payload: HustSimulatePayload):
             "projected_cpa": proj_cpa,
             "projected_classification": _classify_cpa(proj_cpa),
         }
+    finally:
+        conn.close()
+
+
+_HUST_SCORE_CUTOFFS: List[Tuple[float, str, float]] = [
+    (9.5, "A+", 4.0),
+    (8.5, "A", 4.0),
+    (8.0, "B+", 3.5),
+    (7.0, "B", 3.0),
+    (6.5, "C+", 2.5),
+    (5.5, "C", 2.0),
+    (5.0, "D+", 1.5),
+    (4.0, "D", 1.0),
+]
+
+
+def _required_exam_for_letter(min_total_10: float, midterm_score: Optional[float], midterm_weight: float) -> Optional[float]:
+    if midterm_score is None:
+        return None
+    exam_w = 1.0 - midterm_weight
+    if exam_w <= 0:
+        return None
+    needed = (min_total_10 - midterm_score * midterm_weight) / exam_w
+    return round(max(0.0, needed), 2)
+
+
+def compute_gpa_what_if(
+    conn,
+    target_cpa: Optional[float] = None,
+    midterm_score: Optional[float] = None,
+    midterm_weight: float = 0.3,
+    course_credits: Optional[int] = None,
+    course_name: str = "",
+) -> Dict[str, Any]:
+    """Compute required term GPA and final-exam score thresholds using real hust_courses & hust_profile."""
+    if target_cpa is not None and (not math.isfinite(target_cpa) or target_cpa < 0.0 or target_cpa > 4.0):
+        raise ValueError("target_cpa must be between 0.0 and 4.0")
+    if midterm_score is not None and (not math.isfinite(midterm_score) or midterm_score < 0.0 or midterm_score > 10.0):
+        raise ValueError("midterm_score must be between 0.0 and 10.0")
+    if not math.isfinite(midterm_weight) or midterm_weight < 0.0 or midterm_weight >= 1.0:
+        raise ValueError("midterm_weight must be in [0.0, 1.0)")
+    if course_credits is not None and (int(course_credits) < 0 or int(course_credits) > 20):
+        raise ValueError("course_credits must be between 0 and 20")
+
+    ensure_hust_seeded(conn)
+    profile_row = conn.execute("SELECT * FROM hust_profile WHERE id = 1").fetchone()
+    profile = dict(profile_row) if profile_row else {}
+    eff_target = float(target_cpa) if target_cpa is not None else float(profile.get("target_cpa") or 3.20)
+    total_req = int(profile.get("total_required_credits") or 132)
+
+    rows = [dict(r) for r in conn.execute("SELECT code, name, credits, status, grade_point, qt_score FROM hust_courses").fetchall()]
+    completed_cpa = [
+        r for r in rows
+        if r.get("status") == "completed" and int(r.get("credits") or 0) > 0 and r.get("grade_point") is not None
+    ]
+    in_progress_cpa = [
+        r for r in rows
+        if r.get("status") == "in_progress" and int(r.get("credits") or 0) > 0
+    ]
+
+    attempted_tc = sum(int(r.get("credits") or 0) for r in completed_cpa)
+    earned_tc = sum(int(r.get("credits") or 0) for r in completed_cpa if float(r.get("grade_point") or 0) >= 1.0)
+    total_pts = sum(int(r.get("credits") or 0) * float(r.get("grade_point") or 0) for r in completed_cpa)
+    current_cpa = round(total_pts / attempted_tc, 2) if attempted_tc > 0 else 0.0
+    in_prog_tc = sum(int(r.get("credits") or 0) for r in in_progress_cpa)
+    remaining_tc = max(0, total_req - earned_tc)
+
+    matched_course: Optional[Dict[str, Any]] = None
+    q_name = (course_name or "").strip().lower()
+    if q_name:
+        for r in in_progress_cpa + rows:
+            if q_name == str(r.get("code") or "").strip().lower() or q_name in str(r.get("name") or "").strip().lower():
+                matched_course = r
+                break
+
+    eff_credits = int(course_credits) if course_credits is not None else (
+        int(matched_course.get("credits") or 0) if matched_course else 3
+    )
+    eff_midterm = midterm_score
+    if eff_midterm is None and matched_course and matched_course.get("qt_score") is not None:
+        eff_midterm = float(matched_course["qt_score"])
+
+    needed_gpa_current = None
+    if in_prog_tc > 0:
+        needed_gpa_current = round(
+            ((eff_target * (attempted_tc + in_prog_tc)) - total_pts) / in_prog_tc,
+            2,
+        )
+    needed_gpa_remaining = None
+    if remaining_tc > 0:
+        needed_gpa_remaining = round(
+            ((eff_target * total_req) - total_pts) / remaining_tc,
+            2,
+        )
+
+    course_grade_scenarios: List[Dict[str, Any]] = []
+    if eff_credits > 0:
+        for min_10, letter, gp in _HUST_SCORE_CUTOFFS:
+            proj_cpa = round((total_pts + eff_credits * gp) / (attempted_tc + eff_credits), 2) if (attempted_tc + eff_credits) > 0 else gp
+            req_exam = _required_exam_for_letter(min_10, eff_midterm, midterm_weight)
+            feasible = True if req_exam is None else (3.0 <= req_exam <= 10.0)
+            if req_exam is not None and req_exam < 3.0:
+                # HUST passing floor rule: exam score < 3.0 is point F
+                req_exam_capped = 3.0
+                feasible = True
+            else:
+                req_exam_capped = req_exam
+            course_grade_scenarios.append({
+                "letter_grade": letter,
+                "grade_point": gp,
+                "min_total_10": min_10,
+                "required_final_exam": req_exam_capped,
+                "feasible": feasible,
+                "projected_cpa": proj_cpa,
+                "projected_delta": round(proj_cpa - current_cpa, 2),
+            })
+
+    return {
+        "current_cpa": current_cpa,
+        "classification": _classify_cpa(current_cpa),
+        "target_cpa": eff_target,
+        "attempted_credits": attempted_tc,
+        "earned_credits": earned_tc,
+        "in_progress_credits": in_prog_tc,
+        "remaining_credits": remaining_tc,
+        "needed_gpa_current_term": needed_gpa_current,
+        "needed_gpa_remaining_all": needed_gpa_remaining,
+        "current_term_feasible": (needed_gpa_current is not None and needed_gpa_current <= 4.0),
+        "course_context": {
+            "course_code": matched_course.get("code") if matched_course else "",
+            "course_name": (matched_course.get("name") if matched_course else course_name.strip()),
+            "credits": eff_credits,
+            "midterm_score": eff_midterm,
+            "midterm_weight": midterm_weight,
+        },
+        "course_scenarios": course_grade_scenarios,
+    }
+
+
+@router.get("/api/hust/what-if")
+def get_hust_what_if(
+    target_cpa: Optional[float] = Query(None, ge=0.0, le=4.0),
+    midterm_score: Optional[float] = Query(None, ge=0.0, le=10.0),
+    midterm_weight: float = Query(0.3, ge=0.0, lt=1.0),
+    course_credits: Optional[int] = Query(None, ge=0, le=20),
+    course_name: str = Query(""),
+):
+    for name, fval in (("target_cpa", target_cpa), ("midterm_score", midterm_score), ("midterm_weight", midterm_weight)):
+        if fval is not None and not math.isfinite(fval):
+            raise HTTPException(status_code=400, detail=f"Invalid {name}")
+    conn = get_db_connection()
+    try:
+        return compute_gpa_what_if(
+            conn,
+            target_cpa=target_cpa,
+            midterm_score=midterm_score,
+            midterm_weight=midterm_weight,
+            course_credits=course_credits,
+            course_name=course_name,
+        )
+    except ValueError as ve:
+        raise HTTPException(status_code=400, detail=str(ve))
     finally:
         conn.close()
 

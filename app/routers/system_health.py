@@ -226,6 +226,45 @@ def compute_system_health(conn: Any = None) -> Dict[str, Any]:
                 cnt_row = _safe_fetchone(conn, f"SELECT COUNT(*) FROM {tbl}")
                 row_counts[tbl] = int(cnt_row[0] or 0) if cnt_row is not None else 0
 
+        # AI usage stats (safe on minimal DBs without ai_usage_logs)
+        ai_usage: Dict[str, Any] = {
+            "today_tokens": 0,
+            "budget_tokens": 0,
+            "calls_today": 0,
+            "avg_latency_ms": 0,
+            "fallback_rate": 0.0,
+        }
+        try:
+            b_row = _safe_fetchone(conn, "SELECT value FROM settings WHERE key = 'ai_daily_token_budget'")
+            if b_row and str(b_row[0] or "").strip():
+                ai_usage["budget_tokens"] = max(0, int(float(b_row[0])))
+        except Exception:
+            pass
+        try:
+            today_utc_prefix = datetime.datetime.now(datetime.timezone.utc).date().isoformat()
+            u_row = _safe_fetchone(
+                conn,
+                """
+                SELECT
+                    COUNT(*) AS calls_cnt,
+                    COALESCE(SUM(COALESCE(input_tokens, 0) + COALESCE(output_tokens, 0)), 0) AS total_toks,
+                    COALESCE(AVG(COALESCE(latency_ms, 0)), 0) AS avg_lat,
+                    COALESCE(SUM(CASE WHEN COALESCE(fallback_used, 0) = 1 THEN 1 ELSE 0 END), 0) AS fb_cnt
+                FROM ai_usage_logs
+                WHERE created_at >= ?
+                """,
+                (f"{today_utc_prefix} 00:00:00",),
+            )
+            if u_row is not None:
+                calls_cnt = int(u_row[0] or 0)
+                fb_cnt = int(u_row[3] or 0)
+                ai_usage["calls_today"] = calls_cnt
+                ai_usage["today_tokens"] = int(u_row[1] or 0)
+                ai_usage["avg_latency_ms"] = int(round(float(u_row[2] or 0))) if calls_cnt > 0 else 0
+                ai_usage["fallback_rate"] = round((fb_cnt / float(calls_cnt)) * 100.0, 1) if calls_cnt > 0 else 0.0
+        except Exception:
+            pass
+
         return {
             "status": "ok",
             "backend": db_info.get("backend", "sqlite"),
@@ -242,6 +281,7 @@ def compute_system_health(conn: Any = None) -> Dict[str, Any]:
             "tomtom": tomtom,
             "telegram": telegram,
             "row_counts": row_counts,
+            "ai_usage": ai_usage,
             "worker_heartbeats": get_worker_heartbeats(),
         }
     finally:

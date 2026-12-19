@@ -375,6 +375,33 @@ async def build_morning_briefing() -> str:
                     out_lines.append(f"\n❤️ Gợi ý sức khỏe: {', '.join(h_alerts)} — hôm nay nhớ nghỉ ngơi và ưu tiên ngủ sớm nhé!")
             except Exception:
                 pass
+
+            # Period 1 / commute co-pilot & preferred bus route (#32, #36)
+            try:
+                from app.routers.commute import get_commute_copilot_summary
+                cop = get_commute_copilot_summary(conn)
+                nxt = cop.get("next_event")
+                dep = cop.get("recommended_departure")
+                pref_row = conn.execute(
+                    "SELECT transport_mode, line_name, COUNT(*) AS cnt FROM commute_sessions "
+                    "WHERE COALESCE(line_name, '') != '' GROUP BY transport_mode, line_name ORDER BY cnt DESC LIMIT 1"
+                ).fetchone()
+                bus_hint = f" (tuyến hay đi: {pref_row['line_name']})" if pref_row and pref_row["line_name"] else ""
+                if nxt and dep and str(nxt.get("date") or "") == today_iso:
+                    out_lines.append(
+                        f"\n🚌 Xuất phát sáng nay{bus_hint}: {nxt['title']} lúc {nxt['start_time']} → nên rời nhà lúc {dep['leave_time']} (ETA ~{dep['estimated_commute_min']}p + đệm {dep['buffer_min']}p)."
+                    )
+            except Exception:
+                pass
+
+            # Overdue backlog hint (#33)
+            try:
+                from app.ai.ai_tools import find_overdue_backlog_todos
+                bl = find_overdue_backlog_todos(conn, days=7)
+                if bl.get("stale_count"):
+                    out_lines.append(f"\n⏳ Việc tồn đọng >=7 ngày ({bl['stale_count']}): gõ /triage để xử lý nhanh.")
+            except Exception:
+                pass
         finally:
             conn.close()
         return out_lines
@@ -399,6 +426,8 @@ async def build_morning_briefing() -> str:
             )
             if rain_prob >= 50:
                 lines.append(f"☔ Cảnh báo mưa ({rain_prob}%): Nhớ mang theo ô hoặc áo mưa trước khi ra đường nhé!")
+            elif rain_prob >= 35:
+                lines.append(f"🌂 Giờ đi học có khả năng mưa nhẹ ({rain_prob}%), cân nhắc mang áo mưa dự phòng.")
     except Exception:
         pass
 
@@ -476,6 +505,26 @@ def build_evening_summary() -> str:
     lines.append(
         f"• Luyện nói tiếng Anh: {'Đã hoàn thành hôm nay 🎉' if eng_cnt > 0 else 'Chưa luyện hôm nay — làm nhanh 1 bài 2 phút nhé!'}"
     )
+
+    try:
+        from app.ai.ai_tools import build_habit_micro_coaching, find_overdue_backlog_todos
+        from app.routers.health import compute_sleep_recovery_coaching
+        c_ev = get_db_connection()
+        try:
+            sl_coach = compute_sleep_recovery_coaching(c_ev)
+            if sl_coach.get("recommended_bedtime"):
+                lines.append(f"• 🛌 Ngủ tối nay: khuyến nghị lên giường lúc {sl_coach['recommended_bedtime']} (phục hồi {sl_coach.get('recovery_score', 0)}/100).")
+            h_coach = build_habit_micro_coaching(c_ev, datetime.datetime.now(VN_TZ))
+            for ng in (h_coach.get("nudges") or [])[:1]:
+                lines.append(f"• {ng}")
+            bl = find_overdue_backlog_todos(c_ev, days=7)
+            if bl.get("stale_count"):
+                lines.append(f"• ⏳ Có {bl['stale_count']} việc quá hạn >=7 ngày — gõ /triage để chốt nhanh.")
+        finally:
+            c_ev.close()
+    except Exception:
+        pass
+
     return "\n".join(lines)
 
 
@@ -1436,6 +1485,166 @@ async def check_and_send_periodic_ai_review() -> int:
         total_sent += int(res_m.get("sent") or 0)
 
     return total_sent
+
+
+def _extract_actionable_email_candidates(messages: List[Dict[str, Any]]) -> List[Dict[str, Any]]:
+    """Heuristic extraction of deadlines/fees/exams from email subject + snippet (#30)."""
+    candidates: List[Dict[str, Any]] = []
+    action_kws = (
+        "hạn", "deadline", "học phí", "hoc phi", "lịch thi", "lich thi",
+        "hóa đơn", "hoa don", "thanh toán", "thanh toan", "gia hạn", "nộp", "nop",
+        "exam", "due", "invoice", "payment", "registration", "đăng ký",
+    )
+    for m in (messages or []):
+        subj = str(m.get("subject") or "").strip()
+        snip = str(m.get("snippet") or "").strip()
+        frm = str(m.get("from") or "").strip()
+        blob = f"{subj} {snip}".lower()
+        if not subj or not any(k in blob for k in action_kws):
+            continue
+        m_date = re.search(r"(\d{4}-\d{2}-\d{2})|(\d{1,2})/(\d{1,2})(?:/(\d{2,4}))?", f"{subj} {snip}")
+        date_iso = ""
+        if m_date:
+            if m_date.group(1):
+                date_iso = m_date.group(1)
+            else:
+                dd, mm = int(m_date.group(2)), int(m_date.group(3))
+                yy = int(m_date.group(4)) if m_date.group(4) else _get_vn_today().year
+                if yy < 100:
+                    yy += 2000
+                try:
+                    date_iso = datetime.date(yy, mm, dd).isoformat()
+                except Exception:
+                    date_iso = ""
+        kind = "exam" if any(k in blob for k in ("lịch thi", "lich thi", "exam")) else "deadline"
+        candidates.append({
+            "subject": subj[:160],
+            "from": frm[:80],
+            "snippet": snip[:240],
+            "date": date_iso or _get_vn_today().isoformat(),
+            "kind": kind,
+            "message_key": f"{m.get('date') or ''}||{subj}",
+        })
+    return candidates[:6]
+
+
+async def scan_actionable_emails(chat_id: str = "", max_send: int = 3) -> Dict[str, Any]:
+    """Scan unread Gmail messages for actionable deadlines/exams/fees and send 1-tap Telegram cards (#30)."""
+    gw_url, _ = _get_gworkspace_config()
+    if not gw_url:
+        return {"ok": False, "items": [], "sent": 0, "error": "Gmail chưa kết nối."}
+    res = await _call_gworkspace({"action": "gmail_recent", "query": "is:unread in:inbox", "limit": 12})
+    if not res.get("ok"):
+        return {"ok": False, "items": [], "sent": 0, "error": str(res.get("error") or "Gmail error")}
+
+    msgs = res.get("messages") or []
+    items = _extract_actionable_email_candidates(msgs)
+    if not items:
+        return {"ok": True, "items": [], "sent": 0}
+
+    token = _get_bot_token()
+    targets = [str(chat_id).strip()] if str(chat_id or "").strip() else [str(c) for c in sorted(_get_allowed_chat_ids())]
+    sent_count = 0
+    if token and targets:
+        import secrets as _sec_em
+        import app.ai.telegram_bot as _tb
+        for it in items[:max_send]:
+            tok = _sec_em.token_hex(5)
+            payload = {
+                "title": it["subject"],
+                "date": it["date"],
+                "kind": it["kind"],
+                "notes": f"Từ: {it['from']}\n{it['snippet']}",
+            }
+            _tb._pending_set(_tb._PENDING_EMAIL_ACTIONS, "email_item", tok, payload, ttl_sec=86400.0)
+            await asyncio.to_thread(_tb._save_pending_action_db, tok, "email_item", targets[0], payload, 86400.0)
+            msg_txt = (
+                f"📧 Email cần xử lý ({it['date']}):\n"
+                f"• Tiêu đề: {it['subject']}\n"
+                f"• Từ: {it['from']}"
+            )
+            kb = {
+                "inline_keyboard": [[
+                    {"text": "✅ Thêm Todo", "callback_data": f"emailtodo:{tok}"},
+                    {"text": "📅 Thêm Lịch", "callback_data": f"emailevent:{tok}"},
+                ]]
+            }
+            for cid in targets:
+                if cid.lstrip("-").isdigit() and await send_telegram_message(cid, msg_txt, reply_markup=kb):
+                    sent_count += 1
+    return {"ok": True, "items": items, "sent": sent_count}
+
+
+async def check_and_send_smart_alight_reminders() -> int:
+    """Detect active commute sessions parked near a saved place anchor and send 1-tap alight button (#38)."""
+    token = _get_bot_token()
+    allowed = [str(c) for c in sorted(_get_allowed_chat_ids())]
+    if not token or not allowed:
+        return 0
+
+    def _find_stale() -> List[Dict[str, Any]]:
+        from app.routers.commute import detect_stale_alight_candidates
+        conn = get_db_connection()
+        try:
+            cands = detect_stale_alight_candidates(conn)
+            row = conn.execute("SELECT value FROM settings WHERE key = 'tg_notified_alight_sessions'").fetchone()
+            seen = json.loads(row["value"]) if (row and row["value"]) else []
+            seen_set = set(str(x) for x in seen)
+            fresh = [c for c in cands if str(c.get("session_id")) not in seen_set]
+            return fresh
+        except Exception:
+            return []
+        finally:
+            conn.close()
+
+    candidates = await asyncio.to_thread(_find_stale)
+    if not candidates:
+        return 0
+
+    sent_ids: List[str] = []
+    for cand in candidates[:3]:
+        sid = int(cand["session_id"])
+        place_lbl = str(cand.get("near_place") or cand.get("destination") or "điểm đến")
+        dist_m = int(round(float(cand.get("distance_m") or 0)))
+        line_lbl = str(cand.get("line_name") or cand.get("transport_mode") or "chuyến đi")
+        msg = (
+            f"🛑 Bạn có đang kết thúc chuyến {line_lbl} gần {place_lbl} (cách {dist_m}m) không?\n"
+            f"Bấm nút bên dưới để chốt xuống xe ngay:"
+        )
+        kb = {
+            "inline_keyboard": [[
+                {"text": "🛑 Kết thúc chuyến đi", "callback_data": f"alighttrip:{sid}"},
+            ]]
+        }
+        delivered = False
+        for cid in allowed:
+            if await send_telegram_message(cid, msg, reply_markup=kb):
+                delivered = True
+        if delivered:
+            sent_ids.append(str(sid))
+
+    if sent_ids:
+        def _mark_alight() -> None:
+            conn = get_db_connection()
+            try:
+                row = conn.execute("SELECT value FROM settings WHERE key = 'tg_notified_alight_sessions'").fetchone()
+                seen = json.loads(row["value"]) if (row and row["value"]) else []
+                for sid in sent_ids:
+                    if sid not in seen:
+                        seen.append(sid)
+                conn.execute(
+                    "INSERT INTO settings (key, value) VALUES ('tg_notified_alight_sessions', ?) "
+                    "ON CONFLICT(key) DO UPDATE SET value = excluded.value",
+                    (json.dumps(seen[-50:]),),
+                )
+                conn.commit()
+            except Exception:
+                pass
+            finally:
+                conn.close()
+
+        await asyncio.to_thread(_mark_alight)
+    return len(sent_ids)
 
 
 from app.ai.telegram_bot import (  # noqa: E402, F401

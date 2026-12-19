@@ -8,7 +8,7 @@ import time
 from typing import Any, Dict, List, Tuple
 
 
-CURRENT_SCHEMA_VERSION = "2026-12-19-v9"
+CURRENT_SCHEMA_VERSION = "2026-12-19-v10"
 
 _TTL_CACHE_MAXSIZE = 256
 _TTL_CACHE: "collections.OrderedDict[str, Tuple[float, Any]]" = collections.OrderedDict()
@@ -1130,6 +1130,22 @@ def _init_db_inner(conn):
         )
         """, ()),
         ("CREATE INDEX IF NOT EXISTS idx_ai_reviews_period ON ai_reviews(period_type, period_key)", ()),
+        ("""
+        CREATE TABLE IF NOT EXISTS ai_usage_logs (
+            id INTEGER PRIMARY KEY AUTOINCREMENT,
+            feature TEXT NOT NULL,
+            model TEXT DEFAULT '',
+            input_tokens INTEGER DEFAULT 0,
+            output_tokens INTEGER DEFAULT 0,
+            cost_usd REAL DEFAULT 0.0,
+            latency_ms INTEGER DEFAULT 0,
+            success INTEGER DEFAULT 1,
+            error_text TEXT DEFAULT '',
+            fallback_used INTEGER DEFAULT 0,
+            created_at DATETIME DEFAULT CURRENT_TIMESTAMP
+        )
+        """, ()),
+        ("CREATE INDEX IF NOT EXISTS idx_ai_usage_created ON ai_usage_logs(created_at DESC)", ()),
     ]
 
     if hasattr(conn, "execute_batch"):
@@ -1158,7 +1174,8 @@ def _init_db_inner(conn):
         "tomtom_api_key": "",
         "app_pin": "",
         "ai_persona_mode": "warm",
-        "ai_unified_session": "0"
+        "ai_unified_session": "0",
+        "ai_daily_token_budget": "0"
     }
     setting_stmts = [
         ("INSERT OR IGNORE INTO settings (key, value) VALUES (?, ?)", (k, v))

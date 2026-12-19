@@ -3,7 +3,7 @@ import logging
 import os
 import re
 import threading
-from typing import Any, Dict, List
+from typing import Any, Dict, List, Optional
 
 logger = logging.getLogger("life_hub.speaking_assessor")
 
@@ -649,3 +649,143 @@ def assess_speaking_file(
         question=question,
         reference_text=reference_text,
     )
+
+
+_ROLEPLAY_LOCK = threading.Lock()
+_ROLEPLAY_SESSIONS: Dict[str, Dict[str, Any]] = {}
+
+
+def clear_roleplay_session(chat_id: str) -> None:
+    with _ROLEPLAY_LOCK:
+        _ROLEPLAY_SESSIONS.pop(str(chat_id), None)
+
+
+def is_roleplay_active(chat_id: str) -> Optional[str]:
+    with _ROLEPLAY_LOCK:
+        entry = _ROLEPLAY_SESSIONS.get(str(chat_id))
+        if entry and entry.get("active"):
+            return str(entry.get("scenario") or "daily")
+    return None
+
+
+def handle_roleplay_turn(
+    chat_id: str,
+    user_text: str,
+    scenario: str = "daily",
+    reset: bool = False,
+) -> Dict[str, Any]:
+    """
+    Conversational English roleplay speaking coach (#46).
+    Tracks per-chat turn history, gives inline corrections, and auto-saves new suggested
+    vocabulary into `english_vocab` when non-duplicate.
+    """
+    import datetime
+    import uuid
+    from app.config import get_setting
+    from app.database import get_db_connection
+
+    cid = str(chat_id or "web_ui")
+    scen = (scenario or "daily").strip() or "daily"
+    u_msg = (user_text or "").strip()
+
+    with _ROLEPLAY_LOCK:
+        if reset or cid not in _ROLEPLAY_SESSIONS:
+            while len(_ROLEPLAY_SESSIONS) >= 100:
+                _ROLEPLAY_SESSIONS.pop(next(iter(_ROLEPLAY_SESSIONS)), None)
+            _ROLEPLAY_SESSIONS[cid] = {"active": True, "scenario": scen, "history": []}
+        else:
+            _ROLEPLAY_SESSIONS[cid]["active"] = True
+            if scenario:
+                _ROLEPLAY_SESSIONS[cid]["scenario"] = scen
+        sess = _ROLEPLAY_SESSIONS[cid]
+        hist_snapshot = list(sess["history"][-6:])
+
+    if not u_msg:
+        starters = {
+            "interview": "Hi! Thanks for coming in today. Could you walk me through one engineering project you're proud of?",
+            "coffee": "Hey there! Welcome in — what can I get started for you today?",
+            "presentation": "Great, the team is ready whenever you are. How would you like to open your technical update?",
+        }
+        opener = starters.get(scen.lower(), f"Hey! Ready for a quick '{scen}' English chat? Tell me how your day is going!")
+        return {"reply": opener, "corrections": [], "new_vocab_saved": [], "active": True, "scenario": scen}
+
+    or_key = get_setting("OPENROUTER_API_KEY", "openrouter_api_key").strip()
+    sp = (
+        f"You are an encouraging native-speaking English conversation partner in roleplay scenario: '{scen}'. "
+        "Keep the conversation flowing naturally (2-3 sentences reply + 1 short follow-up question). "
+        "Only point out high-impact spoken grammar/phrasing corrections (at most 2) and suggest 1-2 useful intermediate/advanced words/idioms that fit naturally. "
+        "Return JSON ONLY: {\"reply\": \"...\", \"corrections\": [{\"original\": \"...\", \"fixed\": \"...\", \"note\": \"...\"}], "
+        "\"suggested_vocab\": [{\"word\": \"...\", \"phonetic\": \"/.../\", \"meaning\": \"Vietnamese meaning\", \"example\": \"...\"}]}."
+    )
+    hist_txt = "\n".join(f"Learner: {u}\nCoach: {a}" for u, a in hist_snapshot) if hist_snapshot else "None"
+    up = f"Scenario: {scen}\nRecent Turns:\n{hist_txt}\n\nLearner just said: {u_msg}"
+
+    reply_txt = ""
+    corrections: List[Dict[str, Any]] = []
+    suggested_vocab: List[Dict[str, Any]] = []
+
+    if or_key:
+        try:
+            res = _call_openrouter_json(sp, up, or_key)
+            if isinstance(res, dict):
+                reply_txt = str(res.get("reply") or "").strip()
+                if isinstance(res.get("corrections"), list):
+                    corrections = [c for c in res["corrections"] if isinstance(c, dict)][:3]
+                if isinstance(res.get("suggested_vocab"), list):
+                    suggested_vocab = [v for v in res["suggested_vocab"] if isinstance(v, dict)][:3]
+        except Exception as exc:
+            logger.debug(f"[Roleplay] OpenRouter fallback: {exc}")
+
+    if not reply_txt:
+        reply_txt = f"That sounds interesting! In a '{scen}' setting, could you tell me a little more detail about what happened next?"
+
+    new_vocab_saved: List[str] = []
+    if suggested_vocab:
+        today_iso = datetime.datetime.now(datetime.timezone(datetime.timedelta(hours=7))).date().isoformat()
+        conn = get_db_connection()
+        try:
+            for v in suggested_vocab:
+                w = str(v.get("word") or "").strip()
+                if not w or len(w) > 80:
+                    continue
+                ex = conn.execute(
+                    "SELECT id FROM english_vocab WHERE LOWER(word) = LOWER(?)",
+                    (w,),
+                ).fetchone()
+                if ex:
+                    continue
+                vid = f"rp_{uuid.uuid4().hex[:10]}"
+                conn.execute(
+                    "INSERT INTO english_vocab (id, word, phonetic, meaning, example, context, date_added, status) "
+                    "VALUES (?, ?, ?, ?, ?, ?, ?, 'new')",
+                    (
+                        vid,
+                        w,
+                        str(v.get("phonetic") or "").strip()[:80],
+                        str(v.get("meaning") or "").strip()[:240],
+                        str(v.get("example") or "").strip()[:300],
+                        f"Roleplay: {scen}",
+                        today_iso,
+                    ),
+                )
+                new_vocab_saved.append(w)
+            if new_vocab_saved:
+                conn.commit()
+        except Exception as exc:
+            logger.debug(f"[Roleplay] Save vocab skipped: {exc}")
+        finally:
+            conn.close()
+
+    with _ROLEPLAY_LOCK:
+        if cid in _ROLEPLAY_SESSIONS:
+            _ROLEPLAY_SESSIONS[cid]["history"].append((u_msg[:300], reply_txt[:400]))
+            if len(_ROLEPLAY_SESSIONS[cid]["history"]) > 8:
+                del _ROLEPLAY_SESSIONS[cid]["history"][:-8]
+
+    return {
+        "reply": reply_txt,
+        "corrections": corrections,
+        "new_vocab_saved": new_vocab_saved,
+        "active": True,
+        "scenario": scen,
+    }

@@ -87,6 +87,19 @@
             .join('')}</div>`
         : '';
 
+      const aiUsage = (typeof data.ai_usage === 'object' && data.ai_usage) ? data.ai_usage : null;
+      const aiTokens = aiUsage ? Number(aiUsage.today_tokens || 0) : 0;
+      const aiBudget = aiUsage ? Number(aiUsage.budget_tokens || 0) : 0;
+      const aiCalls = aiUsage ? Number(aiUsage.calls_today || 0) : 0;
+      const aiLat = aiUsage ? Math.round(Number(aiUsage.avg_latency_ms || 0)) : 0;
+      const aiFallbackPct = aiUsage ? Math.round(Number(aiUsage.fallback_rate || 0) * 100) : 0;
+      const aiUsageHtml = aiUsage
+        ? `<div class="pt-1.5 mt-1.5 border-t border-[#CFD5CE]/70 flex flex-wrap items-center justify-between gap-1.5 text-[10px] text-[#6F7C6B]">
+             <span>AI hôm nay: <b class="text-[#352116] tabular-nums">${aiTokens.toLocaleString('en-US')}${aiBudget > 0 ? ` / ${aiBudget.toLocaleString('en-US')}` : ''}</b> tok (${aiCalls} calls)</span>
+             <span class="tabular-nums">TB ${aiLat}ms · Fallback ${aiFallbackPct}%</span>
+           </div>`
+        : '';
+
       panel.innerHTML = `
         <div class="grid grid-cols-2 gap-1.5 text-[11px]">
           <div class="flex items-center justify-between gap-1 px-2 py-1 rounded-lg bg-[#FFF9F6] border border-[#BABDB2]/60">
@@ -114,6 +127,7 @@
             ${badgeHtml(tgSecOn ? 'Protected' : 'Open', tgSecOn)}
           </div>
         </div>
+        ${aiUsageHtml}
         ${countsHtml}
       `;
     } catch (err) {

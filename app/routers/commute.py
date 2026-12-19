@@ -1283,3 +1283,156 @@ def get_commute_jams(limit: int = Query(50, ge=1, le=200)) -> Dict[str, Any]:
         return {"jams": jams, "count": len(jams)}
     finally:
         conn.close()
+
+
+def detect_stale_alight_candidates(conn, now_vn: Optional[datetime.datetime] = None) -> List[Dict[str, Any]]:
+    """Detect open on_bus commute_sessions where latest GPS is stationary or near a saved place / learned alight stop."""
+    now = _now_vn(now_vn)
+    now_tst = int(now.timestamp())
+    open_rows = conn.execute(
+        "SELECT id, date, direction, status, board_time, board_tst, board_place "
+        "FROM commute_sessions WHERE status = 'on_bus' ORDER BY id DESC LIMIT 5"
+    ).fetchall()
+    if not open_rows:
+        return []
+
+    latest_pt = conn.execute(
+        "SELECT tst, time, lat, lon, vel, place_name FROM location_points ORDER BY tst DESC LIMIT 1"
+    ).fetchone()
+    if not latest_pt:
+        return []
+
+    places = _ensure_default_places(conn)
+    lat = float(latest_pt["lat"])
+    lon = float(latest_pt["lon"])
+    vel = float(latest_pt["vel"] or 0.0)
+    pt_tst = int(latest_pt["tst"] or 0)
+    near_place = str(latest_pt["place_name"] or "").strip() or _match_saved_place(lat, lon, places)
+
+    candidates: List[Dict[str, Any]] = []
+    for r in open_rows:
+        sess = dict(r)
+        sid = int(sess["id"])
+        board_tst = int(sess.get("board_tst") or 0)
+        elapsed_min = round(max(0, now_tst - board_tst) / 60.0, 1) if board_tst > 0 else 0.0
+        if elapsed_min < 5.0:
+            continue
+
+        direction = str(sess.get("direction") or "")
+        learned_alight = conn.execute(
+            "SELECT name, lat, lon FROM commute_stops WHERE direction = ? AND stop_type = 'alight' LIMIT 1",
+            (direction,),
+        ).fetchone()
+        near_alight = False
+        if learned_alight:
+            dist_alight = _haversine_m(lat, lon, float(learned_alight["lat"]), float(learned_alight["lon"]))
+            if dist_alight <= 450.0:
+                near_alight = True
+
+        stationary_low_vel = vel <= 6.5 and (now_tst - pt_tst) <= 30 * 60
+        if near_place or near_alight or (stationary_low_vel and elapsed_min >= 25.0):
+            candidates.append({
+                "session_id": sid,
+                "direction": direction,
+                "direction_label": _direction_label(direction),
+                "board_time": str(sess.get("board_time") or ""),
+                "elapsed_min": elapsed_min,
+                "near_place": near_place or (str(learned_alight["name"] or "") if near_alight and learned_alight else ""),
+                "near_learned_alight": near_alight,
+                "current_vel_kmh": round(vel, 1),
+                "latest_gps_time": str(latest_pt["time"] or ""),
+            })
+    return candidates
+
+
+def get_commute_copilot_summary(conn, now_vn: Optional[datetime.datetime] = None) -> Dict[str, Any]:
+    """Compute recommended departure time for the next upcoming event/exam and detect stale alight candidates."""
+    now = _now_vn(now_vn)
+    today_iso = now.date().isoformat()
+    tomorrow_iso = (now.date() + datetime.timedelta(days=1)).isoformat()
+    now_hhmm = now.strftime("%H:%M")
+
+    upcoming: List[Dict[str, Any]] = []
+    try:
+        cal_rows = conn.execute(
+            "SELECT id, title, date, start_time, location FROM calendar_events "
+            "WHERE date IN (?, ?) AND COALESCE(all_day, 0) = 0 AND start_time != '' ORDER BY date ASC, start_time ASC LIMIT 10",
+            (today_iso, tomorrow_iso),
+        ).fetchall()
+        for cr in cal_rows:
+            d_s = str(cr["date"] or "")[:10]
+            st_s = str(cr["start_time"] or "")[:5]
+            if len(st_s) == 5 and (d_s > today_iso or st_s >= now_hhmm):
+                upcoming.append({
+                    "source": "calendar",
+                    "title": str(cr["title"] or "Event"),
+                    "date": d_s,
+                    "start_time": st_s,
+                    "location": str(cr["location"] or ""),
+                })
+    except Exception:
+        pass
+
+    try:
+        ex_rows = conn.execute(
+            "SELECT id, course_name, course_code, date, start_time, location FROM hust_exams "
+            "WHERE date IN (?, ?) AND start_time != '' ORDER BY date ASC, start_time ASC LIMIT 10",
+            (today_iso, tomorrow_iso),
+        ).fetchall()
+        for er in ex_rows:
+            d_s = str(er["date"] or "")[:10]
+            st_s = str(er["start_time"] or "")[:5]
+            if len(st_s) == 5 and (d_s > today_iso or st_s >= now_hhmm):
+                c_title = f"Thi: {er['course_name']}" + (f" ({er['course_code']})" if er["course_code"] else "")
+                upcoming.append({
+                    "source": "exam",
+                    "title": c_title,
+                    "date": d_s,
+                    "start_time": st_s,
+                    "location": str(er["location"] or ""),
+                })
+    except Exception:
+        pass
+
+    upcoming.sort(key=lambda x: (x["date"], x["start_time"]))
+    next_event = upcoming[0] if upcoming else None
+
+    eta_info = compute_commute_eta(conn, now_vn=now)
+    est_travel_min = int(eta_info.get("total_eta_min") or 35)
+    buffer_min = 10
+    recommended_departure = None
+
+    if next_event:
+        try:
+            ev_dt = datetime.datetime.strptime(f"{next_event['date']} {next_event['start_time']}", "%Y-%m-%d %H:%M").replace(tzinfo=VN_TZ)
+            dep_dt = ev_dt - datetime.timedelta(minutes=est_travel_min + buffer_min)
+            mins_until_leave = int(round((dep_dt - now).total_seconds() / 60.0))
+            recommended_departure = {
+                "leave_time": dep_dt.strftime("%H:%M"),
+                "leave_date": dep_dt.date().isoformat(),
+                "minutes_until_leave": mins_until_leave,
+                "estimated_commute_min": est_travel_min,
+                "buffer_min": buffer_min,
+                "should_leave_now": mins_until_leave <= 10,
+            }
+        except Exception:
+            recommended_departure = None
+
+    stale_candidates = detect_stale_alight_candidates(conn, now_vn=now)
+    return {
+        "now_time": now_hhmm,
+        "now_date": today_iso,
+        "next_event": next_event,
+        "recommended_departure": recommended_departure,
+        "eta": eta_info,
+        "stale_alight_candidates": stale_candidates,
+    }
+
+
+@router.get("/api/commute/copilot")
+def get_commute_copilot():
+    conn = get_db_connection()
+    try:
+        return get_commute_copilot_summary(conn)
+    finally:
+        conn.close()

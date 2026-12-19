@@ -157,6 +157,7 @@ class _TodoAddActionModel(_BaseActionModel):
 
 _ACTION_VALIDATORS: Dict[str, Any] = {
     "add_todo": _TodoAddActionModel,
+    "add_transaction": _MoneyTxActionModel,
     "add_expense": _MoneyTxActionModel,
     "add_income": _MoneyTxActionModel,
     "add_transfer": _MoneyTxActionModel,
@@ -171,16 +172,81 @@ _ACTION_VALIDATORS: Dict[str, Any] = {
 
 _KNOWN_ACTION_TYPES = {
     "add_todo", "complete_todo", "update_todo", "delete_todo",
-    "check_habit",
-    "add_expense", "add_income", "add_transfer", "update_transaction", "delete_transaction",
-    "split_transaction", "split_group_expense",
+    "checkin_habit", "check_habit", "uncheck_habit",
+    "add_transaction", "add_expense", "add_income", "add_transfer",
+    "update_transaction", "delete_transaction", "split_transaction", "split_group_expense",
     "add_debt", "settle_debt", "partial_settle_debt", "update_debt", "delete_debt",
-    "add_reminder", "update_health_metrics",
-    "add_calendar_event", "update_calendar_event", "delete_calendar_event",
-    "add_note", "update_note", "delete_note",
-    "add_hust_exam", "update_hust_exam", "delete_hust_exam",
+    "add_reminder", "log_health", "update_health_metrics",
+    "log_activity", "add_voice_vocab", "generate_daily_journal",
+    "add_calendar_event", "create_calendar_event", "batch_add_calendar_events",
+    "update_calendar_event", "delete_calendar_event",
+    "add_note", "save_memory", "update_note", "delete_note",
+    "add_exam", "add_hust_exam", "update_exam", "update_hust_exam", "delete_exam", "delete_hust_exam",
     "save_alias", "set_persona",
 }
+
+
+def _hhmm_to_minutes(hhmm: str) -> Optional[int]:
+    m = re.match(r"^(\d{1,2}):(\d{2})", (hhmm or "").strip())
+    if not m:
+        return None
+    h, mn = int(m.group(1)), int(m.group(2))
+    return h * 60 + mn if (0 <= h <= 23 and 0 <= mn <= 59) else None
+
+
+def check_calendar_time_conflicts(
+    conn: Any,
+    date_iso: str,
+    start_hhmm: str,
+    end_hhmm: str = "",
+    exclude_event_id: Optional[str] = None,
+) -> List[str]:
+    """Checks `calendar_events` and `hust_exams` on `date_iso` for overlapping times (#28)."""
+    s_min = _hhmm_to_minutes(start_hhmm)
+    if s_min is None or not date_iso:
+        return []
+    e_min = _hhmm_to_minutes(end_hhmm)
+    if e_min is None or e_min <= s_min:
+        e_min = s_min + 60
+    conflicts: List[str] = []
+    try:
+        rows = conn.execute(
+            "SELECT id, title, start_time, end_time, all_day FROM calendar_events WHERE date = ?",
+            (date_iso[:10],),
+        ).fetchall()
+        for r in rows:
+            if exclude_event_id and str(r["id"]) == str(exclude_event_id):
+                continue
+            if int(r["all_day"] or 0) == 1:
+                continue
+            rs = _hhmm_to_minutes(str(r["start_time"] or ""))
+            re_m = _hhmm_to_minutes(str(r["end_time"] or ""))
+            if rs is None:
+                continue
+            if re_m is None or re_m <= rs:
+                re_m = rs + 60
+            if not (e_min <= rs or s_min >= re_m):
+                conflicts.append(f"{r['title']} ({r['start_time']}–{r['end_time'] or '?'})")
+    except Exception:
+        pass
+    try:
+        ex_rows = conn.execute(
+            "SELECT course_name, course_code, start_time, end_time FROM hust_exams WHERE date = ?",
+            (date_iso[:10],),
+        ).fetchall()
+        for ex in ex_rows:
+            rs = _hhmm_to_minutes(str(ex["start_time"] or ""))
+            re_m = _hhmm_to_minutes(str(ex["end_time"] or ""))
+            if rs is None:
+                continue
+            if re_m is None or re_m <= rs:
+                re_m = rs + 90
+            if not (e_min <= rs or s_min >= re_m):
+                lbl = f"Thi {ex['course_code'] or ex['course_name']}"
+                conflicts.append(f"{lbl} ({ex['start_time']}–{ex['end_time'] or '?'})")
+    except Exception:
+        pass
+    return conflicts
 
 
 def _normalize_persona_mode(raw_mode: str) -> Optional[str]:
@@ -1516,6 +1582,78 @@ def _execute_bot_actions(
                 }
                 notes_out.append(f"🎭 Đã đổi phong cách trợ lý sang: {label_map.get(norm_mode, norm_mode)}")
 
+            elif atype == "add_calendar_event":
+                import secrets as _sec_cal
+                ev_title = str(act.get("title") or "").strip()[:160]
+                if not ev_title:
+                    continue
+                raw_date = str(act.get("date") or "").strip()
+                raw_start = str(act.get("start") or act.get("start_time") or "").strip()
+                raw_end = str(act.get("end") or act.get("end_time") or "").strip()
+                if not raw_date and len(raw_start) >= 10 and re.match(r"^\d{4}-\d{2}-\d{2}", raw_start):
+                    raw_date = raw_start[:10]
+                ev_date, _, _ = _tb.parse_vietnamese_date(raw_date or today_str)
+                st_hhmm = raw_start[11:16] if ("T" in raw_start and len(raw_start) >= 16) else (raw_start[:5] if ":" in raw_start else "09:00")
+                en_hhmm = raw_end[11:16] if ("T" in raw_end and len(raw_end) >= 16) else (raw_end[:5] if ":" in raw_end else "")
+                if not en_hhmm and _hhmm_to_minutes(st_hhmm) is not None:
+                    em = min(23 * 60 + 59, _hhmm_to_minutes(st_hhmm) + 60)
+                    en_hhmm = f"{em // 60:02d}:{em % 60:02d}"
+                ev_loc = str(act.get("location") or "").strip()
+                ev_desc = str(act.get("description") or "").strip()
+                repeat_w = 1
+                if act.get("repeat_weeks") is not None:
+                    repeat_w = max(1, min(16, int(float(act["repeat_weeks"]))))
+                elif act.get("repeat_weekly"):
+                    repeat_w = 4
+
+                base_d = datetime.date.fromisoformat(ev_date)
+                created_cal_ids: List[str] = []
+                conflict_msgs: List[str] = []
+                for wk in range(repeat_w):
+                    occ_d = (base_d + datetime.timedelta(days=7 * wk)).isoformat()
+                    if wk == 0:
+                        conflict_msgs = check_calendar_time_conflicts(c, occ_d, st_hhmm, en_hhmm)
+                    ev_id = f"local:{occ_d}:{_sec_cal.token_hex(4)}"
+                    c.execute(
+                        "INSERT INTO calendar_events (id, google_event_id, date, start_time, end_time, all_day, title, location, description, synced_to_google, updated_at) "
+                        "VALUES (?, '', ?, ?, ?, 0, ?, ?, ?, 0, CURRENT_TIMESTAMP)",
+                        (ev_id, occ_d, st_hhmm, en_hhmm, ev_title, ev_loc, ev_desc),
+                    )
+                    created_cal_ids.append(ev_id)
+                mutated = True
+                rep_sfx = f" (lặp {repeat_w} tuần)" if repeat_w > 1 else ""
+                conf_sfx = f" ⚠️ Trùng lịch với: {', '.join(conflict_msgs[:2])}" if conflict_msgs else ""
+                notes_out.append(f"📅 Đã thêm lịch: {ev_title} ({ev_date} {st_hhmm}–{en_hhmm}){rep_sfx}{conf_sfx}")
+                _push_undo({"op": "delete_calendar_events", "ids": created_cal_ids, "label": ev_title})
+
+            elif atype == "batch_add_calendar_events":
+                import secrets as _sec_bcal
+                ev_list = act.get("events") or []
+                created_ids: List[str] = []
+                conflicts_all: List[str] = []
+                for ev in ev_list[:20]:
+                    if not isinstance(ev, dict) or not str(ev.get("title") or "").strip():
+                        continue
+                    t_s = str(ev.get("title")).strip()[:160]
+                    d_s = str(ev.get("date") or today_str)[:10]
+                    st_s = str(ev.get("start_time") or "19:30")[:5]
+                    en_s = str(ev.get("end_time") or "21:00")[:5]
+                    cfs = check_calendar_time_conflicts(c, d_s, st_s, en_s)
+                    if cfs:
+                        conflicts_all.append(f"{d_s} {st_s}: {cfs[0]}")
+                    ev_id = f"study:{d_s}:{_sec_bcal.token_hex(4)}"
+                    c.execute(
+                        "INSERT INTO calendar_events (id, google_event_id, date, start_time, end_time, all_day, title, location, description, synced_to_google, updated_at) "
+                        "VALUES (?, '', ?, ?, ?, 0, ?, ?, ?, 0, CURRENT_TIMESTAMP)",
+                        (ev_id, d_s, st_s, en_s, t_s, str(ev.get("location") or ""), str(ev.get("description") or "")),
+                    )
+                    created_ids.append(ev_id)
+                if created_ids:
+                    mutated = True
+                    c_sfx = f" (⚠️ Trùng nhẹ: {'; '.join(conflicts_all[:2])})" if conflicts_all else ""
+                    notes_out.append(f"📅 Đã xếp {len(created_ids)} buổi vào Lịch.{c_sfx}")
+                    _push_undo({"op": "delete_calendar_events", "ids": created_ids, "label": f"{len(created_ids)} buổi học"})
+
         if mutated:
             conn.commit()
     finally:
@@ -1533,6 +1671,10 @@ def _apply_single_undo_item(conn: Any, item: Dict[str, Any], reverted: List[str]
         for sub in reversed(item["items"]):
             if isinstance(sub, dict):
                 _apply_single_undo_item(conn, sub, reverted, _tb)
+    elif op == "delete_calendar_events":
+        for cid in (item.get("ids") or []):
+            conn.execute("DELETE FROM calendar_events WHERE id = ?", (str(cid),))
+        reverted.append(f"Đã xóa lịch: {lbl}")
     elif op == "restore_group_split":
         old_tx = item.get("old_tx")
         if isinstance(old_tx, dict) and old_tx.get("id") is not None:
@@ -1696,6 +1838,74 @@ def _apply_single_undo_item(conn: Any, item: Dict[str, Any], reverted: List[str]
             (old.get("id"), old.get("title"), old.get("content") or "", old.get("category") or "Personal", int(old.get("is_pinned") or 0), old.get("color") or "#FFF9F6"),
         )
         reverted.append(f"Đã khôi phục ghi chú: {lbl}")
+
+
+def batch_save_items(conn: Any, items: List[Dict[str, Any]]) -> Dict[str, Any]:
+    """Saves selected OCR/Syllabus batch items (todo/calendar_event/exam) into DB (#41)."""
+    import secrets as _sec_bs
+    saved_todos = 0
+    saved_events = 0
+    saved_exams = 0
+    notes: List[str] = []
+    for it in (items or []):
+        if not isinstance(it, dict):
+            continue
+        kind = str(it.get("kind") or it.get("type") or "todo").strip().lower()
+        title = str(it.get("title") or it.get("course_name") or "").strip()[:180]
+        if not title:
+            continue
+        d_s = str(it.get("date") or it.get("due_date") or "").strip()[:10]
+        if kind in ("exam", "hust_exam"):
+            conn.execute(
+                "INSERT INTO hust_exams (course_code, course_name, exam_type, date, start_time, end_time, location, topics, notes, source) "
+                "VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, 'upload_batch')",
+                (
+                    str(it.get("course_code") or "").strip(),
+                    title,
+                    str(it.get("exam_type") or "final").strip(),
+                    d_s,
+                    str(it.get("start_time") or "")[:5],
+                    str(it.get("end_time") or "")[:5],
+                    str(it.get("location") or "").strip(),
+                    str(it.get("topics") or "").strip(),
+                    str(it.get("notes") or "").strip(),
+                ),
+            )
+            saved_exams += 1
+            notes.append(f"📝 Lịch thi: {title} ({d_s})")
+        elif kind in ("calendar", "calendar_event", "event", "schedule"):
+            ev_id = f"batch:{d_s or 'nd'}:{_sec_bs.token_hex(4)}"
+            st_s = str(it.get("start_time") or "09:00")[:5]
+            en_s = str(it.get("end_time") or "10:30")[:5]
+            conn.execute(
+                "INSERT INTO calendar_events (id, google_event_id, date, start_time, end_time, all_day, title, location, description, synced_to_google, updated_at) "
+                "VALUES (?, '', ?, ?, ?, 0, ?, ?, ?, 0, CURRENT_TIMESTAMP)",
+                (ev_id, d_s or datetime.datetime.now(datetime.timezone(datetime.timedelta(hours=7))).date().isoformat(), st_s, en_s, title, str(it.get("location") or ""), str(it.get("description") or "")),
+            )
+            saved_events += 1
+            notes.append(f"📅 Sự kiện: {title} ({d_s} {st_s})")
+        else:
+            conn.execute(
+                "INSERT INTO todos (title, due_date, priority, status, category) VALUES (?, ?, ?, 'pending', ?)",
+                (
+                    title,
+                    d_s,
+                    str(it.get("priority") or "normal"),
+                    _normalize_todo_category(str(it.get("category") or "Study"))[0],
+                ),
+            )
+            saved_todos += 1
+            notes.append(f"✅ Việc cần làm: {title}" + (f" (hạn {d_s})" if d_s else ""))
+    total = saved_todos + saved_events + saved_exams
+    if total > 0:
+        conn.commit()
+    return {
+        "saved_count": total,
+        "todos": saved_todos,
+        "events": saved_events,
+        "exams": saved_exams,
+        "notes": notes,
+    }
 
 
 def execute_undo_ops(undo_ops: List[Dict[str, Any]]) -> str:

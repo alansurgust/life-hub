@@ -2307,8 +2307,9 @@ class _ReplyJsonStreamExtractor:
 
 
 async def _prepare_ai_turn(chat_id: str, text: str) -> Dict[str, Any]:
-    """Shared deterministic check + context/prompt builder for sync and streaming AI handlers."""
+    """Shared deterministic check + budget/offline check + context/prompt builder."""
     from app.ai import ai_tools as _ai_tools
+    from app.ai.llm_client import check_daily_token_budget
 
     with _STATE_LOCK:
         _LAST_INTERACTION_META.pop(str(chat_id), None)
@@ -2328,8 +2329,29 @@ async def _prepare_ai_turn(chat_id: str, text: str) -> Dict[str, Any]:
         await asyncio.to_thread(_append_chat_history, str(chat_id), text, det_ans[:1200])
         return {"det_ans": det_ans}
 
+    budget_exceeded, tok_used, tok_limit = await asyncio.to_thread(check_daily_token_budget)
     openrouter_key = get_setting("OPENROUTER_API_KEY", "openrouter_api_key").strip()
-    if not openrouter_key:
+    if budget_exceeded or not openrouter_key:
+        def _try_offline_rule() -> Optional[Tuple[str, bool]]:
+            conn_off = get_db_connection()
+            try:
+                return _ai_tools.try_local_rule_fallback(conn_off, text, today_det)
+            finally:
+                conn_off.close()
+
+        fb_res = await asyncio.to_thread(_try_offline_rule)
+        if fb_res is not None:
+            fb_reply, fb_mut = fb_res
+            await asyncio.to_thread(_append_chat_history, str(chat_id), text, fb_reply[:1200])
+            return {"local_fallback": True, "reply": fb_reply, "mutated": bool(fb_mut)}
+        if budget_exceeded:
+            return {
+                "no_key": True,
+                "reply": (
+                    f"⚠️ Đã chạm ngưỡng token AI trong ngày ({tok_used:,}/{tok_limit:,} tokens).\n"
+                    "Bạn vẫn có thể dùng các lệnh nhanh offline (vd: 'chi cơm 35k', 'lịch hôm nay', 'checkin ...') hoặc nâng hạn mức trong Bộ nhớ & Quyền."
+                ),
+            }
         return {
             "no_key": True,
             "reply": (
@@ -2417,7 +2439,10 @@ async def _prepare_ai_turn(chat_id: str, text: str) -> Dict[str, Any]:
         "query_debts(status?,person?), query_health(date_from,date_to?), "
         "query_budgets_vs_actual(month?), query_subscriptions(), query_hust_courses(semester?,status?), "
         "query_journal(date_from?,date_to?,search?), query_commute_history(date_from?,date_to?), "
-        "query_english_progress(days?), query_cashflow_runway(), query_finance_comparison(month_a?,month_b?).\n"
+        "query_english_progress(days?), query_cashflow_runway(), query_finance_comparison(month_a?,month_b?), "
+        "plan_exam_study_schedule(exam_id?,days_ahead?), query_gpa_what_if(target_cpa?,current_midterm?,midterm_weight?,credits?,course_name?), "
+        "query_cross_domain_insights(days?), get_sleep_stage_coaching(), build_commute_copilot_advice(), find_overdue_backlog_todos(days?).\n"
+        "Optional UI Deep-link chips (when guiding user to a tab): [[tab:finance|Xem Tài chính]] (tabs: overview|finance|recurring|calendar|tasks|location|health|hust|english|journal|settings).\n"
         "Otherwise return ONLY valid JSON: {\"reply\": \"...\", \"actions\": [...]}.\n"
         "Actions (emit ONLY when mutating/scheduling/remembering):\n"
         "- add_todo(title,due_date,priority:normal|high|urgent|low,category:Study|Work|Health|Personal|Finance) | update_todo(todo_id,category?,new_title?,due_date?,priority?) | complete_todo(todo_id,title?) | delete_todo(todo_id,title?)\n"
@@ -2428,7 +2453,7 @@ async def _prepare_ai_turn(chat_id: str, text: str) -> Dict[str, Any]:
         "- add_reminder(content,minutes_from_now?,remind_at?) | save_memory(title,content,category) | update_note(note_id,title?,new_title?,content?,category?) | delete_note(note_id,title?)\n"
         "- log_health(date,steps?,sleep_minutes?,bed_time?,wake_time?,distance_km?,workout_minutes?,water_ml?) | log_activity(content,time?) | add_voice_vocab(wrong,right) | generate_daily_journal()\n"
         "- add_exam(course_name,course_code?,exam_type:midterm|final|quiz,date?,start_time?,end_time?,location?,topics?) | update_exam(exam_id,course_name?,date?,start_time?,end_time?,location?,topics?) | delete_exam(exam_id,course_name?)\n"
-        "- create_calendar_event(title,start,end,location?,description?) | update_calendar_event(event_id,title?,new_title?,date?,start_time?,end_time?,location?) | delete_calendar_event(event_id,title?,date?)\n"
+        "- add_calendar_event(title,date,start_time,end_time,location?,description?,repeat_weeks?) | batch_add_calendar_events(events:[{title,date,start_time,end_time,description?}]) | create_calendar_event(title,start,end,location?,description?) | update_calendar_event(event_id,title?,new_title?,date?,start_time?,end_time?,location?) | delete_calendar_event(event_id,title?,date?)\n"
         "RULES:\n" + "\n".join(rule_blocks)
     )
 
@@ -2724,6 +2749,35 @@ async def _finalize_ai_turn(
     return reply, mutated, created_expenses, created_todos, meta_entry, utok
 
 
+async def _handle_ai_failure_fallback(chat_id: str, text: str) -> Tuple[str, bool, str]:
+    """Run offline rule parser on LLM error; otherwise queue retry_ai card (#48, #50)."""
+    from app.ai import ai_tools as _ai_tools
+    today_det = _get_vn_today().isoformat()
+
+    def _try_fb() -> Optional[Tuple[str, bool]]:
+        conn_f = get_db_connection()
+        try:
+            return _ai_tools.try_local_rule_fallback(conn_f, text, today_det)
+        finally:
+            conn_f.close()
+
+    fb_res = await asyncio.to_thread(_try_fb)
+    if fb_res is not None:
+        fb_reply, fb_mut = fb_res
+        await asyncio.to_thread(_append_chat_history, str(chat_id), text, fb_reply[:1200])
+        return fb_reply, bool(fb_mut), ""
+
+    import secrets as _sec_rt
+    rtok = _sec_rt.token_hex(5)
+    r_payload = {"prompt": text, "text": text}
+    _pending_set(_PENDING_RETRY, "retry_ai", rtok, r_payload, ttl_sec=3600.0)
+    await asyncio.to_thread(_save_pending_action_db, rtok, "retry_ai", str(chat_id), r_payload, 3600.0)
+    with _STATE_LOCK:
+        _LAST_INTERACTION_META[str(chat_id)] = {"pending_retry_token": rtok}
+    err_msg = "Xin lỗi, trợ lý AI đang quá tải hoặc gặp lỗi tạm thời. Bạn có thể bấm Thử lại hoặc dùng /today, /tasks, /habits, /finance."
+    return err_msg, False, rtok
+
+
 async def _handle_ai_message(chat_id: str, text: str) -> Tuple[str, bool, List[Dict[str, Any]], List[Dict[str, Any]]]:
     from app.ai import ai_tools as _ai_tools
     from app.ai import speaking_assessor as _sa_mod
@@ -2732,6 +2786,8 @@ async def _handle_ai_message(chat_id: str, text: str) -> Tuple[str, bool, List[D
     prep = await _prepare_ai_turn(chat_id, text)
     if "det_ans" in prep:
         return prep["det_ans"], False, [], []
+    if prep.get("local_fallback"):
+        return prep["reply"], bool(prep.get("mutated")), [], []
     if prep.get("no_key"):
         return prep["reply"], False, [], []
 
@@ -2803,7 +2859,8 @@ async def _handle_ai_message(chat_id: str, text: str) -> Tuple[str, bool, List[D
         return final_reply, mutated, created_expenses, created_todos
     except Exception as e:
         logger.warning(f"[Telegram AI] Error: {e}")
-        return "Xin lỗi, trợ lý AI đang bận. Bạn có thể thử lại hoặc dùng /today, /tasks, /habits, /finance.", False, [], []
+        err_msg, fb_mut, _ = await _handle_ai_failure_fallback(chat_id, text)
+        return err_msg, fb_mut, [], []
 
 
 async def handle_ai_message_stream(chat_id: str, text: str):
@@ -2817,13 +2874,14 @@ async def handle_ai_message_stream(chat_id: str, text: str):
 
     yield {"type": "status", "text": "Đang tải ngữ cảnh & phân tích..."}
     prep = await _prepare_ai_turn(chat_id, text)
-    if "det_ans" in prep:
-        ans = prep["det_ans"]
+    if "det_ans" in prep or prep.get("local_fallback") or prep.get("no_key"):
+        ans = prep.get("det_ans") or prep.get("reply") or ""
+        mut_d = bool(prep.get("mutated"))
         yield {"type": "delta", "text": ans}
         yield {
             "type": "done",
             "reply": ans,
-            "mutated": False,
+            "mutated": mut_d,
             "can_undo": False,
             "created_expenses": [],
             "created_todos": [],
@@ -2831,23 +2889,7 @@ async def handle_ai_message_stream(chat_id: str, text: str):
             "confirm_summaries": [],
             "pending_choice_token": None,
             "choices": [],
-        }
-        return
-
-    if prep.get("no_key"):
-        ans = prep["reply"]
-        yield {"type": "delta", "text": ans}
-        yield {
-            "type": "done",
-            "reply": ans,
-            "mutated": False,
-            "can_undo": False,
-            "created_expenses": [],
-            "created_todos": [],
-            "pending_confirm_token": None,
-            "confirm_summaries": [],
-            "pending_choice_token": None,
-            "choices": [],
+            "pending_retry_token": "",
         }
         return
 
@@ -2953,15 +2995,16 @@ async def handle_ai_message_stream(chat_id: str, text: str):
             "confirm_summaries": meta_entry.get("confirm_summaries") or [],
             "pending_choice_token": meta_entry.get("pending_choice_token"),
             "choices": meta_entry.get("choices") or [],
+            "pending_retry_token": meta_entry.get("pending_retry_token") or "",
         }
     except Exception as e:
         logger.warning(f"[Web/Telegram Stream AI] Error: {e}")
-        err_msg = "Xin lỗi, trợ lý AI đang bận. Bạn có thể thử lại sau ít giây."
+        err_msg, fb_mut, rtok = await _handle_ai_failure_fallback(chat_id, text)
         yield {"type": "delta", "text": err_msg}
         yield {
             "type": "done",
             "reply": err_msg,
-            "mutated": False,
+            "mutated": fb_mut,
             "can_undo": False,
             "created_expenses": [],
             "created_todos": [],
@@ -2969,6 +3012,7 @@ async def handle_ai_message_stream(chat_id: str, text: str):
             "confirm_summaries": [],
             "pending_choice_token": None,
             "choices": [],
+            "pending_retry_token": rtok,
         }
 
 
@@ -3441,10 +3485,222 @@ async def _extract_receipt_from_photo(
 
 _PENDING_OCR_TX: Dict[str, Dict[str, Any]] = {}
 _PENDING_SUB_RENEWALS: Dict[str, Dict[str, Any]] = {}
+_PENDING_EMAIL_ACTIONS: Dict[str, Dict[str, Any]] = {}
+_PENDING_HEALTH_OCR: Dict[str, Dict[str, Any]] = {}
+_PENDING_SCHED_OCR: Dict[str, Dict[str, Any]] = {}
+_PENDING_BULK_BATCH: Dict[str, Dict[str, Any]] = {}
+_PENDING_RETRY: Dict[str, Dict[str, Any]] = {}
 _LAST_ROUTE_PROMPT_AT: Dict[str, float] = {}
 _PROCESSED_UPDATE_IDS: Dict[int, float] = {}
 _SEEN_UPDATE_IDS = _PROCESSED_UPDATE_IDS
 _MAX_PROCESSED_UPDATE_IDS = 300
+
+
+def _extract_bulk_items_regex(content: str, default_year: Optional[int] = None) -> List[Dict[str, Any]]:
+    """Deterministic regex fallback to extract deadlines/exams/schedules from syllabus/document text (#41)."""
+    yr = default_year or _get_vn_today().year
+    items: List[Dict[str, Any]] = []
+    seen_titles: Set[str] = set()
+    for raw_ln in (content or "").splitlines():
+        ln = raw_ln.strip(" •-*|\t")
+        if len(ln) < 8 or len(ln) > 220:
+            continue
+        low = ln.lower()
+        is_exam = any(k in low for k in ("thi ", "giữa kỳ", "giua ky", "cuối kỳ", "cuoi ky", "midterm", "final", "quiz"))
+        is_deadline = any(k in low for k in ("deadline", "hạn", "nộp", "nop ", "bài tập lớn", "btl", "thuyết trình", "báo cáo", "kiểm tra"))
+        m_date = re.search(r"(\d{4}-\d{2}-\d{2})|(\d{1,2})/(\d{1,2})(?:/(\d{2,4}))?", ln)
+        if not m_date or not (is_exam or is_deadline):
+            continue
+        if m_date.group(1):
+            d_iso = m_date.group(1)
+        else:
+            dd, mm = int(m_date.group(2)), int(m_date.group(3))
+            yy = int(m_date.group(4)) if m_date.group(4) else yr
+            if yy < 100:
+                yy += 2000
+            try:
+                d_iso = datetime.date(yy, mm, dd).isoformat()
+            except Exception:
+                continue
+        m_time = re.search(r"(\d{1,2}:\d{2})(?:\s*[-–]\s*(\d{1,2}:\d{2}))?", ln)
+        st_t = m_time.group(1).zfill(5) if m_time else ""
+        en_t = m_time.group(2).zfill(5) if (m_time and m_time.group(2)) else ""
+        m_code = re.search(r"\b([A-Z]{2,4}\d{4}[A-Z]?)\b", ln)
+        key = f"{d_iso}::{ln.lower()[:60]}"
+        if key in seen_titles:
+            continue
+        seen_titles.add(key)
+        items.append({
+            "kind": "exam" if is_exam else "todo",
+            "title": ln[:140],
+            "date": d_iso,
+            "start_time": st_t,
+            "end_time": en_t,
+            "course_code": m_code.group(1) if m_code else "",
+            "category": "Study",
+        })
+        if len(items) >= 15:
+            break
+    return items
+
+
+async def _extract_schedule_bulk_from_content(content: str, fname: str = "") -> Dict[str, Any]:
+    """Extract multi-item exams, deadlines, and calendar events from syllabus/schedule content (#41)."""
+    text_in = (content or "").strip()
+    if not text_in:
+        return {"items": []}
+
+    openrouter_key = get_setting("OPENROUTER_API_KEY", "openrouter_api_key").strip()
+    if openrouter_key:
+        from app.ai.llm_client import call_openrouter_json_async
+        today_iso = _get_vn_today().isoformat()
+        sp = (
+            f"Extract actionable deadlines, exams, and scheduled events from this document (filename: {fname or 'doc'}). Today is {today_iso}. "
+            "Return JSON ONLY: {\"items\": [{\"kind\": \"exam|calendar_event|todo\", \"title\": \"...\", \"date\": \"YYYY-MM-DD\", "
+            "\"start_time\": \"HH:MM\", \"end_time\": \"HH:MM\", \"location\": \"\", \"course_code\": \"\", \"category\": \"Study\"}]}. "
+            "Return empty array if no actionable dated items exist."
+        )
+        try:
+            res = await call_openrouter_json_async(
+                sp,
+                text_in[:8000],
+                api_key=openrouter_key,
+                feature="bulk_doc_extract",
+                temperature=0.1,
+                max_tokens=1400,
+            )
+            raw_items = (res or {}).get("items")
+            if isinstance(raw_items, list) and raw_items:
+                cleaned: List[Dict[str, Any]] = []
+                for it in raw_items[:20]:
+                    if isinstance(it, dict) and str(it.get("title") or "").strip():
+                        cleaned.append({
+                            "kind": str(it.get("kind") or "todo").strip().lower(),
+                            "title": str(it.get("title")).strip()[:160],
+                            "date": str(it.get("date") or today_iso)[:10],
+                            "start_time": str(it.get("start_time") or "")[:5],
+                            "end_time": str(it.get("end_time") or "")[:5],
+                            "location": str(it.get("location") or "").strip(),
+                            "course_code": str(it.get("course_code") or "").strip(),
+                            "category": str(it.get("category") or "Study").strip(),
+                        })
+                if cleaned:
+                    return {"items": cleaned}
+        except Exception as exc:
+            logger.debug(f"[BulkExtract] LLM fallback to regex: {exc}")
+
+    return {"items": _extract_bulk_items_regex(text_in)}
+
+
+extract_bulk_items_from_doc = _extract_schedule_bulk_from_content
+
+
+async def _extract_health_from_photo(raw_bytes: bytes, mime: str = "image/jpeg") -> Optional[Dict[str, Any]]:
+    """Extracts structured health metrics or workout/sleep info from a health app screenshot (#37)."""
+    openrouter_key = get_setting("OPENROUTER_API_KEY", "openrouter_api_key").strip()
+    if not openrouter_key or not raw_bytes:
+        return None
+    from app.ai.llm_client import call_openrouter_vision_async
+    b64 = base64.b64encode(raw_bytes).decode("ascii")
+    today_iso = _get_vn_today().isoformat()
+    prompt = (
+        f"Extract health metrics from this screenshot (MiFitness, Apple Health, sleep tracker, or medical note). Today is {today_iso}. "
+        "Return JSON ONLY: {\"date\": \"YYYY-MM-DD\", \"steps\": int|null, \"sleep_minutes\": int|null, "
+        "\"bed_time\": \"HH:MM\"|\"\", \"wake_time\": \"HH:MM\"|\"\", \"resting_hr\": int|null, "
+        "\"distance_km\": float|null, \"workout_minutes\": int|null, \"water_ml\": int|null, \"notes\": \"short summary\"}."
+    )
+    try:
+        parsed = await call_openrouter_vision_async(
+            [{"type": "text", "text": prompt}, {"type": "image_url", "image_url": {"url": f"data:{mime};base64,{b64}"}}],
+            api_key=openrouter_key,
+            feature="health_ocr",
+            temperature=0.1,
+            max_tokens=450,
+            json_mode=True,
+        )
+        return parsed if isinstance(parsed, dict) else None
+    except Exception:
+        return None
+
+
+async def classify_and_extract_upload(
+    raw_bytes: bytes,
+    mime: str = "image/jpeg",
+    fname: str = "upload.jpg",
+    caption: str = "",
+) -> Dict[str, Any]:
+    """
+    Classifies an uploaded image into `receipt` (delegates to existing receipt OCR),
+    `health_ocr`, `schedule_ocr`, `bulk_batch`, or `general` and extracts structured preview (#31, #37, #41).
+    """
+    openrouter_key = get_setting("OPENROUTER_API_KEY", "openrouter_api_key").strip()
+    if not openrouter_key or not raw_bytes:
+        return {"upload_kind": "general"}
+
+    from app.ai.llm_client import call_openrouter_vision_async
+    b64 = base64.b64encode(raw_bytes).decode("ascii")
+    today_iso = _get_vn_today().isoformat()
+    prompt = (
+        f"Classify this image and extract data if it is a health screenshot or schedule/timetable/exam notice. Today is {today_iso}.\n"
+        "Return JSON ONLY with one `kind` in: \"receipt\", \"health_ocr\", \"schedule_ocr\", \"bulk_batch\", \"general\".\n"
+        "- If single purchase receipt or bank transfer slip -> {\"kind\": \"receipt\"}.\n"
+        "- If MiFitness/Apple Health/sleep/steps/workout/prescription screenshot -> "
+        "{\"kind\": \"health_ocr\", \"health_preview\": {\"date\": \"YYYY-MM-DD\", \"steps\": int|null, \"sleep_minutes\": int|null, \"bed_time\": \"\", \"wake_time\": \"\", \"resting_hr\": int|null, \"distance_km\": float|null, \"workout_minutes\": int|null, \"notes\": \"...\"}}\n"
+        "- If single calendar event/exam/meeting flyer -> "
+        "{\"kind\": \"schedule_ocr\", \"schedule_preview\": {\"title\": \"...\", \"date\": \"YYYY-MM-DD\", \"start_time\": \"HH:MM\", \"end_time\": \"HH:MM\", \"location\": \"...\", \"kind\": \"calendar_event|exam\"}}\n"
+        "- If timetable/syllabus/exam schedule with 2+ events -> "
+        "{\"kind\": \"bulk_batch\", \"bulk_items\": [{\"kind\": \"exam|calendar_event|todo\", \"title\": \"...\", \"date\": \"YYYY-MM-DD\", \"start_time\": \"HH:MM\", \"end_time\": \"HH:MM\", \"location\": \"\"}]}\n"
+        "- Otherwise -> {\"kind\": \"general\"}."
+    )
+    try:
+        res = await call_openrouter_vision_async(
+            [{"type": "text", "text": prompt}, {"type": "image_url", "image_url": {"url": f"data:{mime or 'image/jpeg'};base64,{b64}"}}],
+            api_key=openrouter_key,
+            feature="smart_upload_classify",
+            temperature=0.1,
+            max_tokens=900,
+            json_mode=True,
+        )
+        if not isinstance(res, dict):
+            return {"upload_kind": "general"}
+        kind = str(res.get("kind") or "general").strip().lower()
+        if kind == "health_ocr" and isinstance(res.get("health_preview"), dict):
+            hp = res["health_preview"]
+            parts = []
+            if hp.get("steps"):
+                parts.append(f"{int(float(hp['steps'])):,} bước")
+            if hp.get("sleep_minutes"):
+                sm = int(float(hp["sleep_minutes"]))
+                parts.append(f"ngủ {sm // 60}h{sm % 60:02d}p")
+            if hp.get("resting_hr"):
+                parts.append(f"RHR {int(float(hp['resting_hr']))} bpm")
+            if hp.get("distance_km"):
+                parts.append(f"{float(hp['distance_km'])} km")
+            summary = " • ".join(parts) or str(hp.get("notes") or "Chỉ số sức khỏe")
+            return {
+                "upload_kind": "health_ocr",
+                "health_preview": hp,
+                "reply": f"🩺 Nhận diện ảnh Sức khỏe ({hp.get('date') or today_iso}): {summary}",
+            }
+        if kind == "schedule_ocr" and isinstance(res.get("schedule_preview"), dict):
+            sp_ev = res["schedule_preview"]
+            return {
+                "upload_kind": "schedule_ocr",
+                "schedule_preview": sp_ev,
+                "reply": f"📅 Nhận diện lịch từ ảnh: {sp_ev.get('title', 'Sự kiện')} ({sp_ev.get('date', today_iso)} {sp_ev.get('start_time', '')})",
+            }
+        if kind == "bulk_batch" and isinstance(res.get("bulk_items"), list) and len(res["bulk_items"]) >= 2:
+            b_items = res["bulk_items"]
+            return {
+                "upload_kind": "bulk_batch",
+                "bulk_items": b_items,
+                "reply": f"📋 Trích xuất được {len(b_items)} mục từ ảnh `{fname}`. Chọn các mục muốn lưu:",
+            }
+        if kind == "receipt":
+            return {"upload_kind": "receipt_fallback"}
+        return {"upload_kind": "general"}
+    except Exception:
+        return {"upload_kind": "general"}
 
 
 async def _analyze_general_photo(
@@ -4436,6 +4692,171 @@ async def handle_telegram_update(update: Dict[str, Any]) -> bool:
                     await edit_telegram_message(cb_chat_id, int(cb_msg_id), f"✅ Đã gia hạn {sub_name_s} — kỳ tiếp theo: {next_bill_s}.", reply_markup={"inline_keyboard": []})
                 return True
 
+        if cb_data.startswith(("emailtodo:", "emailevent:")):
+            action_em, tok_em = cb_data.split(":", 1)
+            em_item = _pending_pop(_PENDING_EMAIL_ACTIONS, "email_item", tok_em)
+            if em_item is None:
+                em_item = await asyncio.to_thread(_pop_pending_action_db, tok_em, "email_item")
+            if not em_item:
+                await answer_callback_query(cb_id, "Thẻ email đã hết hạn")
+                return False
+
+            def _save_email_action() -> str:
+                import secrets as _sec_emcb
+                conn_em = get_db_connection()
+                try:
+                    t_s = str(em_item.get("title") or "Email").strip()[:160]
+                    d_s = str(em_item.get("date") or _get_vn_today().isoformat())[:10]
+                    if action_em == "emailtodo":
+                        conn_em.execute(
+                            "INSERT INTO todos (title, description, due_date, priority, status, category) VALUES (?, ?, ?, 'high', 'pending', 'Study')",
+                            (t_s, str(em_item.get("notes") or ""), d_s),
+                        )
+                        conn_em.commit()
+                        return f"✅ Đã thêm Todo từ email: {t_s} (hạn {d_s})"
+                    ev_id = f"email:{d_s}:{_sec_emcb.token_hex(4)}"
+                    conn_em.execute(
+                        "INSERT INTO calendar_events (id, google_event_id, date, start_time, end_time, all_day, title, location, description, synced_to_google, updated_at) "
+                        "VALUES (?, '', ?, '09:00', '10:00', 0, ?, '', ?, 0, CURRENT_TIMESTAMP)",
+                        (ev_id, d_s, t_s, str(em_item.get("notes") or "")),
+                    )
+                    conn_em.commit()
+                    return f"📅 Đã thêm sự kiện từ email: {t_s} ({d_s} 09:00)"
+                finally:
+                    conn_em.close()
+
+            res_em_msg = await asyncio.to_thread(_save_email_action)
+            await answer_callback_query(cb_id, "Đã lưu!")
+            if cb_msg_id:
+                await edit_telegram_message(cb_chat_id, int(cb_msg_id), res_em_msg, reply_markup={"inline_keyboard": []})
+            return True
+
+        if cb_data.startswith("triagetodo:"):
+            parts_tr = cb_data.split(":", 2)
+            if len(parts_tr) == 3 and parts_tr[2].isdigit():
+                tr_act, tr_id = parts_tr[1], int(parts_tr[2])
+
+                def _apply_triage() -> str:
+                    conn_tr = get_db_connection()
+                    try:
+                        row_t = conn_tr.execute("SELECT title FROM todos WHERE id = ?", (tr_id,)).fetchone()
+                        t_lbl = str(row_t["title"]) if row_t else f"#{tr_id}"
+                        if tr_act == "done":
+                            conn_tr.execute("UPDATE todos SET status = 'completed', completed_at = CURRENT_TIMESTAMP, updated_at = CURRENT_TIMESTAMP WHERE id = ?", (tr_id,))
+                            conn_tr.commit()
+                            return f"✅ Đã hoàn thành: {t_lbl}"
+                        if tr_act == "defer":
+                            new_due = (_get_vn_today() + datetime.timedelta(days=3)).isoformat()
+                            conn_tr.execute("UPDATE todos SET due_date = ?, updated_at = CURRENT_TIMESTAMP WHERE id = ?", (new_due, tr_id))
+                            conn_tr.commit()
+                            return f"📆 Đã dời hạn '{t_lbl}' sang {new_due}"
+                        if tr_act == "del":
+                            conn_tr.execute("DELETE FROM todos WHERE id = ?", (tr_id,))
+                            conn_tr.commit()
+                            return f"🗑️ Đã xóa việc tồn đọng: {t_lbl}"
+                        return "Không rõ thao tác."
+                    finally:
+                        conn_tr.close()
+
+                tr_msg = await asyncio.to_thread(_apply_triage)
+                await answer_callback_query(cb_id, "Đã cập nhật!")
+                if cb_msg_id:
+                    await edit_telegram_message(cb_chat_id, int(cb_msg_id), tr_msg, reply_markup={"inline_keyboard": []})
+                return True
+
+        if cb_data.startswith("alighttrip:"):
+            sid_raw = cb_data.split(":", 1)[1].strip()
+            if sid_raw.isdigit():
+                def _do_alight_cb() -> Dict[str, Any]:
+                    from app.routers.commute import alight_bus_trip
+                    conn_al = get_db_connection()
+                    try:
+                        return alight_bus_trip(conn_al)
+                    finally:
+                        conn_al.close()
+
+                al_res = await asyncio.to_thread(_do_alight_cb)
+                await answer_callback_query(cb_id, "Đã chốt xuống xe!" if al_res.get("ok") else "Không thấy chuyến mở")
+                if cb_msg_id:
+                    await edit_telegram_message(cb_chat_id, int(cb_msg_id), str(al_res.get("reply_text") or "✅ Đã kết thúc chuyến đi."), reply_markup={"inline_keyboard": []})
+                return bool(al_res.get("ok"))
+
+        if cb_data.startswith("healthocr:"):
+            htok = cb_data.split(":", 1)[1].strip()
+            h_item = _pending_pop(_PENDING_HEALTH_OCR, "health_ocr", htok)
+            if h_item is None:
+                h_item = await asyncio.to_thread(_pop_pending_action_db, htok, "health_ocr")
+            if not h_item:
+                await answer_callback_query(cb_id, "Thẻ sức khỏe đã hết hạn")
+                return False
+            hp = h_item.get("health_preview") or h_item
+            act_h = dict(hp)
+            act_h["type"] = "log_health"
+            mut_h, notes_h = await asyncio.to_thread(_execute_bot_actions, [act_h], chat_id=str(cb_chat_id))
+            await answer_callback_query(cb_id, "✅ Đã lưu chỉ số Sức khỏe!")
+            if cb_msg_id:
+                await edit_telegram_message(cb_chat_id, int(cb_msg_id), "\n".join(notes_h) or "✅ Đã lưu chỉ số sức khỏe.", reply_markup={"inline_keyboard": []})
+            return mut_h
+
+        if cb_data.startswith("schedocr:"):
+            stok = cb_data.split(":", 1)[1].strip()
+            s_item = _pending_pop(_PENDING_SCHED_OCR, "schedule_ocr", stok)
+            if s_item is None:
+                s_item = await asyncio.to_thread(_pop_pending_action_db, stok, "schedule_ocr")
+            if not s_item:
+                await answer_callback_query(cb_id, "Thẻ lịch trình đã hết hạn")
+                return False
+            sp_ev = s_item.get("schedule_preview") or s_item
+            act_s = dict(sp_ev)
+            act_s["type"] = "add_calendar_event"
+            mut_s, notes_s = await asyncio.to_thread(_execute_bot_actions, [act_s], chat_id=str(cb_chat_id))
+            await answer_callback_query(cb_id, "📅 Đã lưu vào Lịch!")
+            if cb_msg_id:
+                await edit_telegram_message(cb_chat_id, int(cb_msg_id), "\n".join(notes_s) or "📅 Đã lưu lịch trình.", reply_markup={"inline_keyboard": []})
+            return mut_s
+
+        if cb_data.startswith("batchsave:"):
+            btok = cb_data.split(":", 1)[1].strip()
+            b_item = _pending_pop(_PENDING_BULK_BATCH, "bulk_batch", btok)
+            if b_item is None:
+                b_item = await asyncio.to_thread(_pop_pending_action_db, btok, "bulk_batch")
+            if not b_item:
+                await answer_callback_query(cb_id, "Danh sách đã hết hạn")
+                return False
+            from app.ai.telegram_actions import batch_save_items
+
+            def _do_batch_save() -> Dict[str, Any]:
+                conn_bs = get_db_connection()
+                try:
+                    return batch_save_items(conn_bs, b_item.get("items") or [])
+                finally:
+                    conn_bs.close()
+
+            bs_res = await asyncio.to_thread(_do_batch_save)
+            await answer_callback_query(cb_id, f"✅ Đã lưu {bs_res.get('saved_count', 0)} mục!")
+            if cb_msg_id:
+                txt_bs = "\n".join(bs_res.get("notes") or []) or "✅ Đã lưu tất cả các mục."
+                await edit_telegram_message(cb_chat_id, int(cb_msg_id), txt_bs, reply_markup={"inline_keyboard": []})
+            return bool(bs_res.get("saved_count", 0) > 0)
+
+        if cb_data.startswith("retry:"):
+            rtok = cb_data.split(":", 1)[1].strip()
+            r_item = _pending_pop(_PENDING_RETRY, "retry_ai", rtok)
+            if r_item is None:
+                r_item = await asyncio.to_thread(_pop_pending_action_db, rtok, "retry_ai")
+            if not r_item:
+                await answer_callback_query(cb_id, "Yêu cầu thử lại đã hết hạn")
+                return False
+            prompt_r = str(r_item.get("prompt") or r_item.get("text") or "").strip()
+            if not prompt_r:
+                await answer_callback_query(cb_id, "Không có nội dung để thử lại")
+                return False
+            await answer_callback_query(cb_id, "🔄 Đang thử lại...")
+            reply_r, mut_r, _, _ = await _handle_ai_message(str(cb_chat_id), prompt_r)
+            if cb_msg_id:
+                await edit_telegram_message(cb_chat_id, int(cb_msg_id), reply_r, reply_markup={"inline_keyboard": []})
+            return mut_r
+
         if cb_data.startswith("undo:"):
             utok = cb_data.split(":", 1)[1].strip()
             ops = _pending_pop(_PENDING_UNDO, "undo_ops", utok)
@@ -4597,6 +5018,36 @@ async def handle_telegram_update(update: Dict[str, Any]) -> bool:
                         ans_photo = await _analyze_general_photo(fid, caption_raw, img_bytes=img_bytes, img_mime=img_mime)
                         await send_telegram_message(chat_id, ans_photo)
                         await asyncio.to_thread(_append_chat_history, str(chat_id), f"[Ảnh] {caption_raw}", ans_photo[:1200])
+                        return False
+                    cls_res = await classify_and_extract_upload(img_bytes, img_mime or "image/jpeg", "telegram_photo.jpg", caption_raw)
+                    ukind = (cls_res or {}).get("upload_kind")
+                    if ukind == "health_ocr":
+                        import secrets as _sec_h
+                        htok = _sec_h.token_hex(5)
+                        hp_pl = {"health_preview": cls_res.get("health_preview") or {}}
+                        _pending_set(_PENDING_HEALTH_OCR, "health_ocr", htok, hp_pl, ttl_sec=3600.0)
+                        await asyncio.to_thread(_save_pending_action_db, htok, "health_ocr", str(chat_id), hp_pl, 3600.0)
+                        kb_h = {"inline_keyboard": [[{"text": "✅ Lưu chỉ số Sức khỏe", "callback_data": f"healthocr:{htok}"}]]}
+                        await send_telegram_message(chat_id, str(cls_res.get("reply") or "🩺 Nhận diện sức khỏe"), reply_markup=kb_h)
+                        return False
+                    if ukind == "schedule_ocr":
+                        import secrets as _sec_sc
+                        stok = _sec_sc.token_hex(5)
+                        sp_pl = {"schedule_preview": cls_res.get("schedule_preview") or {}}
+                        _pending_set(_PENDING_SCHED_OCR, "schedule_ocr", stok, sp_pl, ttl_sec=3600.0)
+                        await asyncio.to_thread(_save_pending_action_db, stok, "schedule_ocr", str(chat_id), sp_pl, 3600.0)
+                        kb_s = {"inline_keyboard": [[{"text": "📅 Lưu vào Lịch", "callback_data": f"schedocr:{stok}"}]]}
+                        await send_telegram_message(chat_id, str(cls_res.get("reply") or "📅 Nhận diện lịch"), reply_markup=kb_s)
+                        return False
+                    if ukind == "bulk_batch" and isinstance(cls_res.get("bulk_items"), list) and len(cls_res["bulk_items"]) >= 2:
+                        import secrets as _sec_bk
+                        btok = _sec_bk.token_hex(5)
+                        bk_pl = {"items": cls_res["bulk_items"]}
+                        _pending_set(_PENDING_BULK_BATCH, "bulk_batch", btok, bk_pl, ttl_sec=3600.0)
+                        await asyncio.to_thread(_save_pending_action_db, btok, "bulk_batch", str(chat_id), bk_pl, 3600.0)
+                        preview_b = "\n".join(f"• {it.get('title')} ({it.get('date')})" for it in cls_res["bulk_items"][:8])
+                        kb_b = {"inline_keyboard": [[{"text": f"✅ Lưu tất cả ({len(cls_res['bulk_items'])} mục)", "callback_data": f"batchsave:{btok}"}]]}
+                        await send_telegram_message(chat_id, f"{cls_res.get('reply')}\n{preview_b}", reply_markup=kb_b)
                         return False
                     parsed, err = await _extract_receipt_from_photo(fid, img_bytes=img_bytes, img_mime=img_mime)
                     if err or not parsed:
@@ -4941,7 +5392,64 @@ async def handle_telegram_update(update: Dict[str, Any]) -> bool:
         return False
     if cmd in ("/stop", "/endspeak"):
         await asyncio.to_thread(_set_speak_mode, str(chat_id), False)
-        await send_telegram_message(chat_id, "✅ Đã tắt chế độ luyện nói Tiếng Anh. Bot đã quay lại chế độ trợ lý cá nhân.")
+        try:
+            from app.ai.speaking_assessor import clear_roleplay_session
+            clear_roleplay_session(str(chat_id))
+        except Exception:
+            pass
+        await send_telegram_message(chat_id, "✅ Đã tắt chế độ luyện nói / Roleplay. Bot đã quay lại chế độ trợ lý cá nhân.")
+        return False
+    if cmd == "/roleplay":
+        rp_arg = text[len(text.split()[0]):].strip()
+        from app.ai.speaking_assessor import clear_roleplay_session, handle_roleplay_turn
+        if rp_arg.lower() in ("stop", "end", "off", "dừng"):
+            clear_roleplay_session(str(chat_id))
+            await send_telegram_message(chat_id, "✅ Đã kết thúc phiên Roleplay Tiếng Anh.")
+            return False
+        scen = rp_arg or "daily"
+        rp_res = await asyncio.to_thread(handle_roleplay_turn, str(chat_id), "", scenario=scen, reset=True)
+        await send_telegram_message(
+            chat_id,
+            f"🗣️ Roleplay English ({scen}) đã bật!\n{rp_res.get('reply', '')}\n\nNhắn hoặc gửi voice tiếng Anh để trò chuyện (gõ /stop để thoát).",
+        )
+        return False
+    if cmd == "/triage":
+        from app.ai.ai_tools import find_overdue_backlog_todos
+
+        def _load_triage():
+            conn_tr = get_db_connection()
+            try:
+                return find_overdue_backlog_todos(conn_tr, days=7)
+            finally:
+                conn_tr.close()
+
+        tr_data = await asyncio.to_thread(_load_triage)
+        items_tr = tr_data.get("items") or []
+        if not items_tr:
+            await send_telegram_message(chat_id, "🎉 Không có việc tồn đọng quá hạn nào cần xử lý!")
+            return False
+        for it in items_tr[:5]:
+            tid = int(it["id"])
+            kb_tr = {
+                "inline_keyboard": [[
+                    {"text": "✅ Xong", "callback_data": f"triagetodo:done:{tid}"},
+                    {"text": "📆 Dời +3d", "callback_data": f"triagetodo:defer:{tid}"},
+                    {"text": "🗑️ Xóa", "callback_data": f"triagetodo:del:{tid}"},
+                ]]
+            }
+            await send_telegram_message(
+                chat_id,
+                f"⏳ Tồn đọng #{tid} (trễ {it['days_overdue']} ngày — hạn {it['due_date']}):\n• {it['title']}",
+                reply_markup=kb_tr,
+            )
+        return False
+    if cmd == "/scanmail":
+        from app.ai.telegram_briefings import scan_actionable_emails
+        em_res = await scan_actionable_emails(chat_id=str(chat_id))
+        if not em_res.get("ok"):
+            await send_telegram_message(chat_id, str(em_res.get("error") or "Gmail chưa sẵn sàng."))
+        elif not em_res.get("items"):
+            await send_telegram_message(chat_id, "📭 Không thấy email có deadline/lịch thi/học phí mới trong hộp thư chưa đọc.")
         return False
     if cmd == "/persona":
         p_arg = text[len(text.split()[0]):].strip()
@@ -5107,6 +5615,26 @@ async def handle_telegram_update(update: Dict[str, Any]) -> bool:
         await send_telegram_message(chat_id, f"{voice_prefix}{place_reply}")
         return False
 
+    try:
+        from app.ai.speaking_assessor import handle_roleplay_turn, is_roleplay_active
+        active_rp_scen = is_roleplay_active(str(chat_id))
+    except Exception:
+        active_rp_scen = None
+
+    if active_rp_scen:
+        rp_out = await asyncio.to_thread(handle_roleplay_turn, str(chat_id), text, scenario=active_rp_scen, reset=False)
+        rp_lines = [str(rp_out.get("reply") or "")]
+        corrs = rp_out.get("corrections") or []
+        if corrs:
+            rp_lines.append("\n✏️ Sửa nhanh:")
+            for cr in corrs[:2]:
+                rp_lines.append(f"• {cr.get('original', '')} → {cr.get('fixed', '')} ({cr.get('note', '')})")
+        saved_v = rp_out.get("new_vocab_saved") or []
+        if saved_v:
+            rp_lines.append(f"\n📚 Đã lưu từ mới: {', '.join(saved_v)}")
+        await send_telegram_message(chat_id, "\n".join(rp_lines))
+        return bool(saved_v)
+
     with _STATE_LOCK:
         _LAST_ROUTE_PROMPT_AT[str(chat_id)] = 0.0
     async with _TypingHeartbeat(chat_id, "typing"):
@@ -5115,7 +5643,11 @@ async def handle_telegram_update(update: Dict[str, Any]) -> bool:
     with _STATE_LOCK:
         utok = _LAST_UNDO_BY_CHAT.pop(str(chat_id), "")
         meta = dict(_LAST_INTERACTION_META.get(str(chat_id)) or {})
-    if meta.get("pending_confirm_token"):
+    if meta.get("pending_retry_token"):
+        rtok = meta["pending_retry_token"]
+        kb_rt = {"inline_keyboard": [[{"text": "🔄 Thử lại", "callback_data": f"retry:{rtok}"}]]}
+        await send_telegram_message(chat_id, f"{voice_prefix}{reply}", reply_markup=kb_rt)
+    elif meta.get("pending_confirm_token"):
         cftok = meta["pending_confirm_token"]
         kb_cf = {"inline_keyboard": [[
             {"text": "✅ Xác nhận thực hiện", "callback_data": f"confirmop:{cftok}"},
@@ -5156,7 +5688,9 @@ from app.ai.telegram_briefings import (  # noqa: E402, F401
     check_and_send_important_gmail,
     check_and_send_periodic_ai_review,
     check_and_send_quick_reminders,
+    check_and_send_smart_alight_reminders,
     check_and_send_subscription_reminders,
     check_and_send_vocab_review,
     check_and_send_weekly_digest,
+    scan_actionable_emails,
 )

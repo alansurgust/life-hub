@@ -4,6 +4,7 @@ import asyncio
 import gc
 import json
 import os
+import re
 import sqlite3
 import sys
 import tempfile
@@ -488,8 +489,9 @@ class TestAIGroups1To3Upgrades(unittest.TestCase):
         self.assertIn('id="aiChatMemoryBtn"', html)
         self.assertIn('id="aiMemoryPanel"', html)
         self.assertIn('id="aiChatStopBtn"', html)
-        self.assertIn("2.104.0", html)
-        self.assertIn("lifehub-v2.104.0", sw_js)
+        ver = (root / "VERSION").read_text(encoding="utf-8").strip()
+        self.assertRegex(html, rf'\?v={re.escape(ver)}')
+        self.assertIn(f"lifehub-v{ver}", sw_js)
 
         for endpoint in ("/api/ai/chat/stream", "/api/ai/persona", "/api/ai/memories", "/api/ai/aliases"):
             self.assertIn(endpoint, drawer_js)

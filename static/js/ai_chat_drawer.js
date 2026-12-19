@@ -5,6 +5,14 @@
   let _sending = false;
   let _streamAbort = null;
   let _memoryPanelOpen = false;
+  let _roleplayActive = false;
+  let _roleplayScenario = 'daily';
+  let _voiceRecording = false;
+  let _voiceMediaRecorder = null;
+  let _voiceMediaStream = null;
+  let _voiceSpeechRec = null;
+  let _reminderPollTimer = null;
+  let _seenReminderIds = new Set();
   let _memoryState = {
     loading: false,
     error: '',
@@ -13,6 +21,39 @@
     facts: [],
     aliases: [],
     notes: [],
+    usage: null,
+  };
+
+  const SAFE_TAB_MAP = {
+    overview: 'dashboard',
+    dashboard: 'dashboard',
+    finance: 'finance',
+    recurring: 'subscriptions',
+    subscriptions: 'subscriptions',
+    calendar: 'calendar',
+    tasks: 'todos',
+    todos: 'todos',
+    habits: 'habits',
+    location: 'routes',
+    routes: 'routes',
+    health: 'health',
+    hust: 'study',
+    study: 'study',
+    english: 'english',
+    journal: 'journal',
+    settings: '__settings__',
+  };
+
+  window._aiNavigateDeepLink = function (rawTab) {
+    const key = String(rawTab || '').trim().toLowerCase();
+    const mapped = SAFE_TAB_MAP[key];
+    if (!mapped) return;
+    if (mapped === '__settings__') {
+      if (typeof window.openSettingsModal === 'function') window.openSettingsModal();
+      return;
+    }
+    if (typeof window.switchLifeTab === 'function') window.switchLifeTab(mapped);
+    else if (typeof window.switchTab === 'function') window.switchTab(mapped);
   };
 
   const SUGGESTIONS = [
@@ -64,41 +105,63 @@
           <p class="text-[11px] text-[#6F7C6B] mt-0.5">Hỏi tài chính, lịch học, sức khỏe hoặc nhắn ghi chú nhanh.</p>
         </div>
       </div>
-      <div class="space-y-1.5 px-1 pt-1">${chips}</div>
+      <div class="space-y-1.5 px-1 pt-1">
+        ${chips}
+        <button type="button" id="aiRoleplayStartChip" onclick="startAiRoleplayMode('daily')" class="w-full text-left px-3.5 py-2.5 rounded-2xl bg-[#EEF1ED] hover:bg-[#E1E7DF] text-xs font-bold text-[#3E5247] transition cursor-pointer flex items-center justify-between gap-2 border border-[#CFD5CE]">
+          <span class="truncate">🗣️ Roleplay Speaking Coach (EN)</span>
+          <span class="text-[#3E5247] shrink-0">→</span>
+        </button>
+      </div>
     `;
     if (window.lucide) window.lucide.createIcons({ root: box });
   }
 
   function _renderRichText(raw) {
     const str = String(raw ?? '');
-    const urlRe = /https?:\/\/[^\s<>"'`]+/g;
+    const tokenRe = /\[\[tab:([a-zA-Z0-9_-]+)\|([^\[\]\n]{1,60})\]\]|https?:\/\/[^\s<>"'`]+/g;
     let out = '';
     let last = 0;
-    for (const match of str.matchAll(urlRe)) {
+    for (const match of str.matchAll(tokenRe)) {
       const idx = match.index ?? 0;
-      let url = match[0];
-      // Trim trailing sentence punctuation commonly attached to prose links
-      const trailing = url.match(/[.,!?;:)]+$/);
-      if (trailing && !url.endsWith('/')) {
-        url = url.slice(0, -trailing[0].length);
-      }
       out += _esc(str.slice(last, idx));
-      const safeUrl = _esc(url);
-      out += `<a href="${safeUrl}" target="_blank" rel="noopener noreferrer" class="underline text-[#3E5247] hover:text-[#2F4037] break-all">${safeUrl}</a>`;
-      last = idx + url.length;
+      if (match[1] !== undefined) {
+        const tabKey = String(match[1] || '').trim().toLowerCase();
+        const label = String(match[2] || '').trim();
+        if (Object.prototype.hasOwnProperty.call(SAFE_TAB_MAP, tabKey) && label) {
+          const safeTab = _esc(tabKey);
+          const safeLabel = _esc(label);
+          out += `<button type="button" data-ai-deeplink="${safeTab}" class="inline-flex items-center gap-1 px-2 py-0.5 mx-0.5 rounded-full bg-[#EEF1ED] hover:bg-[#DDE5DB] text-[#3E5247] border border-[#CFD5CE] text-[11px] font-bold transition cursor-pointer align-baseline">${safeLabel} ↗</button>`;
+        } else {
+          out += _esc(match[0]);
+        }
+        last = idx + match[0].length;
+      } else {
+        let url = match[0];
+        const trailing = url.match(/[.,!?;:)]+$/);
+        if (trailing && !url.endsWith('/')) {
+          url = url.slice(0, -trailing[0].length);
+        }
+        const safeUrl = _esc(url);
+        out += `<a href="${safeUrl}" target="_blank" rel="noopener noreferrer" class="underline text-[#3E5247] hover:text-[#2F4037] break-all">${safeUrl}</a>`;
+        last = idx + url.length;
+      }
     }
     out += _esc(str.slice(last));
     return out;
   }
 
-  async function _triggerAiAction(kind, token, choiceId, containerEl) {
+  async function _triggerAiAction(kind, token, choiceId, containerEl, extraBody = null) {
     const btns = containerEl ? Array.from(containerEl.querySelectorAll('button')) : [];
     btns.forEach((b) => { b.disabled = true; b.classList.add('opacity-50'); });
     try {
+      const bodyPayload = Object.assign(
+        { kind, token: token || '', choice_id: choiceId || null },
+        extraBody && typeof extraBody === 'object' ? extraBody : {}
+      );
       const res = await fetch('/api/ai/action', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ kind, token, choice_id: choiceId || null }),
+        body: JSON.stringify(bodyPayload),
       });
       const data = await res.json().catch(() => ({}));
       if (!res.ok) throw new Error(data.detail || `HTTP ${res.status}`);
@@ -107,7 +170,14 @@
         'assistant',
         data.reply || 'Đã xử lý.',
         Boolean(data.mutated),
-        Boolean(data.can_undo)
+        Boolean(data.can_undo),
+        {
+          pendingConfirmToken: data.pending_confirm_token || null,
+          confirmSummaries: data.confirm_summaries || [],
+          pendingChoiceToken: data.pending_choice_token || null,
+          choices: data.choices || [],
+          pendingRetryToken: data.pending_retry_token || null,
+        }
       );
       if (data.mutated && typeof reloadActiveTabData === 'function') {
         reloadActiveTabData(true);
@@ -191,6 +261,132 @@
       skipBtn.textContent = '❌ Bỏ qua';
       skipBtn.onclick = () => _triggerAiAction('ocrcancel', extra.pendingOcrToken, null, card);
       card.appendChild(skipBtn);
+      row.appendChild(card);
+    }
+
+    if (extra.pendingHealthToken) {
+      const card = document.createElement('div');
+      card.className = 'max-w-[90%] flex flex-col gap-1.5 bg-[#EEF1ED] border border-[#CFD5CE] rounded-xl px-2.5 py-2';
+      const pv = extra.healthPreview && typeof extra.healthPreview === 'object' ? extra.healthPreview : null;
+      if (pv) {
+        const line = document.createElement('div');
+        line.className = 'text-[11px] font-medium text-[#3E5247]';
+        const parts = [];
+        if (pv.date) parts.push(String(pv.date));
+        if (pv.steps) parts.push(`${Number(pv.steps).toLocaleString('en-US')} bước`);
+        if (pv.sleep_minutes) parts.push(`${Math.round(Number(pv.sleep_minutes) / 60 * 10) / 10}h ngủ`);
+        if (pv.resting_hr) parts.push(`RHR ${pv.resting_hr} bpm`);
+        if (pv.notes || pv.summary) parts.push(String(pv.notes || pv.summary));
+        line.textContent = parts.join(' • ') || 'Dữ liệu sức khỏe trích xuất từ ảnh';
+        card.appendChild(line);
+      }
+      const btnRow = document.createElement('div');
+      btnRow.className = 'flex items-center gap-1.5 flex-wrap';
+      const saveBtn = document.createElement('button');
+      saveBtn.type = 'button';
+      saveBtn.className = 'text-[11px] font-bold px-2.5 py-1 rounded-lg bg-[#3E5247] text-white hover:bg-[#2F4037] transition cursor-pointer';
+      saveBtn.textContent = '✅ Lưu chỉ số/ghi chú Sức khỏe';
+      saveBtn.onclick = () => _triggerAiAction('save_health_ocr', extra.pendingHealthToken, null, card);
+      const skipBtn = document.createElement('button');
+      skipBtn.type = 'button';
+      skipBtn.className = 'text-[11px] font-bold px-2.5 py-1 rounded-lg bg-[#E8E6DF] text-[#352116] hover:bg-[#DCD9CF] transition cursor-pointer';
+      skipBtn.textContent = '❌ Bỏ qua';
+      skipBtn.onclick = () => _triggerAiAction('dismiss_card', extra.pendingHealthToken, null, card);
+      btnRow.appendChild(saveBtn);
+      btnRow.appendChild(skipBtn);
+      card.appendChild(btnRow);
+      row.appendChild(card);
+    }
+
+    if (extra.pendingScheduleToken) {
+      const card = document.createElement('div');
+      card.className = 'max-w-[90%] flex flex-col gap-1.5 bg-[#FFF8F1] border border-[#E7A366]/70 rounded-xl px-2.5 py-2';
+      const items = Array.isArray(extra.schedulePreview) ? extra.schedulePreview : [];
+      if (items.length) {
+        const list = document.createElement('div');
+        list.className = 'text-[11px] text-[#352116] space-y-0.5';
+        items.slice(0, 5).forEach((ev) => {
+          const item = document.createElement('div');
+          item.textContent = `• ${ev.date || ''} ${ev.start_time || ''} ${ev.title || ev.course_name || ''}`.trim();
+          list.appendChild(item);
+        });
+        card.appendChild(list);
+      }
+      const btnRow = document.createElement('div');
+      btnRow.className = 'flex items-center gap-1.5 flex-wrap';
+      const saveBtn = document.createElement('button');
+      saveBtn.type = 'button';
+      saveBtn.className = 'text-[11px] font-bold px-2.5 py-1 rounded-lg bg-[#3E5247] text-white hover:bg-[#2F4037] transition cursor-pointer';
+      saveBtn.textContent = '📅 Lưu sự kiện vào Lịch';
+      saveBtn.onclick = () => _triggerAiAction('save_schedule_ocr', extra.pendingScheduleToken, null, card);
+      const skipBtn = document.createElement('button');
+      skipBtn.type = 'button';
+      skipBtn.className = 'text-[11px] font-bold px-2.5 py-1 rounded-lg bg-[#E8E6DF] text-[#352116] hover:bg-[#DCD9CF] transition cursor-pointer';
+      skipBtn.textContent = '❌ Bỏ qua';
+      skipBtn.onclick = () => _triggerAiAction('dismiss_card', extra.pendingScheduleToken, null, card);
+      btnRow.appendChild(saveBtn);
+      btnRow.appendChild(skipBtn);
+      card.appendChild(btnRow);
+      row.appendChild(card);
+    }
+
+    if (extra.pendingBatchToken && Array.isArray(extra.bulkItems) && extra.bulkItems.length) {
+      const card = document.createElement('div');
+      card.className = 'max-w-[92%] flex flex-col gap-1.5 bg-[#FFF9F6] border border-[#BABDB2] rounded-xl px-2.5 py-2';
+      const list = document.createElement('div');
+      list.className = 'space-y-1 max-h-40 overflow-y-auto';
+      const checkboxes = [];
+      extra.bulkItems.forEach((it, idx) => {
+        const lbl = document.createElement('label');
+        lbl.className = 'flex items-start gap-2 text-[11px] text-[#352116] cursor-pointer';
+        const cb = document.createElement('input');
+        cb.type = 'checkbox';
+        cb.checked = true;
+        cb.className = 'mt-0.5 accent-[#3E5247]';
+        checkboxes.push({ cb, idx });
+        const txt = document.createElement('span');
+        txt.textContent = `${it.date ? `[${it.date}] ` : ''}${it.title || it.course_name || it.description || `Mục ${idx + 1}`}`;
+        lbl.appendChild(cb);
+        lbl.appendChild(txt);
+        list.appendChild(lbl);
+      });
+      card.appendChild(list);
+      const btnRow = document.createElement('div');
+      btnRow.className = 'flex items-center gap-1.5 flex-wrap pt-0.5';
+      const saveBtn = document.createElement('button');
+      saveBtn.type = 'button';
+      saveBtn.className = 'text-[11px] font-bold px-2.5 py-1 rounded-lg bg-[#2E7D32] text-white hover:bg-[#256628] transition cursor-pointer';
+      saveBtn.textContent = '✅ Lưu mục đã chọn';
+      saveBtn.onclick = () => {
+        const selected = checkboxes.filter((x) => x.cb.checked).map((x) => x.idx);
+        _triggerAiAction('confirm_batch', extra.pendingBatchToken, null, card, { selected_indices: selected });
+      };
+      const skipBtn = document.createElement('button');
+      skipBtn.type = 'button';
+      skipBtn.className = 'text-[11px] font-bold px-2.5 py-1 rounded-lg bg-[#E8E6DF] text-[#352116] hover:bg-[#DCD9CF] transition cursor-pointer';
+      skipBtn.textContent = '❌ Bỏ qua';
+      skipBtn.onclick = () => _triggerAiAction('dismiss_card', extra.pendingBatchToken, null, card);
+      btnRow.appendChild(saveBtn);
+      btnRow.appendChild(skipBtn);
+      card.appendChild(btnRow);
+      row.appendChild(card);
+    }
+
+    if (extra.pendingRetryToken) {
+      const card = document.createElement('div');
+      card.className = 'max-w-[90%] flex items-center gap-1.5 flex-wrap pt-0.5';
+      const retryBtn = document.createElement('button');
+      retryBtn.type = 'button';
+      retryBtn.className = 'text-[11px] font-bold px-2.5 py-1 rounded-lg bg-[#FCF0E3] text-[#D05D0A] border border-[#E7A366] hover:bg-[#FDE2D2] transition cursor-pointer';
+      retryBtn.textContent = '🔄 Thử lại';
+      retryBtn.onclick = () => _triggerAiAction('retry_ai', extra.pendingRetryToken, null, card);
+      const dismissBtn = document.createElement('button');
+      dismissBtn.type = 'button';
+      dismissBtn.className = 'text-[11px] font-bold px-2.5 py-1 rounded-lg bg-[#E8E6DF] text-[#352116] hover:bg-[#DCD9CF] transition cursor-pointer';
+      dismissBtn.textContent = 'Đóng';
+      dismissBtn.onclick = () => _triggerAiAction('dismiss_card', extra.pendingRetryToken, null, card);
+      card.appendChild(retryBtn);
+      card.appendChild(dismissBtn);
       row.appendChild(card);
     }
 
@@ -386,6 +582,49 @@
     return _mountAgentThinking('wave', 'Thinking');
   }
 
+  function _renderActivePendingCards(cards) {
+    if (!Array.isArray(cards) || !cards.length) return;
+    cards.forEach((c) => {
+      if (!c || !c.token) return;
+      const k = String(c.kind || '').toLowerCase();
+      if (k === 'confirm_ops') {
+        _appendBubble('assistant', '⏳ Thao tác đang chờ xác nhận:', false, false, {
+          pendingConfirmToken: c.token,
+          confirmSummaries: c.summaries || c.confirm_summaries || [],
+        });
+      } else if (k === 'disambig') {
+        _appendBubble('assistant', '❓ Chọn mục cần xử lý:', false, false, {
+          pendingChoiceToken: c.token,
+          choices: c.choices || [],
+        });
+      } else if (k === 'ocr_tx') {
+        _appendBubble('assistant', c.summary || '🧾 Hóa đơn OCR đang chờ lưu:', false, false, {
+          pendingOcrToken: c.token,
+          ocrItems: c.items || c.ocr_items || [],
+        });
+      } else if (k === 'health_ocr') {
+        _appendBubble('assistant', '❤️ Dữ liệu sức khỏe đang chờ lưu:', false, false, {
+          pendingHealthToken: c.token,
+          healthPreview: c.health_preview || c.preview || null,
+        });
+      } else if (k === 'schedule_ocr') {
+        _appendBubble('assistant', '📅 Lịch học/thi đang chờ lưu:', false, false, {
+          pendingScheduleToken: c.token,
+          schedulePreview: c.schedule_preview || c.items || [],
+        });
+      } else if (k === 'bulk_batch') {
+        _appendBubble('assistant', '📋 Danh sách mục trích xuất đang chờ lưu:', false, false, {
+          pendingBatchToken: c.token,
+          bulkItems: c.items || c.bulk_items || [],
+        });
+      } else if (k === 'retry_ai') {
+        _appendBubble('assistant', c.summary || '⚠️ Yêu cầu trước đó chưa hoàn tất — bấm Thử lại:', false, false, {
+          pendingRetryToken: c.token,
+        });
+      }
+    });
+  }
+
   async function _loadHistory() {
     const box = document.getElementById('aiChatMessages');
     if (!box) return;
@@ -394,9 +633,10 @@
       if (!res.ok) throw new Error(`HTTP ${res.status}`);
       const data = await res.json();
       const msgs = Array.isArray(data.messages) ? data.messages : [];
+      const pendingCards = Array.isArray(data.active_pending_cards) ? data.active_pending_cards : [];
       _historyLoaded = true;
       box.innerHTML = '';
-      if (!msgs.length) {
+      if (!msgs.length && !pendingCards.length) {
         _renderEmptyWelcome();
         return;
       }
@@ -404,6 +644,7 @@
         if (m.user_text) _appendBubble('user', m.user_text, false);
         if (m.bot_reply) _appendBubble('assistant', m.bot_reply, false);
       });
+      _renderActivePendingCards(pendingCards);
       _scrollBottom();
     } catch (e) {
       if (!_historyLoaded) _renderEmptyWelcome();
@@ -505,6 +746,7 @@
         confirmSummaries: data.confirm_summaries || [],
         pendingChoiceToken: data.pending_choice_token || null,
         choices: data.choices || [],
+        pendingRetryToken: data.pending_retry_token || null,
       }
     );
     if (data.mutated && typeof reloadActiveTabData === 'function') {
@@ -512,12 +754,73 @@
     }
   }
 
+  window.startAiRoleplayMode = async function (scenario = 'daily') {
+    _roleplayActive = true;
+    _roleplayScenario = scenario || 'daily';
+    const inp = document.getElementById('aiChatInput');
+    if (inp) inp.placeholder = 'Đang luyện nói tiếng Anh... (gõ "stop" để kết thúc)';
+    _appendBubble('user', `🗣️ Bắt đầu Roleplay (${_roleplayScenario})`, false);
+    const typingEl = _showTypingIndicator();
+    try {
+      const res = await fetch('/api/ai/speaking/roleplay', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ message: 'Start a natural English roleplay conversation.', scenario: _roleplayScenario, reset: true }),
+      });
+      const data = await res.json().catch(() => ({}));
+      if (typingEl) typingEl.remove();
+      if (!res.ok) throw new Error(data.detail || `HTTP ${res.status}`);
+      _roleplayActive = data.active !== false;
+      _appendBubble('assistant', data.reply || 'Hello! Ready to practice English?', false);
+    } catch (err) {
+      if (typingEl) typingEl.remove();
+      _roleplayActive = false;
+      _appendBubble('assistant', `Không khởi động được Roleplay: ${err.message}`, false);
+    }
+  };
+
   window.sendAiChatMessage = async function () {
     if (_sending) return;
     const inp = document.getElementById('aiChatInput');
     if (!inp) return;
     const msg = inp.value.trim();
     if (!msg) return;
+
+    if (_roleplayActive) {
+      inp.value = '';
+      inp.style.height = 'auto';
+      _appendBubble('user', msg, false);
+      const typingEl = _showTypingIndicator();
+      _sending = true;
+      _setStreamingUi(true);
+      try {
+        const res = await fetch('/api/ai/speaking/roleplay', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ message: msg, scenario: _roleplayScenario, reset: false }),
+        });
+        const data = await res.json().catch(() => ({}));
+        if (typingEl) typingEl.remove();
+        if (!res.ok) throw new Error(data.detail || `HTTP ${res.status}`);
+        _roleplayActive = Boolean(data.active);
+        if (!_roleplayActive) {
+          inp.placeholder = 'Hỏi hoặc nhắn việc cần làm... (kéo thả / Ctrl+V ảnh)';
+        }
+        let replyTxt = data.reply || 'Nice!';
+        if (Array.isArray(data.new_vocab_saved) && data.new_vocab_saved.length) {
+          replyTxt += `\n\n📚 Đã lưu từ mới: ${data.new_vocab_saved.join(', ')}`;
+        }
+        _appendBubble('assistant', replyTxt, Boolean(data.new_vocab_saved?.length), false);
+      } catch (err) {
+        if (typingEl) typingEl.remove();
+        _appendBubble('assistant', `Lỗi Roleplay: ${err.message}`, false);
+      } finally {
+        _sending = false;
+        _setStreamingUi(false);
+        inp.focus();
+      }
+      return;
+    }
 
     inp.value = '';
     inp.style.height = 'auto';
@@ -584,6 +887,7 @@
               confirmSummaries: ev.confirm_summaries || [],
               pendingChoiceToken: ev.pending_choice_token || null,
               choices: ev.choices || [],
+              pendingRetryToken: ev.pending_retry_token || null,
             });
             _scrollBottom();
           }
@@ -658,10 +962,8 @@
     }
   };
 
-  window.uploadAiChatFile = async function (inputEl) {
-    const file = inputEl && inputEl.files && inputEl.files[0];
+  async function _uploadAiChatFileObj(file) {
     if (!file || _sending) return;
-    inputEl.value = '';
 
     const inp = document.getElementById('aiChatInput');
     const sendBtn = document.getElementById('aiChatSendBtn');
@@ -696,6 +998,13 @@
         {
           pendingOcrToken: data.pending_ocr_token || null,
           ocrItems: data.ocr_items || [],
+          pendingHealthToken: data.pending_health_token || null,
+          healthPreview: data.health_preview || null,
+          pendingScheduleToken: data.pending_schedule_token || null,
+          schedulePreview: data.schedule_preview || [],
+          pendingBatchToken: data.pending_batch_token || null,
+          bulkItems: data.bulk_items || [],
+          pendingRetryToken: data.pending_retry_token || null,
         }
       );
       if (data.mutated && typeof reloadActiveTabData === 'function') {
@@ -710,6 +1019,127 @@
       if (uploadBtn) uploadBtn.disabled = false;
       if (inp) inp.focus();
     }
+  }
+
+  window.uploadAiChatFile = async function (inputEl) {
+    const file = inputEl && inputEl.files && inputEl.files[0];
+    if (!file || _sending) return;
+    inputEl.value = '';
+    return _uploadAiChatFileObj(file);
+  };
+
+  function _setMicBtnRecording(active) {
+    _voiceRecording = active;
+    const btn = document.getElementById('aiChatMicBtn');
+    if (!btn) return;
+    btn.classList.toggle('bg-[#FCEEED]', active);
+    btn.classList.toggle('text-[#D05D0A]', active);
+    btn.classList.toggle('animate-pulse', active);
+  }
+
+  async function _sendVoiceAudioBlob(blob, mime) {
+    const typingEl = _showTypingIndicator();
+    _sending = true;
+    _setStreamingUi(true);
+    try {
+      const ext = mime.includes('ogg') ? 'ogg' : mime.includes('mp4') ? 'm4a' : 'webm';
+      const fd = new FormData();
+      fd.append('file', blob, `voice.${ext}`);
+      const res = await fetch('/api/ai/chat/voice', { method: 'POST', body: fd });
+      const data = await res.json().catch(() => ({}));
+      if (typingEl) typingEl.remove();
+      if (!res.ok) throw new Error(data.detail || `HTTP ${res.status}`);
+      if (data.transcript) {
+        _appendBubble('user', `🎤 ${data.transcript}`, false);
+      }
+      _appendBubble(
+        'assistant',
+        data.reply || 'Đã xử lý giọng nói.',
+        Boolean(data.mutated),
+        Boolean(data.can_undo),
+        {
+          pendingConfirmToken: data.pending_confirm_token || null,
+          confirmSummaries: data.confirm_summaries || [],
+          pendingChoiceToken: data.pending_choice_token || null,
+          choices: data.choices || [],
+          pendingRetryToken: data.pending_retry_token || null,
+        }
+      );
+      if (data.mutated && typeof reloadActiveTabData === 'function') {
+        reloadActiveTabData(true);
+      }
+    } catch (err) {
+      if (typingEl) typingEl.remove();
+      _appendBubble('assistant', `Không thể xử lý giọng nói: ${err.message}`, false);
+    } finally {
+      _sending = false;
+      _setStreamingUi(false);
+    }
+  }
+
+  window.toggleAiVoiceInput = async function () {
+    if (_sending) return;
+    if (_voiceRecording) {
+      if (_voiceMediaRecorder && _voiceMediaRecorder.state !== 'inactive') {
+        _voiceMediaRecorder.stop();
+      }
+      if (_voiceSpeechRec) {
+        try { _voiceSpeechRec.stop(); } catch (_) {}
+      }
+      _setMicBtnRecording(false);
+      return;
+    }
+
+    if (navigator.mediaDevices && navigator.mediaDevices.getUserMedia && typeof MediaRecorder !== 'undefined') {
+      try {
+        const stream = await navigator.mediaDevices.getUserMedia({ audio: true });
+        _voiceMediaStream = stream;
+        const chunks = [];
+        const mime = MediaRecorder.isTypeSupported('audio/webm') ? 'audio/webm' : '';
+        const rec = mime ? new MediaRecorder(stream, { mimeType: mime }) : new MediaRecorder(stream);
+        _voiceMediaRecorder = rec;
+        rec.ondataavailable = (ev) => {
+          if (ev.data && ev.data.size > 0) chunks.push(ev.data);
+        };
+        rec.onstop = () => {
+          try { stream.getTracks().forEach((tr) => tr.stop()); } catch (_) {}
+          _voiceMediaStream = null;
+          _voiceMediaRecorder = null;
+          _setMicBtnRecording(false);
+          if (chunks.length) {
+            const blob = new Blob(chunks, { type: rec.mimeType || 'audio/webm' });
+            _sendVoiceAudioBlob(blob, rec.mimeType || 'audio/webm');
+          }
+        };
+        rec.start();
+        _setMicBtnRecording(true);
+        return;
+      } catch (_) {
+        // Fall through to SpeechRecognition
+      }
+    }
+
+    const SpeechRec = window.SpeechRecognition || window.webkitSpeechRecognition;
+    if (!SpeechRec) {
+      if (typeof showToast === 'function') showToast('Trình duyệt không hỗ trợ thu âm giọng nói.', 'error');
+      return;
+    }
+    const sr = new SpeechRec();
+    _voiceSpeechRec = sr;
+    sr.lang = 'vi-VN';
+    sr.interimResults = false;
+    sr.onresult = (ev) => {
+      const txt = ev?.results?.[0]?.[0]?.transcript || '';
+      if (txt) {
+        const inp = document.getElementById('aiChatInput');
+        if (inp) inp.value = txt;
+        window.sendAiChatMessage();
+      }
+    };
+    sr.onerror = () => { _setMicBtnRecording(false); };
+    sr.onend = () => { _setMicBtnRecording(false); _voiceSpeechRec = null; };
+    _setMicBtnRecording(true);
+    sr.start();
   };
 
   function _initAiEyeTracker() {
@@ -951,6 +1381,13 @@
           }).join('')
         : '<div class="text-[11px] text-[#9BA59D] py-1">Chưa có biệt danh nào.</div>';
 
+    const u = _memoryState.usage && typeof _memoryState.usage === 'object' ? _memoryState.usage : null;
+    const uTokens = u ? Number(u.total_tokens || 0) : 0;
+    const uBudget = u ? Number(u.budget_tokens || 0) : 0;
+    const uCalls = u ? Number(u.calls_today || 0) : 0;
+    const uLat = u ? Math.round(Number(u.avg_latency_ms || 0)) : 0;
+    const uExceeded = Boolean(u && u.budget_exceeded);
+
     panel.innerHTML = `
       <div class="shrink-0 flex items-center justify-between gap-2 px-4 py-3.5 border-b border-[#BABDB2]/70">
         <div class="flex items-center gap-2 min-w-0">
@@ -969,6 +1406,27 @@
             <span class="text-xs font-semibold text-[#352116]">Đồng bộ ngữ cảnh Telegram ↔ Web</span>
             <input type="checkbox" id="aiUnifiedSessionToggle" class="w-4 h-4 accent-[#3E5247] cursor-pointer" ${_memoryState.unified_session ? 'checked' : ''} />
           </label>
+        </section>
+
+        <section class="space-y-2">
+          <div class="flex items-center justify-between">
+            <span class="text-[11px] font-extrabold uppercase tracking-wider text-[#6F7C6B]">Token AI hôm nay</span>
+            ${uExceeded ? '<span class="text-[10px] font-bold px-2 py-0.5 rounded-full bg-[#FCEEED] text-[#D05D0A] border border-[#F7D9C4]">Đã chạm hạn mức</span>' : ''}
+          </div>
+          <div class="rounded-2xl bg-[#F4F3EF] border border-[#BABDB2]/60 p-3 space-y-2 text-xs">
+            <div class="flex items-center justify-between tabular-nums">
+              <span class="text-[#6F7C6B]">Đã dùng / Hạn mức:</span>
+              <strong class="text-[#352116]">${uTokens.toLocaleString('en-US')}${uBudget > 0 ? ` / ${uBudget.toLocaleString('en-US')}` : ' (Không giới hạn)'}</strong>
+            </div>
+            <div class="flex items-center justify-between text-[11px] text-[#6F7C6B] tabular-nums">
+              <span>${uCalls} lượt gọi hôm nay</span>
+              <span>TB ${uLat} ms</span>
+            </div>
+            <div class="flex items-center gap-1.5 pt-1">
+              <input type="number" min="0" step="1000" id="aiTokenBudgetInput" value="${uBudget}" placeholder="0 = Không giới hạn" class="flex-1 min-w-0 bg-white border border-[#BABDB2]/70 rounded-xl px-2.5 py-1 text-xs text-[#352116] outline-none focus:border-[#3E5247]" />
+              <button type="button" id="aiTokenBudgetSaveBtn" class="px-2.5 py-1 rounded-xl bg-[#3E5247] hover:bg-[#2F4037] text-[#FFF9F6] text-[11px] font-bold shrink-0 cursor-pointer">Đặt hạn mức</button>
+            </div>
+          </div>
         </section>
 
         <section class="space-y-2">
@@ -1000,9 +1458,10 @@
     _memoryState.error = '';
     _renderAiMemoryPanel();
     try {
-      const [pRes, mRes] = await Promise.all([
+      const [pRes, mRes, uRes] = await Promise.all([
         fetch('/api/ai/persona'),
         fetch('/api/ai/memories'),
+        fetch('/api/ai/usage'),
       ]);
       if (pRes.ok) {
         const pData = await pRes.json().catch(() => ({}));
@@ -1016,6 +1475,9 @@
         _memoryState.notes = Array.isArray(mData.notes) ? mData.notes : [];
       } else {
         _memoryState.error = `Không tải được trí nhớ (HTTP ${mRes.status}).`;
+      }
+      if (uRes.ok) {
+        _memoryState.usage = await uRes.json().catch(() => null);
       }
     } catch (err) {
       _memoryState.error = err.message || 'Lỗi kết nối khi tải cài đặt AI.';
@@ -1124,6 +1586,56 @@
     }
   }
 
+  async function _saveAiTokenBudget() {
+    const inp = document.getElementById('aiTokenBudgetInput');
+    const val = Math.max(0, Math.round(Number(inp?.value || 0)));
+    if (!Number.isFinite(val)) return;
+    try {
+      const res = await fetch('/api/ai/usage/budget', {
+        method: 'PUT',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ budget_tokens: val }),
+      });
+      if (!res.ok) throw new Error(`HTTP ${res.status}`);
+      await _loadAiMemoryData();
+      if (typeof showToast === 'function') showToast('Đã lưu hạn mức token AI.', 'success');
+    } catch (err) {
+      _memoryState.error = `Không lưu được hạn mức token: ${err.message}`;
+      _renderAiMemoryPanel();
+    }
+  }
+
+  async function _pollDueWebReminders() {
+    if (typeof document !== 'undefined' && document.visibilityState !== 'visible') return;
+    try {
+      const res = await fetch('/api/reminders/due');
+      if (!res.ok) return;
+      const data = await res.json().catch(() => ({}));
+      const items = Array.isArray(data.reminders) ? data.reminders : (Array.isArray(data.items) ? data.items : []);
+      for (const rem of items) {
+        const rid = Number(rem.id);
+        if (!Number.isFinite(rid) || _seenReminderIds.has(rid)) continue;
+        _seenReminderIds.add(rid);
+        const msg = String(rem.message || rem.text || 'Nhắc nhở đến hạn');
+        if (typeof showToast === 'function') {
+          showToast(`⏰ ${msg}`, 'info');
+        }
+        if (typeof Notification !== 'undefined' && Notification.permission === 'granted') {
+          try {
+            new Notification('Life Hub OS — Nhắc nhở', { body: msg });
+          } catch (_) {}
+        }
+        fetch(`/api/reminders/${rid}/ack`, { method: 'POST' }).catch(() => {});
+      }
+    } catch (_) {}
+  }
+
+  function _startDueReminderPolling() {
+    if (_reminderPollTimer) return;
+    setTimeout(_pollDueWebReminders, 2500);
+    _reminderPollTimer = window.setInterval(_pollDueWebReminders, 60000);
+  }
+
   window.toggleAiMemoryPanel = function (forceState) {
     const panel = document.getElementById('aiMemoryPanel');
     const btn = document.getElementById('aiChatMemoryBtn');
@@ -1165,6 +1677,10 @@
           _addAiAlias();
           return;
         }
+        if (e.target.closest('#aiTokenBudgetSaveBtn')) {
+          _saveAiTokenBudget();
+          return;
+        }
         const delAliasBtn = e.target.closest('[data-del-alias-id]');
         if (delAliasBtn) {
           _deleteAiAlias(Number(delAliasBtn.getAttribute('data-del-alias-id')));
@@ -1183,7 +1699,43 @@
           } else if (e.target.id === 'aiAliasInput' || e.target.id === 'aiAliasCanonicalInput') {
             e.preventDefault();
             _addAiAlias();
+          } else if (e.target.id === 'aiTokenBudgetInput') {
+            e.preventDefault();
+            _saveAiTokenBudget();
           }
+        }
+      });
+    }
+
+    const msgBox = document.getElementById('aiChatMessages');
+    if (msgBox) {
+      msgBox.addEventListener('click', (e) => {
+        const dl = e.target.closest('[data-ai-deeplink]');
+        if (dl) {
+          window._aiNavigateDeepLink(dl.getAttribute('data-ai-deeplink'));
+        }
+      });
+    }
+
+    const drawer = document.getElementById('aiChatDrawer');
+    if (drawer) {
+      drawer.addEventListener('dragover', (e) => {
+        if (e.dataTransfer && Array.from(e.dataTransfer.types || []).includes('Files')) {
+          e.preventDefault();
+          drawer.classList.add('ring-2', 'ring-[#3E5247]/60');
+        }
+      });
+      drawer.addEventListener('dragleave', (e) => {
+        if (!drawer.contains(e.relatedTarget)) {
+          drawer.classList.remove('ring-2', 'ring-[#3E5247]/60');
+        }
+      });
+      drawer.addEventListener('drop', (e) => {
+        drawer.classList.remove('ring-2', 'ring-[#3E5247]/60');
+        const files = e.dataTransfer && e.dataTransfer.files;
+        if (files && files.length) {
+          e.preventDefault();
+          _uploadAiChatFileObj(files[0]);
         }
       });
     }
@@ -1200,7 +1752,22 @@
           window.sendAiChatMessage();
         }
       });
+      inp.addEventListener('paste', (e) => {
+        const items = e.clipboardData && e.clipboardData.items;
+        if (!items) return;
+        for (const it of items) {
+          if (it.kind === 'file') {
+            const f = it.getAsFile();
+            if (f) {
+              e.preventDefault();
+              _uploadAiChatFileObj(f);
+              break;
+            }
+          }
+        }
+      });
     }
+    _startDueReminderPolling();
     document.addEventListener('keydown', (e) => {
       if (e.key === 'Escape' && _drawerOpen) {
         if (_memoryPanelOpen) window.toggleAiMemoryPanel(false);

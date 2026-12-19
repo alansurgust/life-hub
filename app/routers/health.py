@@ -1847,3 +1847,139 @@ async def post_import_mifitness_zip(
         raise HTTPException(status_code=400, detail=f"Invalid ZIP password or archive: {e}")
     except Exception as e:
         raise HTTPException(status_code=400, detail=f"Mi Fitness import failed: {e}")
+
+
+def compute_sleep_recovery_coaching(conn, target_wake_hhmm: str = "") -> Dict[str, Any]:
+    """Analyze last-night sleep stages, 7-day baseline, recovery score, and optimal bedtime for tomorrow's schedule."""
+    today_vn = _get_vn_today()
+    today_iso = today_vn.isoformat()
+    tomorrow_iso = (today_vn + datetime.timedelta(days=1)).isoformat()
+
+    rows = [
+        dict(r)
+        for r in conn.execute(
+            "SELECT date, sleep_minutes, bed_time, wake_time, resting_hr, avg_hr, sleep_stages "
+            "FROM health_metrics WHERE sleep_minutes > 0 ORDER BY date DESC LIMIT 7"
+        ).fetchall()
+    ]
+
+    latest = rows[0] if rows else None
+    sleep_min = int(latest.get("sleep_minutes") or 0) if latest else 0
+    stages = _decode_sleep_stages(latest.get("sleep_stages")) if latest else {"deep": 0, "light": 0, "rem": 0, "awake": 0, "segments": []}
+    deep_m = int(stages.get("deep") or 0)
+    light_m = int(stages.get("light") or 0)
+    rem_m = int(stages.get("rem") or 0)
+    awake_m = int(stages.get("awake") or 0)
+
+    baseline_vals = [int(r.get("sleep_minutes") or 0) for r in rows if int(r.get("sleep_minutes") or 0) > 0]
+    baseline_7d_min = int(round(sum(baseline_vals) / len(baseline_vals))) if baseline_vals else 0
+
+    # Find tomorrow's earliest scheduled obligation
+    earliest_event: Optional[Dict[str, str]] = None
+    candidates: List[Tuple[str, str, str]] = []
+    try:
+        cal_rows = conn.execute(
+            "SELECT title, start_time FROM calendar_events WHERE date = ? AND COALESCE(all_day, 0) = 0 AND start_time != '' ORDER BY start_time ASC LIMIT 3",
+            (tomorrow_iso,),
+        ).fetchall()
+        for cr in cal_rows:
+            st = _parse_hhmm(cr["start_time"])
+            if st:
+                candidates.append((st, str(cr["title"] or "Sự kiện"), "calendar"))
+    except Exception:
+        pass
+    try:
+        ex_rows = conn.execute(
+            "SELECT course_name, start_time FROM hust_exams WHERE date = ? AND start_time != '' ORDER BY start_time ASC LIMIT 3",
+            (tomorrow_iso,),
+        ).fetchall()
+        for er in ex_rows:
+            st = _parse_hhmm(er["start_time"])
+            if st:
+                candidates.append((st, f"Thi: {er['course_name']}", "exam"))
+    except Exception:
+        pass
+
+    if candidates:
+        candidates.sort(key=lambda x: x[0])
+        earliest_event = {"start_time": candidates[0][0], "title": candidates[0][1], "source": candidates[0][2]}
+
+    wake_clean = _parse_hhmm(target_wake_hhmm)
+    if not wake_clean:
+        if earliest_event:
+            eh, em = map(int, earliest_event["start_time"].split(":"))
+            wake_dt = datetime.datetime(today_vn.year, today_vn.month, today_vn.day, eh, em) - datetime.timedelta(minutes=75)
+            wake_clean = wake_dt.strftime("%H:%M")
+        elif latest and _parse_hhmm(latest.get("wake_time")):
+            wake_clean = _parse_hhmm(latest.get("wake_time"))
+        else:
+            wake_clean = "06:30"
+
+    wh, wm = map(int, wake_clean.split(":"))
+    wake_dt_ref = datetime.datetime(2026, 1, 2, wh, wm)
+    recommended_sleep_min = 450
+    recommended_bedtime = (wake_dt_ref - datetime.timedelta(minutes=recommended_sleep_min)).strftime("%H:%M")
+
+    # Compute recovery score (0-100): duration (55), deep+REM quality (30), resting HR (15)
+    recovery_score = 0
+    if sleep_min > 0:
+        dur_pts = min(55, int(round((sleep_min / 450.0) * 55.0)))
+        stage_total = deep_m + light_m + rem_m
+        if stage_total > 0:
+            quality_ratio = (deep_m + rem_m) / float(stage_total)
+            stage_pts = min(30, int(round((quality_ratio / 0.42) * 30.0)))
+        else:
+            stage_pts = 18 if sleep_min >= 420 else 12
+        rhr = int((latest or {}).get("resting_hr") or (latest or {}).get("avg_hr") or 0)
+        hr_pts = 15 if (45 <= rhr <= 75) else (10 if rhr > 0 else 8)
+        recovery_score = min(100, dur_pts + stage_pts + hr_pts)
+
+    if sleep_min == 0:
+        verdict = "no_data"
+        advice = f"Chưa có dữ liệu giấc ngủ gần đây. Hãy đặt mục tiêu đi ngủ trước {recommended_bedtime} để dậy lúc {wake_clean}."
+    elif recovery_score >= 82:
+        verdict = "optimal"
+        advice = f"Phục hồi rất tốt ({recovery_score}/100, ngủ {_format_sleep_vn(sleep_min)}). Duy trì giờ đi ngủ quanh {recommended_bedtime}."
+    elif recovery_score >= 62:
+        verdict = "moderate"
+        advice = f"Phục hồi khá ({recovery_score}/100). Tối nay nên ngủ sớm lúc {recommended_bedtime} để đủ 7.5 giờ cho ngày mai ({wake_clean})."
+    else:
+        verdict = "low"
+        advice = f"Thiếu ngủ hoặc ngủ sâu/REM thấp ({recovery_score}/100). Ưu tiên ngủ trước {recommended_bedtime} và hạn chế caffeine sau 14:00."
+
+    return {
+        "today": today_iso,
+        "latest_date": latest.get("date") if latest else "",
+        "sleep_minutes": sleep_min,
+        "sleep_label": _format_sleep_vn(sleep_min),
+        "bed_time": (latest or {}).get("bed_time") or "",
+        "wake_time": (latest or {}).get("wake_time") or "",
+        "sleep_stages": {
+            "deep": deep_m,
+            "light": light_m,
+            "rem": rem_m,
+            "awake": awake_m,
+            "deep_pct": round((deep_m / sleep_min) * 100.0, 1) if sleep_min > 0 else 0.0,
+            "rem_pct": round((rem_m / sleep_min) * 100.0, 1) if sleep_min > 0 else 0.0,
+        },
+        "baseline_7d_minutes": baseline_7d_min,
+        "baseline_7d_label": _format_sleep_vn(baseline_7d_min),
+        "recovery_score": recovery_score,
+        "verdict": verdict,
+        "target_wake_time": wake_clean,
+        "recommended_bedtime": recommended_bedtime,
+        "tomorrow_earliest_event": earliest_event,
+        "coaching_advice": advice,
+    }
+
+
+@router.get("/api/health/sleep-coach")
+def get_health_sleep_coach(target_wake_hhmm: str = Query("")):
+    wake_in = (target_wake_hhmm or "").strip()
+    if wake_in and not _parse_hhmm(wake_in):
+        raise HTTPException(status_code=400, detail="Invalid target_wake_hhmm; expected HH:MM")
+    conn = get_db_connection()
+    try:
+        return compute_sleep_recovery_coaching(conn, target_wake_hhmm=wake_in)
+    finally:
+        conn.close()
