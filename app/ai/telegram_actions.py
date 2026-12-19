@@ -57,6 +57,42 @@ def is_garbage_activity_log(content: str) -> bool:
     return any(pat in low for pat in _GARBAGE_ACTIVITY_PATTERNS)
 
 
+def _safe_int(val: Any) -> Optional[int]:
+    if val is None or isinstance(val, bool):
+        return None
+    s = str(val).strip()
+    if s.lstrip("-").isdigit():
+        return int(s)
+    return None
+
+
+def _resolve_unique_match(
+    c: Any,
+    sql_many: str,
+    params: Tuple[Any, ...],
+    pending_choices_out: Optional[List[Dict[str, Any]]],
+    id_field: str,
+    label_fn: Any,
+    original_act: Dict[str, Any],
+) -> Tuple[Optional[Any], bool]:
+    """Return (row, is_ambiguous). Queues ambiguity options if multiple rows match and no explicit ID."""
+    rows = c.execute(sql_many, params).fetchall()
+    if not rows:
+        return None, False
+    if len(rows) > 1 and pending_choices_out is not None and not original_act.get("_disambiguated"):
+        pending_choices_out.append({
+            "kind": "ambiguity",
+            "id_field": id_field,
+            "action": dict(original_act),
+            "options": [
+                {"id": r["id"], "label": str(label_fn(r))[:48]}
+                for r in rows[:5]
+            ],
+        })
+        return None, True
+    return rows[0], False
+
+
 def _execute_bot_actions(
     actions: List[Dict[str, Any]],
     created_expenses_out: Optional[List[Dict[str, Any]]] = None,
@@ -64,6 +100,10 @@ def _execute_bot_actions(
     user_text: str = "",
     undo_ops_out: Optional[List[Dict[str, Any]]] = None,
     chat_id: str = "",
+    pending_choices_out: Optional[List[Dict[str, Any]]] = None,
+    confirm_queue_out: Optional[List[Dict[str, Any]]] = None,
+    gcal_ops_out: Optional[List[Dict[str, Any]]] = None,
+    confirm_destructive: bool = False,
 ) -> Tuple[bool, List[str]]:
     """Execute validated assistant actions in SQLite/Turso. Returns (mutated, action_notes)."""
     if not isinstance(actions, list) or not actions:
@@ -162,12 +202,19 @@ def _execute_bot_actions(
                 _push_undo({"op": "restore_todo", "id": int(tid), "old": old_todo_snap, "label": f"Task #{tid}"})
 
             elif atype == "complete_todo":
-                todo_id = act.get("todo_id")
+                todo_id = _safe_int(act.get("todo_id"))
                 if todo_id is None and act.get("title"):
-                    row_td = c.execute(
-                        "SELECT id FROM todos WHERE status != 'completed' AND title LIKE ? ORDER BY id DESC LIMIT 1",
+                    row_td, is_amb = _resolve_unique_match(
+                        c,
+                        "SELECT id, title, due_date FROM todos WHERE status != 'completed' AND title LIKE ? ORDER BY id DESC LIMIT 5",
                         (f"%{str(act.get('title')).strip()}%",),
-                    ).fetchone()
+                        pending_choices_out,
+                        "todo_id",
+                        lambda r: f"#{r['id']} {r['title']} ({r['due_date']})",
+                        act,
+                    )
+                    if is_amb:
+                        continue
                     if row_td:
                         todo_id = row_td["id"]
                 if todo_id is None:
@@ -185,17 +232,30 @@ def _execute_bot_actions(
                     notes_out.append(f"⚠️ Không tìm thấy task #{todo_id} để hoàn thành.")
 
             elif atype == "delete_todo":
-                todo_id = act.get("todo_id")
+                todo_id = _safe_int(act.get("todo_id"))
                 row_td = None
                 if todo_id is not None:
                     row_td = c.execute("SELECT * FROM todos WHERE id = ?", (int(todo_id),)).fetchone()
                 if not row_td and act.get("title"):
-                    row_td = c.execute(
-                        "SELECT * FROM todos WHERE title LIKE ? ORDER BY id DESC LIMIT 1",
+                    row_td, is_amb = _resolve_unique_match(
+                        c,
+                        "SELECT * FROM todos WHERE title LIKE ? ORDER BY id DESC LIMIT 5",
                         (f"%{str(act.get('title')).strip()}%",),
-                    ).fetchone()
+                        pending_choices_out,
+                        "todo_id",
+                        lambda r: f"#{r['id']} {r['title']} ({r['due_date']})",
+                        act,
+                    )
+                    if is_amb:
+                        continue
                 if not row_td:
                     notes_out.append(f"⚠️ Không tìm thấy task để xóa ({act.get('title') or act.get('todo_id') or ''}).")
+                    continue
+                if confirm_destructive and confirm_queue_out is not None and not act.get("_confirmed"):
+                    confirm_queue_out.append({
+                        "action": {**act, "todo_id": int(row_td["id"]), "_confirmed": True},
+                        "summary": f"Xóa task #{row_td['id']}: {row_td['title']} ({row_td['due_date']})",
+                    })
                     continue
                 snap_td = dict(row_td)
                 c.execute("DELETE FROM todos WHERE id = ?", (int(snap_td["id"]),))
@@ -207,12 +267,19 @@ def _execute_bot_actions(
                     notes_out.append(f"⚠️ Không tìm thấy task #{snap_td['id']} để xóa.")
 
             elif atype == "checkin_habit":
-                habit_id = act.get("habit_id")
+                habit_id = _safe_int(act.get("habit_id"))
                 if habit_id is None and act.get("habit_name"):
-                    hrow = c.execute(
-                        "SELECT id FROM habits WHERE name LIKE ? ORDER BY id ASC LIMIT 1",
+                    hrow, is_amb = _resolve_unique_match(
+                        c,
+                        "SELECT id, name FROM habits WHERE name LIKE ? ORDER BY id ASC LIMIT 5",
                         (f"%{str(act.get('habit_name')).strip()}%",),
-                    ).fetchone()
+                        pending_choices_out,
+                        "habit_id",
+                        lambda r: f"#{r['id']} {r['name']}",
+                        act,
+                    )
+                    if is_amb:
+                        continue
                     if hrow:
                         habit_id = hrow["id"]
                 if habit_id is None:
@@ -228,12 +295,19 @@ def _execute_bot_actions(
                     _push_undo({"op": "uncheck_habit", "id": hid, "date": today_str, "label": f"Thói quen #{hid}"})
 
             elif atype == "uncheck_habit":
-                hid = act.get("habit_id")
+                hid = _safe_int(act.get("habit_id"))
                 if hid is None and act.get("habit_name"):
-                    hrow = c.execute(
-                        "SELECT id FROM habits WHERE name LIKE ? ORDER BY id ASC LIMIT 1",
+                    hrow, is_amb = _resolve_unique_match(
+                        c,
+                        "SELECT id, name FROM habits WHERE name LIKE ? ORDER BY id ASC LIMIT 5",
                         (f"%{str(act.get('habit_name')).strip()}%",),
-                    ).fetchone()
+                        pending_choices_out,
+                        "habit_id",
+                        lambda r: f"#{r['id']} {r['name']}",
+                        act,
+                    )
+                    if is_amb:
+                        continue
                     if hrow:
                         hid = hrow["id"]
                 if hid is None:
@@ -284,7 +358,7 @@ def _execute_bot_actions(
                         "date": date_iso,
                     })
 
-            elif atype == "save_memory":
+            elif atype in ("save_memory", "add_note"):
                 title = str(act.get("title") or "").strip()
                 content = str(act.get("content") or "").strip()
                 if not title or not content:
@@ -528,8 +602,41 @@ def _execute_bot_actions(
                 _push_undo({"op": "restore_transaction", "id": int(target_tx["id"]), "old": old_tx_snap, "label": f"Giao dịch #{target_tx['id']}"})
 
             elif atype == "delete_transaction":
-                raw_tx_id = act.get("tx_id")
-                tx_id = int(str(raw_tx_id).strip()) if (raw_tx_id is not None and str(raw_tx_id).strip().isdigit()) else None
+                raw_tx_id = act.get("tx_id") if act.get("tx_id") is not None else act.get("transaction_id")
+                tx_id = _safe_int(raw_tx_id)
+                target_tx = None
+                if tx_id is not None:
+                    target_tx = c.execute("SELECT * FROM transactions WHERE id = ?", (tx_id,)).fetchone()
+                if not target_tx and act.get("match_description"):
+                    target_tx, is_amb = _resolve_unique_match(
+                        c,
+                        "SELECT * FROM transactions WHERE description LIKE ? ORDER BY id DESC LIMIT 5",
+                        (f"%{str(act.get('match_description')).strip()}%",),
+                        pending_choices_out,
+                        "tx_id",
+                        lambda r: f"#{r['id']} {int(float(r['amount'] or 0)):,}đ ({r['date']})",
+                        act,
+                    )
+                    if is_amb:
+                        continue
+                if not target_tx:
+                    notes_out.append(f"⚠️ Không tìm thấy giao dịch để xóa ({act.get('match_description') or tx_id or ''}).")
+                    continue
+                if confirm_destructive and confirm_queue_out is not None and not act.get("_confirmed"):
+                    confirm_queue_out.append({
+                        "action": {**act, "tx_id": int(target_tx["id"]), "_confirmed": True},
+                        "summary": f"Xóa giao dịch #{target_tx['id']}: {int(float(target_tx['amount'] or 0)):,} VND ({target_tx['date']}) - {target_tx['description']}",
+                    })
+                    continue
+                snap_tx = dict(target_tx)
+                c.execute("DELETE FROM transactions WHERE id = ?", (target_tx["id"],))
+                if c.rowcount > 0:
+                    mutated = True
+                    notes_out.append(f"Đã xóa giao dịch #{target_tx['id']}: {int(float(target_tx['amount'] or 0)):,} VND")
+                    _push_undo({"op": "restore_deleted_transaction", "id": int(target_tx["id"]), "old": snap_tx, "label": snap_tx.get("description") or f"Giao dịch #{target_tx['id']}"})
+
+            elif atype == "split_transaction":
+                tx_id = _safe_int(act.get("tx_id") if act.get("tx_id") is not None else act.get("transaction_id"))
                 target_tx = None
                 if tx_id is not None:
                     target_tx = c.execute("SELECT * FROM transactions WHERE id = ?", (tx_id,)).fetchone()
@@ -538,15 +645,69 @@ def _execute_bot_actions(
                         "SELECT * FROM transactions WHERE description LIKE ? ORDER BY id DESC LIMIT 1",
                         (f"%{str(act.get('match_description')).strip()}%",),
                     ).fetchone()
-                if not target_tx:
-                    notes_out.append(f"⚠️ Không tìm thấy giao dịch để xóa ({act.get('match_description') or tx_id or ''}).")
+                parts = act.get("parts") or act.get("splits") or []
+                if not target_tx or not isinstance(parts, list) or len(parts) < 2:
+                    notes_out.append("⚠️ Không đủ thông tin để tách giao dịch.")
                     continue
-                snap_tx = dict(target_tx)
-                c.execute("DELETE FROM transactions WHERE id = ?", (target_tx["id"],))
-                if c.rowcount > 0:
-                    mutated = True
-                    notes_out.append(f"Đã xóa giao dịch #{target_tx['id']}: {int(float(target_tx['amount'] or 0)):,} VND")
-                    _push_undo({"op": "restore_deleted_transaction", "id": int(target_tx["id"]), "old": snap_tx, "label": snap_tx.get("description") or f"Giao dịch #{target_tx['id']}"})
+                orig_snap = dict(target_tx)
+                first = parts[0]
+                f_amt = float(first.get("amount") or 0)
+                f_cat = str(first.get("category") or target_tx["category"] or "Other").strip()
+                if f_cat not in _tb.VALID_FINANCE_CATEGORIES:
+                    f_cat = str(target_tx["category"] or "Other")
+                f_desc = str(first.get("description") or target_tx["description"] or "").strip()
+                if f_amt <= 0:
+                    continue
+                c.execute(
+                    "UPDATE transactions SET amount = ?, category = ?, description = ?, is_manual_category = 1, updated_at = CURRENT_TIMESTAMP WHERE id = ?",
+                    (f_amt, f_cat, f_desc, target_tx["id"]),
+                )
+                created_split_tx_ids: List[int] = []
+                created_split_debt_ids: List[int] = []
+                summary_parts = [f"{int(f_amt):,}đ ({f_cat})"]
+                for p in parts[1:]:
+                    if not isinstance(p, dict):
+                        continue
+                    p_amt = float(p.get("amount") or 0)
+                    if p_amt <= 0:
+                        continue
+                    p_cat = str(p.get("category") or "Other").strip()
+                    if p_cat not in _tb.VALID_FINANCE_CATEGORIES:
+                        p_cat = "Other"
+                    p_desc = str(p.get("description") or f"{target_tx['description']} (tách)").strip()
+                    p_type = str(p.get("tx_type") or target_tx["type"] or "expense").lower()
+                    if p_type not in ("expense", "income", "transfer"):
+                        p_type = "expense"
+                    created_at_src = str(orig_snap.get("created_at") or f"{orig_snap['date']} 12:00:00")
+                    c.execute(
+                        "INSERT INTO transactions (date, month, week, type, amount, category, description, raw_description, note, ai_confidence, is_manual_category, created_at, updated_at) "
+                        "VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, 1.0, 1, ?, CURRENT_TIMESTAMP)",
+                        (orig_snap["date"], orig_snap["month"], orig_snap.get("week") or "", p_type, p_amt, p_cat, p_desc, p_desc, str(p.get("note") or ""), created_at_src),
+                    )
+                    if c.lastrowid:
+                        created_split_tx_ids.append(int(c.lastrowid))
+                    if p.get("debt_person"):
+                        dp_name = str(p["debt_person"]).strip()
+                        dp_dir = str(p.get("debt_direction") or "owed_to_me").strip().lower()
+                        if dp_dir not in ("owed_to_me", "i_owe"):
+                            dp_dir = "owed_to_me"
+                        c.execute(
+                            "INSERT INTO debts (person, amount, direction, note, due_date, status) VALUES (?, ?, ?, ?, '', 'open')",
+                            (dp_name, p_amt, dp_dir, f"Tách từ GD #{target_tx['id']}"),
+                        )
+                        if c.lastrowid:
+                            created_split_debt_ids.append(int(c.lastrowid))
+                    summary_parts.append(f"{int(p_amt):,}đ ({p_cat})")
+                mutated = True
+                notes_out.append(f"✂️ Đã tách giao dịch #{target_tx['id']}: " + " + ".join(summary_parts))
+                _push_undo({
+                    "op": "restore_split_transaction",
+                    "id": int(target_tx["id"]),
+                    "old": orig_snap,
+                    "new_tx_ids": created_split_tx_ids,
+                    "new_debt_ids": created_split_debt_ids,
+                    "label": f"Tách GD #{target_tx['id']}",
+                })
 
             elif atype == "add_debt":
                 person = str(act.get("person") or "").strip()
@@ -635,12 +796,19 @@ def _execute_bot_actions(
                     _push_undo({"op": "delete_reminder", "id": int(rid), "label": rem_content})
 
             elif atype == "settle_debt":
-                did = act.get("debt_id")
+                did = _safe_int(act.get("debt_id"))
                 if did is None and act.get("person"):
-                    drow = c.execute(
-                        "SELECT id FROM debts WHERE status = 'open' AND person LIKE ? ORDER BY id DESC LIMIT 1",
+                    drow, is_amb = _resolve_unique_match(
+                        c,
+                        "SELECT id, person, amount FROM debts WHERE status = 'open' AND person LIKE ? ORDER BY id DESC LIMIT 5",
                         (f"%{str(act.get('person')).strip()}%",),
-                    ).fetchone()
+                        pending_choices_out,
+                        "debt_id",
+                        lambda r: f"#{r['id']} {r['person']} ({int(float(r['amount'] or 0)):,}đ)",
+                        act,
+                    )
+                    if is_amb:
+                        continue
                     if drow:
                         did = drow["id"]
                 if did is None:
@@ -653,6 +821,260 @@ def _execute_bot_actions(
                     _push_undo({"op": "reopen_debt", "id": int(did), "label": f"Khoản nợ #{int(did)}"})
                 else:
                     notes_out.append(f"⚠️ Không tìm thấy khoản nợ #{int(did)} để tất toán.")
+
+            elif atype == "partial_settle_debt":
+                did = _safe_int(act.get("debt_id"))
+                paid_amt = float(act.get("paid_amount") or act.get("amount") or 0)
+                if paid_amt <= 0:
+                    continue
+                drow = c.execute("SELECT * FROM debts WHERE id = ?", (did,)).fetchone() if did is not None else None
+                if not drow and act.get("person"):
+                    drow = c.execute("SELECT * FROM debts WHERE status = 'open' AND person LIKE ? ORDER BY id DESC LIMIT 1", (f"%{str(act.get('person')).strip()}%",)).fetchone()
+                if not drow:
+                    notes_out.append(f"⚠️ Không tìm thấy khoản nợ để trả bớt ({act.get('person') or did or ''}).")
+                    continue
+                old_d = dict(drow)
+                cur_amt = float(old_d["amount"] or 0)
+                rem_amt = cur_amt - paid_amt
+                if rem_amt <= 1:
+                    c.execute("UPDATE debts SET status = 'settled', settled_at = CURRENT_TIMESTAMP, updated_at = CURRENT_TIMESTAMP WHERE id = ?", (int(old_d["id"]),))
+                    notes_out.append(f"✓ Đã trả đủ & tất toán khoản nợ #{old_d['id']} ({old_d['person']})")
+                else:
+                    add_n = str(act.get("note") or f"Đã trả {int(paid_amt):,}đ").strip()
+                    new_n = (f"{old_d.get('note') or ''} | {add_n}").strip(" |")
+                    c.execute(
+                        "UPDATE debts SET amount = ?, note = ?, updated_at = CURRENT_TIMESTAMP WHERE id = ?",
+                        (rem_amt, new_n, int(old_d["id"])),
+                    )
+                    notes_out.append(f"✓ Đã trả {int(paid_amt):,}đ cho khoản #{old_d['id']} ({old_d['person']}), còn lại {int(rem_amt):,} VND")
+                mutated = True
+                _push_undo({"op": "restore_debt", "id": int(old_d["id"]), "old": old_d, "label": f"Khoản nợ #{old_d['id']}"})
+
+            elif atype == "update_debt":
+                did = _safe_int(act.get("debt_id"))
+                drow = c.execute("SELECT * FROM debts WHERE id = ?", (did,)).fetchone() if did is not None else None
+                if not drow and act.get("person"):
+                    drow = c.execute("SELECT * FROM debts WHERE status = 'open' AND person LIKE ? ORDER BY id DESC LIMIT 1", (f"%{str(act.get('person')).strip()}%",)).fetchone()
+                if not drow:
+                    notes_out.append(f"⚠️ Không tìm thấy khoản nợ để sửa ({act.get('person') or did or ''}).")
+                    continue
+                old_d = dict(drow)
+                n_person = str(act.get("new_person") or act.get("person") or old_d["person"]).strip()
+                n_amt = float(act.get("amount") or old_d["amount"] or 0)
+                n_dir = str(act.get("direction") or old_d["direction"]).strip().lower()
+                if n_dir not in ("owed_to_me", "i_owe"):
+                    n_dir = old_d["direction"]
+                n_due = str(act.get("due_date") if act.get("due_date") is not None else old_d.get("due_date") or "").strip()
+                n_note = str(act.get("note") if act.get("note") is not None else old_d.get("note") or "").strip()
+                c.execute(
+                    "UPDATE debts SET person = ?, amount = ?, direction = ?, due_date = ?, note = ?, updated_at = CURRENT_TIMESTAMP WHERE id = ?",
+                    (n_person, n_amt, n_dir, n_due, n_note, int(old_d["id"])),
+                )
+                mutated = True
+                notes_out.append(f"✓ Đã cập nhật khoản nợ #{old_d['id']}: {n_person} {int(n_amt):,} VND")
+                _push_undo({"op": "restore_debt", "id": int(old_d["id"]), "old": old_d, "label": f"Khoản nợ #{old_d['id']}"})
+
+            elif atype == "delete_debt":
+                did = _safe_int(act.get("debt_id"))
+                drow = c.execute("SELECT * FROM debts WHERE id = ?", (did,)).fetchone() if did is not None else None
+                if not drow and act.get("person"):
+                    drow, is_amb = _resolve_unique_match(
+                        c,
+                        "SELECT * FROM debts WHERE person LIKE ? ORDER BY id DESC LIMIT 5",
+                        (f"%{str(act.get('person')).strip()}%",),
+                        pending_choices_out,
+                        "debt_id",
+                        lambda r: f"#{r['id']} {r['person']} ({int(float(r['amount'] or 0)):,}đ)",
+                        act,
+                    )
+                    if is_amb:
+                        continue
+                if not drow:
+                    notes_out.append("⚠️ Không tìm thấy khoản nợ để xóa.")
+                    continue
+                if confirm_destructive and confirm_queue_out is not None and not act.get("_confirmed"):
+                    confirm_queue_out.append({
+                        "action": {**act, "debt_id": int(drow["id"]), "_confirmed": True},
+                        "summary": f"Xóa khoản nợ #{drow['id']}: {drow['person']} {int(float(drow['amount'] or 0)):,} VND",
+                    })
+                    continue
+                old_d = dict(drow)
+                c.execute("DELETE FROM debts WHERE id = ?", (int(old_d["id"]),))
+                if c.rowcount > 0:
+                    mutated = True
+                    notes_out.append(f"Đã xóa khoản nợ #{old_d['id']} ({old_d['person']})")
+                    _push_undo({"op": "restore_deleted_debt", "id": int(old_d["id"]), "old": old_d, "label": f"Khoản nợ {old_d['person']}"})
+
+            elif atype == "update_calendar_event":
+                ev_id = str(act.get("event_id") or "").strip()
+                row_ev = c.execute("SELECT * FROM calendar_events WHERE id = ?", (ev_id,)).fetchone() if ev_id else None
+                if not row_ev and act.get("title"):
+                    q_title = str(act.get("title")).strip()
+                    q_date = str(act.get("date") or "").strip()
+                    if q_date:
+                        row_ev = c.execute("SELECT * FROM calendar_events WHERE date = ? AND title LIKE ? ORDER BY start_time ASC LIMIT 1", (q_date, f"%{q_title}%")).fetchone()
+                    if not row_ev:
+                        row_ev = c.execute("SELECT * FROM calendar_events WHERE title LIKE ? ORDER BY date DESC LIMIT 1", (f"%{q_title}%",)).fetchone()
+                if not row_ev:
+                    notes_out.append(f"⚠️ Không tìm thấy sự kiện lịch để sửa ({act.get('title') or ev_id}).")
+                    continue
+                old_ev = dict(row_ev)
+                n_title = str(act.get("new_title") or act.get("title") or old_ev["title"]).strip()
+                n_date = str(act.get("new_date") or act.get("date") or old_ev["date"]).strip()[:10]
+                n_st = str(act.get("start_time") or old_ev.get("start_time") or "").strip()[:5]
+                n_en = str(act.get("end_time") or old_ev.get("end_time") or "").strip()[:5]
+                n_loc = str(act.get("location") if act.get("location") is not None else old_ev.get("location") or "").strip()
+                n_desc = str(act.get("description") if act.get("description") is not None else old_ev.get("description") or "").strip()
+                c.execute(
+                    "UPDATE calendar_events SET title = ?, date = ?, start_time = ?, end_time = ?, location = ?, description = ?, updated_at = CURRENT_TIMESTAMP WHERE id = ?",
+                    (n_title, n_date, n_st, n_en, n_loc, n_desc, old_ev["id"]),
+                )
+                mutated = True
+                notes_out.append(f"📅 Đã cập nhật sự kiện: {n_title} ({n_date} {n_st}-{n_en})")
+                _push_undo({"op": "restore_calendar_event", "id": old_ev["id"], "old": old_ev, "label": old_ev["title"]})
+                if gcal_ops_out is not None and old_ev.get("google_event_id"):
+                    gcal_ops_out.append({"op": "update", "google_event_id": old_ev["google_event_id"], "title": n_title, "date": n_date, "start_time": n_st, "end_time": n_en, "location": n_loc, "description": n_desc})
+
+            elif atype == "delete_calendar_event":
+                ev_id = str(act.get("event_id") or "").strip()
+                row_ev = c.execute("SELECT * FROM calendar_events WHERE id = ?", (ev_id,)).fetchone() if ev_id else None
+                if not row_ev and act.get("title"):
+                    q_title = str(act.get("title")).strip()
+                    q_date = str(act.get("date") or "").strip()
+                    if q_date:
+                        row_ev = c.execute("SELECT * FROM calendar_events WHERE date = ? AND title LIKE ? LIMIT 1", (q_date, f"%{q_title}%")).fetchone()
+                    if not row_ev:
+                        row_ev = c.execute("SELECT * FROM calendar_events WHERE title LIKE ? ORDER BY date DESC LIMIT 1", (f"%{q_title}%",)).fetchone()
+                if not row_ev:
+                    notes_out.append(f"⚠️ Không tìm thấy sự kiện lịch để xóa ({act.get('title') or ev_id}).")
+                    continue
+                if confirm_destructive and confirm_queue_out is not None and not act.get("_confirmed"):
+                    confirm_queue_out.append({
+                        "action": {**act, "event_id": row_ev["id"], "_confirmed": True},
+                        "summary": f"Xóa sự kiện lịch: {row_ev['title']} ({row_ev['date']} {row_ev['start_time']})",
+                    })
+                    continue
+                old_ev = dict(row_ev)
+                c.execute("DELETE FROM calendar_events WHERE id = ?", (old_ev["id"],))
+                if c.rowcount > 0:
+                    mutated = True
+                    notes_out.append(f"🗑️ Đã xóa sự kiện: {old_ev['title']} ({old_ev['date']})")
+                    _push_undo({"op": "restore_deleted_calendar_event", "id": old_ev["id"], "old": old_ev, "label": old_ev["title"]})
+                    if gcal_ops_out is not None and old_ev.get("google_event_id"):
+                        gcal_ops_out.append({"op": "delete", "google_event_id": old_ev["google_event_id"]})
+
+            elif atype == "update_exam":
+                ex_id = _safe_int(act.get("exam_id"))
+                row_ex = c.execute("SELECT * FROM hust_exams WHERE id = ?", (ex_id,)).fetchone() if ex_id is not None else None
+                if not row_ex and (act.get("course_name") or act.get("course_code")):
+                    q = str(act.get("course_name") or act.get("course_code")).strip()
+                    row_ex = c.execute("SELECT * FROM hust_exams WHERE course_name LIKE ? OR course_code LIKE ? ORDER BY id DESC LIMIT 1", (f"%{q}%", f"%{q}%")).fetchone()
+                if not row_ex:
+                    notes_out.append("⚠️ Không tìm thấy lịch thi HUST để cập nhật.")
+                    continue
+                old_ex = dict(row_ex)
+                n_date = str(act.get("date") or old_ex.get("date") or "").strip()[:10]
+                n_st = str(act.get("start_time") or old_ex.get("start_time") or "").strip()[:5]
+                n_en = str(act.get("end_time") or old_ex.get("end_time") or "").strip()[:5]
+                n_loc = str(act.get("location") if act.get("location") is not None else old_ex.get("location") or "").strip()
+                n_top = str(act.get("topics") if act.get("topics") is not None else old_ex.get("topics") or "").strip()
+                c.execute(
+                    "UPDATE hust_exams SET date = ?, start_time = ?, end_time = ?, location = ?, topics = ?, updated_at = CURRENT_TIMESTAMP WHERE id = ?",
+                    (n_date, n_st, n_en, n_loc, n_top, int(old_ex["id"])),
+                )
+                mutated = True
+                notes_out.append(f"🎓 Đã cập nhật lịch thi {old_ex['course_name']}: {n_date} {n_st} • Phòng {n_loc or 'chưa rõ'}")
+                _push_undo({"op": "restore_exam", "id": int(old_ex["id"]), "old": old_ex, "label": old_ex["course_name"]})
+
+            elif atype == "delete_exam":
+                ex_id = _safe_int(act.get("exam_id"))
+                row_ex = c.execute("SELECT * FROM hust_exams WHERE id = ?", (ex_id,)).fetchone() if ex_id is not None else None
+                if not row_ex and act.get("course_name"):
+                    row_ex = c.execute("SELECT * FROM hust_exams WHERE course_name LIKE ? ORDER BY id DESC LIMIT 1", (f"%{str(act.get('course_name')).strip()}%",)).fetchone()
+                if not row_ex:
+                    notes_out.append("⚠️ Không tìm thấy lịch thi HUST để xóa.")
+                    continue
+                if confirm_destructive and confirm_queue_out is not None and not act.get("_confirmed"):
+                    confirm_queue_out.append({
+                        "action": {**act, "exam_id": int(row_ex["id"]), "_confirmed": True},
+                        "summary": f"Xóa lịch thi: {row_ex['course_name']} ({row_ex['date']})",
+                    })
+                    continue
+                old_ex = dict(row_ex)
+                c.execute("DELETE FROM hust_exams WHERE id = ?", (int(old_ex["id"]),))
+                if c.rowcount > 0:
+                    mutated = True
+                    notes_out.append(f"🗑️ Đã xóa lịch thi: {old_ex['course_name']}")
+                    _push_undo({"op": "restore_deleted_exam", "id": int(old_ex["id"]), "old": old_ex, "label": old_ex["course_name"]})
+
+            elif atype == "update_note":
+                nid = _safe_int(act.get("note_id"))
+                row_n = c.execute("SELECT * FROM notes WHERE id = ?", (nid,)).fetchone() if nid is not None else None
+                if not row_n and act.get("title"):
+                    row_n = c.execute("SELECT * FROM notes WHERE title LIKE ? ORDER BY id DESC LIMIT 1", (f"%{str(act.get('title')).strip()}%",)).fetchone()
+                if not row_n:
+                    notes_out.append("⚠️ Không tìm thấy ghi chú để sửa.")
+                    continue
+                old_n = dict(row_n)
+                n_title = str(act.get("new_title") or old_n["title"]).strip()
+                n_content = str(act.get("content") if act.get("content") is not None else old_n.get("content") or "").strip()
+                n_cat = str(act.get("category") or old_n.get("category") or "Personal").strip()
+                c.execute(
+                    "UPDATE notes SET title = ?, content = ?, category = ?, updated_at = CURRENT_TIMESTAMP WHERE id = ?",
+                    (n_title, n_content, n_cat, int(old_n["id"])),
+                )
+                mutated = True
+                notes_out.append(f"📝 Đã cập nhật ghi chú #{old_n['id']}: {n_title}")
+                _push_undo({"op": "restore_note", "id": int(old_n["id"]), "old": old_n, "label": old_n["title"]})
+
+            elif atype == "delete_note":
+                nid = _safe_int(act.get("note_id"))
+                row_n = c.execute("SELECT * FROM notes WHERE id = ?", (nid,)).fetchone() if nid is not None else None
+                if not row_n and act.get("title"):
+                    row_n = c.execute("SELECT * FROM notes WHERE title LIKE ? ORDER BY id DESC LIMIT 1", (f"%{str(act.get('title')).strip()}%",)).fetchone()
+                if not row_n:
+                    notes_out.append("⚠️ Không tìm thấy ghi chú để xóa.")
+                    continue
+                if confirm_destructive and confirm_queue_out is not None and not act.get("_confirmed"):
+                    confirm_queue_out.append({
+                        "action": {**act, "note_id": int(row_n["id"]), "_confirmed": True},
+                        "summary": f"Xóa ghi chú #{row_n['id']}: {row_n['title']}",
+                    })
+                    continue
+                old_n = dict(row_n)
+                c.execute("DELETE FROM notes WHERE id = ?", (int(old_n["id"]),))
+                if c.rowcount > 0:
+                    mutated = True
+                    notes_out.append(f"🗑️ Đã xóa ghi chú: {old_n['title']}")
+                    _push_undo({"op": "restore_deleted_note", "id": int(old_n["id"]), "old": old_n, "label": old_n["title"]})
+
+            elif atype == "log_health":
+                d_raw = str(act.get("date") or today_str).strip() or today_str
+                d_iso, _, _ = _tb.parse_vietnamese_date(d_raw)
+                ex_h = c.execute("SELECT * FROM health_metrics WHERE date = ?", (d_iso,)).fetchone()
+                cur_h = dict(ex_h) if ex_h else {}
+                steps_v = int(float(act["steps"])) if act.get("steps") is not None else int(cur_h.get("steps") or 0)
+                sleep_v = int(float(act["sleep_minutes"])) if act.get("sleep_minutes") is not None else int(cur_h.get("sleep_minutes") or 0)
+                bed_v = str(act.get("bed_time") or cur_h.get("bed_time") or "").strip()
+                wake_v = str(act.get("wake_time") or cur_h.get("wake_time") or "").strip()
+                rhr_v = int(float(act["resting_hr"])) if act.get("resting_hr") is not None else int(cur_h.get("resting_hr") or 0)
+                cal_v = float(act["active_calories"]) if act.get("active_calories") is not None else float(cur_h.get("active_calories") or 0)
+                dist_v = float(act["distance_km"]) if act.get("distance_km") is not None else float(cur_h.get("distance_km") or 0)
+                work_v = int(float(act["workout_minutes"])) if act.get("workout_minutes") is not None else int(cur_h.get("workout_minutes") or 0)
+                water_v = int(float(act["water_ml"])) if act.get("water_ml") is not None else int(cur_h.get("water_ml") or 0)
+                if ex_h:
+                    c.execute(
+                        "UPDATE health_metrics SET steps=?, sleep_minutes=?, bed_time=?, wake_time=?, resting_hr=?, active_calories=?, distance_km=?, workout_minutes=?, water_ml=?, updated_at=CURRENT_TIMESTAMP WHERE date=?",
+                        (steps_v, sleep_v, bed_v, wake_v, rhr_v, cal_v, dist_v, work_v, water_v, d_iso),
+                    )
+                else:
+                    c.execute(
+                        "INSERT INTO health_metrics (date, steps, sleep_minutes, bed_time, wake_time, resting_hr, active_calories, distance_km, workout_minutes, water_ml, source) "
+                        "VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'telegram')",
+                        (d_iso, steps_v, sleep_v, bed_v, wake_v, rhr_v, cal_v, dist_v, work_v, water_v),
+                    )
+                mutated = True
+                notes_out.append(f"❤️ Đã cập nhật chỉ số sức khỏe ({d_iso}): {steps_v:,} bước, {sleep_v}p ngủ, {dist_v} km, {water_v} ml nước")
 
         if mutated:
             conn.commit()
@@ -729,6 +1151,73 @@ def execute_undo_ops(undo_ops: List[Dict[str, Any]]) -> str:
             elif op == "reopen_debt" and oid is not None:
                 conn.execute("UPDATE debts SET status = 'open', settled_at = NULL, updated_at = CURRENT_TIMESTAMP WHERE id = ?", (int(oid),))
                 reverted.append(f"Đã mở lại: {lbl}")
+            elif op == "restore_debt" and oid is not None and isinstance(item.get("old"), dict):
+                old = item["old"]
+                conn.execute(
+                    "UPDATE debts SET person = ?, amount = ?, direction = ?, due_date = ?, note = ?, status = ?, settled_at = ?, updated_at = CURRENT_TIMESTAMP WHERE id = ?",
+                    (old.get("person"), old.get("amount"), old.get("direction") or "owed_to_me", old.get("due_date") or "", old.get("note") or "", old.get("status") or "open", old.get("settled_at"), int(oid)),
+                )
+                reverted.append(f"Đã khôi phục: {lbl}")
+            elif op == "restore_deleted_debt" and isinstance(item.get("old"), dict):
+                old = item["old"]
+                conn.execute(
+                    "INSERT OR IGNORE INTO debts (id, person, amount, direction, note, due_date, status, settled_at, updated_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, CURRENT_TIMESTAMP)",
+                    (old.get("id"), old.get("person"), old.get("amount"), old.get("direction") or "owed_to_me", old.get("note") or "", old.get("due_date") or "", old.get("status") or "open", old.get("settled_at")),
+                )
+                reverted.append(f"Đã khôi phục: {lbl}")
+            elif op == "restore_split_transaction" and oid is not None and isinstance(item.get("old"), dict):
+                old = item["old"]
+                conn.execute(
+                    "UPDATE transactions SET amount = ?, category = ?, description = ?, type = ?, updated_at = CURRENT_TIMESTAMP WHERE id = ?",
+                    (old.get("amount"), old.get("category"), old.get("description"), old.get("type"), int(oid)),
+                )
+                for ntx_id in (item.get("new_tx_ids") or []):
+                    conn.execute("DELETE FROM transactions WHERE id = ?", (int(ntx_id),))
+                for nd_id in (item.get("new_debt_ids") or []):
+                    conn.execute("DELETE FROM debts WHERE id = ?", (int(nd_id),))
+                reverted.append(f"Đã hoàn tác tách giao dịch #{oid}")
+            elif op == "restore_calendar_event" and oid is not None and isinstance(item.get("old"), dict):
+                old = item["old"]
+                conn.execute(
+                    "UPDATE calendar_events SET title = ?, date = ?, start_time = ?, end_time = ?, location = ?, description = ?, updated_at = CURRENT_TIMESTAMP WHERE id = ?",
+                    (old.get("title"), old.get("date"), old.get("start_time") or "", old.get("end_time") or "", old.get("location") or "", old.get("description") or "", str(oid)),
+                )
+                reverted.append(f"Đã khôi phục lịch: {lbl}")
+            elif op == "restore_deleted_calendar_event" and isinstance(item.get("old"), dict):
+                old = item["old"]
+                conn.execute(
+                    "INSERT OR IGNORE INTO calendar_events (id, google_event_id, date, start_time, end_time, all_day, title, location, description, synced_to_google, updated_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, CURRENT_TIMESTAMP)",
+                    (old.get("id"), old.get("google_event_id") or "", old.get("date"), old.get("start_time") or "", old.get("end_time") or "", int(old.get("all_day") or 0), old.get("title"), old.get("location") or "", old.get("description") or "", int(old.get("synced_to_google") or 0)),
+                )
+                reverted.append(f"Đã khôi phục lịch: {lbl}")
+            elif op == "restore_exam" and oid is not None and isinstance(item.get("old"), dict):
+                old = item["old"]
+                conn.execute(
+                    "UPDATE hust_exams SET date = ?, start_time = ?, end_time = ?, location = ?, topics = ?, updated_at = CURRENT_TIMESTAMP WHERE id = ?",
+                    (old.get("date") or "", old.get("start_time") or "", old.get("end_time") or "", old.get("location") or "", old.get("topics") or "", int(oid)),
+                )
+                reverted.append(f"Đã khôi phục lịch thi: {lbl}")
+            elif op == "restore_deleted_exam" and isinstance(item.get("old"), dict):
+                old = item["old"]
+                conn.execute(
+                    "INSERT OR IGNORE INTO hust_exams (id, course_code, course_name, exam_type, date, start_time, end_time, location, topics, notes, source) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
+                    (old.get("id"), old.get("course_code") or "", old.get("course_name"), old.get("exam_type") or "midterm", old.get("date") or "", old.get("start_time") or "", old.get("end_time") or "", old.get("location") or "", old.get("topics") or "", old.get("notes") or "", old.get("source") or "telegram"),
+                )
+                reverted.append(f"Đã khôi phục lịch thi: {lbl}")
+            elif op == "restore_note" and oid is not None and isinstance(item.get("old"), dict):
+                old = item["old"]
+                conn.execute(
+                    "UPDATE notes SET title = ?, content = ?, category = ?, updated_at = CURRENT_TIMESTAMP WHERE id = ?",
+                    (old.get("title"), old.get("content") or "", old.get("category") or "Personal", int(oid)),
+                )
+                reverted.append(f"Đã khôi phục ghi chú: {lbl}")
+            elif op == "restore_deleted_note" and isinstance(item.get("old"), dict):
+                old = item["old"]
+                conn.execute(
+                    "INSERT OR IGNORE INTO notes (id, title, content, category, is_pinned, color, updated_at) VALUES (?, ?, ?, ?, ?, ?, CURRENT_TIMESTAMP)",
+                    (old.get("id"), old.get("title"), old.get("content") or "", old.get("category") or "Personal", int(old.get("is_pinned") or 0), old.get("color") or "#FFF9F6"),
+                )
+                reverted.append(f"Đã khôi phục ghi chú: {lbl}")
         conn.commit()
     finally:
         conn.close()

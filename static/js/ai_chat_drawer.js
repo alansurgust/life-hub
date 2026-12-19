@@ -65,7 +65,34 @@
     });
   }
 
-  function _appendBubble(role, text, mutated = false, canUndo = false) {
+  async function _triggerAiAction(kind, token, choiceId, containerEl) {
+    const btns = containerEl ? Array.from(containerEl.querySelectorAll('button')) : [];
+    btns.forEach((b) => { b.disabled = true; b.classList.add('opacity-50'); });
+    try {
+      const res = await fetch('/api/ai/action', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ kind, token, choice_id: choiceId || null }),
+      });
+      const data = await res.json().catch(() => ({}));
+      if (!res.ok) throw new Error(data.detail || `HTTP ${res.status}`);
+      if (containerEl) containerEl.remove();
+      _appendBubble(
+        'assistant',
+        data.reply || 'Đã xử lý.',
+        Boolean(data.mutated),
+        Boolean(data.can_undo)
+      );
+      if (data.mutated && typeof reloadActiveTabData === 'function') {
+        reloadActiveTabData(true);
+      }
+    } catch (err) {
+      btns.forEach((b) => { b.disabled = false; b.classList.remove('opacity-50'); });
+      _appendBubble('assistant', `Không thể thực hiện thao tác: ${err.message}`, false);
+    }
+  }
+
+  function _appendBubble(role, text, mutated = false, canUndo = false, opts = null) {
     const box = document.getElementById('aiChatMessages');
     if (!box) return;
     const placeholder = box.querySelector('[data-ai-welcome="true"]');
@@ -74,6 +101,7 @@
       box.innerHTML = '';
     }
 
+    const extra = opts && typeof opts === 'object' ? opts : {};
     const row = document.createElement('div');
     row.className = `ai-msg-row flex flex-col ${role === 'user' ? 'items-end' : 'items-start'} gap-1`;
 
@@ -86,6 +114,79 @@
       bubble.innerHTML = _renderRichText(text || '');
     }
     row.appendChild(bubble);
+
+    if (role === 'assistant' && extra.pendingConfirmToken) {
+      const card = document.createElement('div');
+      card.className = 'max-w-[90%] flex flex-col gap-1.5 bg-[#FFF8F1] border border-[#E7A366]/70 rounded-xl px-2.5 py-2';
+      if (Array.isArray(extra.confirmSummaries) && extra.confirmSummaries.length) {
+        const list = document.createElement('div');
+        list.className = 'text-[11px] font-medium text-[#7A3B0C] space-y-0.5';
+        extra.confirmSummaries.forEach((s) => {
+          const item = document.createElement('div');
+          item.textContent = `• ${s}`;
+          list.appendChild(item);
+        });
+        card.appendChild(list);
+      }
+      const btnRow = document.createElement('div');
+      btnRow.className = 'flex items-center gap-1.5 flex-wrap';
+      const okBtn = document.createElement('button');
+      okBtn.type = 'button';
+      okBtn.className = 'text-[11px] font-bold px-2.5 py-1 rounded-lg bg-[#2E7D32] text-white hover:bg-[#256628] transition cursor-pointer';
+      okBtn.textContent = '✅ Xác nhận';
+      okBtn.onclick = () => _triggerAiAction('confirmop', extra.pendingConfirmToken, null, card);
+      const cancelBtn = document.createElement('button');
+      cancelBtn.type = 'button';
+      cancelBtn.className = 'text-[11px] font-bold px-2.5 py-1 rounded-lg bg-[#E8E6DF] text-[#352116] hover:bg-[#DCD9CF] transition cursor-pointer';
+      cancelBtn.textContent = '❌ Hủy';
+      cancelBtn.onclick = () => _triggerAiAction('cancelop', extra.pendingConfirmToken, null, card);
+      btnRow.appendChild(okBtn);
+      btnRow.appendChild(cancelBtn);
+      card.appendChild(btnRow);
+      row.appendChild(card);
+    }
+
+    if (role === 'assistant' && extra.pendingChoiceToken && Array.isArray(extra.choices) && extra.choices.length) {
+      const card = document.createElement('div');
+      card.className = 'max-w-[90%] flex items-center gap-1.5 flex-wrap pt-0.5';
+      extra.choices.forEach((c) => {
+        const pill = document.createElement('button');
+        pill.type = 'button';
+        pill.className = 'text-[11px] font-semibold px-2.5 py-1 rounded-xl bg-white border border-[#BABDB2] text-[#352116] hover:border-[#352116] hover:bg-[#F4F3EF] transition cursor-pointer';
+        pill.textContent = String(c.label || c.id || '');
+        pill.onclick = () => _triggerAiAction('disambig', extra.pendingChoiceToken, String(c.id || ''), card);
+        card.appendChild(pill);
+      });
+      row.appendChild(card);
+    }
+
+    if (role === 'assistant' && extra.pendingOcrToken) {
+      const card = document.createElement('div');
+      card.className = 'max-w-[90%] flex items-center gap-1.5 flex-wrap pt-0.5';
+      const saveBtn = document.createElement('button');
+      saveBtn.type = 'button';
+      saveBtn.className = 'text-[11px] font-bold px-2.5 py-1 rounded-lg bg-[#2E7D32] text-white hover:bg-[#256628] transition cursor-pointer';
+      saveBtn.textContent = '✅ Lưu 1 khoản';
+      saveBtn.onclick = () => _triggerAiAction('ocrsave', extra.pendingOcrToken, null, card);
+      card.appendChild(saveBtn);
+
+      if (Array.isArray(extra.ocrItems) && extra.ocrItems.length >= 2) {
+        const splitBtn = document.createElement('button');
+        splitBtn.type = 'button';
+        splitBtn.className = 'text-[11px] font-bold px-2.5 py-1 rounded-lg bg-[#FFF0E9] text-[#D05D0A] border border-[#E7A366] hover:bg-[#FDE2D2] transition cursor-pointer';
+        splitBtn.textContent = `✂️ Tách ${extra.ocrItems.length} mục`;
+        splitBtn.onclick = () => _triggerAiAction('ocrsplit', extra.pendingOcrToken, null, card);
+        card.appendChild(splitBtn);
+      }
+
+      const skipBtn = document.createElement('button');
+      skipBtn.type = 'button';
+      skipBtn.className = 'text-[11px] font-bold px-2.5 py-1 rounded-lg bg-[#E8E6DF] text-[#352116] hover:bg-[#DCD9CF] transition cursor-pointer';
+      skipBtn.textContent = '❌ Bỏ qua';
+      skipBtn.onclick = () => _triggerAiAction('ocrcancel', extra.pendingOcrToken, null, card);
+      card.appendChild(skipBtn);
+      row.appendChild(card);
+    }
 
     if (role === 'assistant' && mutated) {
       const metaRow = document.createElement('div');
@@ -348,7 +449,18 @@
       if (!res.ok) {
         throw new Error(data.detail || `HTTP ${res.status}`);
       }
-      _appendBubble('assistant', data.reply || 'Đã xử lý.', Boolean(data.mutated), Boolean(data.can_undo));
+      _appendBubble(
+        'assistant',
+        data.reply || 'Đã xử lý.',
+        Boolean(data.mutated),
+        Boolean(data.can_undo),
+        {
+          pendingConfirmToken: data.pending_confirm_token || null,
+          confirmSummaries: data.confirm_summaries || [],
+          pendingChoiceToken: data.pending_choice_token || null,
+          choices: data.choices || [],
+        }
+      );
       if (data.mutated && typeof reloadActiveTabData === 'function') {
         reloadActiveTabData(true);
       }
@@ -359,6 +471,60 @@
       _sending = false;
       if (sendBtn) sendBtn.disabled = false;
       inp.focus();
+    }
+  };
+
+  window.uploadAiChatFile = async function (inputEl) {
+    const file = inputEl && inputEl.files && inputEl.files[0];
+    if (!file || _sending) return;
+    inputEl.value = '';
+
+    const inp = document.getElementById('aiChatInput');
+    const sendBtn = document.getElementById('aiChatSendBtn');
+    const uploadBtn = document.getElementById('aiChatUploadBtn');
+    const caption = (inp?.value || '').trim();
+    if (caption && inp) {
+      inp.value = '';
+      inp.style.height = 'auto';
+    }
+
+    _appendBubble('user', caption ? `📎 ${file.name}\n${caption}` : `📎 ${file.name}`, false);
+    const typingEl = _appendTyping();
+    _sending = true;
+    if (sendBtn) sendBtn.disabled = true;
+    if (uploadBtn) uploadBtn.disabled = true;
+
+    try {
+      const formData = new FormData();
+      formData.append('file', file);
+      if (caption) formData.append('caption', caption);
+      const res = await fetch('/api/ai/chat/upload', { method: 'POST', body: formData });
+      const data = await res.json().catch(() => ({}));
+      if (typingEl) typingEl.remove();
+      if (!res.ok) {
+        throw new Error(data.detail || `HTTP ${res.status}`);
+      }
+      _appendBubble(
+        'assistant',
+        data.reply || 'Đã xử lý tệp.',
+        Boolean(data.mutated),
+        Boolean(data.can_undo),
+        {
+          pendingOcrToken: data.pending_ocr_token || null,
+          ocrItems: data.ocr_items || [],
+        }
+      );
+      if (data.mutated && typeof reloadActiveTabData === 'function') {
+        reloadActiveTabData(true);
+      }
+    } catch (err) {
+      if (typingEl) typingEl.remove();
+      _appendBubble('assistant', `Không thể tải tệp lên: ${err.message}`, false);
+    } finally {
+      _sending = false;
+      if (sendBtn) sendBtn.disabled = false;
+      if (uploadBtn) uploadBtn.disabled = false;
+      if (inp) inp.focus();
     }
   };
 

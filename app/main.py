@@ -2247,7 +2247,7 @@ async def post_web_ai_chat(payload: WebAiChatRequest):
         raise HTTPException(status_code=400, detail="Message is too long")
 
     from app.ai.places_search import is_place_search_query, search_and_format_places_for_telegram
-    from app.ai.telegram_bot import _handle_ai_message, _append_chat_history, _LAST_UNDO_BY_CHAT
+    from app.ai.telegram_bot import _handle_ai_message, _append_chat_history, _LAST_UNDO_BY_CHAT, _LAST_INTERACTION_META
 
     if is_place_search_query(text):
         reply = await search_and_format_places_for_telegram(text)
@@ -2255,6 +2255,7 @@ async def post_web_ai_chat(payload: WebAiChatRequest):
         return {"reply": reply, "mutated": False, "can_undo": False, "created_expenses": [], "created_todos": []}
 
     reply, mutated, created_expenses, created_todos = await _handle_ai_message(WEB_AI_CHAT_ID, text)
+    meta = _LAST_INTERACTION_META.get(WEB_AI_CHAT_ID) or {}
     if mutated:
         sync_manager.broadcast({
             "event": "data_changed",
@@ -2268,7 +2269,198 @@ async def post_web_ai_chat(payload: WebAiChatRequest):
         "can_undo": bool(_LAST_UNDO_BY_CHAT.get(WEB_AI_CHAT_ID)),
         "created_expenses": created_expenses or [],
         "created_todos": created_todos or [],
+        "pending_confirm_token": meta.get("pending_confirm_token") or "",
+        "confirm_summaries": meta.get("confirm_summaries") or [],
+        "pending_choice_token": meta.get("pending_choice_token") or "",
+        "choices": meta.get("choices") or [],
     }
+
+
+@app.post("/api/ai/action")
+async def post_web_ai_action(payload: Dict[str, Any]):
+    from app.ai.telegram_bot import (
+        _PENDING_CONFIRM_OPS,
+        _PENDING_DISAMBIG,
+        _PENDING_OCR_TX,
+        _LAST_UNDO_BY_CHAT,
+        _PENDING_UNDO,
+        _pop_pending_action_db,
+        _save_pending_action_db,
+        VALID_FINANCE_CATEGORIES,
+    )
+    from app.ai.telegram_actions import _execute_bot_actions
+
+    kind = str(payload.get("kind") or "").strip().lower()
+    tok = str(payload.get("token") or "").strip()
+    if not tok:
+        raise HTTPException(status_code=400, detail="Missing action token")
+
+    mutated = False
+    reply = ""
+    if kind in ("confirmop", "cancelop"):
+        cf = _PENDING_CONFIRM_OPS.pop(tok, None) or await asyncio.to_thread(_pop_pending_action_db, tok, "confirm_ops")
+        if kind == "cancelop":
+            return {"ok": True, "mutated": False, "reply": "❌ Đã hủy thao tác xóa."}
+        if not cf:
+            return {"ok": False, "mutated": False, "reply": "Phiên xác nhận đã hết hạn."}
+        u_ops: List[Dict[str, Any]] = []
+        mutated, notes = await asyncio.to_thread(
+            lambda: _execute_bot_actions(cf.get("actions") or [], undo_ops_out=u_ops, chat_id=WEB_AI_CHAT_ID, confirm_destructive=False)
+        )
+        if u_ops:
+            import secrets as _sec_w
+            ut = _sec_w.token_hex(5)
+            _LAST_UNDO_BY_CHAT[WEB_AI_CHAT_ID] = ut
+            _PENDING_UNDO[ut] = u_ops
+            _save_pending_action_db(ut, "undo_ops", WEB_AI_CHAT_ID, {"ops": u_ops}, ttl_sec=1800.0)
+        reply = "✅ Đã xác nhận & thực hiện:\n• " + "\n• ".join(notes) if notes else "✅ Đã thực hiện."
+    elif kind == "disambig":
+        chosen_id = str(payload.get("choice_id") or "").strip()
+        ch = _PENDING_DISAMBIG.pop(tok, None) or await asyncio.to_thread(_pop_pending_action_db, tok, "disambig")
+        if not ch:
+            return {"ok": False, "mutated": False, "reply": "Phiên chọn đã hết hạn."}
+        act = dict(ch.get("action") or {})
+        id_field = str(ch.get("id_field") or "id")
+        act[id_field] = int(chosen_id) if chosen_id.lstrip("-").isdigit() else chosen_id
+        act["_disambiguated"] = True
+        u_ops = []
+        mutated, notes = await asyncio.to_thread(
+            lambda: _execute_bot_actions([act], undo_ops_out=u_ops, chat_id=WEB_AI_CHAT_ID, confirm_destructive=False)
+        )
+        reply = "\n".join(notes) or "✅ Đã thực hiện."
+    elif kind in ("ocrsave", "ocrsplit", "ocrcancel"):
+        item = _PENDING_OCR_TX.pop(tok, None) or await asyncio.to_thread(_pop_pending_action_db, tok, "ocr_tx")
+        if kind == "ocrcancel":
+            return {"ok": True, "mutated": False, "reply": "❌ Đã bỏ qua ảnh hóa đơn."}
+        if not item:
+            return {"ok": False, "mutated": False, "reply": "Phiên hóa đơn đã hết hạn."}
+        date_iso = item["date_iso"]
+        created_vn = f"{date_iso} {get_vn_now().strftime('%H:%M:%S')}"
+        sub_items = item.get("items") or []
+        def _save_ocr():
+            conn = get_db_connection()
+            try:
+                c = conn.cursor()
+                out_lines = []
+                if kind == "ocrsplit" and len(sub_items) >= 2:
+                    for si in sub_items:
+                        sa = float(si.get("amount") or 0)
+                        if sa <= 0:
+                            continue
+                        sc = str(si.get("category") or item["cat"]).strip()
+                        if sc not in VALID_FINANCE_CATEGORIES:
+                            sc = item["cat"]
+                        sd = str(si.get("description") or item["desc"]).strip()
+                        c.execute(
+                            "INSERT INTO transactions (date, month, week, type, amount, category, description, raw_description, ai_confidence, is_manual_category, created_at, updated_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, 0.9, 1, ?, CURRENT_TIMESTAMP)",
+                            (date_iso, item["month_iso"], item["week_iso"], item["tx_type"], sa, sc, sd, f"[WebOCR-Split] {sd}", created_vn),
+                        )
+                        out_lines.append(f"• {sd}: {int(sa):,} VND ({sc})")
+                else:
+                    c.execute(
+                        "INSERT INTO transactions (date, month, week, type, amount, category, description, raw_description, ai_confidence, is_manual_category, created_at, updated_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, 0.9, 0, ?, CURRENT_TIMESTAMP)",
+                        (date_iso, item["month_iso"], item["week_iso"], item["tx_type"], item["amt"], item["cat"], item["desc"], f"[WebOCR] {item['desc']}", created_vn),
+                    )
+                    out_lines.append(f"• {item['desc']}: {int(item['amt']):,} VND ({item['cat']}, {date_iso})")
+                conn.commit()
+                return out_lines
+            finally:
+                conn.close()
+        saved_lines = await asyncio.to_thread(_save_ocr)
+        mutated = True
+        reply = "✅ Đã lưu giao dịch OCR:\n" + "\n".join(saved_lines)
+    else:
+        raise HTTPException(status_code=400, detail="Unsupported action kind")
+
+    if mutated:
+        cache_invalidate("stats:")
+        sync_manager.broadcast({"event": "data_changed", "tab": "all", "action": "ai_action", "timestamp": datetime.datetime.now().isoformat()})
+    return {"ok": True, "mutated": bool(mutated), "reply": reply, "can_undo": bool(_LAST_UNDO_BY_CHAT.get(WEB_AI_CHAT_ID))}
+
+
+@app.post("/api/ai/chat/upload")
+async def post_web_ai_chat_upload(
+    file: UploadFile = File(...),
+    caption: str = Form(""),
+):
+    from app.ai.telegram_bot import (
+        _extract_receipt_from_photo,
+        _analyze_general_photo,
+        _append_chat_history,
+        _save_pending_action_db,
+        _handle_ai_message,
+        _LAST_UNDO_BY_CHAT,
+        _PENDING_OCR_TX,
+        VALID_FINANCE_CATEGORIES,
+        parse_vietnamese_date,
+    )
+    raw = await file.read()
+    if not raw:
+        raise HTTPException(status_code=400, detail="Empty upload")
+    if len(raw) > 10 * 1024 * 1024:
+        raise HTTPException(status_code=400, detail="File exceeds 10MB")
+
+    fname = (file.filename or "upload").strip()
+    ctype = (file.content_type or "").lower()
+    ext = (os.path.splitext(fname)[1] or "").lower()
+    cap = (caption or "").strip()
+
+    if ctype.startswith("image/") or ext in (".jpg", ".jpeg", ".png", ".webp"):
+        mime = ctype if ctype.startswith("image/") else ("image/png" if ext == ".png" else "image/jpeg")
+        if cap:
+            ans = await _analyze_general_photo("", cap, img_bytes=raw, img_mime=mime)
+            await asyncio.to_thread(_append_chat_history, WEB_AI_CHAT_ID, f"[Ảnh] {cap}", ans[:1200])
+            return {"reply": ans, "mutated": False}
+        parsed, err = await _extract_receipt_from_photo("", img_bytes=raw, img_mime=mime)
+        if err or not parsed:
+            ans = await _analyze_general_photo("", cap, img_bytes=raw, img_mime=mime)
+            await asyncio.to_thread(_append_chat_history, WEB_AI_CHAT_ID, f"[Ảnh {fname}]", ans[:1200])
+            return {"reply": ans, "mutated": False}
+        amt = float(parsed.get("amount") or 0)
+        cat = str(parsed.get("category") or "Other").strip()
+        if cat not in VALID_FINANCE_CATEGORIES:
+            cat = "Other"
+        tx_type = str(parsed.get("tx_type") or VALID_FINANCE_CATEGORIES.get(cat, "expense")).lower()
+        if tx_type not in ("expense", "income"):
+            tx_type = "expense"
+        date_iso, month_iso, week_iso = parse_vietnamese_date(str(parsed.get("date") or get_vn_now().strftime("%Y-%m-%d")))
+        desc = str(parsed.get("description") or cat).strip()
+        sub_items = parsed.get("items") if isinstance(parsed.get("items"), list) else []
+        import secrets as _sec_wu
+        pid = _sec_wu.token_hex(6)
+        ocr_payload = {
+            "date_iso": date_iso, "month_iso": month_iso, "week_iso": week_iso,
+            "tx_type": tx_type, "amt": amt, "cat": cat, "desc": desc, "items": sub_items,
+        }
+        _PENDING_OCR_TX[pid] = ocr_payload
+        await asyncio.to_thread(_save_pending_action_db, pid, "ocr_tx", WEB_AI_CHAT_ID, ocr_payload, 3600.0)
+        items_line = ""
+        if len(sub_items) >= 2:
+            items_line = "\n• Tách được:\n" + "\n".join(
+                f"  - {it.get('description', 'Mục')}: {int(float(it.get('amount') or 0)):,}đ ({it.get('category', cat)})"
+                for it in sub_items[:6]
+            )
+        reply = f"🧾 Nhận diện hóa đơn:\n• Số tiền: {int(amt):,} VND ({cat})\n• Nội dung: {desc}\n• Ngày: {date_iso}{items_line}"
+        return {"reply": reply, "mutated": False, "pending_ocr_token": pid, "ocr_items": sub_items}
+
+    if ext in (".txt", ".md", ".csv", ".pdf"):
+        if ext == ".pdf":
+            import fitz
+            doc = fitz.open(stream=raw, filetype="pdf")
+            try:
+                txt = "\n".join(doc[i].get_text() for i in range(min(25, len(doc)))).strip()
+            finally:
+                doc.close()
+        else:
+            txt = raw.decode("utf-8", errors="ignore").strip()
+        if not txt:
+            return {"reply": "File không có nội dung chữ để đọc.", "mutated": False}
+        excerpt = txt[:10000] if len(txt) <= 10000 else (txt[:6500] + "\n...[lược bớt]...\n" + txt[-3200:])
+        prompt_text = f"[Nội dung file {fname}]:\n{excerpt}\n\nYêu cầu: {cap or 'Tóm tắt ngắn gọn và trích xuất lịch thi/hạn chót quan trọng nếu có.'}"
+        reply, mutated, created_expenses, created_todos = await _handle_ai_message(WEB_AI_CHAT_ID, prompt_text)
+        return {"reply": reply, "mutated": bool(mutated), "created_expenses": created_expenses or [], "created_todos": created_todos or []}
+
+    raise HTTPException(status_code=400, detail="Chỉ hỗ trợ ảnh (JPG/PNG/WEBP) hoặc file PDF/TXT/CSV")
 
 
 @app.post("/api/ai/undo")
@@ -2540,10 +2732,15 @@ async def ingest_sepay_transactions(items: list[dict], source: str = "sepay") ->
                     if existing_ref:
                         if has_explicit_time and existing_ref.get("created_at") != tx_datetime:
                             upd_stmts.append((
-                                "UPDATE transactions SET created_at = ?, updated_at = CURRENT_TIMESTAMP WHERE id = ?",
-                                (tx_datetime, existing_ref["id"]),
+                                "UPDATE transactions SET created_at = ?, balance = COALESCE(NULLIF(?, 0), balance), updated_at = CURRENT_TIMESTAMP WHERE id = ?",
+                                (tx_datetime, float(p.get("balance") or 0), existing_ref["id"]),
                             ))
                             existing_ref["created_at"] = tx_datetime
+                        elif p.get("balance") and not existing_ref.get("balance"):
+                            upd_stmts.append((
+                                "UPDATE transactions SET balance = ?, updated_at = CURRENT_TIMESTAMP WHERE id = ?",
+                                (float(p["balance"]), existing_ref["id"]),
+                            ))
                         sk += 1
                         continue
 
@@ -2693,6 +2890,30 @@ async def ingest_sepay_transactions(items: list[dict], source: str = "sepay") ->
             await check_and_send_budget_alerts()
         except Exception as bud_ex:
             logger.debug(f"[SePay -> BudgetAlert] Error: {bud_ex}")
+        try:
+            from app.ai.ai_tools import detect_balance_drift_and_refund_pairs
+            from app.ai.telegram_bot import _get_allowed_chat_ids, send_telegram_message
+            def _audit_post_sepay():
+                ca = get_db_connection()
+                try:
+                    return detect_balance_drift_and_refund_pairs(ca)
+                finally:
+                    ca.close()
+            audit_res = await asyncio.to_thread(_audit_post_sepay)
+            pairs = audit_res.get("unpaired_refunds") or []
+            cids = _get_allowed_chat_ids()
+            if pairs and cids:
+                p0 = pairs[0]
+                msg_rf = (
+                    f"🔎 Phát hiện khả năng giao dịch hoàn tiền chưa đánh dấu:\n"
+                    f"• Tiền vào #{p0['income_id']}: +{p0['amount']:,}đ ({p0['income_desc']})\n"
+                    f"• Khớp với tiền ra #{p0['expense_id']}: -{p0['amount']:,}đ ({p0['expense_desc']})\n\n"
+                    f"Bấm nút dưới để gắn 'Refund / Excluded' (không tính nhầm vào thu nhập):"
+                )
+                kb_rf = {"inline_keyboard": [[{"text": "✅ Đánh dấu Refund / Excluded", "callback_data": f"pairrefund:{p0['income_id']}"}]]}
+                await send_telegram_message(cids[0], msg_rf, reply_markup=kb_rf)
+        except Exception as aud_ex:
+            logger.debug(f"[SePay -> RefundAudit] Error: {aud_ex}")
 
     gist_synced = False
     if inserted > 0 or updated_times > 0:

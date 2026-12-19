@@ -2221,7 +2221,11 @@
     <div id="aiAgentThinkingBar" class="hidden shrink-0 px-4 pt-2 pb-1" role="status" aria-live="polite"></div>
 
     <div class="shrink-0 p-3 border-t border-[#BABDB2]/70">
-      <div class="flex items-end gap-2 bg-[#F4F3EF] rounded-2xl p-1.5 pl-3 border border-[#BABDB2]/60">
+      <input type="file" id="aiChatFileInput" accept="image/*,.pdf,.txt,.md,.csv" class="hidden" onchange="uploadAiChatFile(this)" />
+      <div class="flex items-end gap-1.5 bg-[#F4F3EF] rounded-2xl p-1.5 pl-2 border border-[#BABDB2]/60">
+        <button type="button" id="aiChatUploadBtn" onclick="document.getElementById('aiChatFileInput')?.click()" title="Gửi ảnh / hóa đơn / PDF / TXT" class="w-8 h-8 rounded-xl flex items-center justify-center shrink-0 text-[#6F6B64] hover:text-[#352116] hover:bg-[#E8E6DF] transition cursor-pointer">
+          <i data-lucide="paperclip" class="w-4 h-4"></i>
+        </button>
         <textarea id="aiChatInput" rows="1" placeholder="Hỏi hoặc nhắn việc cần làm..." class="flex-1 bg-transparent border-none text-xs font-medium text-[#352116] placeholder-[#9BA59D] outline-none resize-none py-1.5 max-h-[120px] leading-relaxed"></textarea>
         <button type="button" id="aiChatSendBtn" onclick="sendAiChatMessage()" title="Gửi" class="soft-cta-btn w-8 h-8 rounded-xl flex items-center justify-center shrink-0 cursor-pointer transition tap-spring">
           <i data-lucide="arrow-up" class="w-4 h-4"></i>
@@ -2985,7 +2989,7 @@
   <script src="/static/js/english_tracker.js?v=3.6.3"></script>
   <script src="/static/js/system_health.js?v=2.100.0"></script>
   <script src="/static/js/overview_bootstrap.js?v=2.100.0"></script>
-  <script src="/static/js/ai_chat_drawer.js?v=1.0.3"></script>
+  <script src="/static/js/ai_chat_drawer.js?v=2.103.0"></script>
   <script>
     if ('serviceWorker' in navigator) {
       window.addEventListener('load', () => {

@@ -15,6 +15,7 @@ from app.ai.telegram_bot import (
     _get_gworkspace_config,
     _get_vn_today,
     build_habits_checkin_keyboard,
+    send_logged_telegram_message,
     send_telegram_message,
 )
 
@@ -597,7 +598,7 @@ async def check_and_send_daily_briefings() -> int:
     ev_markup = build_habits_checkin_keyboard() if target_key == "tg_last_evening_brief" else None
     mood_markup = build_evening_mood_keyboard(today_iso) if target_key == "tg_last_evening_brief" else None
     for cid in allowed:
-        if await send_telegram_message(cid, text, reply_markup=ev_markup):
+        if await send_logged_telegram_message(cid, text, "[Báo cáo / Tổng kết ngày]", reply_markup=ev_markup):
             delivered = True
             if mood_markup:
                 await send_telegram_message(
@@ -1040,7 +1041,7 @@ async def check_and_send_debt_reminders() -> int:
                 msg += f"\n• Ghi chú: {r['note']}"
             ok = False
             for cid in allowed:
-                if await send_telegram_message(cid, msg):
+                if await send_logged_telegram_message(cid, msg, f"[Nhắc nợ #{r['id']}]"):
                     ok = True
             if ok:
                 notified.append(dkey)
@@ -1078,7 +1079,7 @@ async def check_and_send_quick_reminders() -> int:
             if not target_cid:
                 continue
             msg = f"⏰ Nhắc nhở ({r['remind_time_str'] or 'đến giờ'}):\n• {r['content']}"
-            if await send_telegram_message(target_cid, msg):
+            if await send_logged_telegram_message(target_cid, msg, f"[Nhắc nhở #{r['id']}]"):
                 conn.execute("UPDATE telegram_reminders SET status = 'sent' WHERE id = ?", (r["id"],))
                 sent += 1
         if sent > 0:

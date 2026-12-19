@@ -195,6 +195,54 @@ async def send_chat_action(chat_id: int | str, action: str = "typing") -> None:
         pass
 
 
+class _TypingHeartbeat:
+    """Keep Telegram's 5-second typing indicator alive during long Vision/Whisper/LLM runs."""
+
+    def __init__(self, chat_id: int | str, action: str = "typing", interval: float = 4.0):
+        self.chat_id = chat_id
+        self.action = action
+        self.interval = interval
+        self._task: Optional[asyncio.Task] = None
+
+    async def __aenter__(self):
+        await send_chat_action(self.chat_id, self.action)
+
+        async def _loop():
+            try:
+                while True:
+                    await asyncio.sleep(self.interval)
+                    await send_chat_action(self.chat_id, self.action)
+            except asyncio.CancelledError:
+                pass
+
+        self._task = asyncio.create_task(_loop())
+        return self
+
+    async def __aexit__(self, exc_type, exc, tb):
+        if self._task is not None:
+            self._task.cancel()
+            try:
+                await self._task
+            except (asyncio.CancelledError, Exception):
+                pass
+
+
+async def send_logged_telegram_message(
+    chat_id: int | str,
+    text: str,
+    context_tag: str = "[Thông báo chủ động]",
+    reply_markup: Optional[Dict[str, Any]] = None,
+) -> bool:
+    """Send a proactive Telegram message and record a concise summary in AI chat history for follow-ups."""
+    ok = await send_telegram_message(chat_id, text, reply_markup=reply_markup)
+    if ok and text:
+        try:
+            _append_chat_history(str(chat_id), context_tag, text[:900])
+        except Exception:
+            pass
+    return ok
+
+
 async def send_telegram_message(
     chat_id: int | str,
     text: str,
@@ -1859,6 +1907,44 @@ def _load_chat_history(chat_id: str, limit: int = 6) -> List[Tuple[str, str]]:
         conn.close()
 
 
+def _distill_chat_memory_if_needed(conn: Any, cid: str) -> None:
+    """Persist durable user preferences/rules from overflowing chat history into structured Personal notes."""
+    try:
+        cnt_row = conn.execute("SELECT COUNT(*) FROM telegram_chat_history WHERE chat_id = ?", (cid,)).fetchone()
+        cnt = int(cnt_row[0] or 0) if cnt_row else 0
+        if cnt <= 20:
+            return
+        old_rows = conn.execute(
+            "SELECT user_text, bot_reply FROM telegram_chat_history WHERE chat_id = ? ORDER BY id ASC LIMIT ?",
+            (cid, max(0, cnt - 20)),
+        ).fetchall()
+        durable_lines: List[str] = []
+        durable_kws = ("nhớ rằng", "từ nay", "luôn ", "thích ", "không thích ", "dị ứng", "mục tiêu", "nguyên tắc")
+        for r in old_rows:
+            ut = str(r["user_text"] or "").strip()
+            low = ut.lower()
+            if ut and not ut.startswith("[") and len(ut) >= 12 and any(k in low for k in durable_kws):
+                durable_lines.append(f"• {ut[:180]}")
+        if not durable_lines:
+            return
+        mem_title = "Trí nhớ hội thoại dài hạn"
+        ex = conn.execute("SELECT id, content FROM notes WHERE title = ?", (mem_title,)).fetchone()
+        add_block = "\n".join(durable_lines)
+        if ex:
+            cur_c = str(ex["content"] or "").strip()
+            merged = "\n".join([ln for ln in durable_lines if ln not in cur_c])
+            if merged:
+                new_c = (f"{cur_c}\n{merged}").strip()[-2500:]
+                conn.execute("UPDATE notes SET content = ?, updated_at = CURRENT_TIMESTAMP WHERE id = ?", (new_c, ex["id"]))
+        else:
+            conn.execute(
+                "INSERT INTO notes (title, content, category, is_pinned, color, updated_at) VALUES (?, ?, 'Personal', 0, '#3E5247', CURRENT_TIMESTAMP)",
+                (mem_title, add_block),
+            )
+    except Exception:
+        pass
+
+
 def _append_chat_history(chat_id: str, user_text: str, bot_reply: str) -> None:
     cid = str(chat_id)
     u_short = (user_text or "").strip()[:500]
@@ -1874,6 +1960,7 @@ def _append_chat_history(chat_id: str, user_text: str, bot_reply: str) -> None:
             "INSERT INTO telegram_chat_history (chat_id, user_text, bot_reply) VALUES (?, ?, ?)",
             (cid, u_short, b_short),
         )
+        _distill_chat_memory_if_needed(conn, cid)
         conn.execute(
             "DELETE FROM telegram_chat_history WHERE chat_id = ? AND id NOT IN ("
             "SELECT id FROM telegram_chat_history WHERE chat_id = ? ORDER BY id DESC LIMIT 20)",
@@ -1930,6 +2017,26 @@ def _pop_pending_action_db(token: str, kind: str) -> Optional[Dict[str, Any]]:
 
 
 async def _handle_ai_message(chat_id: str, text: str) -> Tuple[str, bool, List[Dict[str, Any]], List[Dict[str, Any]]]:
+    from app.ai import ai_tools as _ai_tools
+
+    _LAST_INTERACTION_META.pop(str(chat_id), None)
+    history = _load_chat_history(str(chat_id), limit=8)
+    history_str = "\n".join(f"User: {u}\nAssistant: {a}" for u, a in history) if history else "None"
+    today_det = _get_vn_today().isoformat()
+
+    # Deterministic backend math runs even before API key check ("từ 3 giờ chiều...", "chiều nay...", follow-ups)
+    def _check_det() -> Optional[str]:
+        conn_d = get_db_connection()
+        try:
+            return _ai_tools.try_deterministic_finance_answer(conn_d, text, today_det, history_str if history else "")
+        finally:
+            conn_d.close()
+
+    det_ans = await asyncio.to_thread(_check_det)
+    if det_ans:
+        _append_chat_history(str(chat_id), text, det_ans[:1200])
+        return det_ans, False, [], []
+
     openrouter_key = get_setting("OPENROUTER_API_KEY", "openrouter_api_key").strip()
     if not openrouter_key:
         return (
@@ -1940,8 +2047,6 @@ async def _handle_ai_message(chat_id: str, text: str) -> Tuple[str, bool, List[D
             [],
         )
 
-    history = _load_chat_history(str(chat_id), limit=8)
-    history_str = "\n".join(f"User: {u}\nAssistant: {a}" for u, a in history) if history else "None"
     ctx = await asyncio.to_thread(_load_ai_context, user_text=text, history_text=history_str if history else "")
     gw_url, _ = _get_gworkspace_config()
     cal_events_ctx: Any = "Not connected"
@@ -1968,38 +2073,57 @@ async def _handle_ai_message(chat_id: str, text: str) -> Tuple[str, bool, List[D
                     elif kind == "mail":
                         gmail_ctx = r_gw.get("messages") or []
 
-    from app.ai.llm_client import call_openrouter_json_async
+    from app.ai.llm_client import call_openrouter_json_async, select_model_for_feature
     from app.ai import speaking_assessor as _sa_mod
 
     valid_cats = ", ".join(VALID_FINANCE_CATEGORIES.keys())
     sys_prompt = (
-        "You are the user's private Life Hub OS executive assistant on Telegram. "
+        "You are the user's private Life Hub OS executive assistant on Telegram and Web. "
         "Respond concisely, sharply, and warmly in the same language the user uses (usually Vietnamese). "
         "CRITICAL FORMATTING RULE: Output clean plain text ONLY. NEVER use Markdown bold/italic asterisks (`**` or `*`); use simple `•` or `-` bullets and clean line breaks for mobile readability.\n"
         "You have access to the user's pending & completed todos, habits, English speaking sessions, personal/health/family notes, today's & recent transactions, monthly finance summary, Turso Calendar (today, next 14d, upcoming exams), HUST in-progress courses, and (when queried) live Google Calendar & Gmail.\n"
         "Distinguish clearly between Today's Spending (Today's Transactions) vs This Month's Total (Finance summary).\n"
         f"Today is {ctx['today']} ({ctx['weekday_vn']}, tức ngày {ctx['today'][8:10]} tháng {ctx['today'][5:7]} năm {ctx['today'][:4]}, UTC+7).\n"
         f"Valid Finance categories ONLY: {valid_cats}.\n"
-        "Return ONLY valid JSON: {\"reply\": \"...\", \"actions\": [...]}.\n"
+        "You support optional 2-step read-only tool queries BEFORE final reply when data is outside current month/30 rows or needs custom date/time filtering:\n"
+        "To call tools, return ONLY: {\"tool_calls\": [{\"name\": \"...\", \"args\": {...}}]}\n"
+        "Available tools:\n"
+        "- query_transactions: {\"date_from\": \"YYYY-MM-DD\", \"date_to\": \"YYYY-MM-DD\", \"start_time\": \"HH:MM optional\", \"end_time\": \"HH:MM optional\", \"category\": \"optional\", \"tx_type\": \"expense|income optional\", \"search\": \"optional\"}\n"
+        "- query_calendar: {\"date_from\": \"YYYY-MM-DD\", \"date_to\": \"YYYY-MM-DD\", \"search\": \"optional\"}\n"
+        "- query_notes_memories: {\"query\": \"optional\", \"category\": \"optional\"}\n"
+        "- query_debts: {\"status\": \"open|settled|all\", \"person\": \"optional\"}\n"
+        "- query_health: {\"date_from\": \"YYYY-MM-DD\", \"date_to\": \"YYYY-MM-DD\"}\n"
+        "Otherwise return ONLY valid final JSON: {\"reply\": \"...\", \"actions\": [...]}.\n"
         "Supported action objects:\n"
         "- {\"type\": \"add_todo\", \"title\": \"...\", \"due_date\": \"YYYY-MM-DD\", \"priority\": \"normal|high|urgent|low\", \"category\": \"Study|Work|Health|Personal|Finance\"}\n"
         "- {\"type\": \"update_todo\", \"todo_id\": \"<real_id>\", \"category\": \"Study|Work|Health|Personal|Finance\", \"new_title\": \"...\", \"due_date\": \"YYYY-MM-DD\", \"priority\": \"normal|high|urgent|low\"}\n"
         "- {\"type\": \"complete_todo\", \"todo_id\": \"<real_id>\", \"title\": \"optional fuzzy title if id unknown\"}\n"
         "- {\"type\": \"delete_todo\", \"todo_id\": \"<real_id>\", \"title\": \"optional fuzzy title if id unknown\"}\n"
-        "- {\"type\": \"checkin_habit\", \"habit_id\": \"<real_id>\"}\n"
+        "- {\"type\": \"checkin_habit\", \"habit_id\": \"<real_id>\", \"habit_name\": \"optional\"}\n"
         "- {\"type\": \"uncheck_habit\", \"habit_id\": \"<real_id>\", \"habit_name\": \"optional fuzzy name\"}\n"
         "- {\"type\": \"add_transaction\", \"tx_type\": \"expense|income\", \"amount\": 45000, \"category\": \"Beverage\", \"description\": \"...\", \"date\": \"YYYY-MM-DD\"}\n"
         "- {\"type\": \"update_transaction\", \"tx_id\": \"<real_id_from_context>\", \"match_description\": \"optional substring\", \"amount\": 50000, \"category\": \"Food\", \"description\": \"...\", \"note\": \"optional note\"}\n"
+        "- {\"type\": \"split_transaction\", \"tx_id\": \"<real_id>\", \"match_description\": \"optional\", \"parts\": [{\"amount\": 150000, \"category\": \"Food\", \"description\": \"Phần của mình\"}, {\"amount\": 150000, \"category\": \"Invest & Savings\", \"description\": \"Trả hộ bạn\", \"debt_person\": \"Tên\", \"debt_direction\": \"owed_to_me\"}]}\n"
         "- {\"type\": \"delete_transaction\", \"tx_id\": \"<real_id_from_context>\", \"match_description\": \"optional substring\"}\n"
         "- {\"type\": \"add_debt\", \"person\": \"Tên\", \"amount\": 200000, \"direction\": \"owed_to_me|i_owe\", \"note\": \"...\", \"due_date\": \"YYYY-MM-DD\"}\n"
+        "- {\"type\": \"update_debt\", \"debt_id\": \"<real_id>\", \"person\": \"Tên\", \"amount\": 200000, \"due_date\": \"YYYY-MM-DD\", \"note\": \"...\"}\n"
+        "- {\"type\": \"partial_settle_debt\", \"debt_id\": \"<real_id>\", \"person\": \"Tên\", \"paid_amount\": 100000, \"note\": \"...\"}\n"
         "- {\"type\": \"settle_debt\", \"debt_id\": \"<real_id>\", \"person\": \"optional fuzzy name\"}\n"
+        "- {\"type\": \"delete_debt\", \"debt_id\": \"<real_id>\", \"person\": \"optional fuzzy name\"}\n"
         "- {\"type\": \"add_reminder\", \"content\": \"Nội dung nhắc\", \"minutes_from_now\": 20, \"remind_at\": \"HH:MM or ISO optional\"}\n"
         "- {\"type\": \"save_memory\", \"title\": \"Short Title\", \"content\": \"Fact to remember about health/family/personal\", \"category\": \"Health|Family|Personal\"}\n"
+        "- {\"type\": \"update_note\", \"note_id\": \"<real_id>\", \"title\": \"...\", \"new_title\": \"...\", \"content\": \"...\", \"category\": \"...\"}\n"
+        "- {\"type\": \"delete_note\", \"note_id\": \"<real_id>\", \"title\": \"...\"}\n"
+        "- {\"type\": \"log_health\", \"date\": \"YYYY-MM-DD\", \"steps\": 8000, \"sleep_minutes\": 420, \"bed_time\": \"23:00\", \"wake_time\": \"06:30\", \"distance_km\": 5.2, \"workout_minutes\": 45, \"water_ml\": 2000}\n"
         "- {\"type\": \"log_activity\", \"content\": \"Short Vietnamese timestamped log of a real-life activity/update the user explicitly reported\", \"time\": \"HH:MM\"}\n"
         "- {\"type\": \"add_voice_vocab\", \"wrong\": \"misheard phrase\", \"right\": \"intended term\"}\n"
         "- {\"type\": \"generate_daily_journal\"}\n"
         "- {\"type\": \"add_exam\", \"course_name\": \"Tên môn học\", \"course_code\": \"Mã HP nếu có\", \"exam_type\": \"midterm|final|quiz\", \"date\": \"YYYY-MM-DD (để trống nếu chưa rõ)\", \"start_time\": \"HH:MM (để trống nếu chưa rõ)\", \"end_time\": \"HH:MM (tùy chọn)\", \"location\": \"Phòng thi nếu có\", \"topics\": \"Nội dung kiến thức / chương / phần cần ôn\"}\n"
+        "- {\"type\": \"update_exam\", \"exam_id\": \"<real_id>\", \"course_name\": \"...\", \"date\": \"YYYY-MM-DD\", \"start_time\": \"HH:MM\", \"end_time\": \"HH:MM\", \"location\": \"...\", \"topics\": \"...\"}\n"
+        "- {\"type\": \"delete_exam\", \"exam_id\": \"<real_id>\", \"course_name\": \"...\"}\n"
         "- {\"type\": \"create_calendar_event\", \"title\": \"...\", \"start\": \"YYYY-MM-DDTHH:MM:SS+07:00\", \"end\": \"YYYY-MM-DDTHH:MM:SS+07:00\", \"location\": \"...\", \"description\": \"...\"}\n"
+        "- {\"type\": \"update_calendar_event\", \"event_id\": \"<real_id>\", \"title\": \"...\", \"new_title\": \"...\", \"date\": \"YYYY-MM-DD\", \"start_time\": \"HH:MM\", \"end_time\": \"HH:MM\", \"location\": \"...\"}\n"
+        "- {\"type\": \"delete_calendar_event\", \"event_id\": \"<real_id>\", \"title\": \"...\", \"date\": \"YYYY-MM-DD\"}\n"
         "CRITICAL RESPONSE RULES:\n"
         "1. NO EMPTY PROMISES / NO STALLING: You only get ONE turn per user message. NEVER say 'Em sẽ kiểm tra lại ngay ạ', 'Để em xem lại', or apologize without answering. Answer completely right now using the provided context. Only state data is missing if it truly does not exist in the context.\n"
         "2. EXAM SCHEDULE QUERIES (lịch thi / môn thi / khi nào thi / phòng thi): Always use 'Upcoming Exams (Turso Calendar)' AND 'HUST In-Progress Courses' (check `notes` for exam dates/rooms). NEVER confuse weekly class schedule (`schedule_info`) with exam dates. Present exams chronologically in a clean scannable list:\n"
@@ -2090,15 +2214,41 @@ async def _handle_ai_message(chat_id: str, text: str) -> Tuple[str, bool, List[D
 
     try:
         _sa_fn = getattr(_sa_mod, "_call_openrouter_json", None)
+        chosen_model = select_model_for_feature(text)
         if _sa_fn is not None and getattr(_sa_fn, "__module__", "") != "app.ai.speaking_assessor":
             res = await asyncio.to_thread(_sa_fn, sys_prompt, user_prompt, openrouter_key)
         else:
-            res = await call_openrouter_json_async(sys_prompt, user_prompt, api_key=openrouter_key, feature="telegram_chat")
+            res = await call_openrouter_json_async(sys_prompt, user_prompt, api_key=openrouter_key, model=chosen_model, feature="telegram_chat")
+
+        # 2-Step Tool Calling loop: if model asks for read-only DB query tools, run locally and re-invoke LLM once
+        if isinstance(res, dict) and isinstance(res.get("tool_calls"), list) and res.get("tool_calls"):
+            def _run_tools() -> List[Dict[str, Any]]:
+                conn_t = get_db_connection()
+                try:
+                    return _ai_tools.execute_ai_tool_calls(conn_t, res.get("tool_calls") or [], ctx["today"])
+                finally:
+                    conn_t.close()
+
+            tool_results = await asyncio.to_thread(_run_tools)
+            follow_prompt = (
+                f"{user_prompt}\n\n"
+                f"Tool Query Results (authoritative DB facts):\n"
+                f"{json.dumps(tool_results, ensure_ascii=False, separators=(',', ':'))}\n\n"
+                "Now answer the user's question directly and return final JSON {\"reply\": \"...\", \"actions\": [...]} (no further tool_calls)."
+            )
+            if _sa_fn is not None and getattr(_sa_fn, "__module__", "") != "app.ai.speaking_assessor":
+                res = await asyncio.to_thread(_sa_fn, sys_prompt, follow_prompt, openrouter_key)
+            else:
+                res = await call_openrouter_json_async(sys_prompt, follow_prompt, api_key=openrouter_key, model=chosen_model, feature="telegram_chat_tool2")
+
         reply = str(res.get("reply") or "Done!").strip().replace("**", "")
         actions = res.get("actions") or []
         created_expenses: List[Dict[str, Any]] = []
         created_todos: List[Dict[str, Any]] = []
         undo_ops: List[Dict[str, Any]] = []
+        pending_choices: List[Dict[str, Any]] = []
+        confirm_queue: List[Dict[str, Any]] = []
+        gcal_ops: List[Dict[str, Any]] = []
         mutated, action_notes = _execute_bot_actions(
             actions,
             created_expenses_out=created_expenses,
@@ -2106,6 +2256,10 @@ async def _handle_ai_message(chat_id: str, text: str) -> Tuple[str, bool, List[D
             user_text=text,
             undo_ops_out=undo_ops,
             chat_id=str(chat_id),
+            pending_choices_out=pending_choices,
+            confirm_queue_out=confirm_queue,
+            gcal_ops_out=gcal_ops,
+            confirm_destructive=True,
         )
         if undo_ops:
             import secrets as _sec_undo
@@ -2115,6 +2269,48 @@ async def _handle_ai_message(chat_id: str, text: str) -> Tuple[str, bool, List[D
             _save_pending_action_db(utok, "undo_ops", str(chat_id), {"ops": undo_ops}, ttl_sec=1800.0)
         else:
             _LAST_UNDO_BY_CHAT.pop(str(chat_id), None)
+
+        meta_entry: Dict[str, Any] = {}
+        if pending_choices:
+            import secrets as _sec_ch
+            first_ch = pending_choices[0]
+            ctok = _sec_ch.token_hex(5)
+            _PENDING_DISAMBIG[ctok] = first_ch
+            _save_pending_action_db(ctok, "disambig", str(chat_id), first_ch, ttl_sec=900.0)
+            meta_entry["pending_choice_token"] = ctok
+            meta_entry["choices"] = first_ch.get("options") or []
+            action_notes.append("❓ Tìm thấy nhiều mục trùng tên — vui lòng chọn đúng mục bên dưới.")
+
+        if confirm_queue:
+            import secrets as _sec_cf
+            cftok = _sec_cf.token_hex(5)
+            cf_payload = {"actions": [q["action"] for q in confirm_queue], "summaries": [q["summary"] for q in confirm_queue]}
+            _PENDING_CONFIRM_OPS[cftok] = cf_payload
+            _save_pending_action_db(cftok, "confirm_ops", str(chat_id), cf_payload, ttl_sec=900.0)
+            meta_entry["pending_confirm_token"] = cftok
+            meta_entry["confirm_summaries"] = cf_payload["summaries"]
+            action_notes.append("⚠️ Xác nhận thao tác xóa trước khi thực hiện:\n• " + "\n• ".join(cf_payload["summaries"]))
+
+        if meta_entry:
+            _LAST_INTERACTION_META[str(chat_id)] = meta_entry
+
+        # Propagate update/delete calendar ops to Google Calendar bridge if linked
+        for gop in gcal_ops:
+            try:
+                if gop.get("op") == "delete":
+                    await _call_gworkspace({"action": "calendar_delete", "event_id": gop.get("google_event_id")})
+                elif gop.get("op") == "update":
+                    await _call_gworkspace({
+                        "action": "calendar_update",
+                        "event_id": gop.get("google_event_id"),
+                        "title": gop.get("title"),
+                        "start": f"{gop.get('date')}T{gop.get('start_time') or '09:00'}:00+07:00",
+                        "end": f"{gop.get('date')}T{gop.get('end_time') or '10:00'}:00+07:00",
+                        "location": gop.get("location", ""),
+                        "description": gop.get("description", ""),
+                    })
+            except Exception:
+                pass
 
         # Handle Google Calendar creation actions asynchronously
         for act in actions:
@@ -2191,6 +2387,10 @@ _SPEAK_MODE: Dict[str, Dict[str, Any]] = {}
 _LAST_SPEAK_WORDS: Dict[str, List[Dict[str, str]]] = {}
 _PENDING_UNDO: Dict[str, List[Dict[str, Any]]] = {}
 _LAST_UNDO_BY_CHAT: Dict[str, str] = {}
+_PENDING_CONFIRM_OPS: Dict[str, Dict[str, Any]] = {}
+_PENDING_DISAMBIG: Dict[str, Dict[str, Any]] = {}
+_LAST_INTERACTION_META: Dict[str, Dict[str, Any]] = {}
+_ALBUM_BUFFERS: Dict[str, Dict[str, Any]] = {}
 
 
 def _get_speak_mode(chat_id: str) -> Dict[str, Any]:
@@ -2596,7 +2796,7 @@ async def _extract_receipt_from_photo(
             "If the image is a dashboard, chart, spending summary table, app screenshot, chat screenshot, document, or NOT a single transaction receipt/transfer slip, "
             "return ONLY: {\"is_receipt\": false, \"reason\": \"short Vietnamese reason\"}. "
             f"Otherwise, valid categories: {valid_cats}. "
-            "Return ONLY valid JSON: {\"is_receipt\": true, \"amount\": 45000, \"tx_type\": \"expense|income\", \"category\": \"Food\", \"description\": \"Short store/item name\", \"date\": \"YYYY-MM-DD\"}."
+            "Return ONLY valid JSON: {\"is_receipt\": true, \"amount\": 45000, \"tx_type\": \"expense|income\", \"category\": \"Food\", \"description\": \"Short store/item name\", \"date\": \"YYYY-MM-DD\", \"items\": [{\"amount\": 30000, \"category\": \"Food\", \"description\": \"...\"}]} (omit items unless the receipt has 2+ items across different categories)."
         )
 
         from app.ai.llm_client import _get_async_client
@@ -2738,7 +2938,7 @@ async def _extract_document_text(doc_obj: Dict[str, Any]) -> Tuple[str, str]:
                 import fitz  # PyMuPDF
                 doc = fitz.open(stream=f_res.content, filetype="pdf")
                 try:
-                    parts = [doc[i].get_text() for i in range(min(15, len(doc)))]
+                    parts = [doc[i].get_text() for i in range(min(25, len(doc)))]
                 finally:
                     doc.close()
                 txt = "\n".join(parts).strip()
@@ -2746,7 +2946,9 @@ async def _extract_document_text(doc_obj: Dict[str, Any]) -> Tuple[str, str]:
                 txt = f_res.content.decode("utf-8", errors="ignore").strip()
             if not txt:
                 return "", "File không có nội dung chữ để đọc."
-            return txt[:6000], ""
+            if len(txt) > 12000:
+                return txt[:8000] + "\n...[lược bớt]...\n" + txt[-3800:], ""
+            return txt, ""
     except Exception as e:
         return "", f"Lỗi đọc file {fname}: {e}"
 
@@ -2899,7 +3101,7 @@ async def handle_telegram_update(update: Dict[str, Any]) -> bool:
                 )
             return True
 
-        if cb_data.startswith("ocrsave:") or cb_data.startswith("ocrcancel:"):
+        if cb_data.startswith("ocrsave:") or cb_data.startswith("ocrcancel:") or cb_data.startswith("ocrsplit:"):
             pid = cb_data.split(":", 1)[1].strip()
             item = _PENDING_OCR_TX.pop(pid, None)
             if item is None:
@@ -2914,6 +3116,33 @@ async def handle_telegram_update(update: Dict[str, Any]) -> bool:
                 return False
             date_iso = item["date_iso"]
             created_at_vn = f"{date_iso} {datetime.datetime.now(VN_TZ).strftime('%H:%M:%S')}"
+            sub_items = item.get("items") or []
+            if cb_data.startswith("ocrsplit:") and isinstance(sub_items, list) and len(sub_items) >= 2:
+                saved_lines = []
+                conn = get_db_connection()
+                try:
+                    c = conn.cursor()
+                    for si in sub_items:
+                        s_amt = float(si.get("amount") or 0)
+                        if s_amt <= 0:
+                            continue
+                        s_cat = str(si.get("category") or item["cat"]).strip()
+                        if s_cat not in VALID_FINANCE_CATEGORIES:
+                            s_cat = item["cat"]
+                        s_desc = str(si.get("description") or item["desc"]).strip()
+                        c.execute(
+                            "INSERT INTO transactions (date, month, week, type, amount, category, description, raw_description, ai_confidence, is_manual_category, created_at, updated_at) "
+                            "VALUES (?, ?, ?, ?, ?, ?, ?, ?, 0.9, 1, ?, CURRENT_TIMESTAMP)",
+                            (date_iso, item["month_iso"], item["week_iso"], item["tx_type"], s_amt, s_cat, s_desc, f"[OCR-Split] {s_desc}", created_at_vn),
+                        )
+                        saved_lines.append(f"• #{int(c.lastrowid)}: {s_desc} — {int(s_amt):,} VND ({s_cat})")
+                    conn.commit()
+                finally:
+                    conn.close()
+                await answer_callback_query(cb_id, f"✅ Đã tách & lưu {len(saved_lines)} mục!")
+                if cb_msg_id:
+                    await edit_telegram_message(cb_chat_id, int(cb_msg_id), "✅ Đã tách hóa đơn thành các mục:\n" + "\n".join(saved_lines), reply_markup={"inline_keyboard": []})
+                return True
             conn = get_db_connection()
             try:
                 c = conn.cursor()
@@ -3331,6 +3560,66 @@ async def handle_telegram_update(update: Dict[str, Any]) -> bool:
             await answer_callback_query(cb_id, "Đã cập nhật ETA")
             await send_telegram_message(cb_chat_id, eta_msg)
             return False
+        if cb_data.startswith("confirmop:") or cb_data.startswith("cancelop:"):
+            cftok = cb_data.split(":", 1)[1].strip()
+            cf_payload = _PENDING_CONFIRM_OPS.pop(cftok, None)
+            if cf_payload is None:
+                cf_payload = _pop_pending_action_db(cftok, "confirm_ops")
+            if cb_data.startswith("cancelop:"):
+                await answer_callback_query(cb_id, "Đã hủy thao tác")
+                if cb_msg_id:
+                    await edit_telegram_message(cb_chat_id, int(cb_msg_id), "❌ Đã hủy thao tác xóa/sửa.", reply_markup={"inline_keyboard": []})
+                return False
+            if not cf_payload:
+                await answer_callback_query(cb_id, "Phiên xác nhận đã hết hạn")
+                return False
+            u_ops: List[Dict[str, Any]] = []
+            mutated_cf, notes_cf = _execute_bot_actions(
+                cf_payload.get("actions") or [],
+                undo_ops_out=u_ops,
+                chat_id=str(cb_chat_id),
+                confirm_destructive=False,
+            )
+            await answer_callback_query(cb_id, "✅ Đã thực hiện!")
+            if cb_msg_id:
+                res_txt = "✅ Đã xác nhận & thực hiện:\n• " + "\n• ".join(notes_cf) if notes_cf else "✅ Đã thực hiện."
+                await edit_telegram_message(cb_chat_id, int(cb_msg_id), res_txt, reply_markup={"inline_keyboard": []})
+            return mutated_cf
+
+        if cb_data.startswith("disambig:"):
+            parts_cb = cb_data.split(":")
+            if len(parts_cb) >= 3:
+                ctok, chosen_id = parts_cb[1], parts_cb[2]
+                ch_payload = _PENDING_DISAMBIG.pop(ctok, None)
+                if ch_payload is None:
+                    ch_payload = _pop_pending_action_db(ctok, "disambig")
+                if not ch_payload:
+                    await answer_callback_query(cb_id, "Phiên chọn đã hết hạn")
+                    return False
+                act_to_run = dict(ch_payload.get("action") or {})
+                id_field = str(ch_payload.get("id_field") or "id")
+                act_to_run[id_field] = int(chosen_id) if chosen_id.lstrip("-").isdigit() else chosen_id
+                act_to_run["_disambiguated"] = True
+                mutated_d, notes_d = _execute_bot_actions([act_to_run], chat_id=str(cb_chat_id), confirm_destructive=False)
+                await answer_callback_query(cb_id, "✅ Đã xử lý!")
+                if cb_msg_id:
+                    await edit_telegram_message(cb_chat_id, int(cb_msg_id), "\n".join(notes_d) or "✅ Đã thực hiện.", reply_markup={"inline_keyboard": []})
+                return mutated_d
+
+        if cb_data.startswith("pairrefund:"):
+            inc_id_raw = cb_data.split(":", 1)[1].strip()
+            if inc_id_raw.isdigit():
+                conn_rf = get_db_connection()
+                try:
+                    conn_rf.execute("UPDATE transactions SET category = 'Refund / Excluded', is_manual_category = 1, updated_at = CURRENT_TIMESTAMP WHERE id = ?", (int(inc_id_raw),))
+                    conn_rf.commit()
+                finally:
+                    conn_rf.close()
+                await answer_callback_query(cb_id, "✅ Đã đánh dấu Refund / Excluded!")
+                if cb_msg_id:
+                    await edit_telegram_message(cb_chat_id, int(cb_msg_id), f"✅ Đã đánh dấu giao dịch #{inc_id_raw} là Refund / Excluded.", reply_markup={"inline_keyboard": []})
+                return True
+
         if cb_data.startswith("undo:"):
             utok = cb_data.split(":", 1)[1].strip()
             ops = _PENDING_UNDO.pop(utok, None)
@@ -3420,61 +3709,113 @@ async def handle_telegram_update(update: Dict[str, Any]) -> bool:
         voice_obj = None
         photos = msg.get("photo")
         if isinstance(photos, list) and photos:
-            await send_chat_action(chat_id, "typing")
+            mgid = str(msg.get("media_group_id") or "").strip()
             best_photo = photos[-1] if isinstance(photos[-1], dict) else {}
             fid = str(best_photo.get("file_id") or "")
-            if fid:
-                img_bytes, img_mime, dl_err = await _download_telegram_photo(fid)
-                if dl_err or not img_bytes:
-                    await send_telegram_message(chat_id, dl_err or "Không tải được ảnh.")
+            if mgid and fid:
+                buf = _ALBUM_BUFFERS.setdefault(mgid, {"items": [], "caption": caption_raw, "leader": True})
+                is_leader = len(buf["items"]) == 0
+                buf["items"].append(fid)
+                if caption_raw and not buf.get("caption"):
+                    buf["caption"] = caption_raw
+                if not is_leader:
                     return False
-                if caption_raw:
-                    ans_photo = await _analyze_general_photo(fid, caption_raw, img_bytes=img_bytes, img_mime=img_mime)
-                    await send_telegram_message(chat_id, ans_photo)
-                    return False
-                parsed, err = await _extract_receipt_from_photo(fid, img_bytes=img_bytes, img_mime=img_mime)
-                if err or not parsed:
-                    ans_photo = await _analyze_general_photo(fid, caption_raw, img_bytes=img_bytes, img_mime=img_mime)
-                    await send_telegram_message(chat_id, ans_photo)
-                    return False
-                amt = float(parsed.get("amount") or 0)
-                cat = str(parsed.get("category") or "Other").strip()
-                if cat not in VALID_FINANCE_CATEGORIES:
-                    cat = "Other"
-                tx_type = str(parsed.get("tx_type") or VALID_FINANCE_CATEGORIES.get(cat, "expense")).lower()
-                if tx_type not in ("expense", "income"):
-                    tx_type = "expense"
-                date_iso, month_iso, week_iso = parse_vietnamese_date(str(parsed.get("date") or _get_vn_today().isoformat()))
-                desc = str(parsed.get("description") or cat).strip()
-                import secrets as _sec
-                pid = _sec.token_hex(6)
-                ocr_payload = {
-                    "date_iso": date_iso,
-                    "month_iso": month_iso,
-                    "week_iso": week_iso,
-                    "tx_type": tx_type,
-                    "amt": amt,
-                    "cat": cat,
-                    "desc": desc,
-                }
-                _PENDING_OCR_TX[pid] = ocr_payload
-                _save_pending_action_db(pid, "ocr_tx", str(chat_id), ocr_payload, ttl_sec=3600.0)
-                preview_txt = (
-                    f"🧾 Nhận diện hóa đơn (chờ bạn xác nhận):\n"
-                    f"• Số tiền: {int(amt):,} VND ({'Chi' if tx_type == 'expense' else 'Thu'})\n"
-                    f"• Danh mục: {cat}\n"
-                    f"• Nội dung: {desc}\n"
-                    f"• Ngày: {date_iso}\n\n"
-                    f"Bấm nút bên dưới để lưu hoặc bỏ qua:"
-                )
-                kb = {
-                    "inline_keyboard": [[
-                        {"text": "✅ Xác nhận lưu", "callback_data": f"ocrsave:{pid}"},
-                        {"text": "❌ Bỏ qua", "callback_data": f"ocrcancel:{pid}"},
-                    ]]
-                }
-                await send_telegram_message(chat_id, preview_txt, reply_markup=kb)
+                await asyncio.sleep(0.9)
+                album_data = _ALBUM_BUFFERS.pop(mgid, None) or buf
+                fids = album_data.get("items") or [fid]
+                comb_caption = str(album_data.get("caption") or caption_raw or "Hãy tổng hợp các ảnh này và trích xuất thông tin quan trọng (lịch thi, bài tập, chi tiêu) nếu có.").strip()
+                async with _TypingHeartbeat(chat_id, "typing"):
+                    blobs = []
+                    for afid in fids[:4]:
+                        ib, im, _ = await _download_telegram_photo(afid)
+                        if ib:
+                            blobs.append((ib, im or "image/jpeg"))
+                    if not blobs:
+                        await send_telegram_message(chat_id, "Không tải được album ảnh.")
+                        return False
+                    openrouter_key = get_setting("OPENROUTER_API_KEY", "openrouter_api_key").strip()
+                    from app.ai.llm_client import _get_async_client
+                    content_parts: List[Dict[str, Any]] = [{"type": "text", "text": f"{comb_caption}\n\nTrả lời ngắn gọn bằng tiếng Việt thuần văn bản (không markdown **)."}]
+                    for ib, im in blobs:
+                        content_parts.append({"type": "image_url", "image_url": {"url": f"data:{im};base64,{base64.b64encode(ib).decode('ascii')}"}})
+                    client = _get_async_client()
+                    ans_album = ""
+                    if openrouter_key:
+                        r_alb = await client.post(
+                            "https://openrouter.ai/api/v1/chat/completions",
+                            headers={"Authorization": f"Bearer {openrouter_key}", "Content-Type": "application/json", "HTTP-Referer": "https://surgust.io.vn"},
+                            json={"model": "google/gemini-2.5-flash", "temperature": 0.2, "max_tokens": 1200, "messages": [{"role": "user", "content": content_parts}]},
+                        )
+                        if r_alb.status_code == 200:
+                            ans_album = ((((r_alb.json().get("choices") or [{}])[0]).get("message") or {}).get("content") or "").strip().replace("**", "")
+                    await send_telegram_message(chat_id, ans_album or f"Đã nhận {len(blobs)} ảnh nhưng chưa phân tích được nội dung.")
+                    if ans_album:
+                        _append_chat_history(str(chat_id), f"[Album {len(blobs)} ảnh] {comb_caption}", ans_album[:1200])
                 return False
+
+            async with _TypingHeartbeat(chat_id, "typing"):
+                if fid:
+                    img_bytes, img_mime, dl_err = await _download_telegram_photo(fid)
+                    if dl_err or not img_bytes:
+                        await send_telegram_message(chat_id, dl_err or "Không tải được ảnh.")
+                        return False
+                    if caption_raw:
+                        ans_photo = await _analyze_general_photo(fid, caption_raw, img_bytes=img_bytes, img_mime=img_mime)
+                        await send_telegram_message(chat_id, ans_photo)
+                        _append_chat_history(str(chat_id), f"[Ảnh] {caption_raw}", ans_photo[:1200])
+                        return False
+                    parsed, err = await _extract_receipt_from_photo(fid, img_bytes=img_bytes, img_mime=img_mime)
+                    if err or not parsed:
+                        ans_photo = await _analyze_general_photo(fid, caption_raw, img_bytes=img_bytes, img_mime=img_mime)
+                        await send_telegram_message(chat_id, ans_photo)
+                        _append_chat_history(str(chat_id), "[Ảnh]", ans_photo[:1200])
+                        return False
+                    amt = float(parsed.get("amount") or 0)
+                    cat = str(parsed.get("category") or "Other").strip()
+                    if cat not in VALID_FINANCE_CATEGORIES:
+                        cat = "Other"
+                    tx_type = str(parsed.get("tx_type") or VALID_FINANCE_CATEGORIES.get(cat, "expense")).lower()
+                    if tx_type not in ("expense", "income"):
+                        tx_type = "expense"
+                    date_iso, month_iso, week_iso = parse_vietnamese_date(str(parsed.get("date") or _get_vn_today().isoformat()))
+                    desc = str(parsed.get("description") or cat).strip()
+                    sub_items = parsed.get("items") if isinstance(parsed.get("items"), list) else []
+                    import secrets as _sec
+                    pid = _sec.token_hex(6)
+                    ocr_payload = {
+                        "date_iso": date_iso,
+                        "month_iso": month_iso,
+                        "week_iso": week_iso,
+                        "tx_type": tx_type,
+                        "amt": amt,
+                        "cat": cat,
+                        "desc": desc,
+                        "items": sub_items,
+                    }
+                    _PENDING_OCR_TX[pid] = ocr_payload
+                    _save_pending_action_db(pid, "ocr_tx", str(chat_id), ocr_payload, ttl_sec=3600.0)
+                    items_line = ""
+                    if len(sub_items) >= 2:
+                        items_line = "\n• Chi tiết tách được:\n" + "\n".join(
+                            f"  - {it.get('description', 'Mục')}: {int(float(it.get('amount') or 0)):,}đ ({it.get('category', cat)})"
+                            for it in sub_items[:6]
+                        )
+                    preview_txt = (
+                        f"🧾 Nhận diện hóa đơn (chờ bạn xác nhận):\n"
+                        f"• Số tiền: {int(amt):,} VND ({'Chi' if tx_type == 'expense' else 'Thu'})\n"
+                        f"• Danh mục: {cat}\n"
+                        f"• Nội dung: {desc}\n"
+                        f"• Ngày: {date_iso}{items_line}\n\n"
+                        f"Bấm nút bên dưới để lưu hoặc bỏ qua:"
+                    )
+                    row_btns = [
+                        {"text": "✅ Lưu 1 khoản", "callback_data": f"ocrsave:{pid}"},
+                        {"text": "❌ Bỏ qua", "callback_data": f"ocrcancel:{pid}"},
+                    ]
+                    if len(sub_items) >= 2:
+                        row_btns.insert(1, {"text": f"✂️ Tách {len(sub_items)} mục", "callback_data": f"ocrsplit:{pid}"})
+                    await send_telegram_message(chat_id, preview_txt, reply_markup={"inline_keyboard": [row_btns]})
+            return False
 
         doc_obj = msg.get("document")
         if isinstance(doc_obj, dict) and doc_obj.get("file_id"):
@@ -3858,11 +4199,23 @@ async def handle_telegram_update(update: Dict[str, Any]) -> bool:
         return False
 
     _LAST_ROUTE_PROMPT_AT[str(chat_id)] = 0.0
-    await send_chat_action(chat_id, "typing")
-    ai_input = f"{reply_ctx_prefix}{text}" if reply_ctx_prefix else text
-    reply, mutated, created_expenses, created_todos = await _handle_ai_message(str(chat_id), ai_input)
+    async with _TypingHeartbeat(chat_id, "typing"):
+        ai_input = f"{reply_ctx_prefix}{text}" if reply_ctx_prefix else text
+        reply, mutated, created_expenses, created_todos = await _handle_ai_message(str(chat_id), ai_input)
     utok = _LAST_UNDO_BY_CHAT.pop(str(chat_id), "")
-    if len(created_expenses) == 1 and len(created_todos) == 0:
+    meta = _LAST_INTERACTION_META.get(str(chat_id)) or {}
+    if meta.get("pending_confirm_token"):
+        cftok = meta["pending_confirm_token"]
+        kb_cf = {"inline_keyboard": [[
+            {"text": "✅ Xác nhận thực hiện", "callback_data": f"confirmop:{cftok}"},
+            {"text": "❌ Hủy", "callback_data": f"cancelop:{cftok}"},
+        ]]}
+        await send_telegram_message(chat_id, f"{voice_prefix}{reply}", reply_markup=kb_cf)
+    elif meta.get("pending_choice_token"):
+        ctok = meta["pending_choice_token"]
+        choice_rows = [[{"text": opt["label"], "callback_data": f"disambig:{ctok}:{opt['id']}"}] for opt in (meta.get("choices") or [])]
+        await send_telegram_message(chat_id, f"{voice_prefix}{reply}", reply_markup={"inline_keyboard": choice_rows})
+    elif len(created_expenses) == 1 and len(created_todos) == 0:
         exp = created_expenses[0]
         kb = build_income_category_keyboard(exp["id"], exp["category"]) if exp.get("tx_type") == "income" else build_expense_category_keyboard(exp["id"], exp["category"])
         await send_telegram_message(chat_id, f"{voice_prefix}{reply}\n\nChọn mục bên dưới nếu muốn đổi phân loại:", reply_markup=kb)

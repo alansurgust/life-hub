@@ -77,6 +77,24 @@ def _parse_json_lenient(raw_text: str) -> Dict[str, Any]:
         raise
 
 
+def select_model_for_feature(user_text: str = "", default_tier: str = "fast") -> str:
+    """Route simple queries to fast Flash-Lite and complex/mutating queries to Flash."""
+    configured = (get_setting("OPENROUTER_MODEL", "openrouter_model") or "").strip()
+    if configured and configured not in DEFAULT_OPENROUTER_MODELS:
+        return configured
+
+    low = (user_text or "").strip().lower()
+    needs_smart = default_tier == "smart" or len(low) >= 160 or any(
+        kw in low
+        for kw in (
+            "tách", "chia", "cho vay", "trả trước", "trả bớt", "sửa", "xóa", "xoá",
+            "tổng kết", "đánh giá", "lập kế hoạch", "kế hoạch", "so sánh", "tối ưu",
+            "lịch thi", "học lại", "cpa", "gpa", "tháng trước", "tuần trước",
+        )
+    )
+    return "google/gemini-2.5-flash" if needs_smart else "google/gemini-2.5-flash-lite"
+
+
 def _resolve_candidate_models(model: str = "") -> List[str]:
     primary = (model or get_setting("OPENROUTER_MODEL", "openrouter_model") or "google/gemini-2.5-flash-lite").strip()
     if not primary:
