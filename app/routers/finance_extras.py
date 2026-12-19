@@ -1,8 +1,9 @@
+import calendar
 import datetime
 import io
 import math
 import re
-from typing import Any, Optional
+from typing import Any, Dict, List, Optional
 
 import openpyxl
 from openpyxl.styles import Alignment, Font, PatternFill
@@ -10,7 +11,7 @@ from fastapi import APIRouter, HTTPException, Query
 from fastapi.responses import StreamingResponse
 from pydantic import BaseModel
 
-from app.database import get_db_connection
+from app.database import DEFAULT_CATEGORIES, get_db_connection
 from app.routers.budgets import compute_budgets_for_month
 
 router = APIRouter()
@@ -269,3 +270,241 @@ def export_excel_report(month: Optional[str] = Query(None)):
         media_type="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
         headers={"Content-Disposition": f'attachment; filename="{filename}"'},
     )
+
+
+def _safe_finite(val: float, default: float = 0.0) -> float:
+    return val if math.isfinite(val) else default
+
+
+def _shift_month_iso(month_iso: str, delta: int) -> str:
+    yr, mo = map(int, month_iso.split("-"))
+    total = yr * 12 + (mo - 1) + delta
+    ny, nm = divmod(total, 12)
+    return f"{ny:04d}-{nm + 1:02d}"
+
+
+@router.get("/api/finance/runway")
+def get_finance_runway():
+    """Compute cashflow runway from ledger balance, 30-day average burn, and upcoming month subscriptions."""
+    today = _get_vn_today()
+    today_iso = today.isoformat()
+    month_iso = today.strftime("%Y-%m")
+    days_in_month = calendar.monthrange(today.year, today.month)[1]
+    month_end_iso = f"{month_iso}-{days_in_month:02d}"
+    remaining_days = max(0, days_in_month - today.day)
+    since_30d = (today - datetime.timedelta(days=29)).isoformat()
+
+    conn = get_db_connection()
+    try:
+        bal_sql = (
+            "SELECT COALESCE(SUM(CASE WHEN type = 'income' THEN amount "
+            "WHEN type = 'expense' THEN -amount ELSE 0 END), 0) FROM transactions"
+        )
+        burn_sql = (
+            "SELECT COALESCE(SUM(CASE WHEN type = 'expense' THEN amount "
+            "WHEN type = 'income' AND category = 'Refund / Excluded' THEN -amount ELSE 0 END), 0) "
+            "FROM transactions WHERE date >= ?"
+        )
+        subs_sql = (
+            "SELECT id, name, amount, end_date, billing_cycle "
+            "FROM subscriptions WHERE status = 'active' AND end_date >= ? AND end_date <= ? ORDER BY end_date ASC"
+        )
+        if hasattr(conn, "execute_batch_results"):
+            r_bal, r_burn, sub_rows = conn.execute_batch_results([
+                (bal_sql, ()),
+                (burn_sql, (since_30d,)),
+                (subs_sql, (today_iso, month_end_iso)),
+            ])
+        else:
+            r_bal = conn.execute(bal_sql).fetchall()
+            r_burn = conn.execute(burn_sql, (since_30d,)).fetchall()
+            sub_rows = conn.execute(subs_sql, (today_iso, month_end_iso)).fetchall()
+
+        current_balance = _safe_finite(float(r_bal[0][0] or 0)) if r_bal else 0.0
+        net_spend_30d = max(0.0, _safe_finite(float(r_burn[0][0] or 0)) if r_burn else 0.0)
+        avg_daily_burn = round(net_spend_30d / 30.0)
+
+        upcoming_items: List[Dict[str, Any]] = []
+        upcoming_subs_due = 0.0
+        for sr in sub_rows:
+            amt = max(0.0, _safe_finite(float(sr["amount"] or 0)))
+            upcoming_subs_due += amt
+            upcoming_items.append({
+                "id": sr["id"],
+                "name": sr["name"],
+                "amount": round(amt),
+                "end_date": sr["end_date"],
+                "billing_cycle": sr["billing_cycle"],
+            })
+
+        if current_balance <= 0:
+            est_days: Optional[float] = 0.0
+        elif avg_daily_burn > 0:
+            est_days = round(current_balance / avg_daily_burn, 1)
+        else:
+            est_days = None
+
+        projected_eom = round(current_balance - (avg_daily_burn * remaining_days) - upcoming_subs_due)
+        if current_balance <= 0 or projected_eom < 0 or (est_days is not None and est_days < 7.0):
+            warning_level = "critical"
+        elif (est_days is not None and est_days < 15.0) or (upcoming_subs_due > 0 and projected_eom < upcoming_subs_due):
+            warning_level = "warning"
+        else:
+            warning_level = "ok"
+
+        return {
+            "today": today_iso,
+            "current_balance": round(current_balance),
+            "avg_daily_burn_30d": avg_daily_burn,
+            "upcoming_subscriptions_due": round(upcoming_subs_due),
+            "upcoming_subscriptions": upcoming_items,
+            "estimated_days_remaining": est_days,
+            "projected_month_end_balance": projected_eom,
+            "remaining_days_in_month": remaining_days,
+            "warning_level": warning_level,
+        }
+    finally:
+        conn.close()
+
+
+@router.get("/api/finance/compare")
+def get_finance_compare(
+    month: Optional[str] = Query(None),
+    months_back: int = Query(3, ge=1, le=12),
+    category: Optional[str] = Query(None),
+):
+    """Compare target month expenses vs previous month and trailing N-month average by category and merchant."""
+    target_month = (month or "").strip() or _get_vn_today().strftime("%Y-%m")
+    if not re.match(r"^\d{4}-(0[1-9]|1[0-2])$", target_month):
+        raise HTTPException(status_code=400, detail="Invalid month format; expected YYYY-MM")
+
+    cat_filter: Optional[str] = None
+    if category is not None and category.strip():
+        cat_clean = category.strip()
+        valid_cats = {c["name"] for c in DEFAULT_CATEGORIES}
+        if cat_clean not in valid_cats:
+            raise HTTPException(status_code=400, detail=f"Invalid category: {cat_clean}")
+        cat_filter = cat_clean
+
+    prev_month = _shift_month_iso(target_month, -1)
+    hist_months = [_shift_month_iso(target_month, -i) for i in range(1, months_back + 1)]
+    all_months = [target_month] + hist_months
+    placeholders = ",".join("?" for _ in all_months)
+
+    conn = get_db_connection()
+    try:
+        cat_sql = (
+            f"SELECT month, category, COALESCE(SUM(amount), 0) AS total "
+            f"FROM transactions WHERE month IN ({placeholders}) AND type = 'expense'"
+        )
+        cat_params: List[Any] = list(all_months)
+        if cat_filter:
+            cat_sql += " AND category = ?"
+            cat_params.append(cat_filter)
+        cat_sql += " GROUP BY month, category"
+
+        merch_sql = (
+            "SELECT month, COALESCE(NULLIF(TRIM(description), ''), 'Other') AS merchant, "
+            "COALESCE(SUM(amount), 0) AS total, COUNT(*) AS tx_count "
+            "FROM transactions WHERE month IN (?, ?) AND type = 'expense'"
+        )
+        merch_params: List[Any] = [target_month, prev_month]
+        if cat_filter:
+            merch_sql += " AND category = ?"
+            merch_params.append(cat_filter)
+        merch_sql += " GROUP BY month, merchant"
+
+        ref_sql = (
+            f"SELECT month, COALESCE(SUM(amount), 0) AS total "
+            f"FROM transactions WHERE month IN ({placeholders}) AND type = 'income' AND category = 'Refund / Excluded' "
+            f"GROUP BY month"
+        )
+
+        if hasattr(conn, "execute_batch_results"):
+            cat_rows, merch_rows, ref_rows = conn.execute_batch_results([
+                (cat_sql, tuple(cat_params)),
+                (merch_sql, tuple(merch_params)),
+                (ref_sql, tuple(all_months)),
+            ])
+        else:
+            cat_rows = conn.execute(cat_sql, cat_params).fetchall()
+            merch_rows = conn.execute(merch_sql, merch_params).fetchall()
+            ref_rows = conn.execute(ref_sql, all_months).fetchall()
+    finally:
+        conn.close()
+
+    by_month_cat: Dict[str, Dict[str, float]] = {m: {} for m in all_months}
+    all_cats = set()
+    for r in cat_rows:
+        m = str(r["month"])
+        cat_n = str(r["category"] or "Other")
+        val = _safe_finite(float(r["total"] or 0))
+        by_month_cat.setdefault(m, {})[cat_n] = val
+        all_cats.add(cat_n)
+
+    ref_by_month = {str(r["month"]): _safe_finite(float(r["total"] or 0)) for r in ref_rows}
+
+    categories_out: List[Dict[str, Any]] = []
+    for cat_n in sorted(all_cats):
+        curr_v = by_month_cat.get(target_month, {}).get(cat_n, 0.0)
+        prev_v = by_month_cat.get(prev_month, {}).get(cat_n, 0.0)
+        hist_avg = sum(by_month_cat.get(hm, {}).get(cat_n, 0.0) for hm in hist_months) / float(months_back)
+        mom_diff = curr_v - prev_v
+        mom_pct = round((mom_diff / prev_v) * 100.0, 1) if prev_v > 0 else None
+        vs_avg_pct = round(((curr_v - hist_avg) / hist_avg) * 100.0, 1) if hist_avg > 0 else None
+        categories_out.append({
+            "category": cat_n,
+            "current": round(curr_v),
+            "previous": round(prev_v),
+            "avg_prev": round(hist_avg),
+            "mom_diff": round(mom_diff),
+            "mom_pct": mom_pct,
+            "vs_avg_pct": vs_avg_pct,
+        })
+    categories_out.sort(key=lambda x: -x["current"])
+
+    curr_merch: Dict[str, Dict[str, Any]] = {}
+    prev_merch: Dict[str, float] = {}
+    for r in merch_rows:
+        m = str(r["month"])
+        merch = str(r["merchant"] or "Other")
+        tot = _safe_finite(float(r["total"] or 0))
+        cnt = int(r["tx_count"] or 0)
+        if m == target_month:
+            curr_merch[merch] = {"amount": tot, "count": cnt}
+        elif m == prev_month:
+            prev_merch[merch] = tot
+
+    top_merchants = [
+        {
+            "merchant": merch,
+            "current": round(info["amount"]),
+            "previous": round(prev_merch.get(merch, 0.0)),
+            "count": info["count"],
+            "diff": round(info["amount"] - prev_merch.get(merch, 0.0)),
+        }
+        for merch, info in sorted(curr_merch.items(), key=lambda kv: -kv[1]["amount"])[:10]
+    ]
+
+    curr_gross = sum(by_month_cat.get(target_month, {}).values())
+    prev_gross = sum(by_month_cat.get(prev_month, {}).values())
+    avg_gross = sum(sum(by_month_cat.get(hm, {}).values()) for hm in hist_months) / float(months_back)
+    curr_net = max(0.0, curr_gross - (0.0 if cat_filter else ref_by_month.get(target_month, 0.0)))
+    prev_net = max(0.0, prev_gross - (0.0 if cat_filter else ref_by_month.get(prev_month, 0.0)))
+
+    return {
+        "month": target_month,
+        "previous_month": prev_month,
+        "months_back": months_back,
+        "category_filter": cat_filter,
+        "totals": {
+            "current_gross": round(curr_gross),
+            "previous_gross": round(prev_gross),
+            "avg_prev_gross": round(avg_gross),
+            "current_net": round(curr_net),
+            "previous_net": round(prev_net),
+            "mom_pct": round(((curr_net - prev_net) / prev_net) * 100.0, 1) if prev_net > 0 else None,
+        },
+        "by_category": categories_out,
+        "top_merchants": top_merchants,
+    }

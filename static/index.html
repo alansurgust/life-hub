@@ -67,7 +67,7 @@
     }
   </script>
   <script src="/static/vendor/lucide.min.js"></script>
-  <link rel="stylesheet" href="/static/css/style.css?v=2.103.1">
+  <link rel="stylesheet" href="/static/css/style.css?v=2.104.0">
   <style>
     /* Video-Matched Dark Mode base & Zero-Flash PIN Prelock */
     html.warm-dark body { background-color: #0F1110 !important; color: #F4F5F3 !important; }
@@ -2207,6 +2207,7 @@
         </div>
       </div>
       <div class="flex items-center gap-1 shrink-0">
+        <button type="button" id="aiChatMemoryBtn" onclick="toggleAiMemoryPanel()" title="Trí nhớ &amp; Cài đặt AI" class="w-7 h-7 rounded-xl text-sm flex items-center justify-center text-[#6F7C6B] hover:text-[#352116] hover:bg-[#F4F3EF] transition cursor-pointer">🧠</button>
         <button type="button" onclick="clearAiChatHistory()" title="Cuộc trò chuyện mới" class="p-1.5 rounded-xl text-[#6F7C6B] hover:text-[#352116] hover:bg-[#F4F3EF] transition cursor-pointer">
           <i data-lucide="trash-2" class="w-4 h-4"></i>
         </button>
@@ -2227,11 +2228,16 @@
           <i data-lucide="paperclip" class="w-4 h-4"></i>
         </button>
         <textarea id="aiChatInput" rows="1" placeholder="Hỏi hoặc nhắn việc cần làm..." class="flex-1 bg-transparent border-none text-xs font-medium text-[#352116] placeholder-[#9BA59D] outline-none resize-none py-1.5 max-h-[120px] leading-relaxed"></textarea>
+        <button type="button" id="aiChatStopBtn" onclick="stopAiChatStream()" title="Dừng phản hồi" class="hidden w-8 h-8 rounded-xl flex items-center justify-center shrink-0 bg-[#D05D0A] text-white hover:bg-[#B34E06] cursor-pointer transition tap-spring">
+          <i data-lucide="square" class="w-3.5 h-3.5 fill-current"></i>
+        </button>
         <button type="button" id="aiChatSendBtn" onclick="sendAiChatMessage()" title="Gửi" class="soft-cta-btn w-8 h-8 rounded-xl flex items-center justify-center shrink-0 cursor-pointer transition tap-spring">
           <i data-lucide="arrow-up" class="w-4 h-4"></i>
         </button>
       </div>
     </div>
+
+    <div id="aiMemoryPanel" class="hidden absolute inset-0 z-20 flex flex-col rounded-[24px] overflow-hidden" style="background-color: var(--soft-surface);" role="region" aria-label="Trí nhớ &amp; Cài đặt AI"></div>
   </aside>
 </div>
 
@@ -2974,21 +2980,21 @@
   <div id="toastContainer" role="status" aria-live="polite" class="fixed top-4 right-4 z-[1200] flex flex-col gap-2 pointer-events-none max-w-sm"></div>
 
   <!-- Application Logic -->
-  <script src="/static/js/context_meter.js?v=2.103.1"></script>
-  <script src="/static/js/bencho_otp.js?v=2.103.1"></script>
-  <script src="/static/js/app.js?v=2.103.1"></script>
-  <script src="/static/js/shadcn_ui.js?v=2.103.1"></script>
-  <script src="/static/js/life_hub.js?v=2.103.1"></script>
-  <script src="/static/js/realtime_sync.js?v=2.103.1"></script>
-  <script src="/static/js/calendar_budgets.js?v=2.103.1"></script>
-  <script src="/static/js/hust_academic.js?v=2.103.1"></script>
-  <script src="/static/js/location_tracker.js?v=2.103.1"></script>
-  <script src="/static/js/exam_countdown.js?v=2.103.1"></script>
-  <script src="/static/js/health_sync.js?v=2.103.1"></script>
-  <script src="/static/js/english_tracker.js?v=2.103.1"></script>
-  <script src="/static/js/system_health.js?v=2.103.1"></script>
-  <script src="/static/js/overview_bootstrap.js?v=2.103.1"></script>
-  <script src="/static/js/ai_chat_drawer.js?v=2.103.1"></script>
+  <script src="/static/js/context_meter.js?v=2.104.0"></script>
+  <script src="/static/js/bencho_otp.js?v=2.104.0"></script>
+  <script src="/static/js/app.js?v=2.104.0"></script>
+  <script src="/static/js/shadcn_ui.js?v=2.104.0"></script>
+  <script src="/static/js/life_hub.js?v=2.104.0"></script>
+  <script src="/static/js/realtime_sync.js?v=2.104.0"></script>
+  <script src="/static/js/calendar_budgets.js?v=2.104.0"></script>
+  <script src="/static/js/hust_academic.js?v=2.104.0"></script>
+  <script src="/static/js/location_tracker.js?v=2.104.0"></script>
+  <script src="/static/js/exam_countdown.js?v=2.104.0"></script>
+  <script src="/static/js/health_sync.js?v=2.104.0"></script>
+  <script src="/static/js/english_tracker.js?v=2.104.0"></script>
+  <script src="/static/js/system_health.js?v=2.104.0"></script>
+  <script src="/static/js/overview_bootstrap.js?v=2.104.0"></script>
+  <script src="/static/js/ai_chat_drawer.js?v=2.104.0"></script>
   <script>
     if ('serviceWorker' in navigator) {
       window.addEventListener('load', () => {

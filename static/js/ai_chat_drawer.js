@@ -3,6 +3,17 @@
   let _drawerOpen = false;
   let _historyLoaded = false;
   let _sending = false;
+  let _streamAbort = null;
+  let _memoryPanelOpen = false;
+  let _memoryState = {
+    loading: false,
+    error: '',
+    persona_mode: 'warm',
+    unified_session: false,
+    facts: [],
+    aliases: [],
+    notes: [],
+  };
 
   const SUGGESTIONS = [
     'Hôm nay tôi chi bao nhiêu?',
@@ -107,30 +118,10 @@
     }
   }
 
-  function _appendBubble(role, text, mutated = false, canUndo = false, opts = null) {
-    const box = document.getElementById('aiChatMessages');
-    if (!box) return;
-    const placeholder = box.querySelector('[data-ai-welcome="true"]');
-    if (placeholder) placeholder.remove();
-    if (!box.querySelector('.ai-msg-row')) {
-      box.innerHTML = '';
-    }
-
+  function _attachAssistantActions(row, mutated = false, canUndo = false, opts = null) {
     const extra = opts && typeof opts === 'object' ? opts : {};
-    const row = document.createElement('div');
-    row.className = `ai-msg-row flex flex-col ${role === 'user' ? 'items-end' : 'items-start'} gap-1`;
 
-    const bubble = document.createElement('div');
-    if (role === 'user') {
-      bubble.className = 'max-w-[85%] px-3.5 py-2.5 rounded-2xl rounded-tr-sm text-xs font-medium leading-relaxed whitespace-pre-wrap break-words soft-cta-btn shadow-2xs';
-      bubble.textContent = String(text || '');
-    } else {
-      bubble.className = 'max-w-[90%] px-3.5 py-2.5 rounded-2xl rounded-tl-sm bg-[#F4F3EF] text-[#352116] text-xs font-medium leading-relaxed whitespace-pre-wrap break-words';
-      bubble.innerHTML = _renderRichText(text || '');
-    }
-    row.appendChild(bubble);
-
-    if (role === 'assistant' && extra.pendingConfirmToken) {
+    if (extra.pendingConfirmToken) {
       const card = document.createElement('div');
       card.className = 'max-w-[90%] flex flex-col gap-1.5 bg-[#FFF8F1] border border-[#E7A366]/70 rounded-xl px-2.5 py-2';
       if (Array.isArray(extra.confirmSummaries) && extra.confirmSummaries.length) {
@@ -161,7 +152,7 @@
       row.appendChild(card);
     }
 
-    if (role === 'assistant' && extra.pendingChoiceToken && Array.isArray(extra.choices) && extra.choices.length) {
+    if (extra.pendingChoiceToken && Array.isArray(extra.choices) && extra.choices.length) {
       const card = document.createElement('div');
       card.className = 'max-w-[90%] flex items-center gap-1.5 flex-wrap pt-0.5';
       extra.choices.forEach((c) => {
@@ -175,7 +166,7 @@
       row.appendChild(card);
     }
 
-    if (role === 'assistant' && extra.pendingOcrToken) {
+    if (extra.pendingOcrToken) {
       const card = document.createElement('div');
       card.className = 'max-w-[90%] flex items-center gap-1.5 flex-wrap pt-0.5';
       const saveBtn = document.createElement('button');
@@ -203,7 +194,7 @@
       row.appendChild(card);
     }
 
-    if (role === 'assistant' && mutated) {
+    if (mutated) {
       const metaRow = document.createElement('div');
       metaRow.className = 'flex items-center gap-1.5 flex-wrap';
       const badge = document.createElement('span');
@@ -231,9 +222,37 @@
       }
       row.appendChild(metaRow);
     }
+  }
+
+  function _appendBubble(role, text, mutated = false, canUndo = false, opts = null) {
+    const box = document.getElementById('aiChatMessages');
+    if (!box) return null;
+    const placeholder = box.querySelector('[data-ai-welcome="true"]');
+    if (placeholder) placeholder.remove();
+    if (!box.querySelector('.ai-msg-row')) {
+      box.innerHTML = '';
+    }
+
+    const row = document.createElement('div');
+    row.className = `ai-msg-row flex flex-col ${role === 'user' ? 'items-end' : 'items-start'} gap-1`;
+
+    const bubble = document.createElement('div');
+    if (role === 'user') {
+      bubble.className = 'max-w-[85%] px-3.5 py-2.5 rounded-2xl rounded-tr-sm text-xs font-medium leading-relaxed whitespace-pre-wrap break-words soft-cta-btn shadow-2xs';
+      bubble.textContent = String(text || '');
+    } else {
+      bubble.className = 'max-w-[90%] px-3.5 py-2.5 rounded-2xl rounded-tl-sm bg-[#F4F3EF] text-[#352116] text-xs font-medium leading-relaxed whitespace-pre-wrap break-words';
+      bubble.innerHTML = _renderRichText(text || '');
+    }
+    row.appendChild(bubble);
+
+    if (role === 'assistant') {
+      _attachAssistantActions(row, mutated, canUndo, opts);
+    }
 
     box.appendChild(row);
     _scrollBottom();
+    return { row, bubble };
   }
 
   let _thinkingCleanup = null;
@@ -437,10 +456,65 @@
     window.sendAiChatMessage();
   };
 
+  function _setStreamingUi(isStreaming) {
+    const sendBtn = document.getElementById('aiChatSendBtn');
+    const stopBtn = document.getElementById('aiChatStopBtn');
+    const uploadBtn = document.getElementById('aiChatUploadBtn');
+    if (sendBtn) {
+      sendBtn.disabled = isStreaming;
+      sendBtn.classList.toggle('hidden', isStreaming);
+    }
+    if (stopBtn) {
+      stopBtn.classList.toggle('hidden', !isStreaming);
+    }
+    if (uploadBtn) uploadBtn.disabled = isStreaming;
+  }
+
+  window.stopAiChatStream = function () {
+    if (_streamAbort) {
+      try {
+        _streamAbort.abort();
+      } catch (_) {}
+    }
+  };
+
+  function _updateThinkingLabel(label) {
+    const bar = document.getElementById('aiAgentThinkingBar');
+    const lblEl = bar ? bar.querySelector('.bui-agent-thinking-label') : null;
+    if (lblEl && label) lblEl.textContent = String(label);
+  }
+
+  async function _sendViaLegacyChat(msg, typingEl) {
+    const res = await fetch('/api/ai/chat', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ message: msg }),
+    });
+    const data = await res.json().catch(() => ({}));
+    if (typingEl) typingEl.remove();
+    if (!res.ok) {
+      throw new Error(data.detail || `HTTP ${res.status}`);
+    }
+    _appendBubble(
+      'assistant',
+      data.reply || 'Đã xử lý.',
+      Boolean(data.mutated),
+      Boolean(data.can_undo),
+      {
+        pendingConfirmToken: data.pending_confirm_token || null,
+        confirmSummaries: data.confirm_summaries || [],
+        pendingChoiceToken: data.pending_choice_token || null,
+        choices: data.choices || [],
+      }
+    );
+    if (data.mutated && typeof reloadActiveTabData === 'function') {
+      reloadActiveTabData(true);
+    }
+  }
+
   window.sendAiChatMessage = async function () {
     if (_sending) return;
     const inp = document.getElementById('aiChatInput');
-    const sendBtn = document.getElementById('aiChatSendBtn');
     if (!inp) return;
     const msg = inp.value.trim();
     if (!msg) return;
@@ -451,40 +525,135 @@
     const typingEl = _showTypingIndicator();
 
     _sending = true;
-    if (sendBtn) sendBtn.disabled = true;
+    _streamAbort = typeof AbortController !== 'undefined' ? new AbortController() : null;
+    _setStreamingUi(true);
+
+    let liveEntry = null;
+    let streamedText = '';
+    let gotAnyStreamEvent = false;
+    let gotDoneEvent = false;
 
     try {
-      const res = await fetch('/api/ai/chat', {
+      const res = await fetch('/api/ai/chat/stream', {
         method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
+        headers: { 'Content-Type': 'application/json', Accept: 'text/event-stream' },
         body: JSON.stringify({ message: msg }),
+        signal: _streamAbort ? _streamAbort.signal : undefined,
       });
-      const data = await res.json().catch(() => ({}));
-      if (typingEl) typingEl.remove();
-      if (!res.ok) {
-        throw new Error(data.detail || `HTTP ${res.status}`);
+
+      const contentType = (res.headers.get('content-type') || '').toLowerCase();
+      if (!res.ok || !res.body || !contentType.includes('text/event-stream')) {
+        await _sendViaLegacyChat(msg, typingEl);
+        return;
       }
-      _appendBubble(
-        'assistant',
-        data.reply || 'Đã xử lý.',
-        Boolean(data.mutated),
-        Boolean(data.can_undo),
-        {
-          pendingConfirmToken: data.pending_confirm_token || null,
-          confirmSummaries: data.confirm_summaries || [],
-          pendingChoiceToken: data.pending_choice_token || null,
-          choices: data.choices || [],
+
+      const reader = res.body.getReader();
+      const decoder = new TextDecoder('utf-8');
+      let buffer = '';
+
+      const handleEvent = (ev) => {
+        if (!ev || typeof ev !== 'object') return;
+        gotAnyStreamEvent = true;
+        const etype = String(ev.type || '').toLowerCase();
+        if (etype === 'status') {
+          _updateThinkingLabel(ev.label || ev.message || ev.status || 'Thinking');
+        } else if (etype === 'delta') {
+          const chunk = String(ev.delta ?? ev.text ?? '');
+          if (!chunk) return;
+          streamedText += chunk;
+          if (!liveEntry) {
+            liveEntry = _appendBubble('assistant', streamedText, false, false);
+          } else if (liveEntry.bubble) {
+            liveEntry.bubble.innerHTML = _renderRichText(streamedText);
+            _scrollBottom();
+          }
+        } else if (etype === 'done') {
+          gotDoneEvent = true;
+          if (typingEl) typingEl.remove();
+          const finalReply = (ev.reply !== undefined && ev.reply !== null && String(ev.reply).length > 0)
+            ? String(ev.reply)
+            : (streamedText || 'Đã xử lý.');
+          if (!liveEntry) {
+            liveEntry = _appendBubble('assistant', finalReply, false, false);
+          } else if (liveEntry.bubble) {
+            liveEntry.bubble.innerHTML = _renderRichText(finalReply);
+          }
+          if (liveEntry && liveEntry.row) {
+            _attachAssistantActions(liveEntry.row, Boolean(ev.mutated), Boolean(ev.can_undo), {
+              pendingConfirmToken: ev.pending_confirm_token || null,
+              confirmSummaries: ev.confirm_summaries || [],
+              pendingChoiceToken: ev.pending_choice_token || null,
+              choices: ev.choices || [],
+            });
+            _scrollBottom();
+          }
+          if (ev.mutated && typeof reloadActiveTabData === 'function') {
+            reloadActiveTabData(true);
+          }
+        } else if (etype === 'error') {
+          throw new Error(ev.detail || ev.message || 'Lỗi xử lý stream');
         }
-      );
-      if (data.mutated && typeof reloadActiveTabData === 'function') {
-        reloadActiveTabData(true);
+      };
+
+      while (true) {
+        const { done, value } = await reader.read();
+        if (done) break;
+        buffer += decoder.decode(value, { stream: true });
+        const lines = buffer.split(/\r?\n/);
+        buffer = lines.pop() || '';
+        for (const rawLine of lines) {
+          const line = rawLine.trim();
+          if (!line.startsWith('data:')) continue;
+          const jsonStr = line.slice(5).trim();
+          if (!jsonStr || jsonStr === '[DONE]') continue;
+          let parsed = null;
+          try {
+            parsed = JSON.parse(jsonStr);
+          } catch (_) {
+            continue;
+          }
+          handleEvent(parsed);
+        }
+      }
+
+      const tail = buffer.trim();
+      if (tail.startsWith('data:')) {
+        const jsonStr = tail.slice(5).trim();
+        if (jsonStr && jsonStr !== '[DONE]') {
+          try {
+            handleEvent(JSON.parse(jsonStr));
+          } catch (_) {}
+        }
+      }
+
+      if (!gotDoneEvent) {
+        if (typingEl) typingEl.remove();
+        if (!gotAnyStreamEvent && !streamedText) {
+          await _sendViaLegacyChat(msg, null);
+        } else if (liveEntry && liveEntry.bubble && streamedText) {
+          liveEntry.bubble.innerHTML = _renderRichText(streamedText);
+        }
       }
     } catch (err) {
       if (typingEl) typingEl.remove();
-      _appendBubble('assistant', `Không thể phản hồi lúc này: ${err.message}`, false);
+      if (err && err.name === 'AbortError') {
+        if (liveEntry && liveEntry.bubble) {
+          const stoppedNote = streamedText ? `${streamedText}\n\n_(Đã dừng)_` : '_(Đã dừng phản hồi)_';
+          liveEntry.bubble.innerHTML = _renderRichText(stoppedNote);
+        }
+      } else if (!gotAnyStreamEvent && !streamedText) {
+        try {
+          await _sendViaLegacyChat(msg, null);
+        } catch (fallbackErr) {
+          _appendBubble('assistant', `Không thể phản hồi lúc này: ${fallbackErr.message}`, false);
+        }
+      } else {
+        _appendBubble('assistant', `Không thể phản hồi lúc này: ${err.message}`, false);
+      }
     } finally {
       _sending = false;
-      if (sendBtn) sendBtn.disabled = false;
+      _streamAbort = null;
+      _setStreamingUi(false);
       inp.focus();
     }
   };
@@ -723,8 +892,302 @@
     raf = requestAnimationFrame(tick);
   }
 
+  function _renderAiMemoryPanel() {
+    const panel = document.getElementById('aiMemoryPanel');
+    if (!panel) return;
+
+    const personas = [
+      { id: 'warm', label: 'Ấm áp' },
+      { id: 'concise', label: 'Súc tích' },
+      { id: 'strict_coach', label: 'Nghiêm khắc' },
+    ];
+
+    const personaPills = personas.map((p) => {
+      const active = _memoryState.persona_mode === p.id;
+      return `<button type="button" data-persona-mode="${p.id}" class="flex-1 px-2.5 py-1.5 rounded-xl text-[11px] font-bold transition cursor-pointer ${active ? 'bg-[#3E5247] text-[#FFF9F6] shadow-2xs' : 'text-[#6F7C6B] hover:text-[#352116]'}">${p.label}</button>`;
+    }).join('');
+
+    const facts = Array.isArray(_memoryState.facts) ? _memoryState.facts : [];
+    const aliases = Array.isArray(_memoryState.aliases) ? _memoryState.aliases : [];
+
+    const factsHtml = _memoryState.loading
+      ? '<div class="text-[11px] text-[#6F7C6B] py-2">Đang tải trí nhớ...</div>'
+      : facts.length
+        ? facts.map((f) => {
+            const fid = Number(f.id);
+            const fKey = _esc(f.fact_key || f.key || '');
+            const fVal = _esc(f.fact_value || f.value || f.content || '');
+            return `
+              <div class="flex items-start justify-between gap-2 px-2.5 py-2 rounded-xl bg-[#F4F3EF] border border-[#BABDB2]/50 text-xs">
+                <div class="min-w-0">
+                  ${fKey ? `<div class="text-[10px] font-bold text-[#526F5D] uppercase tracking-wide truncate">${fKey}</div>` : ''}
+                  <div class="text-xs font-medium text-[#352116] break-words">${fVal}</div>
+                </div>
+                <button type="button" data-del-fact-id="${fid}" title="Xóa ghi nhớ" class="p-1 rounded-lg text-[#9BA59D] hover:text-[#D05D0A] hover:bg-[#FCEEED] shrink-0 cursor-pointer">
+                  <i data-lucide="trash-2" class="w-3.5 h-3.5"></i>
+                </button>
+              </div>
+            `;
+          }).join('')
+        : '<div class="text-[11px] text-[#9BA59D] py-1">Chưa có ghi nhớ hồ sơ nào.</div>';
+
+    const aliasesHtml = _memoryState.loading
+      ? '<div class="text-[11px] text-[#6F7C6B] py-2">Đang tải biệt danh...</div>'
+      : aliases.length
+        ? aliases.map((a) => {
+            const aid = Number(a.id);
+            return `
+              <div class="flex items-center justify-between gap-2 px-2.5 py-1.5 rounded-xl bg-[#F4F3EF] border border-[#BABDB2]/50 text-xs">
+                <div class="min-w-0 truncate">
+                  <span class="font-bold text-[#352116]">${_esc(a.alias)}</span>
+                  <span class="text-[#6F7C6B] mx-1">→</span>
+                  <span class="font-semibold text-[#3E5247]">${_esc(a.canonical_name)}</span>
+                </div>
+                <button type="button" data-del-alias-id="${aid}" title="Xóa biệt danh" class="p-1 rounded-lg text-[#9BA59D] hover:text-[#D05D0A] hover:bg-[#FCEEED] shrink-0 cursor-pointer">
+                  <i data-lucide="trash-2" class="w-3.5 h-3.5"></i>
+                </button>
+              </div>
+            `;
+          }).join('')
+        : '<div class="text-[11px] text-[#9BA59D] py-1">Chưa có biệt danh nào.</div>';
+
+    panel.innerHTML = `
+      <div class="shrink-0 flex items-center justify-between gap-2 px-4 py-3.5 border-b border-[#BABDB2]/70">
+        <div class="flex items-center gap-2 min-w-0">
+          <span class="text-base leading-none">🧠</span>
+          <div class="text-sm font-extrabold text-[#352116] truncate">Trí nhớ &amp; Cài đặt AI</div>
+        </div>
+        <button type="button" id="aiMemoryCloseBtn" class="px-2.5 py-1 rounded-xl text-[11px] font-bold bg-[#F4F3EF] hover:bg-[#EAE8E2] text-[#352116] transition cursor-pointer">← Quay lại</button>
+      </div>
+      <div class="flex-1 min-h-0 overflow-y-auto px-4 py-3 space-y-4">
+        ${_memoryState.error ? `<div class="text-[11px] text-[#D05D0A] bg-[#FCEEED] border border-[#F7D9C4] rounded-xl px-3 py-2">${_esc(_memoryState.error)}</div>` : ''}
+
+        <section class="space-y-2">
+          <div class="text-[11px] font-extrabold uppercase tracking-wider text-[#6F7C6B]">Phong cách (Persona)</div>
+          <div class="flex items-center gap-1 p-1 rounded-2xl bg-[#F4F3EF] border border-[#BABDB2]/60">${personaPills}</div>
+          <label class="flex items-center justify-between gap-3 px-3 py-2.5 rounded-2xl bg-[#F4F3EF] border border-[#BABDB2]/60 cursor-pointer">
+            <span class="text-xs font-semibold text-[#352116]">Đồng bộ ngữ cảnh Telegram ↔ Web</span>
+            <input type="checkbox" id="aiUnifiedSessionToggle" class="w-4 h-4 accent-[#3E5247] cursor-pointer" ${_memoryState.unified_session ? 'checked' : ''} />
+          </label>
+        </section>
+
+        <section class="space-y-2">
+          <div class="text-[11px] font-extrabold uppercase tracking-wider text-[#6F7C6B]">Hồ sơ &amp; Trí nhớ (${facts.length})</div>
+          <div class="flex items-center gap-1.5">
+            <input type="text" id="aiFactValueInput" placeholder="VD: Đang giảm cân, thích trà ít đường..." class="flex-1 min-w-0 bg-[#F4F3EF] border border-[#BABDB2]/70 rounded-xl px-3 py-1.5 text-xs text-[#352116] outline-none focus:border-[#3E5247]" />
+            <button type="button" id="aiFactAddBtn" class="px-3 py-1.5 rounded-xl bg-[#3E5247] hover:bg-[#2F4037] text-[#FFF9F6] text-xs font-bold shrink-0 cursor-pointer">Lưu</button>
+          </div>
+          <div class="space-y-1.5">${factsHtml}</div>
+        </section>
+
+        <section class="space-y-2 pb-2">
+          <div class="text-[11px] font-extrabold uppercase tracking-wider text-[#6F7C6B]">Biệt danh (${aliases.length})</div>
+          <div class="grid grid-cols-12 gap-1.5">
+            <input type="text" id="aiAliasInput" placeholder="TDAT" class="col-span-4 bg-[#F4F3EF] border border-[#BABDB2]/70 rounded-xl px-2.5 py-1.5 text-xs text-[#352116] outline-none focus:border-[#3E5247]" />
+            <input type="text" id="aiAliasCanonicalInput" placeholder="Nguyễn Tuấn Đạt" class="col-span-5 bg-[#F4F3EF] border border-[#BABDB2]/70 rounded-xl px-2.5 py-1.5 text-xs text-[#352116] outline-none focus:border-[#3E5247]" />
+            <button type="button" id="aiAliasAddBtn" class="col-span-3 px-2 py-1.5 rounded-xl bg-[#3E5247] hover:bg-[#2F4037] text-[#FFF9F6] text-xs font-bold cursor-pointer">Thêm</button>
+          </div>
+          <div class="space-y-1.5">${aliasesHtml}</div>
+        </section>
+      </div>
+    `;
+
+    if (window.lucide) window.lucide.createIcons({ root: panel });
+  }
+
+  async function _loadAiMemoryData() {
+    _memoryState.loading = true;
+    _memoryState.error = '';
+    _renderAiMemoryPanel();
+    try {
+      const [pRes, mRes] = await Promise.all([
+        fetch('/api/ai/persona'),
+        fetch('/api/ai/memories'),
+      ]);
+      if (pRes.ok) {
+        const pData = await pRes.json().catch(() => ({}));
+        if (pData.persona_mode) _memoryState.persona_mode = String(pData.persona_mode);
+        _memoryState.unified_session = Boolean(pData.unified_session);
+      }
+      if (mRes.ok) {
+        const mData = await mRes.json().catch(() => ({}));
+        _memoryState.facts = Array.isArray(mData.facts) ? mData.facts : [];
+        _memoryState.aliases = Array.isArray(mData.aliases) ? mData.aliases : [];
+        _memoryState.notes = Array.isArray(mData.notes) ? mData.notes : [];
+      } else {
+        _memoryState.error = `Không tải được trí nhớ (HTTP ${mRes.status}).`;
+      }
+    } catch (err) {
+      _memoryState.error = err.message || 'Lỗi kết nối khi tải cài đặt AI.';
+    } finally {
+      _memoryState.loading = false;
+      _renderAiMemoryPanel();
+    }
+  }
+
+  async function _savePersonaSettings(nextMode, nextUnified) {
+    const prevMode = _memoryState.persona_mode;
+    const prevUnified = _memoryState.unified_session;
+    _memoryState.persona_mode = nextMode;
+    _memoryState.unified_session = Boolean(nextUnified);
+    _memoryState.error = '';
+    _renderAiMemoryPanel();
+    try {
+      const res = await fetch('/api/ai/persona', {
+        method: 'PUT',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          persona_mode: _memoryState.persona_mode,
+          unified_session: _memoryState.unified_session,
+        }),
+      });
+      if (!res.ok) throw new Error(`HTTP ${res.status}`);
+    } catch (err) {
+      _memoryState.persona_mode = prevMode;
+      _memoryState.unified_session = prevUnified;
+      _memoryState.error = `Không thể lưu cài đặt: ${err.message}`;
+      _renderAiMemoryPanel();
+    }
+  }
+
+  async function _addAiMemoryFact() {
+    const inp = document.getElementById('aiFactValueInput');
+    const val = (inp?.value || '').trim();
+    if (!val) return;
+    const slug = val
+      .toLowerCase()
+      .normalize('NFD')
+      .replace(/[\u0300-\u036f]/g, '')
+      .replace(/[^a-z0-9]+/g, '_')
+      .replace(/^_+|_+$/g, '')
+      .slice(0, 32) || `fact_${Date.now()}`;
+    try {
+      const res = await fetch('/api/ai/memories', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ fact_key: slug, fact_value: val, category: 'general' }),
+      });
+      if (!res.ok) throw new Error(`HTTP ${res.status}`);
+      if (inp) inp.value = '';
+      await _loadAiMemoryData();
+    } catch (err) {
+      _memoryState.error = `Không thể lưu ghi nhớ: ${err.message}`;
+      _renderAiMemoryPanel();
+    }
+  }
+
+  async function _deleteAiMemoryFact(factId) {
+    if (!Number.isFinite(factId)) return;
+    try {
+      const res = await fetch(`/api/ai/memories/${factId}`, { method: 'DELETE' });
+      if (!res.ok) throw new Error(`HTTP ${res.status}`);
+      _memoryState.facts = _memoryState.facts.filter((f) => Number(f.id) !== factId);
+      _renderAiMemoryPanel();
+    } catch (err) {
+      _memoryState.error = `Không thể xóa ghi nhớ: ${err.message}`;
+      _renderAiMemoryPanel();
+    }
+  }
+
+  async function _addAiAlias() {
+    const aInp = document.getElementById('aiAliasInput');
+    const cInp = document.getElementById('aiAliasCanonicalInput');
+    const alias = (aInp?.value || '').trim();
+    const canonical = (cInp?.value || '').trim();
+    if (!alias || !canonical) return;
+    try {
+      const res = await fetch('/api/ai/aliases', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ alias, canonical_name: canonical, entity_type: 'person' }),
+      });
+      if (!res.ok) throw new Error(`HTTP ${res.status}`);
+      if (aInp) aInp.value = '';
+      if (cInp) cInp.value = '';
+      await _loadAiMemoryData();
+    } catch (err) {
+      _memoryState.error = `Không thể thêm biệt danh: ${err.message}`;
+      _renderAiMemoryPanel();
+    }
+  }
+
+  async function _deleteAiAlias(aliasId) {
+    if (!Number.isFinite(aliasId)) return;
+    try {
+      const res = await fetch(`/api/ai/aliases/${aliasId}`, { method: 'DELETE' });
+      if (!res.ok) throw new Error(`HTTP ${res.status}`);
+      _memoryState.aliases = _memoryState.aliases.filter((a) => Number(a.id) !== aliasId);
+      _renderAiMemoryPanel();
+    } catch (err) {
+      _memoryState.error = `Không thể xóa biệt danh: ${err.message}`;
+      _renderAiMemoryPanel();
+    }
+  }
+
+  window.toggleAiMemoryPanel = function (forceState) {
+    const panel = document.getElementById('aiMemoryPanel');
+    const btn = document.getElementById('aiChatMemoryBtn');
+    if (!panel) return;
+    const nextOpen = typeof forceState === 'boolean' ? forceState : !_memoryPanelOpen;
+    _memoryPanelOpen = nextOpen;
+    panel.classList.toggle('hidden', !nextOpen);
+    if (btn) btn.classList.toggle('bg-[#F4F3EF]', nextOpen);
+    if (nextOpen) {
+      _loadAiMemoryData();
+    }
+  };
+
   document.addEventListener('DOMContentLoaded', () => {
     _initAiEyeTracker();
+    const panel = document.getElementById('aiMemoryPanel');
+    if (panel) {
+      panel.addEventListener('click', (e) => {
+        const closeBtn = e.target.closest('#aiMemoryCloseBtn');
+        if (closeBtn) {
+          window.toggleAiMemoryPanel(false);
+          return;
+        }
+        const personaBtn = e.target.closest('[data-persona-mode]');
+        if (personaBtn) {
+          _savePersonaSettings(personaBtn.getAttribute('data-persona-mode'), _memoryState.unified_session);
+          return;
+        }
+        if (e.target.closest('#aiFactAddBtn')) {
+          _addAiMemoryFact();
+          return;
+        }
+        const delFactBtn = e.target.closest('[data-del-fact-id]');
+        if (delFactBtn) {
+          _deleteAiMemoryFact(Number(delFactBtn.getAttribute('data-del-fact-id')));
+          return;
+        }
+        if (e.target.closest('#aiAliasAddBtn')) {
+          _addAiAlias();
+          return;
+        }
+        const delAliasBtn = e.target.closest('[data-del-alias-id]');
+        if (delAliasBtn) {
+          _deleteAiAlias(Number(delAliasBtn.getAttribute('data-del-alias-id')));
+        }
+      });
+      panel.addEventListener('change', (e) => {
+        if (e.target && e.target.id === 'aiUnifiedSessionToggle') {
+          _savePersonaSettings(_memoryState.persona_mode, Boolean(e.target.checked));
+        }
+      });
+      panel.addEventListener('keydown', (e) => {
+        if (e.key === 'Enter' && e.target) {
+          if (e.target.id === 'aiFactValueInput') {
+            e.preventDefault();
+            _addAiMemoryFact();
+          } else if (e.target.id === 'aiAliasInput' || e.target.id === 'aiAliasCanonicalInput') {
+            e.preventDefault();
+            _addAiAlias();
+          }
+        }
+      });
+    }
+
     const inp = document.getElementById('aiChatInput');
     if (inp) {
       inp.addEventListener('input', () => {
@@ -740,7 +1203,8 @@
     }
     document.addEventListener('keydown', (e) => {
       if (e.key === 'Escape' && _drawerOpen) {
-        window.toggleAiChatDrawer(false);
+        if (_memoryPanelOpen) window.toggleAiMemoryPanel(false);
+        else window.toggleAiChatDrawer(false);
       }
     });
   });

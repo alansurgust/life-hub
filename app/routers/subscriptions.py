@@ -1,5 +1,6 @@
 import calendar
 import datetime
+import difflib
 import math
 import re
 from typing import Any, Dict, List, Optional
@@ -97,6 +98,71 @@ def _sub_match_keywords(name: str, notes: str = "") -> List[str]:
             seen.add(k)
             out.append(k)
     return out
+
+
+def match_subscription_candidate_for_tx(conn, amount: float, description: str) -> Optional[Dict[str, Any]]:
+    """Return the best matching active subscription for a transaction if amount and name/keywords match."""
+    try:
+        tx_amt = float(amount or 0)
+    except Exception:
+        return None
+    if not math.isfinite(tx_amt) or tx_amt <= 0:
+        return None
+    desc_low = (description or "").strip().lower()
+    if not desc_low:
+        return None
+
+    subs = [dict(r) for r in conn.execute("SELECT * FROM subscriptions WHERE status = 'active' ORDER BY id ASC").fetchall()]
+    if not subs:
+        return None
+
+    desc_words = re.findall(r"[a-z0-9]{3,}", desc_low)
+    best_match: Optional[Dict[str, Any]] = None
+    best_score = 0.0
+
+    for sub in subs:
+        sub_amt = float(sub.get("amount") or 0)
+        if sub_amt <= 0:
+            continue
+        amt_diff = abs(tx_amt - sub_amt)
+        tol = max(5000.0, sub_amt * 0.05)
+        if amt_diff > tol:
+            continue
+
+        keywords = _sub_match_keywords(sub.get("name") or "", sub.get("notes") or "")
+        kw_hit = False
+        for kw in keywords:
+            if len(kw) <= 3:
+                if re.search(rf"\b{re.escape(kw)}\b", desc_low):
+                    kw_hit = True
+                    break
+            elif kw in desc_low:
+                kw_hit = True
+                break
+
+        sub_name_clean = re.sub(r"\([^)]*\)", " ", str(sub.get("name") or "").lower()).strip()
+        fuzzy_ratio = difflib.SequenceMatcher(None, sub_name_clean, desc_low).ratio() if sub_name_clean else 0.0
+        best_tok_ratio = 0.0
+        for tok in _sub_tokens(sub_name_clean):
+            for dw in desc_words:
+                r_tok = difflib.SequenceMatcher(None, tok, dw).ratio()
+                if r_tok > best_tok_ratio:
+                    best_tok_ratio = r_tok
+
+        if not (kw_hit or fuzzy_ratio >= 0.55 or best_tok_ratio >= 0.80):
+            continue
+
+        amt_closeness = 1.0 - (amt_diff / max(tol, 1.0))
+        name_score = 1.0 if kw_hit else max(fuzzy_ratio, best_tok_ratio)
+        score = round(name_score * 0.7 + amt_closeness * 0.3, 3)
+        if score > best_score:
+            best_score = score
+            cand = dict(sub)
+            cand["match_score"] = score
+            cand["amount_diff"] = round(amt_diff, 2)
+            best_match = cand
+
+    return best_match
 
 
 def confirm_subscription_renewal(

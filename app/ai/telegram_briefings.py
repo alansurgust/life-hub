@@ -1,4 +1,5 @@
 import asyncio
+import calendar
 import datetime
 import json
 import logging
@@ -7,6 +8,7 @@ import re
 from typing import Any, Dict, List, Optional, Tuple
 
 from app.database import get_db_connection
+from app.ai.llm_client import call_openrouter_json_async
 
 VN_TZ = datetime.timezone(datetime.timedelta(hours=7))
 logger = logging.getLogger("life_hub.telegram_briefings")
@@ -1194,6 +1196,246 @@ async def check_and_send_quick_reminders() -> int:
 
         await asyncio.to_thread(_mark_reminders)
     return len(sent_ids)
+
+
+async def build_and_send_periodic_ai_review(
+    period_type: str = "weekly",
+    *,
+    chat_id: str = "",
+    force: bool = False,
+) -> Dict[str, Any]:
+    """
+    Compiles weekly or monthly life metrics across Finance, Todos, Habits, English,
+    Health, and Journal, generates an AI narrative review (with deterministic fallback),
+    persists to `ai_reviews`, and optionally sends via Telegram.
+    """
+    ptype = "monthly" if str(period_type or "").strip().lower() == "monthly" else "weekly"
+    now_vn = datetime.datetime.now(VN_TZ)
+    today_vn = now_vn.date()
+    today_iso = today_vn.isoformat()
+
+    if ptype == "monthly":
+        period_key = today_vn.strftime("%Y-%m")
+        start_iso = today_vn.replace(day=1).isoformat()
+        title_label = f"Tổng kết tháng {period_key}"
+    else:
+        iso_y, iso_w, _ = today_vn.isocalendar()
+        period_key = f"{iso_y}-W{iso_w:02d}"
+        start_iso = (today_vn - datetime.timedelta(days=6)).isoformat()
+        title_label = f"AI Review tuần {period_key} ({start_iso} -> {today_iso})"
+
+    def _collect_metrics() -> Tuple[Dict[str, Any], str]:
+        conn = get_db_connection()
+        try:
+            c = conn.cursor()
+            last_row = c.execute(
+                "SELECT value FROM settings WHERE key = ?",
+                (f"tg_last_periodic_review_{ptype}",),
+            ).fetchone()
+            last_key = str(last_row["value"] or "") if last_row else ""
+
+            inc = float(
+                c.execute(
+                    "SELECT COALESCE(SUM(amount), 0) FROM transactions WHERE date >= ? AND date <= ? AND type = 'income' AND category != 'Refund / Excluded'",
+                    (start_iso, today_iso),
+                ).fetchone()[0]
+                or 0
+            )
+            ref = float(
+                c.execute(
+                    "SELECT COALESCE(SUM(amount), 0) FROM transactions WHERE date >= ? AND date <= ? AND type = 'income' AND category = 'Refund / Excluded'",
+                    (start_iso, today_iso),
+                ).fetchone()[0]
+                or 0
+            )
+            raw_exp = float(
+                c.execute(
+                    "SELECT COALESCE(SUM(amount), 0) FROM transactions WHERE date >= ? AND date <= ? AND type = 'expense'",
+                    (start_iso, today_iso),
+                ).fetchone()[0]
+                or 0
+            )
+            net_exp = max(0.0, raw_exp - ref)
+            top_cats = [
+                {"category": str(r["category"]), "amount": round(float(r["t"] or 0))}
+                for r in c.execute(
+                    "SELECT category, SUM(amount) AS t FROM transactions WHERE date >= ? AND date <= ? AND type = 'expense' GROUP BY category ORDER BY t DESC LIMIT 3",
+                    (start_iso, today_iso),
+                ).fetchall()
+            ]
+            todos_done = int(
+                c.execute(
+                    "SELECT COUNT(*) FROM todos WHERE status = 'completed' AND substr(COALESCE(completed_at, updated_at), 1, 10) >= ? AND substr(COALESCE(completed_at, updated_at), 1, 10) <= ?",
+                    (start_iso, today_iso),
+                ).fetchone()[0]
+                or 0
+            )
+            todos_open = int(
+                c.execute("SELECT COUNT(*) FROM todos WHERE status != 'completed'").fetchone()[0] or 0
+            )
+            habit_cnt = int(
+                c.execute(
+                    "SELECT COUNT(*) FROM habit_logs WHERE date >= ? AND date <= ? AND status = 1",
+                    (start_iso, today_iso),
+                ).fetchone()[0]
+                or 0
+            )
+            en_cnt = int(
+                c.execute(
+                    "SELECT COUNT(*) FROM english_sessions WHERE date >= ? AND date <= ?",
+                    (start_iso, today_iso),
+                ).fetchone()[0]
+                or 0
+            )
+            h_row = c.execute(
+                "SELECT ROUND(AVG(NULLIF(steps, 0)), 0) AS avg_steps, ROUND(AVG(NULLIF(sleep_minutes, 0)), 0) AS avg_sleep FROM health_metrics WHERE date >= ? AND date <= ?",
+                (start_iso, today_iso),
+            ).fetchone()
+            avg_steps = int(float(h_row["avg_steps"] or 0)) if h_row else 0
+            avg_sleep_min = int(float(h_row["avg_sleep"] or 0)) if h_row else 0
+
+            journal_cnt = 0
+            try:
+                journal_cnt = int(
+                    c.execute(
+                        "SELECT COUNT(*) FROM journal_entries WHERE date >= ? AND date <= ?",
+                        (start_iso, today_iso),
+                    ).fetchone()[0]
+                    or 0
+                )
+            except Exception:
+                journal_cnt = 0
+
+            key_row = c.execute("SELECT value FROM settings WHERE key = 'openrouter_api_key'").fetchone()
+            or_key = str(key_row["value"] or "").strip() if key_row else ""
+            if not or_key:
+                or_key = (os.environ.get("OPENROUTER_API_KEY") or "").strip()
+
+            metrics = {
+                "period_type": ptype,
+                "period_key": period_key,
+                "start_date": start_iso,
+                "end_date": today_iso,
+                "income": round(inc),
+                "expense": round(net_exp),
+                "net_cashflow": round(inc - net_exp),
+                "top_categories": top_cats,
+                "todos_completed": todos_done,
+                "todos_pending": todos_open,
+                "habit_checkins": habit_cnt,
+                "english_sessions": en_cnt,
+                "avg_steps": avg_steps,
+                "avg_sleep_hours": round(avg_sleep_min / 60.0, 1) if avg_sleep_min > 0 else 0.0,
+                "journal_entries": journal_cnt,
+                "_already_sent": (last_key == period_key),
+            }
+            return metrics, or_key
+        finally:
+            conn.close()
+
+    metrics, or_key = await asyncio.to_thread(_collect_metrics)
+    if metrics.pop("_already_sent", False) and not force and not chat_id:
+        return {"period_type": ptype, "period_key": period_key, "skipped": True, "sent": 0}
+
+    top_str = ", ".join(f"{t['category']} ({t['amount']:,}đ)" for t in metrics["top_categories"]) or "Chưa có chi tiêu"
+    fallback_lines = [
+        f"✨ {title_label}",
+        f"• Tài chính: Thu +{metrics['income']:,}đ | Chi -{metrics['expense']:,}đ | Ròng {metrics['net_cashflow']:+,}đ",
+        f"• Top chi tiêu: {top_str}",
+        f"• Công việc: Hoàn thành {metrics['todos_completed']} task (còn {metrics['todos_pending']} việc mở)",
+        f"• Kỷ luật: {metrics['habit_checkins']} lượt habit • {metrics['english_sessions']} buổi Speaking • {metrics['journal_entries']} nhật ký",
+        f"• Sức khỏe TB: {metrics['avg_steps']:,} bước/ngày • {metrics['avg_sleep_hours']}h ngủ",
+    ]
+    summary_text = "\n".join(fallback_lines)
+
+    if or_key:
+        sp = (
+            "You are a warm, insightful personal AI coach for a HUST student. "
+            "Write a concise Vietnamese periodic review based strictly on the provided metrics. "
+            "No markdown asterisks or hashtags; use bullet points and plain text. "
+            "Return JSON: {\"summary\": \"...\"} (under 180 words, highlighting 1 win, 1 spending/habit pattern, and 1 actionable focus for next period)."
+        )
+        up = f"Period: {title_label}\nMetrics JSON:\n{json.dumps(metrics, ensure_ascii=False)}"
+        try:
+            ai_res = await call_openrouter_json_async(
+                sp,
+                up,
+                api_key=or_key,
+                feature="periodic_review",
+                temperature=0.45,
+                max_tokens=700,
+            )
+            ai_sum = str((ai_res or {}).get("summary") or "").strip()
+            if ai_sum:
+                summary_text = f"✨ {title_label}\n\n{ai_sum}"
+        except Exception as exc:
+            logger.debug(f"[PeriodicReview] LLM generation skipped: {exc}")
+
+    def _persist_review() -> None:
+        conn = get_db_connection()
+        try:
+            try:
+                conn.execute(
+                    """
+                    INSERT INTO ai_reviews (period_type, period_key, summary_text, metrics_json)
+                    VALUES (?, ?, ?, ?)
+                    ON CONFLICT(period_type, period_key) DO UPDATE SET
+                        summary_text = excluded.summary_text,
+                        metrics_json = excluded.metrics_json,
+                        created_at = CURRENT_TIMESTAMP
+                    """,
+                    (ptype, period_key, summary_text, json.dumps(metrics, ensure_ascii=False)),
+                )
+            except Exception:
+                pass
+            conn.execute(
+                "INSERT INTO settings (key, value) VALUES (?, ?) ON CONFLICT(key) DO UPDATE SET value = excluded.value",
+                (f"tg_last_periodic_review_{ptype}", period_key),
+            )
+            conn.commit()
+        finally:
+            conn.close()
+
+    await asyncio.to_thread(_persist_review)
+
+    sent_count = 0
+    token = _get_bot_token()
+    targets = [str(chat_id).strip()] if str(chat_id or "").strip() else [str(c) for c in sorted(_get_allowed_chat_ids())]
+    if token and targets:
+        for cid in targets:
+            if cid.lstrip("-").isdigit() and await send_logged_telegram_message(cid, summary_text, f"[PeriodicReview {period_key}]"):
+                sent_count += 1
+
+    return {
+        "period_type": ptype,
+        "period_key": period_key,
+        "summary_text": summary_text,
+        "metrics": metrics,
+        "sent": sent_count,
+    }
+
+
+async def check_and_send_periodic_ai_review() -> int:
+    """
+    Sends scheduled weekly AI Review (Sunday 20:00–22:30 VN) and monthly AI Review
+    (last day of month 20:00–22:30 VN), deduplicated per period_key.
+    """
+    now_vn = datetime.datetime.now(VN_TZ)
+    mins = now_vn.hour * 60 + now_vn.minute
+    if not (20 * 60 <= mins <= 22 * 60 + 30):
+        return 0
+
+    total_sent = 0
+    if now_vn.weekday() == 6:
+        res_w = await build_and_send_periodic_ai_review("weekly")
+        total_sent += int(res_w.get("sent") or 0)
+
+    last_dom = calendar.monthrange(now_vn.year, now_vn.month)[1]
+    if now_vn.day == last_dom:
+        res_m = await build_and_send_periodic_ai_review("monthly")
+        total_sent += int(res_m.get("sent") or 0)
+
+    return total_sent
 
 
 from app.ai.telegram_bot import (  # noqa: E402, F401

@@ -2,9 +2,10 @@ import json
 import os
 import re
 import logging
-from typing import List, Dict, Any, Tuple
+from typing import List, Dict, Any, Tuple, Optional
 from app.database import get_db_connection
 from app.ai.llm_client import call_gemini_categorizer, call_openai_categorizer, call_openrouter_json_async
+from app.ai.ai_tools import lookup_nearby_place_for_tx, _strip_vn_accents
 
 logger = logging.getLogger(__name__)
 
@@ -76,26 +77,127 @@ VIETNAMESE_PATTERNS: List[Tuple[str, str, float]] = [
 def load_user_rules() -> Dict[str, str]:
     """Loads custom user pattern -> category rules from database."""
     conn = get_db_connection()
-    cursor = conn.cursor()
-    cursor.execute("SELECT pattern, category FROM user_rules")
-    rules = {row["pattern"].lower(): row["category"] for row in cursor.fetchall()}
-    conn.close()
-    return rules
+    try:
+        cursor = conn.cursor()
+        cursor.execute("SELECT pattern, category FROM user_rules")
+        rules = {row["pattern"].lower(): row["category"] for row in cursor.fetchall() if row["pattern"]}
+        return rules
+    except Exception:
+        return {}
+    finally:
+        conn.close()
+
+
+def load_category_rules() -> List[Tuple[str, str]]:
+    """Loads weighted category_rules ordered by hit_count DESC (guarded if table missing)."""
+    conn = get_db_connection()
+    try:
+        cursor = conn.cursor()
+        cursor.execute("SELECT pattern, category FROM category_rules ORDER BY hit_count DESC, id DESC")
+        return [
+            (str(row["pattern"]).strip().lower(), str(row["category"]).strip())
+            for row in cursor.fetchall()
+            if row["pattern"] and row["category"]
+        ]
+    except Exception:
+        return []
+    finally:
+        conn.close()
+
+
+def load_entity_aliases() -> Dict[str, str]:
+    """Loads alias -> canonical_name mappings from entity_aliases (guarded if table missing)."""
+    conn = get_db_connection()
+    try:
+        cursor = conn.cursor()
+        cursor.execute("SELECT alias, canonical_name FROM entity_aliases")
+        aliases: Dict[str, str] = {}
+        for row in cursor.fetchall():
+            al = str(row["alias"] or "").strip()
+            canon = str(row["canonical_name"] or "").strip()
+            if al and canon:
+                aliases[al.lower()] = canon
+        return aliases
+    except Exception:
+        return {}
+    finally:
+        conn.close()
+
+
+def resolve_entity_alias(conn: Any, raw_name: str) -> str:
+    """Resolves a raw person/merchant alias to its canonical_name if saved in entity_aliases."""
+    cleaned = str(raw_name or "").strip()
+    if not cleaned:
+        return ""
+    folded = _strip_vn_accents(cleaned).lower()
+    try:
+        rows = conn.execute("SELECT alias, canonical_name FROM entity_aliases").fetchall()
+        for row in rows:
+            al = str(row["alias"] or "").strip()
+            canon = str(row["canonical_name"] or "").strip()
+            if not al or not canon:
+                continue
+            if al.lower() == cleaned.lower() or _strip_vn_accents(al).lower() == folded:
+                return canon
+    except Exception:
+        pass
+    return cleaned
+
+
+def _infer_category_from_location_hint(hint: Any) -> Optional[Tuple[str, float]]:
+    """Infers a plausible expense category from a nearby Google Place / commute hint."""
+    if not hint:
+        return None
+    if isinstance(hint, dict):
+        text = f"{hint.get('place_name', '')} {hint.get('category', '')} {hint.get('label', '')}".strip().lower()
+    else:
+        text = str(hint).strip().lower()
+    if not text:
+        return None
+    folded = _strip_vn_accents(text)
+    if any(k in folded for k in ("coffee", "cafe", "highlands", "phuc long", "starbucks", "katinat", "tea", "tra sua", "bakery")):
+        return ("Beverage", 0.8)
+    if any(k in folded for k in ("restaurant", "food", "pho", "bun", "com", "lau", "nuong", "quanan", "quan an", "bistro", "pizza", "kfc", "mcdonald", "lotteria")):
+        return ("Food", 0.78)
+    if any(k in folded for k in ("grab", "xang", "petrol", "gas station", "tram xang", "parking", "bai xe", "bus", "station", "ga ", "airport")):
+        return ("Transport", 0.78)
+    if any(k in folded for k in ("mart", "circle k", "gs25", "winmart", "supermarket", "mall", "shop", "store", "pharmacy", "nha thuoc")):
+        return ("Shopping", 0.76)
+    return None
+
 
 def categorize_single_transaction(
     trans: Dict[str, Any],
-    user_rules: Dict[str, str]
+    user_rules: Dict[str, str],
+    category_rules: Optional[List[Tuple[str, str]]] = None,
+    entity_aliases: Optional[Dict[str, str]] = None,
+    location_hint: Any = None,
 ) -> Tuple[str, float]:
     """
-    Applies Layer 1 (User Rules) and Layer 2 (Heuristics)
-    Returns (category_name, confidence)
+    Applies Layer 1 (weighted category_rules & user_rules), alias expansion,
+    Layer 2 (Heuristics), and optional nearby place context hint.
+    Returns (category_name, confidence).
     """
-    desc = (trans.get("description", "") + " " + trans.get("raw_description", "")).lower()
+    desc = (str(trans.get("description") or "") + " " + str(trans.get("raw_description") or "")).lower()
+    if entity_aliases:
+        extra_terms: List[str] = []
+        for alias_l, canon in entity_aliases.items():
+            if alias_l and alias_l in desc:
+                extra_terms.append(canon.lower())
+        if extra_terms:
+            desc = desc + " " + " ".join(extra_terms)
+
     trans_type = trans.get("type", "expense")
 
-    # Layer 1: User custom rules (Learned memory)
+    # Layer 1a: Weighted category_rules (most-frequently reinforced rules win)
+    if category_rules:
+        for pattern, cat in category_rules:
+            if pattern and pattern in desc:
+                return cat, 1.0
+
+    # Layer 1b: Legacy user_rules
     for pattern, cat in user_rules.items():
-        if pattern in desc:
+        if pattern and pattern in desc:
             return cat, 1.0
 
     # If it's an income transaction, match income categories first
@@ -107,13 +209,22 @@ def categorize_single_transaction(
         return "Other", 0.7
 
     # Layer 2: Built-in Vietnamese Heuristic Patterns
+    best_cat = "Other"
+    best_conf = 0.3
     for pat, cat, conf in VIETNAMESE_PATTERNS:
         if cat not in ['Salary & Income', 'Other', 'Refund / Excluded']:
             if re.search(pat, desc, re.IGNORECASE):
-                return cat, conf
+                best_cat, best_conf = cat, conf
+                break
 
-    # Default fallback
-    return "Other", 0.3
+    # Layer 2b: Boost low-confidence expense with nearby location hint if available
+    hint = location_hint if location_hint is not None else trans.get("location_hint")
+    if hint and (best_cat in ("Other", "Khác") or best_conf < 0.75):
+        hinted = _infer_category_from_location_hint(hint)
+        if hinted and hinted[1] > best_conf:
+            return hinted
+
+    return best_cat, best_conf
 
 async def batch_categorize_transactions(
     transactions: List[Dict[str, Any]],
@@ -121,43 +232,67 @@ async def batch_categorize_transactions(
 ) -> List[Dict[str, Any]]:
     """
     Categorizes a batch of transactions using:
-    1. User Rules
-    2. Heuristics
-    3. AI LLM (Gemini / OpenAI) for transactions that ended up as 'Khác' or low confidence (< 0.75)
+    1. Weighted Category Rules & User Rules (with entity_aliases expansion)
+    2. Heuristics + Commute/Location Hints
+    3. AI LLM (Gemini / OpenAI / OpenRouter) for low confidence (< 0.75) or 'Other'/'Khác'
     """
     user_rules = load_user_rules()
+    category_rules = load_category_rules()
+    entity_aliases = load_entity_aliases()
     
-    # Get available categories from database
+    # Get available categories, settings, and keep connection open briefly for nearby place hints
     conn = get_db_connection()
-    c = conn.cursor()
-    c.execute("SELECT name FROM categories")
-    valid_categories = [row["name"] for row in c.fetchall()]
-    
-    # Load settings for AI
-    c.execute("SELECT key, value FROM settings")
-    settings = {row["key"]: row["value"] for row in c.fetchall()}
-    conn.close()
-
-    categorized = []
-    needs_ai = []
-
-    for t in transactions:
-        t_copy = dict(t)
-        # If user explicitly set category manually already, keep it
-        if t_copy.get("is_manual_category", 0) == 1:
-            t_copy["ai_confidence"] = 1.0
-            categorized.append(t_copy)
-            continue
-
-        cat, conf = categorize_single_transaction(t_copy, user_rules)
-        t_copy["category"] = cat
-        t_copy["ai_confidence"] = conf
-
-        # If low confidence or classified as "Other", queue for AI
-        if conf < 0.75 or cat in ("Other", "Khác"):
-            needs_ai.append(t_copy)
+    try:
+        c = conn.cursor()
+        c.execute("SELECT name FROM categories")
+        valid_categories = [row["name"] for row in c.fetchall()]
         
-        categorized.append(t_copy)
+        c.execute("SELECT key, value FROM settings")
+        settings = {row["key"]: row["value"] for row in c.fetchall()}
+
+        categorized = []
+        needs_ai = []
+
+        for t in transactions:
+            t_copy = dict(t)
+            # If user explicitly set category manually already, keep it
+            if t_copy.get("is_manual_category", 0) == 1:
+                t_copy["ai_confidence"] = 1.0
+                categorized.append(t_copy)
+                continue
+
+            cat, conf = categorize_single_transaction(
+                t_copy,
+                user_rules,
+                category_rules=category_rules,
+                entity_aliases=entity_aliases,
+            )
+            if (conf < 0.75 or cat in ("Other", "Khác")) and t_copy.get("type", "expense") == "expense":
+                tx_dt = str(t_copy.get("created_at") or t_copy.get("transaction_date") or "").strip()
+                if tx_dt:
+                    hint = lookup_nearby_place_for_tx(conn, tx_dt)
+                    if hint:
+                        cat2, conf2 = categorize_single_transaction(
+                            t_copy,
+                            user_rules,
+                            category_rules=category_rules,
+                            entity_aliases=entity_aliases,
+                            location_hint=hint,
+                        )
+                        if conf2 > conf:
+                            cat, conf = cat2, conf2
+                            t_copy["location_hint"] = hint
+
+            t_copy["category"] = cat
+            t_copy["ai_confidence"] = conf
+
+            # If low confidence or classified as "Other", queue for AI
+            if conf < 0.75 or cat in ("Other", "Khác"):
+                needs_ai.append(t_copy)
+            
+            categorized.append(t_copy)
+    finally:
+        conn.close()
 
     # Layer 3: Call LLM if enabled and we have pending items (chunked <= 25 per batch)
     if use_ai and needs_ai:
@@ -213,29 +348,65 @@ async def batch_categorize_transactions(
 
     return categorized
 
+def _extract_rule_pattern(description: str) -> str:
+    """Extracts a normalized 1-2 word merchant pattern from a transaction description."""
+    cleaned = re.sub(r'[^a-zA-Z0-9\sáàảãạăắằẳẵặâấầẩẫậéèẻẽẹêếềểễệíìỉĩịóòỏõọôốồổỗộơớờởỡợúùủũụưứừửữựýỳỷỹỵđĐ]', ' ', description or '')
+    words = [w.strip() for w in cleaned.split() if len(w.strip()) > 2]
+    if not words:
+        return ""
+    return " ".join(words[:2]).lower()
+
+
+def learn_category_rule(description: str, category: str, conn: Any = None) -> str:
+    """
+    Upserts a learned merchant pattern -> category into category_rules (with hit_count)
+    and legacy user_rules. Returns the extracted pattern (or "").
+    """
+    pattern = _extract_rule_pattern(description)
+    cat = str(category or "").strip()
+    if not pattern or not cat:
+        return ""
+
+    owns_conn = conn is None
+    if owns_conn:
+        conn = get_db_connection()
+    try:
+        cursor = conn.cursor()
+        try:
+            cursor.execute(
+                """
+                INSERT INTO category_rules (pattern, category, hit_count, updated_at)
+                VALUES (?, ?, 1, CURRENT_TIMESTAMP)
+                ON CONFLICT(pattern) DO UPDATE SET
+                    category = excluded.category,
+                    hit_count = category_rules.hit_count + 1,
+                    updated_at = CURRENT_TIMESTAMP
+                """,
+                (pattern, cat),
+            )
+        except Exception:
+            pass
+        try:
+            cursor.execute(
+                """
+                INSERT INTO user_rules (pattern, category)
+                VALUES (?, ?)
+                ON CONFLICT(pattern) DO UPDATE SET category = excluded.category
+                """,
+                (pattern, cat),
+            )
+        except Exception:
+            pass
+        if owns_conn:
+            conn.commit()
+    finally:
+        if owns_conn:
+            conn.close()
+    return pattern
+
+
 def learn_user_rule(description: str, category: str):
     """
-    Extracts a representative keyword/phrase from description and learns it as a user rule.
+    Extracts a representative keyword/phrase from description and learns it as a user/category rule.
     """
-    if not description or not category:
-        return
-
-    # Extract dominant merchant keyword
-    cleaned = re.sub(r'[^a-zA-Z0-9\sáàảãạăắằẳẵặâấầẩẫậéèẻẽẹêếềểễệíìỉĩịóòỏõọôốồổỗộơớờởỡợúùủũụưứừửữựýỳỷỹỵđĐ]', ' ', description)
-    words = [w.strip() for w in cleaned.split() if len(w.strip()) > 2]
-    
-    if not words:
-        return
-
-    # Take first 1-3 prominent words as pattern
-    pattern = " ".join(words[:2]).lower()
-
-    conn = get_db_connection()
-    cursor = conn.cursor()
-    cursor.execute("""
-    INSERT INTO user_rules (pattern, category)
-    VALUES (?, ?)
-    ON CONFLICT(pattern) DO UPDATE SET category = excluded.category
-    """, (pattern, category))
-    conn.commit()
-    conn.close()
+    learn_category_rule(description, category)

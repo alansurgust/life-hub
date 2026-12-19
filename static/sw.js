@@ -1,4 +1,4 @@
-const SW_VERSION = 'lifehub-v2.103.1';
+const SW_VERSION = 'lifehub-v2.104.0';
 const VENDOR_CACHE = `lifehub-vendor-${SW_VERSION}`;
 const VENDOR_PREFIX = '/static/vendor/';
 

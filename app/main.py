@@ -987,6 +987,14 @@ async def _on_startup_tasks():
 
                             batch_jobs.append(_run_worker_job("strava_sync", _strava_job(), timeout_sec=45.0))
 
+                        try:
+                            from app.ai import telegram_briefings as _tg_briefings
+                            _periodic_review_fn = getattr(_tg_briefings, "check_and_send_periodic_ai_review", None)
+                            if callable(_periodic_review_fn):
+                                batch_jobs.append(_run_worker_job("periodic_ai_review", _periodic_review_fn(), timeout_sec=60.0))
+                        except Exception:
+                            pass
+
                         await asyncio.gather(*batch_jobs, return_exceptions=True)
 
                         tick += 1
@@ -2380,23 +2388,76 @@ async def categorize_pending():
 # ----------------- WEB AI ASSISTANT CHAT APIS -----------------
 
 WEB_AI_CHAT_ID = "web_ui"
+_VALID_PERSONA_MODES = ("warm", "concise", "strict_coach")
 
 
 class WebAiChatRequest(BaseModel):
     message: str
 
 
+class AiMemoryFactPayload(BaseModel):
+    fact_key: Optional[str] = None
+    category: Optional[str] = "general"
+    fact_value: str
+    confidence: Optional[float] = 0.95
+
+
+class AiMemoryFactUpdatePayload(BaseModel):
+    category: Optional[str] = None
+    fact_value: Optional[str] = None
+    confidence: Optional[float] = None
+
+
+class AiAliasPayload(BaseModel):
+    alias: str
+    canonical_name: str
+    entity_type: Optional[str] = "person"
+    notes: Optional[str] = ""
+
+
+class AiPersonaPayload(BaseModel):
+    persona_mode: Optional[str] = None
+    unified_session: Optional[bool] = None
+
+
+def _get_ai_session_prefs() -> Dict[str, Any]:
+    vals = _load_settings_keys(("ai_persona_mode", "ai_unified_session"))
+    mode = vals.get("ai_persona_mode", "warm").strip().lower() or "warm"
+    if mode not in _VALID_PERSONA_MODES:
+        mode = "warm"
+    unified = vals.get("ai_unified_session", "0").strip().lower() in ("1", "true", "yes", "on")
+    return {"persona_mode": mode, "unified_session": unified}
+
+
+def _get_unified_chat_ids(unified: Optional[bool] = None) -> List[str]:
+    if unified is None:
+        unified = bool(_get_ai_session_prefs().get("unified_session"))
+    cids = [WEB_AI_CHAT_ID]
+    if unified:
+        raw_allowed = os.environ.get("TELEGRAM_ALLOWED_CHAT_ID", "").strip()
+        for part in raw_allowed.split(","):
+            cid = part.strip()
+            if cid and cid not in cids:
+                cids.append(cid)
+                break
+    return cids
+
+
 @app.get("/api/ai/chat/history")
 def get_web_ai_chat_history(limit: int = 30):
     safe_limit = max(1, min(int(limit or 30), 60))
+    prefs = _get_ai_session_prefs()
+    chat_ids = _get_unified_chat_ids(prefs["unified_session"])
     conn = get_db_connection()
     try:
+        placeholders = ",".join("?" for _ in chat_ids)
         rows = conn.execute(
-            "SELECT id, user_text, bot_reply, created_at FROM telegram_chat_history WHERE chat_id = ? ORDER BY id DESC LIMIT ?",
-            (WEB_AI_CHAT_ID, safe_limit),
+            f"SELECT id, chat_id, user_text, bot_reply, created_at FROM telegram_chat_history "
+            f"WHERE chat_id IN ({placeholders}) ORDER BY id DESC LIMIT ?",
+            (*chat_ids, safe_limit),
         ).fetchall()
         items = [dict(r) for r in reversed(rows)]
-        return {"messages": items}
+        return {"messages": items, "unified_session": prefs["unified_session"], "persona_mode": prefs["persona_mode"]}
     finally:
         conn.close()
 
@@ -2428,10 +2489,20 @@ async def post_web_ai_chat(payload: WebAiChatRequest):
     from app.ai.places_search import is_place_search_query, search_and_format_places_for_telegram
     from app.ai.telegram_bot import _handle_ai_message, _append_chat_history, _LAST_UNDO_BY_CHAT, _LAST_INTERACTION_META
 
+    prefs = await asyncio.to_thread(_get_ai_session_prefs)
+
     if is_place_search_query(text):
         reply = await search_and_format_places_for_telegram(text)
         await asyncio.to_thread(_append_chat_history, WEB_AI_CHAT_ID, text, reply)
-        return {"reply": reply, "mutated": False, "can_undo": False, "created_expenses": [], "created_todos": []}
+        return {
+            "reply": reply,
+            "mutated": False,
+            "can_undo": False,
+            "created_expenses": [],
+            "created_todos": [],
+            "unified_session": prefs["unified_session"],
+            "persona_mode": prefs["persona_mode"],
+        }
 
     reply, mutated, created_expenses, created_todos = await _handle_ai_message(WEB_AI_CHAT_ID, text)
     meta = _LAST_INTERACTION_META.get(WEB_AI_CHAT_ID) or {}
@@ -2453,7 +2524,316 @@ async def post_web_ai_chat(payload: WebAiChatRequest):
         "confirm_summaries": meta.get("confirm_summaries") or [],
         "pending_choice_token": meta.get("pending_choice_token") or "",
         "choices": meta.get("choices") or [],
+        "unified_session": prefs["unified_session"],
+        "persona_mode": prefs["persona_mode"],
     }
+
+
+@app.post("/api/ai/chat/stream")
+async def post_web_ai_chat_stream(payload: WebAiChatRequest):
+    text = (payload.message or "").strip()
+    if not text:
+        raise HTTPException(status_code=400, detail="Message cannot be empty")
+    if len(text) > 4000:
+        raise HTTPException(status_code=400, detail="Message is too long")
+
+    from app.ai.places_search import is_place_search_query, search_and_format_places_for_telegram
+    from app.ai import telegram_bot as _tb
+
+    prefs = await asyncio.to_thread(_get_ai_session_prefs)
+
+    async def _sse_generator():
+        try:
+            if is_place_search_query(text):
+                yield f"data: {json.dumps({'type': 'status', 'text': 'Đang tìm địa điểm...'}, ensure_ascii=False)}\n\n"
+                reply = await search_and_format_places_for_telegram(text)
+                await asyncio.to_thread(_tb._append_chat_history, WEB_AI_CHAT_ID, text, reply)
+                yield f"data: {json.dumps({'type': 'delta', 'text': reply}, ensure_ascii=False)}\n\n"
+                done_ev = {
+                    "type": "done",
+                    "reply": reply,
+                    "mutated": False,
+                    "can_undo": False,
+                    "created_expenses": [],
+                    "created_todos": [],
+                    "unified_session": prefs["unified_session"],
+                    "persona_mode": prefs["persona_mode"],
+                }
+                yield f"data: {json.dumps(done_ev, ensure_ascii=False)}\n\n"
+                return
+
+            stream_fn = getattr(_tb, "handle_ai_message_stream", None)
+            if callable(stream_fn):
+                async for ev in stream_fn(WEB_AI_CHAT_ID, text):
+                    if not isinstance(ev, dict):
+                        continue
+                    if ev.get("type") == "done":
+                        mut = bool(ev.get("mutated"))
+                        if mut:
+                            cache_invalidate("stats:")
+                            sync_manager.broadcast({
+                                "event": "data_changed",
+                                "tab": "all",
+                                "action": "ai_chat",
+                                "timestamp": datetime.datetime.now().isoformat(),
+                            })
+                        meta = _tb._LAST_INTERACTION_META.get(WEB_AI_CHAT_ID) or {}
+                        ev.setdefault("can_undo", bool(_tb._LAST_UNDO_BY_CHAT.get(WEB_AI_CHAT_ID)))
+                        ev.setdefault("pending_confirm_token", meta.get("pending_confirm_token") or "")
+                        ev.setdefault("confirm_summaries", meta.get("confirm_summaries") or [])
+                        ev.setdefault("pending_choice_token", meta.get("pending_choice_token") or "")
+                        ev.setdefault("choices", meta.get("choices") or [])
+                        ev.setdefault("unified_session", prefs["unified_session"])
+                        ev.setdefault("persona_mode", prefs["persona_mode"])
+                    yield f"data: {json.dumps(ev, ensure_ascii=False)}\n\n"
+                return
+
+            # Graceful fallback when streaming generator is unavailable
+            yield f"data: {json.dumps({'type': 'status', 'text': 'Đang suy nghĩ...'}, ensure_ascii=False)}\n\n"
+            reply, mutated, created_expenses, created_todos = await _tb._handle_ai_message(WEB_AI_CHAT_ID, text)
+            meta = _tb._LAST_INTERACTION_META.get(WEB_AI_CHAT_ID) or {}
+            if mutated:
+                cache_invalidate("stats:")
+                sync_manager.broadcast({
+                    "event": "data_changed",
+                    "tab": "all",
+                    "action": "ai_chat",
+                    "timestamp": datetime.datetime.now().isoformat(),
+                })
+            yield f"data: {json.dumps({'type': 'delta', 'text': reply}, ensure_ascii=False)}\n\n"
+            done_ev = {
+                "type": "done",
+                "reply": reply,
+                "mutated": bool(mutated),
+                "can_undo": bool(_tb._LAST_UNDO_BY_CHAT.get(WEB_AI_CHAT_ID)),
+                "created_expenses": created_expenses or [],
+                "created_todos": created_todos or [],
+                "pending_confirm_token": meta.get("pending_confirm_token") or "",
+                "confirm_summaries": meta.get("confirm_summaries") or [],
+                "pending_choice_token": meta.get("pending_choice_token") or "",
+                "choices": meta.get("choices") or [],
+                "unified_session": prefs["unified_session"],
+                "persona_mode": prefs["persona_mode"],
+            }
+            yield f"data: {json.dumps(done_ev, ensure_ascii=False)}\n\n"
+        except Exception as exc:
+            logger.exception(f"[WebAiStream] Error: {exc}")
+            yield f"data: {json.dumps({'type': 'done', 'error': str(exc), 'reply': f'Lỗi xử lý AI: {exc}', 'mutated': False}, ensure_ascii=False)}\n\n"
+
+    return StreamingResponse(
+        _sse_generator(),
+        media_type="text/event-stream",
+        headers={"Cache-Control": "no-cache", "X-Accel-Buffering": "no"},
+    )
+
+
+@app.get("/api/ai/memories")
+def get_ai_memories():
+    conn = get_db_connection()
+    try:
+        facts, reviews, rules, aliases, notes = [], [], [], [], []
+        try:
+            facts = [dict(r) for r in conn.execute(
+                "SELECT id, fact_key, category, fact_value, confidence, source, updated_at FROM user_profile_facts ORDER BY updated_at DESC, id DESC"
+            ).fetchall()]
+        except Exception:
+            pass
+        try:
+            reviews = [dict(r) for r in conn.execute(
+                "SELECT id, period_type, period_key, summary_text, metrics_json, created_at FROM ai_reviews ORDER BY created_at DESC, id DESC LIMIT 20"
+            ).fetchall()]
+        except Exception:
+            pass
+        try:
+            rules = [dict(r) for r in conn.execute(
+                "SELECT id, pattern, category, hit_count, updated_at FROM category_rules ORDER BY hit_count DESC, updated_at DESC LIMIT 100"
+            ).fetchall()]
+        except Exception:
+            pass
+        try:
+            aliases = [dict(r) for r in conn.execute(
+                "SELECT id, alias, canonical_name, entity_type, notes, updated_at FROM entity_aliases ORDER BY alias ASC"
+            ).fetchall()]
+        except Exception:
+            pass
+        try:
+            notes = [dict(r) for r in conn.execute(
+                "SELECT id, title, content, category, updated_at FROM notes WHERE category = 'AI Memory' OR title LIKE 'AI Memory%' ORDER BY updated_at DESC LIMIT 20"
+            ).fetchall()]
+        except Exception:
+            pass
+        return {"facts": facts, "reviews": reviews, "rules": rules, "aliases": aliases, "notes": notes}
+    finally:
+        conn.close()
+
+
+@app.post("/api/ai/memories")
+def create_ai_memory_fact(payload: AiMemoryFactPayload):
+    val = (payload.fact_value or "").strip()
+    if not val:
+        raise HTTPException(status_code=400, detail="fact_value is required")
+    cat = (payload.category or "general").strip() or "general"
+    fkey = (payload.fact_key or "").strip() or f"fact_{uuid.uuid4().hex[:10]}"
+    try:
+        conf = max(0.0, min(1.0, float(payload.confidence if payload.confidence is not None else 0.95)))
+    except Exception:
+        conf = 0.95
+
+    conn = get_db_connection()
+    try:
+        c = conn.cursor()
+        c.execute(
+            """
+            INSERT INTO user_profile_facts (fact_key, category, fact_value, confidence, source, updated_at)
+            VALUES (?, ?, ?, ?, 'manual', CURRENT_TIMESTAMP)
+            ON CONFLICT(fact_key) DO UPDATE SET
+                category = excluded.category,
+                fact_value = excluded.fact_value,
+                confidence = excluded.confidence,
+                source = 'manual',
+                updated_at = CURRENT_TIMESTAMP
+            """,
+            (fkey, cat, val, conf),
+        )
+        conn.commit()
+        row = c.execute(
+            "SELECT id, fact_key, category, fact_value, confidence, source, updated_at FROM user_profile_facts WHERE fact_key = ?",
+            (fkey,),
+        ).fetchone()
+        return {"status": "ok", "fact": dict(row) if row else None}
+    finally:
+        conn.close()
+
+
+@app.put("/api/ai/memories/{fact_id}")
+def update_ai_memory_fact(fact_id: int, payload: AiMemoryFactUpdatePayload):
+    conn = get_db_connection()
+    try:
+        c = conn.cursor()
+        existing = c.execute("SELECT * FROM user_profile_facts WHERE id = ?", (fact_id,)).fetchone()
+        if not existing:
+            raise HTTPException(status_code=404, detail="Memory fact not found")
+        new_val = payload.fact_value.strip() if payload.fact_value is not None else existing["fact_value"]
+        if not new_val:
+            raise HTTPException(status_code=400, detail="fact_value cannot be empty")
+        new_cat = (payload.category.strip() or "general") if payload.category is not None else existing["category"]
+        new_conf = (
+            max(0.0, min(1.0, float(payload.confidence)))
+            if payload.confidence is not None
+            else float(existing["confidence"] or 0.9)
+        )
+        c.execute(
+            "UPDATE user_profile_facts SET category = ?, fact_value = ?, confidence = ?, source = 'manual', updated_at = CURRENT_TIMESTAMP WHERE id = ?",
+            (new_cat, new_val, new_conf, fact_id),
+        )
+        conn.commit()
+        row = c.execute(
+            "SELECT id, fact_key, category, fact_value, confidence, source, updated_at FROM user_profile_facts WHERE id = ?",
+            (fact_id,),
+        ).fetchone()
+        return {"status": "ok", "fact": dict(row)}
+    finally:
+        conn.close()
+
+
+@app.delete("/api/ai/memories/{fact_id}")
+def delete_ai_memory_fact(fact_id: int, clear_notes: bool = False):
+    conn = get_db_connection()
+    try:
+        c = conn.cursor()
+        c.execute("DELETE FROM user_profile_facts WHERE id = ?", (fact_id,))
+        deleted_facts = int(c.rowcount or 0)
+        deleted_notes = 0
+        if clear_notes:
+            c.execute("DELETE FROM notes WHERE category = 'AI Memory' OR title LIKE 'AI Memory%'")
+            deleted_notes = int(c.rowcount or 0)
+        if deleted_facts == 0 and not clear_notes:
+            raise HTTPException(status_code=404, detail="Memory fact not found")
+        conn.commit()
+        return {"status": "ok", "deleted": deleted_facts, "deleted_notes": deleted_notes}
+    finally:
+        conn.close()
+
+
+@app.post("/api/ai/aliases")
+def upsert_ai_alias(payload: AiAliasPayload):
+    alias = (payload.alias or "").strip()
+    canonical = (payload.canonical_name or "").strip()
+    if not alias or not canonical:
+        raise HTTPException(status_code=400, detail="alias and canonical_name are required")
+    etype = (payload.entity_type or "person").strip() or "person"
+    notes = (payload.notes or "").strip()
+
+    conn = get_db_connection()
+    try:
+        c = conn.cursor()
+        c.execute(
+            """
+            INSERT INTO entity_aliases (alias, canonical_name, entity_type, notes, updated_at)
+            VALUES (?, ?, ?, ?, CURRENT_TIMESTAMP)
+            ON CONFLICT(alias) DO UPDATE SET
+                canonical_name = excluded.canonical_name,
+                entity_type = excluded.entity_type,
+                notes = excluded.notes,
+                updated_at = CURRENT_TIMESTAMP
+            """,
+            (alias, canonical, etype, notes),
+        )
+        conn.commit()
+        row = c.execute(
+            "SELECT id, alias, canonical_name, entity_type, notes, updated_at FROM entity_aliases WHERE alias = ?",
+            (alias,),
+        ).fetchone()
+        return {"status": "ok", "alias": dict(row) if row else None}
+    finally:
+        conn.close()
+
+
+@app.delete("/api/ai/aliases/{alias_id}")
+def delete_ai_alias(alias_id: int):
+    conn = get_db_connection()
+    try:
+        c = conn.cursor()
+        c.execute("DELETE FROM entity_aliases WHERE id = ?", (alias_id,))
+        if int(c.rowcount or 0) == 0:
+            raise HTTPException(status_code=404, detail="Alias not found")
+        conn.commit()
+        return {"status": "ok"}
+    finally:
+        conn.close()
+
+
+@app.get("/api/ai/persona")
+def get_ai_persona():
+    return _get_ai_session_prefs()
+
+
+@app.put("/api/ai/persona")
+def update_ai_persona(payload: AiPersonaPayload):
+    updates: List[Tuple[str, str]] = []
+    if payload.persona_mode is not None:
+        mode = payload.persona_mode.strip().lower()
+        if mode not in _VALID_PERSONA_MODES:
+            raise HTTPException(status_code=400, detail="persona_mode must be warm, concise, or strict_coach")
+        updates.append(("ai_persona_mode", mode))
+    if payload.unified_session is not None:
+        updates.append(("ai_unified_session", "1" if payload.unified_session else "0"))
+
+    if updates:
+        conn = get_db_connection()
+        try:
+            for k, v in updates:
+                conn.execute(
+                    "INSERT INTO settings (key, value) VALUES (?, ?) ON CONFLICT(key) DO UPDATE SET value = excluded.value",
+                    (k, v),
+                )
+            conn.commit()
+        finally:
+            conn.close()
+        from app.config import invalidate_setting_cache
+        invalidate_setting_cache()
+
+    return {"status": "ok", **_get_ai_session_prefs()}
 
 
 @app.post("/api/ai/action")
@@ -2472,7 +2852,7 @@ async def post_web_ai_action(payload: Dict[str, Any]):
 
     kind = str(payload.get("kind") or "").strip().lower()
     tok = str(payload.get("token") or "").strip()
-    if not tok:
+    if not tok and kind not in ("adjustbal", "dismissrefund"):
         raise HTTPException(status_code=400, detail="Missing action token")
 
     mutated = False
@@ -2575,6 +2955,66 @@ async def post_web_ai_action(payload: Dict[str, Any]):
         saved_lines = await asyncio.to_thread(_save_ocr)
         mutated = True
         reply = "✅ Đã lưu giao dịch OCR:\n" + "\n".join(saved_lines)
+    elif kind == "adjustbal":
+        def _do_adjust_bal():
+            conn = get_db_connection()
+            try:
+                from app.ai.ai_tools import detect_balance_drift_and_refund_pairs
+                raw_diff = payload.get("diff")
+                if raw_diff is None and tok and tok.lstrip("+-").isdigit():
+                    diff_val = float(tok)
+                elif raw_diff is not None:
+                    diff_val = float(raw_diff)
+                else:
+                    audit = detect_balance_drift_and_refund_pairs(conn).get("balance_audit") or {}
+                    diff_val = float(audit.get("diff") or 0)
+                if abs(diff_val) < 1:
+                    return False, "✅ Số dư hiện đã khớp, không cần điều chỉnh."
+                tx_type = "income" if diff_val > 0 else "expense"
+                amt = abs(round(diff_val))
+                today_vn = get_vn_today()
+                d_iso, m_iso, w_iso = parse_vietnamese_date(today_vn.isoformat())
+                desc = str(payload.get("note") or "Điều chỉnh cân bằng số dư SePay").strip()
+                conn.execute(
+                    """
+                    INSERT INTO transactions (
+                        date, month, week, type, amount, category, description, raw_description,
+                        ai_confidence, is_manual_category, created_at, updated_at
+                    ) VALUES (?, ?, ?, ?, ?, 'Other', ?, '[WebAdjustBal]', 1.0, 1, ?, CURRENT_TIMESTAMP)
+                    """,
+                    (d_iso, m_iso, w_iso, tx_type, amt, desc, f"{d_iso} {get_vn_now().strftime('%H:%M:%S')}"),
+                )
+                conn.commit()
+                sign = "+" if diff_val > 0 else "-"
+                return True, f"⚖️ Đã tạo bút toán điều chỉnh số dư: {sign}{int(amt):,} VND."
+            finally:
+                conn.close()
+
+        mutated, reply = await asyncio.to_thread(_do_adjust_bal)
+    elif kind == "dismissrefund":
+        inc_id = payload.get("income_id")
+        exp_id = payload.get("expense_id")
+        if (inc_id is None or exp_id is None) and ":" in tok:
+            p_a, p_b = tok.split(":", 1)
+            if p_a.isdigit() and p_b.isdigit():
+                inc_id, exp_id = int(p_a), int(p_b)
+        if inc_id is None or exp_id is None:
+            raise HTTPException(status_code=400, detail="Missing income_id and expense_id")
+
+        def _do_dismiss_refund():
+            conn = get_db_connection()
+            try:
+                conn.execute(
+                    "INSERT OR IGNORE INTO dismissed_refund_pairs (income_id, expense_id) VALUES (?, ?)",
+                    (int(inc_id), int(exp_id)),
+                )
+                conn.commit()
+            finally:
+                conn.close()
+
+        await asyncio.to_thread(_do_dismiss_refund)
+        mutated = False
+        reply = "✅ Đã bỏ qua gợi ý cặp hoàn tiền này."
     else:
         raise HTTPException(status_code=400, detail="Unsupported action kind")
 
@@ -3137,30 +3577,78 @@ async def _ingest_sepay_transactions_locked(items: list[dict], source: str = "se
         except Exception as bud_ex:
             logger.debug(f"[SePay -> BudgetAlert] Error: {bud_ex}")
         try:
-            from app.ai.ai_tools import detect_balance_drift_and_refund_pairs
+            from app.ai import ai_tools as _ai_tools_mod
             from app.ai.telegram_bot import _get_allowed_chat_ids, send_telegram_message
+            cids = _get_allowed_chat_ids()
+
+            # Check post-SePay burn-rate pace alerts (#20) and subscription matches (#21)
+            _insights_fn = getattr(_ai_tools_mod, "check_post_sepay_insights", None)
+            if callable(_insights_fn) and inserted_expenses and cids:
+                notified_sub_tx = {(int(rs.get("subscription_id") or 0), int(rs.get("tx_id") or 0)) for rs in (renewed_subs or []) if isinstance(rs, dict)}
+
+                def _run_sepay_insights():
+                    ci = get_db_connection()
+                    out_ins = []
+                    try:
+                        for exp_row in inserted_expenses[:5]:
+                            if exp_row.get("tx_type") == "expense":
+                                ins_res = _insights_fn(ci, exp_row)
+                                if isinstance(ins_res, dict):
+                                    out_ins.append((exp_row, ins_res))
+                    finally:
+                        ci.close()
+                    return out_ins
+
+                insight_items = await asyncio.to_thread(_run_sepay_insights)
+                for exp_row, ins_res in insight_items:
+                    burn = ins_res.get("burn_alert")
+                    if isinstance(burn, dict) and burn.get("message"):
+                        await send_telegram_message(cids[0], str(burn["message"]))
+                    sub_cand = ins_res.get("sub_candidate")
+                    if isinstance(sub_cand, dict) and sub_cand.get("id"):
+                        sub_id_c = int(sub_cand["id"])
+                        tx_id_c = int(exp_row["id"])
+                        if (sub_id_c, tx_id_c) not in notified_sub_tx:
+                            notified_sub_tx.add((sub_id_c, tx_id_c))
+                            sub_name_c = str(sub_cand.get("name") or "Subscription")
+                            msg_sc = (
+                                f"🔄 Giao dịch mới khớp gói đăng ký **{sub_name_c}** "
+                                f"({int(exp_row['amount']):,}đ). Xác nhận gia hạn?"
+                            )
+                            kb_sc = {
+                                "inline_keyboard": [[
+                                    {"text": "✅ Xác nhận gia hạn", "callback_data": f"renewsub:{sub_id_c}:{tx_id_c}"}
+                                ]]
+                            }
+                            await send_telegram_message(cids[0], msg_sc, reply_markup=kb_sc)
+
             def _audit_post_sepay():
                 ca = get_db_connection()
                 try:
-                    return detect_balance_drift_and_refund_pairs(ca)
+                    return _ai_tools_mod.detect_balance_drift_and_refund_pairs(ca)
                 finally:
                     ca.close()
             audit_res = await asyncio.to_thread(_audit_post_sepay)
-            cids = _get_allowed_chat_ids()
             bal_audit = audit_res.get("balance_audit") or {}
             if bal_audit.get("has_drift"):
                 balance_drift = True
+                diff_int = int(bal_audit.get("diff") or 0)
                 logger.warning(
-                    f"[SePay -> BalanceDrift] Bank={bal_audit.get('latest_bank_balance')} vs Ledger={bal_audit.get('ledger_net')} (diff={bal_audit.get('diff')})"
+                    f"[SePay -> BalanceDrift] Bank={bal_audit.get('latest_bank_balance')} vs Ledger={bal_audit.get('ledger_net')} (diff={diff_int})"
                 )
                 if cids:
                     drift_msg = (
                         f"⚠️ Cảnh báo lệch số dư SePay vs Sổ chi tiêu:\n"
                         f"• Số dư ngân hàng: {int(bal_audit.get('latest_bank_balance') or 0):,}đ\n"
                         f"• Số dư sổ chi tiêu: {int(bal_audit.get('ledger_net') or 0):,}đ\n"
-                        f"• Chênh lệch: {int(bal_audit.get('diff') or 0):+,}đ"
+                        f"• Chênh lệch: {diff_int:+,}đ"
                     )
-                    await send_telegram_message(cids[0], drift_msg)
+                    kb_drift = {
+                        "inline_keyboard": [[
+                            {"text": "⚖️ Điều chỉnh cân bằng số dư", "callback_data": f"adjustbal:{diff_int}"}
+                        ]]
+                    }
+                    await send_telegram_message(cids[0], drift_msg, reply_markup=kb_drift)
             pairs = audit_res.get("unpaired_refunds") or []
             if pairs and cids:
                 p0 = pairs[0]
@@ -3170,7 +3658,10 @@ async def _ingest_sepay_transactions_locked(items: list[dict], source: str = "se
                     f"• Khớp với tiền ra #{p0['expense_id']}: -{p0['amount']:,}đ ({p0['expense_desc']})\n\n"
                     f"Bấm nút dưới để gắn 'Refund / Excluded' (không tính nhầm vào thu nhập):"
                 )
-                kb_rf = {"inline_keyboard": [[{"text": "✅ Đánh dấu Refund / Excluded", "callback_data": f"pairrefund:{p0['income_id']}"}]]}
+                kb_rf = {"inline_keyboard": [[
+                    {"text": "✅ Đánh dấu Refund / Excluded", "callback_data": f"pairrefund:{p0['income_id']}"},
+                    {"text": "🙅 Bỏ qua", "callback_data": f"dismissrefund:{p0['income_id']}:{p0['expense_id']}"},
+                ]]}
                 await send_telegram_message(cids[0], msg_rf, reply_markup=kb_rf)
         except Exception as aud_ex:
             logger.debug(f"[SePay -> RefundAudit] Error: {aud_ex}")
@@ -5246,6 +5737,11 @@ def export_sync_data():
         subscription_renewals = _safe_fetch_all("subscription_renewals")
         health_metrics = _safe_fetch_all("health_metrics")
         user_rules = _safe_fetch_all("user_rules")
+        user_profile_facts = _safe_fetch_all("user_profile_facts")
+        entity_aliases = _safe_fetch_all("entity_aliases")
+        category_rules = _safe_fetch_all("category_rules")
+        dismissed_refund_pairs = _safe_fetch_all("dismissed_refund_pairs")
+        ai_reviews = _safe_fetch_all("ai_reviews")
         extra_tables = export_extra_sync_tables(c)
 
         # Clean up and exclude any stale tombstones for habits that are actively logged
@@ -5277,10 +5773,168 @@ def export_sync_data():
             "subscription_renewals": subscription_renewals,
             "health_metrics": health_metrics,
             "user_rules": user_rules,
+            "user_profile_facts": user_profile_facts,
+            "entity_aliases": entity_aliases,
+            "category_rules": category_rules,
+            "dismissed_refund_pairs": dismissed_refund_pairs,
+            "ai_reviews": ai_reviews,
             **extra_tables,
         }
     finally:
         conn.close()
+
+def _import_ai_intelligence_sync_tables(conn: Any, payload: dict, utc_now: str) -> int:
+    """Idempotently sync user_profile_facts, entity_aliases, category_rules, dismissed_refund_pairs, and ai_reviews."""
+    stmts: List[Tuple[str, Tuple[Any, ...]]] = []
+    c = conn.cursor()
+
+    facts = payload.get("user_profile_facts") or []
+    if facts:
+        try:
+            existing_facts = {
+                str(r["fact_key"]): dict(r)
+                for r in c.execute("SELECT fact_key, fact_value, category, updated_at FROM user_profile_facts").fetchall()
+            }
+            for f in facts:
+                fk = str(f.get("fact_key") or "").strip()
+                fv = str(f.get("fact_value") or "").strip()
+                if not fk or not fv:
+                    continue
+                fcat = str(f.get("category") or "general")
+                fconf = float(f.get("confidence") or 0.9)
+                fsrc = str(f.get("source") or "distill")
+                rem_up = _norm_sync_ts(f.get("updated_at")) or utc_now
+                ex = existing_facts.get(fk)
+                if not ex or (_norm_sync_ts(ex.get("updated_at")) < rem_up and (ex.get("fact_value") != fv or ex.get("category") != fcat)):
+                    stmts.append((
+                        """
+                        INSERT INTO user_profile_facts (fact_key, category, fact_value, confidence, source, updated_at)
+                        VALUES (?, ?, ?, ?, ?, ?)
+                        ON CONFLICT(fact_key) DO UPDATE SET
+                            category = excluded.category,
+                            fact_value = excluded.fact_value,
+                            confidence = excluded.confidence,
+                            source = excluded.source,
+                            updated_at = excluded.updated_at
+                        """,
+                        (fk, fcat, fv, fconf, fsrc, rem_up),
+                    ))
+                    existing_facts[fk] = {"fact_key": fk, "fact_value": fv, "category": fcat, "updated_at": rem_up}
+        except Exception:
+            pass
+
+    aliases = payload.get("entity_aliases") or []
+    if aliases:
+        try:
+            existing_aliases = {
+                str(r["alias"]): dict(r)
+                for r in c.execute("SELECT alias, canonical_name, entity_type, notes, updated_at FROM entity_aliases").fetchall()
+            }
+            for al in aliases:
+                ak = str(al.get("alias") or "").strip()
+                ac = str(al.get("canonical_name") or "").strip()
+                if not ak or not ac:
+                    continue
+                at = str(al.get("entity_type") or "person")
+                an = str(al.get("notes") or "")
+                rem_up = _norm_sync_ts(al.get("updated_at")) or utc_now
+                ex = existing_aliases.get(ak)
+                if not ex or (_norm_sync_ts(ex.get("updated_at")) < rem_up and (ex.get("canonical_name") != ac or ex.get("entity_type") != at or ex.get("notes") != an)):
+                    stmts.append((
+                        """
+                        INSERT INTO entity_aliases (alias, canonical_name, entity_type, notes, updated_at)
+                        VALUES (?, ?, ?, ?, ?)
+                        ON CONFLICT(alias) DO UPDATE SET
+                            canonical_name = excluded.canonical_name,
+                            entity_type = excluded.entity_type,
+                            notes = excluded.notes,
+                            updated_at = excluded.updated_at
+                        """,
+                        (ak, ac, at, an, rem_up),
+                    ))
+                    existing_aliases[ak] = {"alias": ak, "canonical_name": ac, "entity_type": at, "notes": an, "updated_at": rem_up}
+        except Exception:
+            pass
+
+    cat_rules = payload.get("category_rules") or []
+    if cat_rules:
+        try:
+            existing_rules = {
+                str(r["pattern"]): dict(r)
+                for r in c.execute("SELECT pattern, category, hit_count, updated_at FROM category_rules").fetchall()
+            }
+            for cr in cat_rules:
+                pat = str(cr.get("pattern") or "").strip()
+                cat = str(cr.get("category") or "").strip()
+                if not pat or not cat:
+                    continue
+                hits = max(1, int(cr.get("hit_count") or 1))
+                rem_up = _norm_sync_ts(cr.get("updated_at")) or utc_now
+                ex = existing_rules.get(pat)
+                if not ex or (_norm_sync_ts(ex.get("updated_at")) < rem_up and (ex.get("category") != cat or int(ex.get("hit_count") or 1) < hits)):
+                    stmts.append((
+                        """
+                        INSERT INTO category_rules (pattern, category, hit_count, updated_at)
+                        VALUES (?, ?, ?, ?)
+                        ON CONFLICT(pattern) DO UPDATE SET
+                            category = excluded.category,
+                            hit_count = MAX(category_rules.hit_count, excluded.hit_count),
+                            updated_at = excluded.updated_at
+                        """,
+                        (pat, cat, hits, rem_up),
+                    ))
+                    existing_rules[pat] = {"pattern": pat, "category": cat, "hit_count": hits, "updated_at": rem_up}
+        except Exception:
+            pass
+
+    dis_pairs = payload.get("dismissed_refund_pairs") or []
+    if dis_pairs:
+        try:
+            existing_pairs = {
+                (int(r["income_id"]), int(r["expense_id"]))
+                for r in c.execute("SELECT income_id, expense_id FROM dismissed_refund_pairs").fetchall()
+            }
+            for dp in dis_pairs:
+                if dp.get("income_id") is None or dp.get("expense_id") is None:
+                    continue
+                pk = (int(dp["income_id"]), int(dp["expense_id"]))
+                if pk not in existing_pairs:
+                    existing_pairs.add(pk)
+                    stmts.append((
+                        "INSERT OR IGNORE INTO dismissed_refund_pairs (income_id, expense_id, created_at) VALUES (?, ?, ?)",
+                        (pk[0], pk[1], _norm_sync_ts(dp.get("created_at")) or utc_now),
+                    ))
+        except Exception:
+            pass
+
+    reviews = payload.get("ai_reviews") or []
+    if reviews:
+        try:
+            existing_revs = {
+                (str(r["period_type"]), str(r["period_key"]))
+                for r in c.execute("SELECT period_type, period_key FROM ai_reviews").fetchall()
+            }
+            for rv in reviews:
+                pt = str(rv.get("period_type") or "").strip()
+                pk = str(rv.get("period_key") or "").strip()
+                stxt = str(rv.get("summary_text") or "").strip()
+                if not pt or not pk or not stxt or (pt, pk) in existing_revs:
+                    continue
+                existing_revs.add((pt, pk))
+                stmts.append((
+                    """
+                    INSERT OR IGNORE INTO ai_reviews (period_type, period_key, summary_text, metrics_json, created_at)
+                    VALUES (?, ?, ?, ?, ?)
+                    """,
+                    (pt, pk, stxt, str(rv.get("metrics_json") or "{}"), _norm_sync_ts(rv.get("created_at")) or utc_now),
+                ))
+        except Exception:
+            pass
+
+    if not stmts:
+        return 0
+    return exec_chunked_batch(conn, stmts, chunk_size=75)
+
 
 @app.post("/api/sync/import-data")
 def import_sync_data(payload: dict):
@@ -6327,6 +6981,7 @@ def import_sync_data(payload: dict):
             exec_chunked_batch(conn, write_stmts, chunk_size=75)
 
         changes_count += import_extra_sync_tables(conn, payload)
+        changes_count += _import_ai_intelligence_sync_tables(conn, payload, utc_now)
 
         migrate_categories_to_english(conn)
         ensure_opening_balance(conn)

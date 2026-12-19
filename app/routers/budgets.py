@@ -27,6 +27,63 @@ class BudgetUpdatePayload(BaseModel):
     monthly_limit: float
 
 
+def _month_pace_window(month_iso: str) -> Tuple[int, int, float]:
+    """Return (days_elapsed, days_in_month, expected_ratio) handling past, current, and future months."""
+    today = _get_vn_today()
+    if not re.match(r"^\d{4}-(0[1-9]|1[0-2])$", month_iso):
+        return 1, 30, 1.0
+    yr, mo = map(int, month_iso.split("-"))
+    days_in_month = calendar.monthrange(yr, mo)[1]
+    curr_month = today.strftime("%Y-%m")
+    if month_iso == curr_month:
+        days_elapsed = max(1, today.day)
+    elif month_iso < curr_month:
+        days_elapsed = days_in_month
+    else:
+        days_elapsed = 0
+    expected_ratio = (days_elapsed / float(days_in_month)) if days_in_month > 0 else 0.0
+    return days_elapsed, days_in_month, expected_ratio
+
+
+def compute_category_burn_status(conn, month_str: str, category: str) -> Dict[str, Any]:
+    """Compute month spend vs prorated day-of-month pace for a single expense category."""
+    target_month = (month_str or "").strip() or _get_vn_today().strftime("%Y-%m")
+    if not re.match(r"^\d{4}-(0[1-9]|1[0-2])$", target_month):
+        raise ValueError("Invalid month format; expected YYYY-MM")
+    cat_name = (category or "").strip()
+    days_elapsed, days_in_month, expected_ratio = _month_pace_window(target_month)
+
+    lim_row = conn.execute(
+        "SELECT monthly_limit FROM category_budgets WHERE category = ?",
+        (cat_name,),
+    ).fetchone()
+    spent_row = conn.execute(
+        "SELECT COALESCE(SUM(amount), 0) AS spent FROM transactions WHERE month = ? AND type = 'expense' AND category = ?",
+        (target_month, cat_name),
+    ).fetchone()
+
+    limit_val = float(lim_row["monthly_limit"] or 0) if lim_row else 0.0
+    spent_val = float(spent_row["spent"] or 0) if spent_row else 0.0
+    pct = round((spent_val / limit_val) * 100.0, 1) if limit_val > 0 else 0.0
+    expected_pct = round(expected_ratio * 100.0, 1)
+    pace_ratio = round(pct / expected_pct, 2) if (limit_val > 0 and expected_pct > 0) else 0.0
+    is_over_pace = bool(limit_val > 0 and days_elapsed > 0 and pace_ratio > 1.2 and pct >= 30.0)
+
+    return {
+        "month": target_month,
+        "category": cat_name,
+        "monthly_limit": round(limit_val),
+        "spent": round(spent_val),
+        "remaining": round(max(0.0, limit_val - spent_val)) if limit_val > 0 else 0,
+        "pct": pct,
+        "expected_pct": expected_pct,
+        "pace_ratio": pace_ratio,
+        "is_over_pace": is_over_pace,
+        "days_elapsed": days_elapsed,
+        "days_in_month": days_in_month,
+    }
+
+
 def _compute_budgets_and_spent(conn, month_iso: str) -> Tuple[List[Dict[str, Any]], Dict[str, float]]:
     c = conn.cursor()
     c.execute("SELECT category, monthly_limit FROM category_budgets")
@@ -43,6 +100,9 @@ def _compute_budgets_and_spent(conn, month_iso: str) -> Tuple[List[Dict[str, Any
     )
     spent_map = {r["category"]: float(r["spent"] or 0) for r in c.fetchall()}
 
+    days_elapsed, _, expected_ratio = _month_pace_window(month_iso)
+    expected_pct = expected_ratio * 100.0
+
     expense_cats = [cat for cat in DEFAULT_CATEGORIES if cat["type"] == "expense"]
     items: List[Dict[str, Any]] = []
     for cat in expense_cats:
@@ -51,6 +111,8 @@ def _compute_budgets_and_spent(conn, month_iso: str) -> Tuple[List[Dict[str, Any
         spent_val = spent_map.get(name, 0.0)
         pct = round((spent_val / limit_val) * 100.0, 1) if limit_val > 0 else 0.0
         remaining = max(0.0, limit_val - spent_val) if limit_val > 0 else 0.0
+        pace_ratio = round(pct / expected_pct, 2) if (limit_val > 0 and expected_pct > 0) else 0.0
+        is_over_pace = bool(limit_val > 0 and days_elapsed > 0 and pace_ratio > 1.2 and pct >= 30.0)
         if limit_val <= 0:
             status = "unset"
         elif pct >= 100.0:
@@ -67,6 +129,8 @@ def _compute_budgets_and_spent(conn, month_iso: str) -> Tuple[List[Dict[str, Any
             "spent": round(spent_val),
             "remaining": round(remaining),
             "pct": pct,
+            "pace_ratio": pace_ratio,
+            "is_over_pace": is_over_pace,
             "status": status,
         })
     return items, spent_map

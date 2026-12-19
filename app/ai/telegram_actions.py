@@ -1,6 +1,238 @@
 import datetime
 import re
 from typing import Any, Dict, List, Optional, Tuple
+from pydantic import BaseModel, ConfigDict, Field, ValidationError, model_validator
+
+from app.ai.categorizer import learn_category_rule, resolve_entity_alias
+
+
+def _coerce_amount_value(val: Any) -> Any:
+    """Coerces string amounts like '50k', '50,000', or '1.5tr' to float when possible."""
+    if isinstance(val, (int, float)):
+        return float(val)
+    if not isinstance(val, str):
+        return val
+    s = val.strip().lower().replace(",", "").replace("_", "")
+    if not s:
+        return val
+    m = re.match(r"^(-?\d+(?:\.\d+)?)\s*(k|nghin|ngàn|tr|trieu|triệu|m)?$", s)
+    if not m:
+        return val
+    num = float(m.group(1))
+    unit = m.group(2) or ""
+    if unit in ("k", "nghin", "ngàn"):
+        return num * 1000.0
+    if unit in ("tr", "trieu", "triệu", "m"):
+        return num * 1000000.0
+    return num
+
+
+class _BaseActionModel(BaseModel):
+    model_config = ConfigDict(extra="allow")
+    type: str
+
+
+class _MoneyTxActionModel(_BaseActionModel):
+    amount: float = Field(..., gt=0)
+    description: Optional[str] = None
+    category: Optional[str] = None
+    date: Optional[str] = None
+
+    @model_validator(mode="before")
+    @classmethod
+    def _norm_amt(cls, data: Any) -> Any:
+        if isinstance(data, dict) and "amount" in data:
+            data = dict(data)
+            data["amount"] = _coerce_amount_value(data["amount"])
+        return data
+
+
+class _UpdateTxActionModel(_BaseActionModel):
+    tx_id: Optional[int] = None
+    transaction_id: Optional[int] = None
+    match_description: Optional[str] = None
+    amount: Optional[float] = Field(default=None, gt=0)
+
+    @model_validator(mode="before")
+    @classmethod
+    def _norm_fields(cls, data: Any) -> Any:
+        if isinstance(data, dict):
+            data = dict(data)
+            if data.get("tx_id") is None and data.get("transaction_id") is not None:
+                data["tx_id"] = data["transaction_id"]
+            if data.get("amount") is not None:
+                data["amount"] = _coerce_amount_value(data["amount"])
+        return data
+
+
+class _SplitTxActionModel(_BaseActionModel):
+    tx_id: Optional[int] = None
+    transaction_id: Optional[int] = None
+    parts: List[Dict[str, Any]] = Field(default_factory=list)
+
+    @model_validator(mode="before")
+    @classmethod
+    def _norm_parts(cls, data: Any) -> Any:
+        if isinstance(data, dict):
+            data = dict(data)
+            if data.get("tx_id") is None and data.get("transaction_id") is not None:
+                data["tx_id"] = data["transaction_id"]
+            if not data.get("parts") and isinstance(data.get("splits"), list):
+                data["parts"] = data["splits"]
+        return data
+
+
+class _SplitGroupActionModel(_BaseActionModel):
+    total_amount: float = Field(..., gt=0)
+    participants: List[Any] = Field(default_factory=list, min_length=1)
+    description: Optional[str] = None
+    category: Optional[str] = "Food"
+    include_self: bool = True
+
+    @model_validator(mode="before")
+    @classmethod
+    def _norm_group(cls, data: Any) -> Any:
+        if isinstance(data, dict):
+            data = dict(data)
+            if data.get("total_amount") is None and data.get("amount") is not None:
+                data["total_amount"] = data["amount"]
+            if data.get("total_amount") is not None:
+                data["total_amount"] = _coerce_amount_value(data["total_amount"])
+        return data
+
+
+class _AddDebtActionModel(_BaseActionModel):
+    person: str = Field(..., min_length=1)
+    amount: float = Field(..., gt=0)
+    direction: Optional[str] = "owed_to_me"
+
+    @model_validator(mode="before")
+    @classmethod
+    def _norm_debt(cls, data: Any) -> Any:
+        if isinstance(data, dict) and "amount" in data:
+            data = dict(data)
+            data["amount"] = _coerce_amount_value(data["amount"])
+        return data
+
+
+class _PartialDebtActionModel(_BaseActionModel):
+    paid_amount: float = Field(..., gt=0)
+    debt_id: Optional[int] = None
+    person: Optional[str] = None
+
+    @model_validator(mode="before")
+    @classmethod
+    def _norm_partial(cls, data: Any) -> Any:
+        if isinstance(data, dict):
+            data = dict(data)
+            if data.get("paid_amount") is None and data.get("amount") is not None:
+                data["paid_amount"] = data["amount"]
+            if data.get("paid_amount") is not None:
+                data["paid_amount"] = _coerce_amount_value(data["paid_amount"])
+        return data
+
+
+class _SaveAliasActionModel(_BaseActionModel):
+    alias: str = Field(..., min_length=1)
+    canonical_name: str = Field(..., min_length=1)
+    entity_type: Optional[str] = "person"
+
+
+class _SetPersonaActionModel(_BaseActionModel):
+    mode: str = Field(..., min_length=1)
+
+    @model_validator(mode="before")
+    @classmethod
+    def _norm_mode(cls, data: Any) -> Any:
+        if isinstance(data, dict):
+            data = dict(data)
+            if not data.get("mode") and data.get("persona"):
+                data["mode"] = data["persona"]
+        return data
+
+
+class _TodoAddActionModel(_BaseActionModel):
+    title: str = Field(..., min_length=1)
+
+
+_ACTION_VALIDATORS: Dict[str, Any] = {
+    "add_todo": _TodoAddActionModel,
+    "add_expense": _MoneyTxActionModel,
+    "add_income": _MoneyTxActionModel,
+    "add_transfer": _MoneyTxActionModel,
+    "update_transaction": _UpdateTxActionModel,
+    "split_transaction": _SplitTxActionModel,
+    "split_group_expense": _SplitGroupActionModel,
+    "add_debt": _AddDebtActionModel,
+    "partial_settle_debt": _PartialDebtActionModel,
+    "save_alias": _SaveAliasActionModel,
+    "set_persona": _SetPersonaActionModel,
+}
+
+_KNOWN_ACTION_TYPES = {
+    "add_todo", "complete_todo", "update_todo", "delete_todo",
+    "check_habit",
+    "add_expense", "add_income", "add_transfer", "update_transaction", "delete_transaction",
+    "split_transaction", "split_group_expense",
+    "add_debt", "settle_debt", "partial_settle_debt", "update_debt", "delete_debt",
+    "add_reminder", "update_health_metrics",
+    "add_calendar_event", "update_calendar_event", "delete_calendar_event",
+    "add_note", "update_note", "delete_note",
+    "add_hust_exam", "update_hust_exam", "delete_hust_exam",
+    "save_alias", "set_persona",
+}
+
+
+def _normalize_persona_mode(raw_mode: str) -> Optional[str]:
+    m = str(raw_mode or "").strip().lower()
+    if m in ("warm", "am ap", "ấm áp", "friendly", "default"):
+        return "warm"
+    if m in ("concise", "ngan gon", "ngắn gọn", "brief", "short", "compact"):
+        return "concise"
+    if m in ("strict_coach", "strict", "coach", "ky luat", "kỷ luật", "tough"):
+        return "strict_coach"
+    return None
+
+
+def validate_bot_actions(actions: Any) -> Tuple[List[Dict[str, Any]], List[str]]:
+    """
+    Validates LLM-emitted action dicts using Pydantic schemas.
+    Returns (normalized_valid_actions, error_messages).
+    """
+    if actions is None:
+        return [], []
+    if not isinstance(actions, list):
+        return [], ["'actions' must be a JSON array"]
+    valid: List[Dict[str, Any]] = []
+    errors: List[str] = []
+    for idx, raw in enumerate(actions):
+        if not isinstance(raw, dict):
+            errors.append(f"actions[{idx}]: must be an object")
+            continue
+        atype = str(raw.get("type") or "").strip().lower()
+        if not atype:
+            errors.append(f"actions[{idx}]: missing 'type'")
+            continue
+        if atype not in _KNOWN_ACTION_TYPES:
+            errors.append(f"actions[{idx}]: unknown action type '{atype}'")
+            continue
+        payload = dict(raw)
+        payload["type"] = atype
+        model_cls = _ACTION_VALIDATORS.get(atype)
+        if model_cls is not None:
+            try:
+                parsed = model_cls.model_validate(payload)
+                dumped = parsed.model_dump(exclude_none=False)
+                if atype == "set_persona" and _normalize_persona_mode(dumped.get("mode", "")) is None:
+                    errors.append(f"actions[{idx}] (set_persona): mode must be warm, concise, or strict_coach")
+                    continue
+                valid.append(dumped)
+            except ValidationError as exc:
+                msg = "; ".join(f"{'.'.join(str(p) for p in e.get('loc', []))}: {e.get('msg')}" for e in exc.errors())
+                errors.append(f"actions[{idx}] ({atype}): {msg}")
+        else:
+            valid.append(payload)
+    return valid, errors
 
 TODO_CATEGORY_ALIASES: Dict[str, Tuple[str, str]] = {
     "study": ("Học tập", "Học tập (Study)"),
@@ -636,6 +868,11 @@ def _execute_bot_actions(
                     "UPDATE transactions SET amount = ?, category = ?, description = ?, note = ?, type = ?, is_manual_category = 1, updated_at = CURRENT_TIMESTAMP WHERE id = ?",
                     (new_amt, new_cat, new_desc, new_note, new_type, target_tx["id"]),
                 )
+                if act.get("category") and new_cat != old_tx_snap["category"]:
+                    try:
+                        learn_category_rule(new_desc or old_tx_snap["description"], new_cat, conn=c)
+                    except Exception:
+                        pass
                 mutated = True
                 note_sfx = f" [Note: {new_note}]" if new_note else ""
                 notes_out.append(f"✓ Đã sửa giao dịch #{target_tx['id']}: {int(new_amt):,} VND ({new_cat}) - {new_desc}{note_sfx}")
@@ -748,8 +985,124 @@ def _execute_bot_actions(
                     "label": f"Tách GD #{target_tx['id']}",
                 })
 
+            elif atype == "split_group_expense":
+                total_amt = float(_coerce_amount_value(act.get("total_amount") or act.get("amount") or 0) or 0)
+                participants_raw = act.get("participants") or []
+                if total_amt <= 0 or not isinstance(participants_raw, list) or not participants_raw:
+                    continue
+                g_desc = str(act.get("description") or "Chia tiền nhóm").strip()[:160]
+                g_cat = str(act.get("category") or "Food").strip()
+                if g_cat not in _tb.VALID_FINANCE_CATEGORIES:
+                    g_cat = "Food"
+                g_date = str(act.get("date") or today_str).strip()
+                if not re.match(r"^\d{4}-\d{2}-\d{2}$", g_date):
+                    g_date = today_str
+                include_self = bool(act.get("include_self", True))
+
+                # Resolve participants into {name, amount}
+                _self_pronouns = ("me", "tôi", "toi", "mình", "self", "bản thân")
+                other_shares: List[Tuple[str, float]] = []
+                explicit_self_amt: Optional[float] = None
+                unnamed_people: List[str] = []
+                for p_item in participants_raw:
+                    if isinstance(p_item, dict):
+                        p_name_raw = str(p_item.get("name") or p_item.get("person") or "").strip()
+                        p_amt_raw = p_item.get("amount") or p_item.get("share_amount")
+                        if bool(p_item.get("is_self")) or p_name_raw.lower() in _self_pronouns:
+                            include_self = True
+                            if p_amt_raw is not None:
+                                explicit_self_amt = float(_coerce_amount_value(p_amt_raw) or 0)
+                            continue
+                        if not p_name_raw:
+                            continue
+                        canon = resolve_entity_alias(c, p_name_raw)
+                        if p_amt_raw is not None and float(_coerce_amount_value(p_amt_raw) or 0) > 0:
+                            other_shares.append((canon, float(_coerce_amount_value(p_amt_raw))))
+                        else:
+                            unnamed_people.append(canon)
+                    else:
+                        p_name_raw = str(p_item or "").strip()
+                        if not p_name_raw:
+                            continue
+                        if p_name_raw.lower() in _self_pronouns:
+                            include_self = True
+                            continue
+                        unnamed_people.append(resolve_entity_alias(c, p_name_raw))
+
+                if unnamed_people:
+                    allocated_others = sum(amt_s for _, amt_s in other_shares)
+                    rem_pool = max(0.0, total_amt - allocated_others - (explicit_self_amt or 0.0))
+                    denom = len(unnamed_people) + (1 if include_self and explicit_self_amt is None else 0)
+                    eq_share = round(rem_pool / max(1, denom))
+                    for uname in unnamed_people:
+                        other_shares.append((uname, float(eq_share)))
+                    if include_self and explicit_self_amt is None:
+                        my_share = max(0.0, total_amt - sum(s for _, s in other_shares))
+                    else:
+                        my_share = explicit_self_amt if explicit_self_amt is not None else 0.0
+                else:
+                    if explicit_self_amt is not None:
+                        my_share = explicit_self_amt
+                    elif include_self:
+                        my_share = max(0.0, total_amt - sum(s for _, s in other_shares))
+                    else:
+                        my_share = 0.0
+
+                raw_tx_id = act.get("tx_id") if act.get("tx_id") is not None else act.get("transaction_id")
+                existing_tx_id = _safe_int(raw_tx_id)
+                old_tx_snap = None
+                created_tx_id = None
+                created_debt_ids: List[int] = []
+                split_note = f"Chia {int(total_amt):,}đ với " + ", ".join(n for n, _ in other_shares)
+
+                if existing_tx_id is not None:
+                    ex_tx = c.execute("SELECT * FROM transactions WHERE id = ?", (existing_tx_id,)).fetchone()
+                    if ex_tx:
+                        old_tx_snap = dict(ex_tx)
+                        c.execute(
+                            "UPDATE transactions SET amount = ?, category = ?, note = ?, is_manual_category = 1, updated_at = CURRENT_TIMESTAMP WHERE id = ?",
+                            (my_share, g_cat, split_note[:300], int(ex_tx["id"])),
+                        )
+                        created_tx_id = int(ex_tx["id"])
+                if old_tx_snap is None and my_share > 0:
+                    g_month = g_date[:7]
+                    g_dt = datetime.date.fromisoformat(g_date)
+                    iso_y, iso_w, _ = g_dt.isocalendar()
+                    g_week = f"{iso_y}-W{iso_w:02d}"
+                    c.execute(
+                        "INSERT INTO transactions (date, month, week, type, amount, category, description, raw_description, note, ai_confidence, is_manual_category, created_at, updated_at) "
+                        "VALUES (?, ?, ?, 'expense', ?, ?, ?, ?, ?, 1.0, 1, ?, CURRENT_TIMESTAMP)",
+                        (g_date, g_month, g_week, my_share, g_cat, g_desc, g_desc, split_note[:300], f"{g_date} 12:00:00"),
+                    )
+                    if c.lastrowid:
+                        created_tx_id = int(c.lastrowid)
+                        if created_expenses_out is not None:
+                            created_expenses_out.append({"id": created_tx_id, "amount": my_share, "category": g_cat, "description": g_desc})
+
+                for p_name, p_share in other_shares:
+                    if p_share <= 0:
+                        continue
+                    c.execute(
+                        "INSERT INTO debts (person, amount, direction, note, due_date, status) VALUES (?, ?, 'owed_to_me', ?, '', 'open')",
+                        (p_name, p_share, f"Chia tiền: {g_desc} (Tổng {int(total_amt):,}đ)"),
+                    )
+                    if c.lastrowid:
+                        created_debt_ids.append(int(c.lastrowid))
+
+                mutated = True
+                debt_txt = ", ".join(f"{n} ({int(s):,}đ)" for n, s in other_shares)
+                notes_out.append(f"🍽️ Đã chia nhóm '{g_desc}' ({int(total_amt):,}đ): phần của bạn {int(my_share):,}đ ({g_cat}); khoản thu lại: {debt_txt}")
+                _push_undo({
+                    "op": "restore_group_split",
+                    "old_tx": old_tx_snap,
+                    "new_tx_id": created_tx_id if old_tx_snap is None else None,
+                    "new_debt_ids": created_debt_ids,
+                    "label": f"Chia nhóm {g_desc}",
+                })
+
             elif atype == "add_debt":
-                person = str(act.get("person") or "").strip()
+                raw_person = str(act.get("person") or "").strip()
+                person = resolve_entity_alias(c, raw_person)
                 amt = float(act.get("amount") or 0)
                 if not person or amt <= 0:
                     continue
@@ -837,10 +1190,11 @@ def _execute_bot_actions(
             elif atype == "settle_debt":
                 did = _safe_int(act.get("debt_id"))
                 if did is None and act.get("person"):
+                    resolved_person = resolve_entity_alias(c, str(act.get("person")).strip())
                     drow, is_amb = _resolve_unique_match(
                         c,
                         "SELECT id, person, amount FROM debts WHERE status = 'open' AND person LIKE ? ORDER BY id DESC LIMIT 5",
-                        (f"%{str(act.get('person')).strip()}%",),
+                        (f"%{resolved_person}%",),
                         pending_choices_out,
                         "debt_id",
                         lambda r: f"#{r['id']} {r['person']} ({int(float(r['amount'] or 0)):,}đ)",
@@ -868,7 +1222,8 @@ def _execute_bot_actions(
                     continue
                 drow = c.execute("SELECT * FROM debts WHERE id = ?", (did,)).fetchone() if did is not None else None
                 if not drow and act.get("person"):
-                    drow = c.execute("SELECT * FROM debts WHERE status = 'open' AND person LIKE ? ORDER BY id DESC LIMIT 1", (f"%{str(act.get('person')).strip()}%",)).fetchone()
+                    resolved_person = resolve_entity_alias(c, str(act.get("person")).strip())
+                    drow = c.execute("SELECT * FROM debts WHERE status = 'open' AND person LIKE ? ORDER BY id DESC LIMIT 1", (f"%{resolved_person}%",)).fetchone()
                 if not drow:
                     notes_out.append(f"⚠️ Không tìm thấy khoản nợ để trả bớt ({act.get('person') or did or ''}).")
                     continue
@@ -893,12 +1248,14 @@ def _execute_bot_actions(
                 did = _safe_int(act.get("debt_id"))
                 drow = c.execute("SELECT * FROM debts WHERE id = ?", (did,)).fetchone() if did is not None else None
                 if not drow and act.get("person"):
-                    drow = c.execute("SELECT * FROM debts WHERE status = 'open' AND person LIKE ? ORDER BY id DESC LIMIT 1", (f"%{str(act.get('person')).strip()}%",)).fetchone()
+                    resolved_person = resolve_entity_alias(c, str(act.get("person")).strip())
+                    drow = c.execute("SELECT * FROM debts WHERE status = 'open' AND person LIKE ? ORDER BY id DESC LIMIT 1", (f"%{resolved_person}%",)).fetchone()
                 if not drow:
                     notes_out.append(f"⚠️ Không tìm thấy khoản nợ để sửa ({act.get('person') or did or ''}).")
                     continue
                 old_d = dict(drow)
-                n_person = str(act.get("new_person") or act.get("person") or old_d["person"]).strip()
+                raw_np = str(act.get("new_person") or act.get("person") or old_d["person"]).strip()
+                n_person = resolve_entity_alias(c, raw_np) if (act.get("new_person") or act.get("person")) else old_d["person"]
                 n_amt = float(act.get("amount") or old_d["amount"] or 0)
                 n_dir = str(act.get("direction") or old_d["direction"]).strip().lower()
                 if n_dir not in ("owed_to_me", "i_owe"):
@@ -1115,12 +1472,230 @@ def _execute_bot_actions(
                 mutated = True
                 notes_out.append(f"❤️ Đã cập nhật chỉ số sức khỏe ({d_iso}): {steps_v:,} bước, {sleep_v}p ngủ, {dist_v} km, {water_v} ml nước")
 
+            elif atype == "save_alias":
+                al_str = str(act.get("alias") or "").strip()
+                canon_str = str(act.get("canonical_name") or "").strip()
+                etype = str(act.get("entity_type") or "person").strip().lower()
+                if etype not in ("person", "merchant"):
+                    etype = "person"
+                al_notes = str(act.get("notes") or "").strip()
+                if not al_str or not canon_str:
+                    continue
+                try:
+                    c.execute(
+                        """
+                        INSERT INTO entity_aliases (alias, canonical_name, entity_type, notes, updated_at)
+                        VALUES (?, ?, ?, ?, CURRENT_TIMESTAMP)
+                        ON CONFLICT(alias) DO UPDATE SET
+                            canonical_name = excluded.canonical_name,
+                            entity_type = excluded.entity_type,
+                            notes = excluded.notes,
+                            updated_at = CURRENT_TIMESTAMP
+                        """,
+                        (al_str, canon_str, etype, al_notes),
+                    )
+                    mutated = True
+                    notes_out.append(f"🔗 Đã ghi nhớ biệt danh: '{al_str}' → {canon_str} ({etype})")
+                except Exception as exc:
+                    notes_out.append(f"⚠️ Chưa lưu được biệt danh '{al_str}': {exc}")
+
+            elif atype == "set_persona":
+                norm_mode = _normalize_persona_mode(str(act.get("mode") or ""))
+                if not norm_mode:
+                    continue
+                c.execute(
+                    "INSERT INTO settings (key, value) VALUES ('ai_persona_mode', ?) "
+                    "ON CONFLICT(key) DO UPDATE SET value = excluded.value",
+                    (norm_mode,),
+                )
+                mutated = True
+                label_map = {
+                    "warm": "Ấm áp & Đồng hành (Warm)",
+                    "concise": "Ngắn gọn & Thực dụng (Concise)",
+                    "strict_coach": "Kỷ luật & Thẳng thắn (Strict Coach)",
+                }
+                notes_out.append(f"🎭 Đã đổi phong cách trợ lý sang: {label_map.get(norm_mode, norm_mode)}")
+
         if mutated:
             conn.commit()
     finally:
         conn.close()
 
     return mutated, notes_out
+
+
+def _apply_single_undo_item(conn: Any, item: Dict[str, Any], reverted: List[str], _tb: Any) -> None:
+    """Applies a single undo operation against an open DB connection."""
+    op = str(item.get("op") or "")
+    oid = item.get("id")
+    lbl = str(item.get("label") or f"#{oid}")
+    if op == "batch" and isinstance(item.get("items"), list):
+        for sub in reversed(item["items"]):
+            if isinstance(sub, dict):
+                _apply_single_undo_item(conn, sub, reverted, _tb)
+    elif op == "restore_group_split":
+        old_tx = item.get("old_tx")
+        if isinstance(old_tx, dict) and old_tx.get("id") is not None:
+            try:
+                conn.execute(
+                    "UPDATE transactions SET amount = ?, category = ?, description = ?, type = ?, note = ?, is_manual_category = ?, updated_at = CURRENT_TIMESTAMP WHERE id = ?",
+                    (old_tx.get("amount"), old_tx.get("category"), old_tx.get("description"), old_tx.get("type"), old_tx.get("note") or "", int(old_tx.get("is_manual_category") or 0), int(old_tx["id"])),
+                )
+            except Exception:
+                conn.execute(
+                    "UPDATE transactions SET amount = ?, category = ?, description = ?, type = ?, is_manual_category = ?, updated_at = CURRENT_TIMESTAMP WHERE id = ?",
+                    (old_tx.get("amount"), old_tx.get("category"), old_tx.get("description"), old_tx.get("type"), int(old_tx.get("is_manual_category") or 0), int(old_tx["id"])),
+                )
+        if item.get("new_tx_id") is not None:
+            conn.execute("DELETE FROM transactions WHERE id = ?", (int(item["new_tx_id"]),))
+        for nd_id in (item.get("new_debt_ids") or []):
+            conn.execute("DELETE FROM debts WHERE id = ?", (int(nd_id),))
+        reverted.append(f"Đã hoàn tác {lbl}")
+    elif op == "delete_todo" and oid is not None:
+        conn.execute("DELETE FROM todos WHERE id = ?", (int(oid),))
+        reverted.append(f"Đã hủy task: {lbl}")
+    elif op == "reopen_todo" and oid is not None:
+        conn.execute("UPDATE todos SET status = 'pending', completed_at = NULL, updated_at = CURRENT_TIMESTAMP WHERE id = ?", (int(oid),))
+        reverted.append(f"Đã mở lại: {lbl}")
+    elif op == "delete_transaction" and oid is not None:
+        conn.execute("DELETE FROM transactions WHERE id = ?", (int(oid),))
+        reverted.append(f"Đã xóa giao dịch #{oid}")
+    elif op == "delete_debt" and oid is not None:
+        conn.execute("DELETE FROM debts WHERE id = ?", (int(oid),))
+        reverted.append(f"Đã xóa {lbl}")
+    elif op == "delete_reminder" and oid is not None:
+        conn.execute("DELETE FROM telegram_reminders WHERE id = ?", (int(oid),))
+        reverted.append(f"Đã hủy nhắc nhở: {lbl}")
+    elif op == "delete_exam" and oid is not None:
+        conn.execute("DELETE FROM hust_exams WHERE id = ?", (int(oid),))
+        if item.get("cal_id"):
+            conn.execute("DELETE FROM calendar_events WHERE id = ?", (str(item["cal_id"]),))
+        reverted.append(f"Đã hủy lịch thi: {lbl}")
+    elif op == "uncheck_habit" and oid is not None:
+        h_date = str(item.get("date") or _tb._get_vn_today().isoformat())
+        cur = conn.execute("DELETE FROM habit_logs WHERE habit_id = ? AND date = ?", (int(oid), h_date))
+        if cur.rowcount > 0:
+            conn.execute("UPDATE habits SET streak = MAX(0, streak - 1), updated_at = CURRENT_TIMESTAMP WHERE id = ?", (int(oid),))
+        reverted.append(f"Đã bỏ tick: {lbl}")
+    elif op == "restore_todo" and oid is not None and isinstance(item.get("old"), dict):
+        old = item["old"]
+        conn.execute(
+            "UPDATE todos SET title = ?, due_date = ?, priority = ?, status = ?, category = ?, completed_at = ?, updated_at = CURRENT_TIMESTAMP WHERE id = ?",
+            (old.get("title"), old.get("due_date"), old.get("priority"), old.get("status"), old.get("category"), old.get("completed_at"), int(oid)),
+        )
+        reverted.append(f"Đã khôi phục: {lbl}")
+    elif op == "restore_transaction" and oid is not None and isinstance(item.get("old"), dict):
+        old = item["old"]
+        try:
+            conn.execute(
+                "UPDATE transactions SET amount = ?, category = ?, description = ?, type = ?, note = ?, is_manual_category = ?, updated_at = CURRENT_TIMESTAMP WHERE id = ?",
+                (old.get("amount"), old.get("category"), old.get("description"), old.get("type"), old.get("note") or "", int(old.get("is_manual_category") or 0), int(oid)),
+            )
+        except Exception:
+            conn.execute(
+                "UPDATE transactions SET amount = ?, category = ?, description = ?, type = ?, is_manual_category = ?, updated_at = CURRENT_TIMESTAMP WHERE id = ?",
+                (old.get("amount"), old.get("category"), old.get("description"), old.get("type"), int(old.get("is_manual_category") or 0), int(oid)),
+            )
+        reverted.append(f"Đã khôi phục: {lbl}")
+    elif op == "restore_deleted_todo" and isinstance(item.get("old"), dict):
+        old = item["old"]
+        conn.execute(
+            "INSERT OR IGNORE INTO todos (id, title, description, due_date, priority, status, category, pomodoro_est, pomodoro_done, recurrence, created_at, updated_at) "
+            "VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, CURRENT_TIMESTAMP)",
+            (old.get("id"), old.get("title"), old.get("description") or "", old.get("due_date"), old.get("priority") or "normal", old.get("status") or "pending", old.get("category") or "Personal", int(old.get("pomodoro_est") or 1), int(old.get("pomodoro_done") or 0), old.get("recurrence") or "none", old.get("created_at")),
+        )
+        reverted.append(f"Đã khôi phục task: {lbl}")
+    elif op == "restore_deleted_transaction" and isinstance(item.get("old"), dict):
+        old = item["old"]
+        try:
+            conn.execute(
+                "INSERT OR IGNORE INTO transactions (id, date, month, week, type, amount, category, description, raw_description, note, ref_no, balance, ai_confidence, is_manual_category, created_at, updated_at) "
+                "VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, CURRENT_TIMESTAMP)",
+                (old.get("id"), old.get("date"), old.get("month"), old.get("week"), old.get("type"), old.get("amount"), old.get("category"), old.get("description"), old.get("raw_description"), old.get("note") or "", old.get("ref_no"), old.get("balance"), old.get("ai_confidence") or 0.9, int(old.get("is_manual_category") or 0), old.get("created_at")),
+            )
+        except Exception:
+            conn.execute(
+                "INSERT OR IGNORE INTO transactions (id, date, month, week, type, amount, category, description, raw_description, ref_no, balance, ai_confidence, is_manual_category, created_at, updated_at) "
+                "VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, CURRENT_TIMESTAMP)",
+                (old.get("id"), old.get("date"), old.get("month"), old.get("week"), old.get("type"), old.get("amount"), old.get("category"), old.get("description"), old.get("raw_description"), old.get("ref_no"), old.get("balance"), old.get("ai_confidence") or 0.9, int(old.get("is_manual_category") or 0), old.get("created_at")),
+            )
+        reverted.append(f"Đã khôi phục giao dịch: {lbl}")
+    elif op == "reopen_debt" and oid is not None:
+        conn.execute("UPDATE debts SET status = 'open', settled_at = NULL, updated_at = CURRENT_TIMESTAMP WHERE id = ?", (int(oid),))
+        reverted.append(f"Đã mở lại: {lbl}")
+    elif op == "restore_debt" and oid is not None and isinstance(item.get("old"), dict):
+        old = item["old"]
+        conn.execute(
+            "UPDATE debts SET person = ?, amount = ?, direction = ?, due_date = ?, note = ?, status = ?, settled_at = ?, updated_at = CURRENT_TIMESTAMP WHERE id = ?",
+            (old.get("person"), old.get("amount"), old.get("direction") or "owed_to_me", old.get("due_date") or "", old.get("note") or "", old.get("status") or "open", old.get("settled_at"), int(oid)),
+        )
+        reverted.append(f"Đã khôi phục: {lbl}")
+    elif op == "restore_deleted_debt" and isinstance(item.get("old"), dict):
+        old = item["old"]
+        conn.execute(
+            "INSERT OR IGNORE INTO debts (id, person, amount, direction, note, due_date, status, settled_at, updated_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, CURRENT_TIMESTAMP)",
+            (old.get("id"), old.get("person"), old.get("amount"), old.get("direction") or "owed_to_me", old.get("note") or "", old.get("due_date") or "", old.get("status") or "open", old.get("settled_at")),
+        )
+        reverted.append(f"Đã khôi phục: {lbl}")
+    elif op == "restore_split_transaction" and oid is not None and isinstance(item.get("old"), dict):
+        old = item["old"]
+        try:
+            conn.execute(
+                "UPDATE transactions SET amount = ?, category = ?, description = ?, type = ?, note = ?, is_manual_category = ?, updated_at = CURRENT_TIMESTAMP WHERE id = ?",
+                (old.get("amount"), old.get("category"), old.get("description"), old.get("type"), old.get("note") or "", int(old.get("is_manual_category") or 0), int(oid)),
+            )
+        except Exception:
+            conn.execute(
+                "UPDATE transactions SET amount = ?, category = ?, description = ?, type = ?, is_manual_category = ?, updated_at = CURRENT_TIMESTAMP WHERE id = ?",
+                (old.get("amount"), old.get("category"), old.get("description"), old.get("type"), int(old.get("is_manual_category") or 0), int(oid)),
+            )
+        for ntx_id in (item.get("new_tx_ids") or []):
+            conn.execute("DELETE FROM transactions WHERE id = ?", (int(ntx_id),))
+        for nd_id in (item.get("new_debt_ids") or []):
+            conn.execute("DELETE FROM debts WHERE id = ?", (int(nd_id),))
+        reverted.append(f"Đã hoàn tác tách giao dịch #{oid}")
+    elif op == "restore_calendar_event" and oid is not None and isinstance(item.get("old"), dict):
+        old = item["old"]
+        conn.execute(
+            "UPDATE calendar_events SET title = ?, date = ?, start_time = ?, end_time = ?, location = ?, description = ?, updated_at = CURRENT_TIMESTAMP WHERE id = ?",
+            (old.get("title"), old.get("date"), old.get("start_time") or "", old.get("end_time") or "", old.get("location") or "", old.get("description") or "", str(oid)),
+        )
+        reverted.append(f"Đã khôi phục lịch: {lbl}")
+    elif op == "restore_deleted_calendar_event" and isinstance(item.get("old"), dict):
+        old = item["old"]
+        conn.execute(
+            "INSERT OR IGNORE INTO calendar_events (id, google_event_id, date, start_time, end_time, all_day, title, location, description, synced_to_google, updated_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, CURRENT_TIMESTAMP)",
+            (old.get("id"), old.get("google_event_id") or "", old.get("date"), old.get("start_time") or "", old.get("end_time") or "", int(old.get("all_day") or 0), old.get("title"), old.get("location") or "", old.get("description") or "", int(old.get("synced_to_google") or 0)),
+        )
+        reverted.append(f"Đã khôi phục lịch: {lbl}")
+    elif op == "restore_exam" and oid is not None and isinstance(item.get("old"), dict):
+        old = item["old"]
+        conn.execute(
+            "UPDATE hust_exams SET date = ?, start_time = ?, end_time = ?, location = ?, topics = ?, updated_at = CURRENT_TIMESTAMP WHERE id = ?",
+            (old.get("date") or "", old.get("start_time") or "", old.get("end_time") or "", old.get("location") or "", old.get("topics") or "", int(oid)),
+        )
+        reverted.append(f"Đã khôi phục lịch thi: {lbl}")
+    elif op == "restore_deleted_exam" and isinstance(item.get("old"), dict):
+        old = item["old"]
+        conn.execute(
+            "INSERT OR IGNORE INTO hust_exams (id, course_code, course_name, exam_type, date, start_time, end_time, location, topics, notes, source) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
+            (old.get("id"), old.get("course_code") or "", old.get("course_name"), old.get("exam_type") or "midterm", old.get("date") or "", old.get("start_time") or "", old.get("end_time") or "", old.get("location") or "", old.get("topics") or "", old.get("notes") or "", old.get("source") or "telegram"),
+        )
+        reverted.append(f"Đã khôi phục lịch thi: {lbl}")
+    elif op == "restore_note" and oid is not None and isinstance(item.get("old"), dict):
+        old = item["old"]
+        conn.execute(
+            "UPDATE notes SET title = ?, content = ?, category = ?, updated_at = CURRENT_TIMESTAMP WHERE id = ?",
+            (old.get("title"), old.get("content") or "", old.get("category") or "Personal", int(oid)),
+        )
+        reverted.append(f"Đã khôi phục ghi chú: {lbl}")
+    elif op == "restore_deleted_note" and isinstance(item.get("old"), dict):
+        old = item["old"]
+        conn.execute(
+            "INSERT OR IGNORE INTO notes (id, title, content, category, is_pinned, color, updated_at) VALUES (?, ?, ?, ?, ?, ?, CURRENT_TIMESTAMP)",
+            (old.get("id"), old.get("title"), old.get("content") or "", old.get("category") or "Personal", int(old.get("is_pinned") or 0), old.get("color") or "#FFF9F6"),
+        )
+        reverted.append(f"Đã khôi phục ghi chú: {lbl}")
 
 
 def execute_undo_ops(undo_ops: List[Dict[str, Any]]) -> str:
@@ -1133,154 +1708,8 @@ def execute_undo_ops(undo_ops: List[Dict[str, Any]]) -> str:
     reverted: List[str] = []
     try:
         for item in reversed(undo_ops):
-            op = str(item.get("op") or "")
-            oid = item.get("id")
-            lbl = str(item.get("label") or f"#{oid}")
-            if op == "delete_todo" and oid is not None:
-                conn.execute("DELETE FROM todos WHERE id = ?", (int(oid),))
-                reverted.append(f"Đã hủy task: {lbl}")
-            elif op == "reopen_todo" and oid is not None:
-                conn.execute("UPDATE todos SET status = 'pending', completed_at = NULL, updated_at = CURRENT_TIMESTAMP WHERE id = ?", (int(oid),))
-                reverted.append(f"Đã mở lại: {lbl}")
-            elif op == "delete_transaction" and oid is not None:
-                conn.execute("DELETE FROM transactions WHERE id = ?", (int(oid),))
-                reverted.append(f"Đã xóa giao dịch #{oid}")
-            elif op == "delete_debt" and oid is not None:
-                conn.execute("DELETE FROM debts WHERE id = ?", (int(oid),))
-                reverted.append(f"Đã xóa {lbl}")
-            elif op == "delete_reminder" and oid is not None:
-                conn.execute("DELETE FROM telegram_reminders WHERE id = ?", (int(oid),))
-                reverted.append(f"Đã hủy nhắc nhở: {lbl}")
-            elif op == "delete_exam" and oid is not None:
-                conn.execute("DELETE FROM hust_exams WHERE id = ?", (int(oid),))
-                if item.get("cal_id"):
-                    conn.execute("DELETE FROM calendar_events WHERE id = ?", (str(item["cal_id"]),))
-                reverted.append(f"Đã hủy lịch thi: {lbl}")
-            elif op == "uncheck_habit" and oid is not None:
-                h_date = str(item.get("date") or _tb._get_vn_today().isoformat())
-                cur = conn.execute("DELETE FROM habit_logs WHERE habit_id = ? AND date = ?", (int(oid), h_date))
-                if cur.rowcount > 0:
-                    conn.execute("UPDATE habits SET streak = MAX(0, streak - 1), updated_at = CURRENT_TIMESTAMP WHERE id = ?", (int(oid),))
-                reverted.append(f"Đã bỏ tick: {lbl}")
-            elif op == "restore_todo" and oid is not None and isinstance(item.get("old"), dict):
-                old = item["old"]
-                conn.execute(
-                    "UPDATE todos SET title = ?, due_date = ?, priority = ?, status = ?, category = ?, completed_at = ?, updated_at = CURRENT_TIMESTAMP WHERE id = ?",
-                    (old.get("title"), old.get("due_date"), old.get("priority"), old.get("status"), old.get("category"), old.get("completed_at"), int(oid)),
-                )
-                reverted.append(f"Đã khôi phục: {lbl}")
-            elif op == "restore_transaction" and oid is not None and isinstance(item.get("old"), dict):
-                old = item["old"]
-                try:
-                    conn.execute(
-                        "UPDATE transactions SET amount = ?, category = ?, description = ?, type = ?, note = ?, is_manual_category = ?, updated_at = CURRENT_TIMESTAMP WHERE id = ?",
-                        (old.get("amount"), old.get("category"), old.get("description"), old.get("type"), old.get("note") or "", int(old.get("is_manual_category") or 0), int(oid)),
-                    )
-                except Exception:
-                    conn.execute(
-                        "UPDATE transactions SET amount = ?, category = ?, description = ?, type = ?, is_manual_category = ?, updated_at = CURRENT_TIMESTAMP WHERE id = ?",
-                        (old.get("amount"), old.get("category"), old.get("description"), old.get("type"), int(old.get("is_manual_category") or 0), int(oid)),
-                    )
-                reverted.append(f"Đã khôi phục: {lbl}")
-            elif op == "restore_deleted_todo" and isinstance(item.get("old"), dict):
-                old = item["old"]
-                conn.execute(
-                    "INSERT OR IGNORE INTO todos (id, title, description, due_date, priority, status, category, pomodoro_est, pomodoro_done, recurrence, created_at, updated_at) "
-                    "VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, CURRENT_TIMESTAMP)",
-                    (old.get("id"), old.get("title"), old.get("description") or "", old.get("due_date"), old.get("priority") or "normal", old.get("status") or "pending", old.get("category") or "Personal", int(old.get("pomodoro_est") or 1), int(old.get("pomodoro_done") or 0), old.get("recurrence") or "none", old.get("created_at")),
-                )
-                reverted.append(f"Đã khôi phục task: {lbl}")
-            elif op == "restore_deleted_transaction" and isinstance(item.get("old"), dict):
-                old = item["old"]
-                try:
-                    conn.execute(
-                        "INSERT OR IGNORE INTO transactions (id, date, month, week, type, amount, category, description, raw_description, note, ref_no, balance, ai_confidence, is_manual_category, created_at, updated_at) "
-                        "VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, CURRENT_TIMESTAMP)",
-                        (old.get("id"), old.get("date"), old.get("month"), old.get("week"), old.get("type"), old.get("amount"), old.get("category"), old.get("description"), old.get("raw_description"), old.get("note") or "", old.get("ref_no"), old.get("balance"), old.get("ai_confidence") or 0.9, int(old.get("is_manual_category") or 0), old.get("created_at")),
-                    )
-                except Exception:
-                    conn.execute(
-                        "INSERT OR IGNORE INTO transactions (id, date, month, week, type, amount, category, description, raw_description, ref_no, balance, ai_confidence, is_manual_category, created_at, updated_at) "
-                        "VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, CURRENT_TIMESTAMP)",
-                        (old.get("id"), old.get("date"), old.get("month"), old.get("week"), old.get("type"), old.get("amount"), old.get("category"), old.get("description"), old.get("raw_description"), old.get("ref_no"), old.get("balance"), old.get("ai_confidence") or 0.9, int(old.get("is_manual_category") or 0), old.get("created_at")),
-                    )
-                reverted.append(f"Đã khôi phục giao dịch: {lbl}")
-            elif op == "reopen_debt" and oid is not None:
-                conn.execute("UPDATE debts SET status = 'open', settled_at = NULL, updated_at = CURRENT_TIMESTAMP WHERE id = ?", (int(oid),))
-                reverted.append(f"Đã mở lại: {lbl}")
-            elif op == "restore_debt" and oid is not None and isinstance(item.get("old"), dict):
-                old = item["old"]
-                conn.execute(
-                    "UPDATE debts SET person = ?, amount = ?, direction = ?, due_date = ?, note = ?, status = ?, settled_at = ?, updated_at = CURRENT_TIMESTAMP WHERE id = ?",
-                    (old.get("person"), old.get("amount"), old.get("direction") or "owed_to_me", old.get("due_date") or "", old.get("note") or "", old.get("status") or "open", old.get("settled_at"), int(oid)),
-                )
-                reverted.append(f"Đã khôi phục: {lbl}")
-            elif op == "restore_deleted_debt" and isinstance(item.get("old"), dict):
-                old = item["old"]
-                conn.execute(
-                    "INSERT OR IGNORE INTO debts (id, person, amount, direction, note, due_date, status, settled_at, updated_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, CURRENT_TIMESTAMP)",
-                    (old.get("id"), old.get("person"), old.get("amount"), old.get("direction") or "owed_to_me", old.get("note") or "", old.get("due_date") or "", old.get("status") or "open", old.get("settled_at")),
-                )
-                reverted.append(f"Đã khôi phục: {lbl}")
-            elif op == "restore_split_transaction" and oid is not None and isinstance(item.get("old"), dict):
-                old = item["old"]
-                try:
-                    conn.execute(
-                        "UPDATE transactions SET amount = ?, category = ?, description = ?, type = ?, note = ?, is_manual_category = ?, updated_at = CURRENT_TIMESTAMP WHERE id = ?",
-                        (old.get("amount"), old.get("category"), old.get("description"), old.get("type"), old.get("note") or "", int(old.get("is_manual_category") or 0), int(oid)),
-                    )
-                except Exception:
-                    conn.execute(
-                        "UPDATE transactions SET amount = ?, category = ?, description = ?, type = ?, is_manual_category = ?, updated_at = CURRENT_TIMESTAMP WHERE id = ?",
-                        (old.get("amount"), old.get("category"), old.get("description"), old.get("type"), int(old.get("is_manual_category") or 0), int(oid)),
-                    )
-                for ntx_id in (item.get("new_tx_ids") or []):
-                    conn.execute("DELETE FROM transactions WHERE id = ?", (int(ntx_id),))
-                for nd_id in (item.get("new_debt_ids") or []):
-                    conn.execute("DELETE FROM debts WHERE id = ?", (int(nd_id),))
-                reverted.append(f"Đã hoàn tác tách giao dịch #{oid}")
-            elif op == "restore_calendar_event" and oid is not None and isinstance(item.get("old"), dict):
-                old = item["old"]
-                conn.execute(
-                    "UPDATE calendar_events SET title = ?, date = ?, start_time = ?, end_time = ?, location = ?, description = ?, updated_at = CURRENT_TIMESTAMP WHERE id = ?",
-                    (old.get("title"), old.get("date"), old.get("start_time") or "", old.get("end_time") or "", old.get("location") or "", old.get("description") or "", str(oid)),
-                )
-                reverted.append(f"Đã khôi phục lịch: {lbl}")
-            elif op == "restore_deleted_calendar_event" and isinstance(item.get("old"), dict):
-                old = item["old"]
-                conn.execute(
-                    "INSERT OR IGNORE INTO calendar_events (id, google_event_id, date, start_time, end_time, all_day, title, location, description, synced_to_google, updated_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, CURRENT_TIMESTAMP)",
-                    (old.get("id"), old.get("google_event_id") or "", old.get("date"), old.get("start_time") or "", old.get("end_time") or "", int(old.get("all_day") or 0), old.get("title"), old.get("location") or "", old.get("description") or "", int(old.get("synced_to_google") or 0)),
-                )
-                reverted.append(f"Đã khôi phục lịch: {lbl}")
-            elif op == "restore_exam" and oid is not None and isinstance(item.get("old"), dict):
-                old = item["old"]
-                conn.execute(
-                    "UPDATE hust_exams SET date = ?, start_time = ?, end_time = ?, location = ?, topics = ?, updated_at = CURRENT_TIMESTAMP WHERE id = ?",
-                    (old.get("date") or "", old.get("start_time") or "", old.get("end_time") or "", old.get("location") or "", old.get("topics") or "", int(oid)),
-                )
-                reverted.append(f"Đã khôi phục lịch thi: {lbl}")
-            elif op == "restore_deleted_exam" and isinstance(item.get("old"), dict):
-                old = item["old"]
-                conn.execute(
-                    "INSERT OR IGNORE INTO hust_exams (id, course_code, course_name, exam_type, date, start_time, end_time, location, topics, notes, source) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
-                    (old.get("id"), old.get("course_code") or "", old.get("course_name"), old.get("exam_type") or "midterm", old.get("date") or "", old.get("start_time") or "", old.get("end_time") or "", old.get("location") or "", old.get("topics") or "", old.get("notes") or "", old.get("source") or "telegram"),
-                )
-                reverted.append(f"Đã khôi phục lịch thi: {lbl}")
-            elif op == "restore_note" and oid is not None and isinstance(item.get("old"), dict):
-                old = item["old"]
-                conn.execute(
-                    "UPDATE notes SET title = ?, content = ?, category = ?, updated_at = CURRENT_TIMESTAMP WHERE id = ?",
-                    (old.get("title"), old.get("content") or "", old.get("category") or "Personal", int(oid)),
-                )
-                reverted.append(f"Đã khôi phục ghi chú: {lbl}")
-            elif op == "restore_deleted_note" and isinstance(item.get("old"), dict):
-                old = item["old"]
-                conn.execute(
-                    "INSERT OR IGNORE INTO notes (id, title, content, category, is_pinned, color, updated_at) VALUES (?, ?, ?, ?, ?, ?, CURRENT_TIMESTAMP)",
-                    (old.get("id"), old.get("title"), old.get("content") or "", old.get("category") or "Personal", int(old.get("is_pinned") or 0), old.get("color") or "#FFF9F6"),
-                )
-                reverted.append(f"Đã khôi phục ghi chú: {lbl}")
+            if isinstance(item, dict):
+                _apply_single_undo_item(conn, item, reverted, _tb)
         conn.commit()
     finally:
         conn.close()

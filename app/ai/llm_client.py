@@ -283,6 +283,110 @@ async def call_openrouter_json_async(
     raise RuntimeError(last_err or "Không có model OpenRouter khả dụng.")
 
 
+async def call_openrouter_stream_async(
+    system_prompt: str,
+    user_prompt: str,
+    api_key: str = "",
+    model: str = "",
+    *,
+    feature: str = "general_stream",
+    temperature: float = 0.4,
+    max_tokens: int = 2048,
+    json_mode: bool = True,
+):
+    """Async generator streaming OpenRouter SSE chunks: yields {'type':'delta','text':...} then {'type':'final','text':...,'model':...}."""
+    key = (api_key or get_setting("OPENROUTER_API_KEY", "openrouter_api_key") or "").strip()
+    if not key:
+        raise RuntimeError("Thiếu OPENROUTER_API_KEY.")
+
+    candidates = _resolve_candidate_models(model)
+    client = _get_async_client()
+    last_err = ""
+
+    for idx, target_model in enumerate(candidates):
+        t0 = time.monotonic()
+        payload: Dict[str, Any] = {
+            "model": target_model,
+            "temperature": temperature,
+            "max_tokens": max_tokens,
+            "stream": True,
+            "messages": [
+                {"role": "system", "content": system_prompt},
+                {"role": "user", "content": user_prompt},
+            ],
+        }
+        if json_mode:
+            payload["response_format"] = {"type": "json_object"}
+
+        chunks: List[str] = []
+        try:
+            async with client.stream(
+                "POST",
+                "https://openrouter.ai/api/v1/chat/completions",
+                headers={
+                    "Authorization": f"Bearer {key}",
+                    "Content-Type": "application/json",
+                    "HTTP-Referer": "https://surgust.io.vn",
+                    "X-Title": "Life Hub OS",
+                },
+                json=payload,
+            ) as res:
+                if res.status_code != 200:
+                    err_body = (await res.aread()).decode("utf-8", errors="ignore")[:200]
+                    last_err = f"OpenRouter Stream API lỗi HTTP {res.status_code}: {err_body}"
+                    if res.status_code in (401, 402, 403):
+                        raise RuntimeError(last_err)
+                    if res.status_code == 429 and idx < len(candidates) - 1:
+                        retry_after = float(res.headers.get("Retry-After") or 1.0)
+                        await asyncio.sleep(min(max(retry_after, 0.4), 2.5))
+                    logger.warning(f"[LLM-Stream] feature={feature} model={target_model} HTTP {res.status_code}, trying fallback...")
+                    continue
+
+                async for line in res.aiter_lines():
+                    s_line = (line or "").strip()
+                    if not s_line or not s_line.startswith("data:"):
+                        continue
+                    data_str = s_line[5:].strip()
+                    if data_str == "[DONE]":
+                        break
+                    try:
+                        evt = json.loads(data_str)
+                    except Exception:
+                        continue
+                    if isinstance(evt, dict) and evt.get("error") and not evt.get("choices"):
+                        raise ValueError(f"OpenRouter stream error: {str(evt['error'])[:200]}")
+                    delta = (((evt.get("choices") or [{}])[0]).get("delta") or {}).get("content")
+                    if delta:
+                        chunks.append(delta)
+                        yield {"type": "delta", "text": delta}
+
+            full_text = "".join(chunks)
+            if not full_text.strip():
+                raise ValueError("Empty OpenRouter stream response")
+            latency_ms = int((time.monotonic() - t0) * 1000)
+            logger.info(
+                "[LLM-Stream] feature=%s model=%s chars=%d latency_ms=%d fallback=%s",
+                feature,
+                target_model,
+                len(full_text),
+                latency_ms,
+                idx > 0,
+            )
+            yield {"type": "final", "text": full_text, "model": target_model}
+            return
+        except RuntimeError:
+            raise
+        except Exception as e:
+            if chunks:
+                # Partial content already streamed to caller; emit final with what we have rather than duplicating via fallback
+                yield {"type": "final", "text": "".join(chunks), "model": target_model}
+                return
+            last_err = f"OpenRouter stream error ({target_model}): {e}"
+            logger.warning(f"[LLM-Stream] feature={feature} {last_err}, trying fallback...")
+
+    raise RuntimeError(last_err or "Không có model OpenRouter stream khả dụng.")
+
+
 async def call_openrouter_vision_async(
     content_parts: List[Dict[str, Any]],
     api_key: str = "",

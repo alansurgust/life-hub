@@ -8,7 +8,7 @@ import time
 from typing import Any, Dict, List, Tuple
 
 
-CURRENT_SCHEMA_VERSION = "2026-12-17-v8"
+CURRENT_SCHEMA_VERSION = "2026-12-19-v9"
 
 _TTL_CACHE_MAXSIZE = 256
 _TTL_CACHE: "collections.OrderedDict[str, Tuple[float, Any]]" = collections.OrderedDict()
@@ -458,6 +458,88 @@ def _ensure_trans_ref_no_unique_index(conn):
             else:
                 seen_refs.add(rref)
         cursor.execute(idx_sql)
+    except Exception:
+        pass
+
+
+def _ensure_fts5_tables(conn) -> None:
+    """Best-effort FTS5 virtual tables & sync triggers for notes and journal_entries."""
+    cursor = conn.cursor()
+    try:
+        existing_fts = {
+            str(r[0])
+            for r in cursor.execute(
+                "SELECT name FROM sqlite_master WHERE type='table' AND name IN ('notes_fts', 'journal_fts')"
+            ).fetchall()
+        }
+    except Exception:
+        existing_fts = set()
+
+    fts_stmts: List[Tuple[str, Tuple[Any, ...]]] = [
+        ("CREATE VIRTUAL TABLE IF NOT EXISTS notes_fts USING fts5(title, content, category, content='notes', content_rowid='id')", ()),
+        (
+            """
+            CREATE TRIGGER IF NOT EXISTS notes_fts_ai AFTER INSERT ON notes BEGIN
+                INSERT INTO notes_fts(rowid, title, content, category) VALUES (new.id, new.title, new.content, new.category);
+            END
+            """,
+            (),
+        ),
+        (
+            """
+            CREATE TRIGGER IF NOT EXISTS notes_fts_ad AFTER DELETE ON notes BEGIN
+                INSERT INTO notes_fts(notes_fts, rowid, title, content, category) VALUES ('delete', old.id, old.title, old.content, old.category);
+            END
+            """,
+            (),
+        ),
+        (
+            """
+            CREATE TRIGGER IF NOT EXISTS notes_fts_au AFTER UPDATE ON notes BEGIN
+                INSERT INTO notes_fts(notes_fts, rowid, title, content, category) VALUES ('delete', old.id, old.title, old.content, old.category);
+                INSERT INTO notes_fts(rowid, title, content, category) VALUES (new.id, new.title, new.content, new.category);
+            END
+            """,
+            (),
+        ),
+        ("CREATE VIRTUAL TABLE IF NOT EXISTS journal_fts USING fts5(date, title, content, gratitude, improvement, content='journal_entries', content_rowid='id')", ()),
+        (
+            """
+            CREATE TRIGGER IF NOT EXISTS journal_fts_ai AFTER INSERT ON journal_entries BEGIN
+                INSERT INTO journal_fts(rowid, date, title, content, gratitude, improvement) VALUES (new.id, new.date, new.title, new.content, new.gratitude, new.improvement);
+            END
+            """,
+            (),
+        ),
+        (
+            """
+            CREATE TRIGGER IF NOT EXISTS journal_fts_ad AFTER DELETE ON journal_entries BEGIN
+                INSERT INTO journal_fts(journal_fts, rowid, date, title, content, gratitude, improvement) VALUES ('delete', old.id, old.date, old.title, old.content, old.gratitude, old.improvement);
+            END
+            """,
+            (),
+        ),
+        (
+            """
+            CREATE TRIGGER IF NOT EXISTS journal_fts_au AFTER UPDATE ON journal_entries BEGIN
+                INSERT INTO journal_fts(journal_fts, rowid, date, title, content, gratitude, improvement) VALUES ('delete', old.id, old.date, old.title, old.content, old.gratitude, old.improvement);
+                INSERT INTO journal_fts(rowid, date, title, content, gratitude, improvement) VALUES (new.id, new.date, new.title, new.content, new.gratitude, new.improvement);
+            END
+            """,
+            (),
+        ),
+    ]
+    if "notes_fts" not in existing_fts:
+        fts_stmts.append(("INSERT INTO notes_fts(notes_fts) VALUES('rebuild')", ()))
+    if "journal_fts" not in existing_fts:
+        fts_stmts.append(("INSERT INTO journal_fts(journal_fts) VALUES('rebuild')", ()))
+
+    try:
+        if hasattr(conn, "execute_batch"):
+            conn.execute_batch(fts_stmts)
+        else:
+            for sql, params in fts_stmts:
+                cursor.execute(sql, params)
     except Exception:
         pass
 
@@ -996,6 +1078,58 @@ def _init_db_inner(conn):
             PRIMARY KEY (lat_key, lon_key)
         )
         """, ()),
+        ("""
+        CREATE TABLE IF NOT EXISTS user_profile_facts (
+            id INTEGER PRIMARY KEY AUTOINCREMENT,
+            fact_key TEXT UNIQUE NOT NULL,
+            category TEXT DEFAULT 'general',
+            fact_value TEXT NOT NULL,
+            confidence REAL DEFAULT 0.9,
+            source TEXT DEFAULT 'distill',
+            updated_at DATETIME DEFAULT CURRENT_TIMESTAMP
+        )
+        """, ()),
+        ("CREATE INDEX IF NOT EXISTS idx_user_profile_facts_cat ON user_profile_facts(category, updated_at DESC)", ()),
+        ("""
+        CREATE TABLE IF NOT EXISTS entity_aliases (
+            id INTEGER PRIMARY KEY AUTOINCREMENT,
+            alias TEXT UNIQUE NOT NULL,
+            canonical_name TEXT NOT NULL,
+            entity_type TEXT DEFAULT 'person',
+            notes TEXT DEFAULT '',
+            updated_at DATETIME DEFAULT CURRENT_TIMESTAMP
+        )
+        """, ()),
+        ("""
+        CREATE TABLE IF NOT EXISTS category_rules (
+            id INTEGER PRIMARY KEY AUTOINCREMENT,
+            pattern TEXT UNIQUE NOT NULL,
+            category TEXT NOT NULL,
+            hit_count INTEGER DEFAULT 1,
+            updated_at DATETIME DEFAULT CURRENT_TIMESTAMP
+        )
+        """, ()),
+        ("""
+        CREATE TABLE IF NOT EXISTS dismissed_refund_pairs (
+            id INTEGER PRIMARY KEY AUTOINCREMENT,
+            income_id INTEGER NOT NULL,
+            expense_id INTEGER NOT NULL,
+            created_at DATETIME DEFAULT CURRENT_TIMESTAMP,
+            UNIQUE(income_id, expense_id)
+        )
+        """, ()),
+        ("""
+        CREATE TABLE IF NOT EXISTS ai_reviews (
+            id INTEGER PRIMARY KEY AUTOINCREMENT,
+            period_type TEXT NOT NULL,
+            period_key TEXT NOT NULL,
+            summary_text TEXT NOT NULL,
+            metrics_json TEXT DEFAULT '{}',
+            created_at DATETIME DEFAULT CURRENT_TIMESTAMP,
+            UNIQUE(period_type, period_key)
+        )
+        """, ()),
+        ("CREATE INDEX IF NOT EXISTS idx_ai_reviews_period ON ai_reviews(period_type, period_key)", ()),
     ]
 
     if hasattr(conn, "execute_batch"):
@@ -1022,7 +1156,9 @@ def _init_db_inner(conn):
         "sepay_webhook_api_key": "",
         "sepay_start_date": "2026-12-04",
         "tomtom_api_key": "",
-        "app_pin": ""
+        "app_pin": "",
+        "ai_persona_mode": "warm",
+        "ai_unified_session": "0"
     }
     setting_stmts = [
         ("INSERT OR IGNORE INTO settings (key, value) VALUES (?, ?)", (k, v))
@@ -1151,6 +1287,7 @@ def _init_db_inner(conn):
     ensure_opening_balance(conn)
     ensure_initial_subscriptions(conn)
     ensure_default_budgets(conn)
+    _ensure_fts5_tables(conn)
 
     try:
         cursor.execute(

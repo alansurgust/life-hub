@@ -1,3 +1,27 @@
+# THÔNG TIN PHIÊN BẢN 2.104.0 (Life Hub OS)
+**Mã phiên bản (SemVer):** `v2.104.0`  
+**Cấp độ thay đổi:** `MINOR` — Nâng cấp AI Assistant 25 hạng mục (Groups 1–3: ReAct 4 bước, SSE Streaming, Trí nhớ dài hạn, Persona & SePay Intelligence)  
+**Thời gian tạo:** 2026-12-19 14:15:00  
+**Tiêu đề:** Nâng cấp Trợ lý AI thế hệ mới: SSE Streaming, 13 Tools + FTS5, User Profile Facts, Entity Aliases, Persona & SePay Burn-rate/Group Split
+
+---
+
+## 🛠️ Chi tiết các nhóm nâng cấp (v2.104.0)
+
+### 1. Group 1 (#1–#9) — Reasoning Loop, SSE Streaming & Tools
+- **ReAct Tool Loop 4 bước & Streaming SSE (`app/ai/llm_client.py`, `app/ai/telegram_bot.py`, `app/main.py`, `static/js/ai_chat_drawer.js`):** Nâng cấp `_handle_ai_message` lên tối đa 4 bước gọi tool có khử trùng lặp; bổ sung `call_openrouter_stream_async`, `handle_ai_message_stream`, `POST /api/ai/chat/stream` và render SSE live + nút dừng (`#aiChatStopBtn`) trên Web AI Chat Drawer.
+- **Mở rộng Tool & Tìm kiếm FTS5 (`app/database.py`, `app/ai/ai_tools.py`):** Thêm bảng ảo `notes_fts`/`journal_fts` kèm tìm kiếm bỏ dấu tiếng Việt; thêm 8 tool đọc mới (`query_budgets_vs_actual`, `query_subscriptions`, `query_hust_courses`, `query_journal`, `query_commute_history`, `query_english_progress`, `query_cashflow_runway`, `query_finance_comparison`); mở rộng bộ định tuyến tất định (ngân sách, nợ mở, giấc ngủ/bước chân, GPA/CPA) và tự sửa lỗi action bằng Pydantic (`validate_bot_actions`).
+- **Unified Session (`app/main.py`, `app/ai/telegram_bot.py`):** Đồng bộ ngữ cảnh Telegram ↔ Web qua `ai_unified_session` và `GET/PUT /api/ai/persona`.
+
+### 2. Group 2 (#10–#16) — Memory, Feedback Learning & Persona
+- **Hồ sơ trí nhớ & Biệt danh (`app/database.py`, `app/ai/categorizer.py`, `app/main.py`, `static/js/ai_chat_drawer.js`):** Thêm bảng `user_profile_facts`, `entity_aliases`, `category_rules`, `ai_reviews`; tự động chưng cất sự kiện hồ sơ (`consolidate_chat_memories_llm`), tự học rule phân loại (`learn_category_rule`), phân giải biệt danh (`save_alias`) và bổ sung drawer quản lý `#aiMemoryPanel` (`GET/POST/PUT/DELETE /api/ai/memories`, `POST/DELETE /api/ai/aliases`).
+- **Persona thích ứng & Tổng kết định kỳ (`app/ai/telegram_briefings.py`):** Hỗ trợ 3 chế độ `warm` | `concise` | `strict_coach` (`/persona`) và tổng kết AI hàng tuần/cuối tháng lưu vào `ai_reviews` (`/review`).
+
+### 3. Group 3 (#17–#25) — SePay Intelligence, Refunds, Cashflow & Group Debts
+- **Đối soát thông minh & Hoàn tiền trễ (`app/ai/ai_tools.py`, `app/main.py`, `app/routers/*.py`):** Mở rộng ghép cặp hoàn tiền lên 30 ngày với biên phí 3%/15k, lọc `dismissed_refund_pairs`, bổ sung `adjustbal`/`dismissrefund`, cảnh báo tốc độ chi (`check_post_sepay_insights`), gợi ý gia hạn subscription (`renewsub:`), chia tiền nhóm có Undo gộp (`split_group_expense`), và thêm `GET /api/finance/runway` + `GET /api/finance/compare`.
+
+---
+
 # THÔNG TIN PHIÊN BẢN 2.103.1 (Life Hub OS)
 **Mã phiên bản (SemVer):** `v2.103.1`  
 **Cấp độ thay đổi:** `PATCH` — Kiểm toán hệ thống toàn diện & Vá lỗi Core / Routers / AI Assistant / Frontend  
