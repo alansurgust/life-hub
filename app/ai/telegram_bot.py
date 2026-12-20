@@ -4665,17 +4665,19 @@ async def handle_telegram_update(update: Dict[str, Any]) -> bool:
                     conn_rs = get_db_connection()
                     try:
                         row_rs = conn_rs.execute(
-                            "SELECT name, billing_cycle, next_billing_date FROM subscriptions WHERE id = ?",
+                            "SELECT name, billing_cycle, start_date, end_date FROM subscriptions WHERE id = ?",
                             (sub_id_i,),
                         ).fetchone()
                         if not row_rs:
                             return f"#{sub_id_i}", ""
                         sub_name = str(row_rs["name"] or f"#{sub_id_i}")
                         cycle = str(row_rs["billing_cycle"] or "monthly").strip().lower()
+                        cur_end_str = str(row_rs["end_date"] or "")[:10]
                         if re.match(r"^\d{4}-\d{2}-\d{2}$", arg_rs):
                             next_bill = arg_rs[:10]
+                            new_start = cur_end_str or _get_vn_today().isoformat()
                         else:
-                            base_d_str = str(row_rs["next_billing_date"] or "")[:10]
+                            base_d_str = cur_end_str
                             if arg_rs.isdigit():
                                 tx_r = conn_rs.execute("SELECT date FROM transactions WHERE id = ?", (int(arg_rs),)).fetchone()
                                 if tx_r and tx_r["date"]:
@@ -4685,10 +4687,11 @@ async def handle_telegram_update(update: Dict[str, Any]) -> bool:
                             except Exception:
                                 base_d = _get_vn_today()
                             delta_days = 7 if "week" in cycle else (90 if "quarter" in cycle else (365 if ("year" in cycle or "annual" in cycle) else 30))
+                            new_start = base_d.isoformat()
                             next_bill = (base_d + datetime.timedelta(days=delta_days)).isoformat()
                         conn_rs.execute(
-                            "UPDATE subscriptions SET next_billing_date = ?, updated_at = CURRENT_TIMESTAMP WHERE id = ?",
-                            (next_bill, sub_id_i),
+                            "UPDATE subscriptions SET start_date = ?, end_date = ?, updated_at = CURRENT_TIMESTAMP WHERE id = ?",
+                            (new_start, next_bill, sub_id_i),
                         )
                         if arg_rs.isdigit():
                             conn_rs.execute(

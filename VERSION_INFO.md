@@ -1,3 +1,11 @@
+## v3.1.1 (Cluster 1 & 2 Bug Fixes — 2026-12-20)
+- **CSS & Layout (`static/css/style.css`):** Khôi phục `.bui-cal-ring-flash::after`, bỏ `!important` đè `dark:*`/`hover:*` (Overview Pulse, `#dashExamNextBadge`, Health Score, AI Drawer), bổ sung `html.dark` parity, sửa stacking `z-index` popup/popover so với modal `z-[1100]`, sửa clipping 52px dưới đáy `body.calendar-locked-view` (`flex: 1 1 0%`), xếp dọc `details.apple-inset-row` (Debts), định nghĩa `.apple-card` và reset biến dark mode trong `@media print`.
+- **HTML & AI Drawer (`static/index.html`, `static/js/ai_chat_drawer.js`):** Đóng thẻ `<div>` bị thiếu quanh `#plannerTodosKpis` để hết lệch DOM `#plannerHabitsView`, bổ sung class `dark:` cho 9 modal + `#calFeedDropdown` + bong bóng AI/nút `#aiChatMemoryBtn`, nâng overlay modal lên `z-[1100]` (`#globalCategoryPicker` `z-[1150]`).
+- **Finance, Debts & XCalendar JS (`static/js/app.js`, `static/js/calendar_budgets.js`):** Đồng bộ thanh segmented `#transTypeSegBar` không nhân đôi, sửa `toggleRefundTransaction` sang `PUT` + `refreshDashboard()`, hỗ trợ thumbnail & preview `data:image/` bằng Blob URL trong `#txInspectorModal`, dọn Note row `flex-col`, sửa `getLocalTodayIso()` cho Cashflow/Calendar, sửa mobile Budgets width, scroll XCalendar & modal `All day`.
+- **Backend & AI Queries (`app/routers/health.py`, `app/main.py`, `app/routers/calendar.py`, `app/routers/system_health.py`, `app/ai/*`):** Xóa 5x route/function lặp & khôi phục `return`/`invalidate_health_summary_cache()` trong `post_manual_health`, miễn PIN `/api/webhook/health-connect`, trả `receipt_url` trong `GET /api/transactions` & lưu `note` trong `create_transaction()`, lưu `all_day` trong Calendar create/update, chuẩn hóa `fallback_rate` về tỉ lệ `0..1`, sửa cột SQL trong `telegram_bot.py`/`telegram_briefings.py`/`ai_tools.py`.
+
+---
+
 # THÔNG TIN PHIÊN BẢN 3.1.0 (Life Hub OS)
 **Mã phiên bản (SemVer):** `v3.1.0`  
 **Cấp độ thay đổi:** `MINOR` — Tinh giản & Hoàn thiện Giao diện Apple Minimalism 50 hạng mục (`#1`–`#50`) trên nền v3.0.0  

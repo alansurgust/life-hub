@@ -400,7 +400,7 @@ async def pin_auth_middleware(request: Request, call_next):
     if not path.startswith("/api/"):
         return await call_next(request)
 
-    exempt_paths = {"/api/health", "/api/webhook/sepay", "/api/webhook/telegram", "/api/webhook/location", "/api/webhook/health", "/api/auth/status", "/api/auth/login", "/api/auth/logout"}
+    exempt_paths = {"/api/health", "/api/webhook/sepay", "/api/webhook/telegram", "/api/webhook/location", "/api/webhook/health", "/api/webhook/health-connect", "/api/auth/status", "/api/auth/login", "/api/auth/logout"}
     if path in exempt_paths:
         return await call_next(request)
 
@@ -1671,6 +1671,7 @@ def get_transactions(
                 t.id, t.statement_id, t.date, t.month, t.week, t.type,
                 t.amount, t.category, t.description, t.raw_description,
                 COALESCE(t.note, '') as note,
+                COALESCE(t.receipt_url, '') as receipt_url,
                 t.ref_no, t.balance, t.ai_confidence, t.is_manual_category,
                 t.created_at,
                 COALESCE(c.color, '#6F7C6B') as color,
@@ -1707,11 +1708,11 @@ def create_transaction(item: TransactionCreate):
         c.execute("""
             INSERT INTO transactions (
                 date, month, week, type, amount, category, 
-                description, raw_description, ref_no, is_manual_category, ai_confidence, created_at, updated_at
-            ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, 1, 1.0, ?, CURRENT_TIMESTAMP)
+                description, raw_description, note, ref_no, is_manual_category, ai_confidence, created_at, updated_at
+            ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 1, 1.0, ?, CURRENT_TIMESTAMP)
         """, (
             date_iso, month_iso, week_iso, tx_type, item.amount, item.category,
-            item.description, item.raw_description or item.description, item.ref_no or "", created_at_vn
+            item.description, item.raw_description or item.description, item.note or "", item.ref_no or "", created_at_vn
         ))
         new_id = c.lastrowid
         conn.commit()

@@ -221,9 +221,41 @@ body,
   color: var(--soft-text);
 }
 
-.bg-\[\#FFF9F6\],
-.bg-white {
+.bg-\[\#FFF9F6\] {
   background-color: var(--soft-surface) !important;
+  color: var(--soft-text);
+}
+
+.bg-white {
+  background-color: var(--soft-surface);
+  color: var(--soft-text);
+}
+
+/* Explicit Dark-Mode Fallbacks for Unmapped Legacy Neutral Classes */
+html.warm-dark .bg-\[\#F4F3EF\],
+html.dark .bg-\[\#F4F3EF\],
+html.warm-dark .bg-\[\#F4F3EF\]\/60,
+html.dark .bg-\[\#F4F3EF\]\/60,
+html.warm-dark .bg-\[\#F4F3EF\]\/80,
+html.dark .bg-\[\#F4F3EF\]\/80,
+html.warm-dark .bg-\[\#FAF9F6\],
+html.dark .bg-\[\#FAF9F6\] {
+  background-color: var(--soft-surface-muted);
+  color: var(--soft-text);
+}
+
+html.warm-dark .bg-\[\#EAE8E2\],
+html.dark .bg-\[\#EAE8E2\],
+html.warm-dark .hover\:bg-\[\#EAE8E2\]:hover,
+html.dark .hover\:bg-\[\#EAE8E2\]:hover,
+html.warm-dark .hover\:bg-\[\#F4F3EF\]:hover,
+html.dark .hover\:bg-\[\#F4F3EF\]:hover {
+  background-color: var(--soft-surface-subtle);
+  color: var(--soft-text);
+}
+
+html.warm-dark .text-\[\#111312\],
+html.dark .text-\[\#111312\] {
   color: var(--soft-text);
 }
 
@@ -247,9 +279,13 @@ body,
 }
 
 html.warm-dark .bg-\[\#FFF9F6\]\/80,
+html.dark .bg-\[\#FFF9F6\]\/80,
 html.warm-dark .bg-\[\#FFF9F6\]\/85,
+html.dark .bg-\[\#FFF9F6\]\/85,
 html.warm-dark .bg-\[\#FFF9F6\]\/90,
-html.warm-dark .bg-\[\#FFF9F6\]\/95 {
+html.dark .bg-\[\#FFF9F6\]\/90,
+html.warm-dark .bg-\[\#FFF9F6\]\/95,
+html.dark .bg-\[\#FFF9F6\]\/95 {
   background-color: var(--material-popover) !important;
 }
 
@@ -266,7 +302,7 @@ html.warm-dark .bg-\[\#FFF9F6\]\/95 {
 .bg-\[\#E2E5DE\],
 .bg-\[\#E2E8E0\],
 .bg-\[\#E6DDD6\] {
-  background-color: var(--soft-surface-subtle) !important;
+  background-color: var(--soft-surface-subtle);
   color: var(--soft-text);
 }
 
@@ -291,9 +327,13 @@ html.warm-dark .bg-\[\#FFF9F6\]\/95 {
 }
 
 html.warm-dark .bg-\[\#3E5247\],
+html.dark .bg-\[\#3E5247\],
 html.warm-dark .bg-\[\#352116\],
+html.dark .bg-\[\#352116\],
 html.warm-dark .bg-\[\#2F4037\],
-html.warm-dark .bg-\[\#5A7264\] {
+html.dark .bg-\[\#2F4037\],
+html.warm-dark .bg-\[\#5A7264\],
+html.dark .bg-\[\#5A7264\] {
   border-color: var(--soft-border-strong) !important;
 }
 
@@ -309,7 +349,8 @@ html.warm-dark .bg-\[\#5A7264\] {
   color: #FFFFFF !important;
 }
 
-html.warm-dark .bg-\[\#6F7C6B\] {
+html.warm-dark .bg-\[\#6F7C6B\],
+html.dark .bg-\[\#6F7C6B\] {
   background-color: var(--soft-cta) !important;
   color: #FFFFFF !important;
 }
@@ -352,7 +393,9 @@ html.warm-dark .bg-\[\#6F7C6B\] {
 }
 
 html.warm-dark .bg-\[\#D05D0A\],
-html.warm-dark .bg-\[\#B34E06\] {
+html.dark .bg-\[\#D05D0A\],
+html.warm-dark .bg-\[\#B34E06\],
+html.dark .bg-\[\#B34E06\] {
   background-color: var(--soft-negative) !important;
   color: #FFFFFF !important;
 }
@@ -373,9 +416,12 @@ html.warm-dark .bg-\[\#B34E06\] {
 
 /* Text Ink Remapping */
 .text-\[\#352116\],
-.text-\[\#3E5247\],
 .text-\[\#111111\] {
   color: var(--soft-text) !important;
+}
+
+.text-\[\#3E5247\] {
+  color: var(--soft-text);
 }
 
 .text-\[\#6F7C6B\],
@@ -465,7 +511,7 @@ button.bg-\[\#352116\] {
 .hover\:bg-\[\#FFF0E9\]\/70:hover,
 .hover\:bg-white:hover,
 .hover\:bg-\[\#FFF9F6\]:hover {
-  background-color: var(--soft-surface-subtle) !important;
+  background-color: var(--soft-surface-subtle);
 }
 
 .hover\:text-\[\#352116\]:hover,
@@ -503,16 +549,42 @@ textarea:focus {
 }
 
 html.warm-dark input:not([type="checkbox"]):not([type="radio"]).bg-transparent,
+html.dark input:not([type="checkbox"]):not([type="radio"]).bg-transparent,
 html.warm-dark textarea.bg-transparent,
-html.warm-dark select.bg-transparent {
+html.dark textarea.bg-transparent,
+html.warm-dark select.bg-transparent,
+html.dark select.bg-transparent {
+  background-color: transparent !important;
+  box-shadow: none !important;
+}
+
+input:not([type="checkbox"]):not([type="radio"]).bg-transparent:focus,
+textarea.bg-transparent:focus,
+select.bg-transparent:focus {
   background-color: transparent !important;
   box-shadow: none !important;
 }
 
 html.warm-dark input:not([type="checkbox"]):not([type="radio"]):focus,
+html.dark input:not([type="checkbox"]):not([type="radio"]):focus,
 html.warm-dark select:focus,
-html.warm-dark textarea:focus {
+html.dark select:focus,
+html.warm-dark textarea:focus,
+html.dark textarea:focus {
   box-shadow: 0 0 0 3px rgba(99, 146, 120, 0.20) !important;
+}
+
+/* Apple Card Surface & Subtle Elevation */
+.apple-card {
+  border-radius: var(--r-card);
+  border-color: var(--soft-border);
+  box-shadow: inset 0 1px 0 var(--soft-inner-highlight), var(--soft-shadow-sm);
+  transition: box-shadow 200ms cubic-bezier(0.32, 0.72, 0, 1), border-color 200ms ease;
+}
+
+.apple-card:hover {
+  border-color: var(--soft-border-strong);
+  box-shadow: inset 0 1px 0 var(--soft-inner-highlight), var(--soft-shadow-md);
 }
 
 /* Concentric Minimalist Card Surfaces directly on Canvas */
@@ -891,6 +963,13 @@ html, body {
   box-shadow: var(--soft-shadow-xs);
 }
 
+html.warm-dark .mobile-flat-nav__item[aria-selected="true"],
+html.dark .mobile-flat-nav__item[aria-selected="true"] {
+  background-color: var(--cat-mint);
+  color: #0D1410;
+  box-shadow: 0 2px 8px rgba(0, 0, 0, 0.35);
+}
+
 @media (min-width: 768px) {
   #mainScrollArea {
     padding-bottom: 0 !important;
@@ -992,11 +1071,13 @@ html, body {
 
   /* Locked Fixed Two-Column Calendar Layout (Zero Outer Scroll & Zero Shifting) */
   body.calendar-locked-view #mainScrollArea {
+    flex: 1 1 0% !important;
+    min-height: 0 !important;
     overflow-y: auto !important;
-    height: 100% !important;
   }
   body.calendar-locked-view #mainScrollArea > main {
     height: 100% !important;
+    min-height: 0 !important;
     padding-top: 8px !important;
     padding-bottom: 14px !important;
     display: flex !important;
@@ -1115,7 +1196,7 @@ html.dark .bui-chip-emerald { background-color: var(--cat-mint-bg); color: var(-
 
 .bui-cal-popover {
   position: fixed;
-  z-index: 1050;
+  z-index: 950;
   width: 302px;
   max-width: calc(100vw - 24px);
   border-radius: var(--r-card);
@@ -1125,6 +1206,21 @@ html.dark .bui-chip-emerald { background-color: var(--cat-mint-bg); color: var(-
   -webkit-backdrop-filter: saturate(180%) blur(20px);
   box-shadow: var(--soft-shadow-lg);
   padding: 10px;
+}
+
+@keyframes buiCalRingFlash {
+  0% { box-shadow: inset 0 0 0 2.5px var(--soft-cta); }
+  75% { box-shadow: inset 0 0 0 2.5px var(--soft-cta); }
+  100% { box-shadow: inset 0 0 0 0px transparent; }
+}
+
+.bui-cal-ring-flash::after {
+  content: '';
+  position: absolute;
+  inset: 0;
+  border-radius: 8px;
+  pointer-events: none;
+  animation: buiCalRingFlash 1.4s cubic-bezier(0.32, 0.72, 0, 1) forwards;
 }
 
 @media (max-width: 639px) {
@@ -1405,7 +1501,7 @@ html.dark .xcal-time-sticky-hdr {
 }
 
 .xcal-scroll-pad {
-  padding-bottom: 72px !important;
+  padding-bottom: 16px !important;
 }
 
 /* Schedule View Banner & Cards */
@@ -1769,6 +1865,12 @@ html.dark .bui-contrib-cell {
   box-shadow: inset 0 0 0 0.5px var(--soft-border);
 }
 
+html.warm-dark .bui-contrib-grid .bui-contrib-cell[data-tier="0"],
+html.dark .bui-contrib-grid .bui-contrib-cell[data-tier="0"] {
+  background-color: var(--soft-surface-muted);
+  box-shadow: inset 0 0 0 0.5px var(--soft-border);
+}
+
 .bui-contrib-grid[data-accent="mono"] .bui-contrib-cell[data-tier="1"] { background-color: color-mix(in srgb, var(--soft-text) 16%, var(--soft-surface)); }
 .bui-contrib-grid[data-accent="mono"] .bui-contrib-cell[data-tier="2"] { background-color: color-mix(in srgb, var(--soft-text) 34%, var(--soft-surface)); }
 .bui-contrib-grid[data-accent="mono"] .bui-contrib-cell[data-tier="3"] { background-color: color-mix(in srgb, var(--soft-text) 54%, var(--soft-surface)); }
@@ -1806,7 +1908,7 @@ html.dark .bui-contrib-cell {
 
 .bui-contrib-tooltip {
   position: fixed;
-  z-index: 1060;
+  z-index: 960;
   pointer-events: none;
   max-width: 240px;
   border-radius: var(--r-control);
@@ -2475,6 +2577,11 @@ html.dark .custom-dropdown-trigger.active {
 html.warm-dark .custom-dropdown-menu,
 html.dark .custom-dropdown-menu {
   background: var(--material-popover);
+}
+
+.modal-backdrop-dimmed .custom-dropdown-menu,
+[role="dialog"] .custom-dropdown-menu {
+  z-index: 1200;
 }
 
 /* Studio Dark Leaflet Map */
@@ -3405,6 +3512,23 @@ html.dark .apple-seg-btn.is-active {
   transition: background-color 140ms ease;
 }
 
+details.apple-inset-row {
+  display: block;
+}
+
+details.apple-inset-row > summary {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+}
+
+details.apple-inset-row .apple-inset-detail {
+  padding: 10px 0 2px;
+  background-color: transparent;
+  border-bottom: none;
+}
+
 .apple-inset-row:last-child {
   border-bottom: none;
 }
@@ -3452,6 +3576,24 @@ button.apple-inset-row:hover {
    PRINT STYLESHEET (Clean PDF/Paper Exports for Reports & Academic Tables)
    ========================================================================== */
 @media print {
+  html,
+  html.warm-dark,
+  html.dark {
+    --soft-bg: #FFFFFF;
+    --soft-surface: #FFFFFF;
+    --soft-surface-muted: #F9FAFB;
+    --soft-surface-subtle: #F3F4F6;
+    --soft-text: #111312;
+    --soft-text-muted: #4B5563;
+    --soft-text-subtle: #6B7280;
+    --soft-border: #E5E7EB;
+    --soft-border-strong: #D1D5DB;
+    --background: #FFFFFF;
+    --foreground: #111312;
+    --card: #FFFFFF;
+    --card-foreground: #111312;
+  }
+
   html, body, #mainScrollArea, .right-main-card, .right-main-clip-host {
     position: static !important;
     inset: auto !important;

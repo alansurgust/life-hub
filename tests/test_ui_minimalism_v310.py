@@ -25,13 +25,13 @@ class TestUiMinimalismV310(unittest.TestCase):
         }
 
     def test_version_and_cache_bust_v310(self):
-        self.assertEqual(self.version, "3.1.0")
-        self.assertIn("SW_VERSION = 'lifehub-v3.1.0'", self.sw_js)
-        self.assertIn("/static/css/style.css?v=3.1.0", self.index_html)
+        self.assertRegex(self.version, r"^3\.1\.\d+$")
+        self.assertIn(f"SW_VERSION = 'lifehub-v{self.version}'", self.sw_js)
+        self.assertIn(f"/static/css/style.css?v={self.version}", self.index_html)
         script_srcs = re.findall(r'<script\s+src="(/static/js/[^"]+)"', self.index_html)
         self.assertGreaterEqual(len(script_srcs), 16)
         for src in script_srcs:
-            self.assertTrue(src.endswith("?v=3.1.0"), f"Expected ?v=3.1.0 on {src}")
+            self.assertTrue(src.endswith(f"?v={self.version}"), f"Expected ?v={self.version} on {src}")
 
     def test_css_v310_cleanup_tokens_print_and_motion(self):
         self.assertEqual(self.style_css.count("{"), self.style_css.count("}"), "Unbalanced braces in style.css")

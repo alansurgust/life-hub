@@ -456,7 +456,7 @@
       bubble.className = 'max-w-[85%] px-3.5 py-2.5 rounded-2xl rounded-tr-sm text-[13.5px] sm:text-sm font-medium leading-relaxed whitespace-pre-wrap break-words soft-cta-btn shadow-2xs';
       bubble.textContent = String(text || '');
     } else {
-      bubble.className = 'max-w-[92%] px-3.5 py-2.5 rounded-2xl rounded-tl-sm bg-[#F4F3EF] text-[#111312] text-[13.5px] sm:text-sm font-normal leading-relaxed whitespace-pre-wrap break-words';
+      bubble.className = 'max-w-[92%] px-3.5 py-2.5 rounded-2xl rounded-tl-sm bg-[#F4F3EF] dark:bg-white/[0.07] text-[#111312] dark:text-[#F4F5F3] text-[13.5px] sm:text-sm font-normal leading-relaxed whitespace-pre-wrap break-words';
       bubble.innerHTML = _renderRichText(text || '');
     }
     row.appendChild(bubble);
@@ -1691,7 +1691,12 @@
     const nextOpen = typeof forceState === 'boolean' ? forceState : !_memoryPanelOpen;
     _memoryPanelOpen = nextOpen;
     panel.classList.toggle('hidden', !nextOpen);
-    if (btn) btn.classList.toggle('bg-[#F4F3EF]', nextOpen);
+    if (btn) {
+      btn.classList.toggle('bg-[#F4F3EF]', nextOpen);
+      btn.classList.toggle('dark:bg-white/[0.1]', nextOpen);
+      btn.classList.toggle('text-[#111312]', nextOpen);
+      btn.classList.toggle('dark:text-[#F4F5F3]', nextOpen);
+    }
     if (nextOpen) {
       _loadAiMemoryData();
     }

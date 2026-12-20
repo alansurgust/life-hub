@@ -261,7 +261,7 @@ def compute_system_health(conn: Any = None) -> Dict[str, Any]:
                 ai_usage["calls_today"] = calls_cnt
                 ai_usage["today_tokens"] = int(u_row[1] or 0)
                 ai_usage["avg_latency_ms"] = int(round(float(u_row[2] or 0))) if calls_cnt > 0 else 0
-                ai_usage["fallback_rate"] = round((fb_cnt / float(calls_cnt)) * 100.0, 1) if calls_cnt > 0 else 0.0
+                ai_usage["fallback_rate"] = round((fb_cnt / float(calls_cnt)), 4) if calls_cnt > 0 else 0.0
         except Exception:
             pass
 

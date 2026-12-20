@@ -1620,7 +1620,7 @@ async function renderWeeklyChart() {
     const seq = ++_chartSeq.weekly;
     const monthVal = state.selectedMonth && state.selectedMonth !== 'all'
       ? state.selectedMonth
-      : new Date().toISOString().slice(0, 7);
+      : window.getLocalTodayIso().slice(0, 7);
     const res = await window.apiFetch(`/api/stats/daily?month=${encodeURIComponent(monthVal)}`, { signal: ctrl.signal });
     const data = await res.json();
     if (seq !== _chartSeq.weekly) return;
@@ -1763,7 +1763,7 @@ function renderFinanceCalendar(monthStr) {
   const dateBadge = document.getElementById('selectedDateBadge');
   if (!grid) return;
 
-  const targetMonth = monthStr && monthStr !== 'all' ? monthStr : new Date().toISOString().slice(0, 7);
+  const targetMonth = monthStr && monthStr !== 'all' ? monthStr : window.getLocalTodayIso().slice(0, 7);
   const [yStr, mStr] = targetMonth.split('-');
   const year = parseInt(yStr, 10);
   const month = parseInt(mStr, 10);
@@ -1915,9 +1915,9 @@ async function loadTransactions() {
               <div class="w-11 h-11 rounded-full pastel-mint flex items-center justify-center mx-auto mb-2.5">
                 <i data-lucide="wallet" class="w-5 h-5"></i>
               </div>
-              <p class="text-xs font-bold text-[#352116] mb-3">No transactions${state.selectedDate ? ' · ' + formatDate(state.selectedDate) : ''}</p>
+              <p class="text-xs font-bold text-[#352116] dark:text-[#F4F5F3] mb-3">No transactions${state.selectedDate ? ' · ' + formatDate(state.selectedDate) : ''}</p>
               <div class="flex items-center justify-center gap-2">
-                ${state.selectedDate ? `<button type="button" onclick="selectFinanceDate(null)" class="px-3 py-1.5 rounded-xl bg-[#F4F3EF] text-[#352116] text-xs font-bold hover:bg-[#EAE8E2] transition cursor-pointer">Whole month</button>` : ''}
+                ${state.selectedDate ? `<button type="button" onclick="selectFinanceDate(null)" class="px-3 py-1.5 rounded-xl bg-[#F4F3EF] dark:bg-white/[0.08] text-[#352116] dark:text-[#F4F5F3] text-xs font-bold hover:bg-[#EAE8E2] dark:hover:bg-white/[0.14] transition cursor-pointer">Whole month</button>` : ''}
                 <button type="button" onclick="openAddTransactionModal()" class="soft-cta-btn px-3 py-1.5 rounded-xl text-xs font-bold transition cursor-pointer">+ Add Tx</button>
               </div>
             </td>
@@ -1965,7 +1965,7 @@ async function loadTransactions() {
         tr.innerHTML = `
           <td class="py-3 px-2 sm:px-3 font-medium text-[#6F7C6B] whitespace-nowrap align-top tabular-nums">
             <div>${formatDate(t.date)}</div>
-            ${timeStr ? `<div class="text-[10px] text-[#9BA59D] font-normal">${timeStr}</div>` : ''}
+            ${timeStr ? `<div class="text-[11px] text-[#9BA59D] font-normal">${timeStr}</div>` : ''}
           </td>
           <td class="py-3 px-2 sm:px-3 align-top min-w-0">
             <div class="font-semibold text-[#352116] text-xs whitespace-normal break-words leading-snug line-clamp-1" title="${escapeHtml(t.raw_description || t.description)}">
@@ -2029,13 +2029,13 @@ async function toggleRefundTransaction(transId, isCurrentlyRefund) {
   const newCategory = isCurrentlyRefund ? 'Other' : 'Refund / Excluded';
   try {
     const res = await fetch(`/api/transactions/${transId}/category`, {
-      method: 'PATCH',
+      method: 'PUT',
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify({ category: newCategory })
     });
     if (!res.ok) throw new Error('Failed to update transaction');
     showToast(isCurrentlyRefund ? 'Restored to Total Income' : 'Marked as Refund (excluded from Income, keep in Net Balance)', 'success');
-    await loadFinanceData();
+    await refreshDashboard();
   } catch (err) {
     showToast(err.message, 'error');
   }
@@ -2044,6 +2044,28 @@ async function toggleRefundTransaction(transId, isCurrentlyRefund) {
 function closeTransactionInspector() {
   const modal = document.getElementById('txInspectorModal');
   if (modal) modal.remove();
+}
+
+function _openReceiptPreviewWindow(receiptUrl) {
+  if (!receiptUrl) return;
+  const s = String(receiptUrl);
+  if (!s.startsWith('data:')) {
+    window.open(s, '_blank', 'noopener,noreferrer');
+    return;
+  }
+  const match = s.match(/^data:([^;]+);base64,(.+)$/i);
+  if (!match) return;
+  try {
+    const mime = match[1];
+    const bin = atob(match[2]);
+    const bytes = new Uint8Array(bin.length);
+    for (let i = 0; i < bin.length; i++) bytes[i] = bin.charCodeAt(i);
+    const blobUrl = URL.createObjectURL(new Blob([bytes], { type: mime }));
+    window.open(blobUrl, '_blank', 'noopener,noreferrer');
+    setTimeout(() => URL.revokeObjectURL(blobUrl), 60000);
+  } catch (_) {
+    showToast('Unable to open receipt preview', 'error');
+  }
 }
 
 function openTransactionInspector(transId) {
@@ -2059,11 +2081,12 @@ function openTransactionInspector(transId) {
   const catOptions = cats.map((c) => `<option value="${escapeHtml(c.name)}" ${c.name === t.category ? 'selected' : ''}>${escapeHtml(displayCategoryName(c.name))}</option>`).join('');
   const canRefund = t.type === 'income' || t.category === 'Refund / Excluded';
 
-  const hasImageReceipt = Boolean(t.receipt_url && /\.(png|jpe?g|webp|gif)(\?|$)/i.test(String(t.receipt_url)));
-  const receiptPreviewHtml = t.receipt_url
+  const receiptStr = String(t.receipt_url || '');
+  const hasImageReceipt = Boolean(receiptStr && (/^data:image\//i.test(receiptStr) || /\.(png|jpe?g|webp|gif)(\?|$)/i.test(receiptStr)));
+  const receiptPreviewHtml = receiptStr
     ? `<div class="flex items-center gap-3 min-w-0">
-         ${hasImageReceipt ? `<a href="${escapeHtml(t.receipt_url)}" target="_blank" rel="noopener noreferrer" class="shrink-0"><img src="${escapeHtml(t.receipt_url)}" alt="Receipt thumbnail" class="w-11 h-11 rounded-xl object-cover border border-[#BABDB2]/50"></a>` : ''}
-         <a href="${escapeHtml(t.receipt_url)}" target="_blank" rel="noopener noreferrer" class="text-xs font-semibold text-[#3E5247] hover:underline truncate">View Receipt ↗</a>
+         ${hasImageReceipt ? `<button type="button" data-tx-receipt-open="1" class="shrink-0 cursor-pointer"><img src="${escapeHtml(receiptStr)}" alt="Receipt thumbnail" class="w-11 h-11 rounded-xl object-cover border border-[#BABDB2]/50 dark:border-white/[0.12]"></button>` : ''}
+         <button type="button" data-tx-receipt-open="1" class="text-xs font-semibold text-[#3E5247] dark:text-[#A7D7B8] hover:underline truncate cursor-pointer">View Receipt ↗</button>
        </div>`
     : '<span></span>';
 
@@ -2071,43 +2094,43 @@ function openTransactionInspector(transId) {
   overlay.id = 'txInspectorModal';
   overlay.setAttribute('role', 'dialog');
   overlay.setAttribute('aria-modal', 'true');
-  overlay.className = 'apple-modal-backdrop fixed inset-0 z-50 flex items-end sm:items-center justify-center bg-[#0F1110]/35 backdrop-blur-sm p-0 sm:p-4';
+  overlay.className = 'apple-modal-backdrop fixed inset-0 z-[1100] flex items-end sm:items-center justify-center bg-[#0F1110]/35 backdrop-blur-sm p-0 sm:p-4';
   overlay.onclick = (ev) => { if (ev.target === overlay) closeTransactionInspector(); };
   overlay.innerHTML = `
-    <div class="modal-dialog-bottomsheet bg-[#FFF9F6] border border-[#BABDB2]/70 rounded-t-[24px] sm:rounded-3xl w-full max-w-md p-5 sm:p-6 shadow-2xl space-y-4">
+    <div class="modal-dialog-bottomsheet bg-[#FFF9F6] border border-[#BABDB2]/70 dark:border-white/[0.1] rounded-t-[24px] sm:rounded-3xl w-full max-w-md p-5 sm:p-6 shadow-2xl space-y-4">
       <div class="sheet-handle md:hidden"></div>
-      <div class="flex items-start justify-between gap-3 border-b border-[#BABDB2]/40 pb-3">
+      <div class="flex items-start justify-between gap-3 border-b border-[#BABDB2]/40 dark:border-white/[0.08] pb-3">
         <div class="min-w-0">
           <div class="text-[11px] font-semibold text-[#6F7C6B] tabular-nums">${formatDate(t.date)}${t.created_at ? ' · ' + escapeHtml(String(t.created_at).slice(11, 16)) : ''}</div>
-          <h3 class="text-base font-bold text-[#352116] break-words mt-0.5">${escapeHtml(t.description || t.raw_description || 'Transaction')}</h3>
+          <h3 class="text-base font-bold text-[#352116] dark:text-[#F4F5F3] break-words mt-0.5">${escapeHtml(t.description || t.raw_description || 'Transaction')}</h3>
         </div>
-        <button type="button" onclick="closeTransactionInspector()" class="w-7 h-7 rounded-full bg-[#F2E4DC] text-[#352116] flex items-center justify-center hover:opacity-80 cursor-pointer shrink-0">
+        <button type="button" onclick="closeTransactionInspector()" class="w-7 h-7 rounded-full bg-[#F2E4DC] dark:bg-white/[0.08] text-[#352116] dark:text-[#F4F5F3] flex items-center justify-center hover:opacity-80 cursor-pointer shrink-0">
           <i data-lucide="x" class="w-4 h-4"></i>
         </button>
       </div>
       <div class="text-2xl font-semibold tabular-nums tracking-tight ${amtCls}">${sign}${formatMoney(t.amount)} ₫</div>
-      <div class="apple-inset-group rounded-2xl border border-[#BABDB2]/50 bg-[#FFF0E9]/30 divide-y divide-[#BABDB2]/40 overflow-hidden text-xs">
+      <div class="apple-inset-group rounded-2xl border border-[#BABDB2]/50 bg-[#FFF0E9]/30 overflow-hidden text-xs">
         <div class="apple-inset-row px-3 py-2.5 flex items-center justify-between gap-3">
           <label for="txInspectorCatSelect" class="font-semibold text-[#6F7C6B] shrink-0">Category</label>
-          <select id="txInspectorCatSelect" class="bg-transparent text-right text-xs font-semibold text-[#352116] outline-none cursor-pointer max-w-[65%]">
+          <select id="txInspectorCatSelect" class="bg-transparent text-right text-xs font-semibold text-[#352116] dark:text-[#F4F5F3] outline-none cursor-pointer max-w-[65%]">
             ${catOptions}
           </select>
         </div>
-        <div class="apple-inset-row px-3 py-2.5 space-y-1">
+        <div class="apple-inset-row flex-col !items-stretch gap-1 px-3 py-2.5">
           <label for="txInspectorNoteInput" class="block font-semibold text-[#6F7C6B]">Note</label>
-          <input id="txInspectorNoteInput" type="text" value="${escapeHtml(t.note || '')}" placeholder="Add a note..." class="w-full bg-transparent text-xs text-[#352116] outline-none placeholder-[#9BA59D]">
+          <input id="txInspectorNoteInput" type="text" value="${escapeHtml(t.note || '')}" placeholder="Add a note..." class="w-full bg-transparent text-xs text-[#352116] dark:text-[#F4F5F3] outline-none placeholder-[#9BA59D]">
         </div>
         <div class="apple-inset-row px-3 py-2.5 flex items-center justify-between gap-2">
           ${receiptPreviewHtml}
-          <label class="px-2.5 py-1 rounded-lg bg-[#F4F3EF] hover:bg-[#EAE8E2] text-[#352116] text-[11px] font-semibold cursor-pointer shrink-0">
-            <span>${t.receipt_url ? 'Replace Receipt' : 'Attach Receipt'}</span>
+          <label class="px-2.5 py-1 rounded-lg bg-[#F4F3EF] dark:bg-white/[0.08] hover:bg-[#EAE8E2] dark:hover:bg-white/[0.14] text-[#352116] dark:text-[#F4F5F3] text-[11px] font-semibold cursor-pointer shrink-0">
+            <span>${receiptStr ? 'Replace Receipt' : 'Attach Receipt'}</span>
             <input id="txInspectorReceiptInput" type="file" accept="image/*,.pdf" class="hidden">
           </label>
         </div>
       </div>
-      <div class="flex flex-wrap items-center justify-between gap-2 pt-2 border-t border-[#BABDB2]/40">
+      <div class="flex flex-wrap items-center justify-between gap-2 pt-2 border-t border-[#BABDB2]/40 dark:border-white/[0.08]">
         <div class="flex items-center gap-2">
-          ${canRefund ? `<button type="button" onclick="closeTransactionInspector(); toggleRefundTransaction(${t.id}, ${t.category === 'Refund / Excluded'})" class="px-3 py-1.5 rounded-xl bg-[#F2E4DC] text-[#352116] text-xs font-semibold hover:opacity-90 cursor-pointer">${t.category === 'Refund / Excluded' ? 'Restore Income' : 'Mark Refund'}</button>` : ''}
+          ${canRefund ? `<button type="button" onclick="closeTransactionInspector(); toggleRefundTransaction(${t.id}, ${t.category === 'Refund / Excluded'})" class="px-3 py-1.5 rounded-xl bg-[#F2E4DC] dark:bg-white/[0.08] text-[#352116] dark:text-[#F4F5F3] text-xs font-semibold hover:opacity-90 cursor-pointer">${t.category === 'Refund / Excluded' ? 'Restore Income' : 'Mark Refund'}</button>` : ''}
           <button type="button" onclick="closeTransactionInspector(); deleteTransaction(${t.id})" class="px-3 py-1.5 rounded-xl bg-[#FCEEED] text-[#C25E3A] text-xs font-semibold hover:opacity-90 cursor-pointer">Delete</button>
         </div>
         <button type="button" id="txInspectorSaveBtn" class="px-4 py-1.5 rounded-xl bg-[#3E5247] text-[#FFF9F6] text-xs font-semibold hover:bg-[#2F4037] cursor-pointer">Save</button>
@@ -2116,6 +2139,10 @@ function openTransactionInspector(transId) {
   `;
   document.body.appendChild(overlay);
   if (window.lucide) lucide.createIcons({ root: overlay });
+
+  overlay.querySelectorAll('[data-tx-receipt-open="1"]').forEach((btn) => {
+    btn.addEventListener('click', () => _openReceiptPreviewWindow(receiptStr));
+  });
 
   const receiptInput = document.getElementById('txInspectorReceiptInput');
   if (receiptInput) {
@@ -2415,15 +2442,24 @@ function _syncAddTransactionTypeSegmented(typeVal) {
   const sel = document.getElementById('transType');
   const val = ['expense', 'income', 'transfer'].includes(typeVal) ? typeVal : (sel ? sel.value : 'expense');
   if (sel && sel.value !== val) sel.value = val;
-  document.querySelectorAll('[data-trans-type-btn]').forEach((btn) => {
-    const active = btn.getAttribute('data-trans-type-btn') === val;
+  if (typeof window.syncManualTransTypeUI === 'function') {
+    window.syncManualTransTypeUI();
+  }
+  document.querySelectorAll('[data-trans-type], [data-trans-type-btn]').forEach((btn) => {
+    const btnType = btn.getAttribute('data-trans-type') || btn.getAttribute('data-trans-type-btn');
+    const active = btnType === val;
     btn.classList.toggle('is-active', active);
+    btn.setAttribute('aria-pressed', active ? 'true' : 'false');
     btn.setAttribute('aria-selected', active ? 'true' : 'false');
   });
 }
 
 window.setAddTransactionType = function (typeVal) {
-  _syncAddTransactionTypeSegmented(typeVal);
+  if (typeof window.selectManualTransType === 'function') {
+    window.selectManualTransType(typeVal);
+  } else {
+    _syncAddTransactionTypeSegmented(typeVal);
+  }
 };
 
 function openAddTransactionModal() {
@@ -2434,16 +2470,18 @@ function openAddTransactionModal() {
   if (sel && !sel.dataset.segSynced) {
     sel.dataset.segSynced = '1';
     sel.addEventListener('change', () => _syncAddTransactionTypeSegmented(sel.value));
-    // If HTML still exposes native select without a segmented group, inject one cleanly
-    if (!document.querySelector('[data-trans-type-btn]') && sel.parentElement) {
+    // Only inject fallback segmented control if HTML lacks #transTypeSegBar / [data-trans-type]
+    if (!document.getElementById('transTypeSegBar') && !document.querySelector('[data-trans-type], [data-trans-type-btn]') && sel.parentElement) {
       const seg = document.createElement('div');
-      seg.className = 'apple-segmented grid grid-cols-3 gap-1 p-1 rounded-xl bg-[#F2E4DC] border border-[#BABDB2]/60';
-      seg.setAttribute('role', 'tablist');
+      seg.id = 'transTypeSegBar';
+      seg.className = 'apple-segmented w-full grid grid-cols-3';
+      seg.setAttribute('role', 'group');
+      seg.setAttribute('aria-label', 'Transaction type');
       seg.innerHTML = [
         { v: 'expense', l: 'Expense' },
         { v: 'income', l: 'Income' },
         { v: 'transfer', l: 'Transfer' },
-      ].map((o) => `<button type="button" data-trans-type-btn="${o.v}" onclick="setAddTransactionType('${o.v}')" class="apple-seg-btn py-1 rounded-lg text-[11px] font-semibold cursor-pointer">${o.l}</button>`).join('');
+      ].map((o) => `<button type="button" data-trans-type="${o.v}" onclick="setAddTransactionType('${o.v}')" class="apple-seg-btn cursor-pointer">${o.l}</button>`).join('');
       sel.classList.add('hidden');
       sel.parentElement.insertBefore(seg, sel);
     }
@@ -2655,13 +2693,13 @@ async function loadSettings() {
     if (sepayBadge) {
       if (data.sepay_webhook_configured && data.sepay_api_configured) {
         sepayBadge.textContent = 'Webhook + API Ready';
-        sepayBadge.className = 'text-[10px] px-2 py-0.5 rounded-full font-bold bg-[#3E5247] text-[#FFF9F6]';
+        sepayBadge.className = 'text-[11px] px-2 py-0.5 rounded-full font-bold bg-[#3E5247] text-[#FFF9F6]';
       } else if (data.sepay_webhook_configured || data.sepay_api_configured) {
         sepayBadge.textContent = data.sepay_webhook_configured ? 'Webhook Active' : 'API Active';
-        sepayBadge.className = 'text-[10px] px-2 py-0.5 rounded-full font-bold bg-[#FCF0E3] text-[#9E4405] border border-[#E7A366]';
+        sepayBadge.className = 'text-[11px] px-2 py-0.5 rounded-full font-bold bg-[#FCF0E3] text-[#9E4405] border border-[#E7A366]';
       } else {
         sepayBadge.textContent = 'Not configured';
-        sepayBadge.className = 'text-[10px] px-2 py-0.5 rounded-full font-bold bg-[#FFF9F6] text-[#6F7C6B] border border-[#BABDB2]';
+        sepayBadge.className = 'text-[11px] px-2 py-0.5 rounded-full font-bold bg-[#FFF9F6] text-[#6F7C6B] border border-[#BABDB2]';
       }
     }
 
@@ -2681,7 +2719,7 @@ async function loadSettings() {
     const pinBadge = document.getElementById('pinStatusBadge');
     if (pinBadge) {
       pinBadge.textContent = data.pin_enabled ? (data.pin_source === 'env' ? 'Enabled (ENV)' : 'Enabled') : 'Disabled';
-      pinBadge.className = data.pin_enabled ? 'text-[10px] font-bold text-[#3E5247]' : 'text-[10px] font-bold text-[#6F7C6B]';
+      pinBadge.className = data.pin_enabled ? 'text-[11px] font-bold text-[#3E5247]' : 'text-[11px] font-bold text-[#6F7C6B]';
     }
     if (pinInput && data.pin_enabled) pinInput.placeholder = data.pin_source === 'env' ? 'Set via Render ENV' : 'PIN set (enter new to change)';
   } catch (err) {
@@ -2731,13 +2769,13 @@ function _ensureFinanceExportControls() {
   wrap.id = 'financeExportMenuWrap';
   wrap.className = 'relative inline-flex items-center';
   wrap.innerHTML = `
-    <button type="button" id="financeExportTriggerBtn" class="inline-flex items-center gap-1 px-2.5 py-1.5 text-xs font-semibold rounded-xl bg-[#F4F3EF] hover:bg-[#EAE8E2] text-[#352116] border border-[#BABDB2]/50 transition cursor-pointer" title="Export finance report">
+    <button type="button" id="financeExportTriggerBtn" class="inline-flex items-center gap-1 px-2.5 py-1.5 text-xs font-semibold rounded-xl bg-[#F4F3EF] dark:bg-white/[0.08] hover:bg-[#EAE8E2] dark:hover:bg-white/[0.14] text-[#352116] dark:text-[#F4F5F3] border border-[#BABDB2]/50 dark:border-white/[0.1] transition cursor-pointer" title="Export finance report">
       <i data-lucide="download" class="w-3.5 h-3.5"></i>
       <span class="hidden sm:inline">Export</span>
     </button>
-    <div id="financeExportDropdown" class="hidden absolute right-0 top-full mt-1.5 w-36 material-chrome rounded-xl border border-[#BABDB2]/70 shadow-lg p-1 z-40 text-xs">
-      <button type="button" id="financeExportCsvBtn" onclick="document.getElementById('financeExportDropdown')?.classList.add('hidden'); exportFinanceReport('csv')" class="w-full text-left px-2.5 py-1.5 rounded-lg hover:bg-[#F2E4DC]/70 font-semibold text-[#352116] cursor-pointer">Export CSV</button>
-      <button type="button" id="financeExportHtmlBtn" onclick="document.getElementById('financeExportDropdown')?.classList.add('hidden'); exportFinanceReport('html')" class="w-full text-left px-2.5 py-1.5 rounded-lg hover:bg-[#F2E4DC]/70 font-semibold text-[#352116] cursor-pointer">Print Report</button>
+    <div id="financeExportDropdown" class="hidden absolute right-0 top-full mt-1.5 w-36 material-chrome rounded-xl border border-[#BABDB2]/70 dark:border-white/[0.12] shadow-lg p-1 z-40 text-xs">
+      <button type="button" id="financeExportCsvBtn" onclick="document.getElementById('financeExportDropdown')?.classList.add('hidden'); exportFinanceReport('csv')" class="w-full text-left px-2.5 py-1.5 rounded-lg hover:bg-[#F2E4DC]/70 dark:hover:bg-white/[0.08] font-semibold text-[#352116] dark:text-[#F4F5F3] cursor-pointer">Export CSV</button>
+      <button type="button" id="financeExportHtmlBtn" onclick="document.getElementById('financeExportDropdown')?.classList.add('hidden'); exportFinanceReport('html')" class="w-full text-left px-2.5 py-1.5 rounded-lg hover:bg-[#F2E4DC]/70 dark:hover:bg-white/[0.08] font-semibold text-[#352116] dark:text-[#F4F5F3] cursor-pointer">Print Report</button>
     </div>
   `;
   addBtn.parentElement.insertBefore(wrap, addBtn);
@@ -2790,9 +2828,9 @@ window.loadFinanceAccountsAndGoals = async function () {
     }
 
     const accHtml = accounts.slice(0, 4).map((a) => `
-      <span class="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-xl bg-[#F4F3EF] border border-[#BABDB2]/40 font-semibold text-[#352116] tabular-nums">
+      <span class="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-xl bg-[#F4F3EF] dark:bg-white/[0.08] border border-[#BABDB2]/40 dark:border-white/[0.1] font-semibold text-[#352116] dark:text-[#F4F5F3] tabular-nums">
         <span>${escapeHtml(a.name || 'Account')}</span>
-        <span class="text-[#526F5D]">${formatCurrency(a.balance || 0)}</span>
+        <span class="text-[#526F5D] dark:text-[#86B89A]">${formatCurrency(a.balance || 0)}</span>
       </span>
     `).join('');
 
@@ -2801,9 +2839,9 @@ window.loadFinanceAccountsAndGoals = async function () {
       const tgt = Math.max(1, Number(g.target_amount || 1));
       const pct = Math.min(100, Math.round((cur / tgt) * 100));
       return `
-        <span class="inline-flex items-center gap-2 px-2.5 py-1 rounded-xl bg-[#EEF1ED] text-[#3E5247] font-semibold tabular-nums">
+        <span class="inline-flex items-center gap-2 px-2.5 py-1 rounded-xl bg-[#EEF1ED] dark:bg-[#526F5D]/20 text-[#3E5247] dark:text-[#D8EBE4] font-semibold tabular-nums">
           <span>${escapeHtml(g.title || g.name || 'Goal')}</span>
-          <span class="w-10 h-1 rounded-full bg-[#3E5247]/20 overflow-hidden"><span class="block h-full bg-[#3E5247]" style="width:${pct}%"></span></span>
+          <span class="w-10 h-1 rounded-full bg-[#3E5247]/20 dark:bg-white/20 overflow-hidden"><span class="block h-full bg-[#3E5247] dark:bg-[#86B89A]" style="width:${pct}%"></span></span>
           <span>${pct}%</span>
         </span>
       `;

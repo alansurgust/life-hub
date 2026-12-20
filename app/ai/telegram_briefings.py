@@ -383,10 +383,13 @@ async def build_morning_briefing() -> str:
                 nxt = cop.get("next_event")
                 dep = cop.get("recommended_departure")
                 pref_row = conn.execute(
-                    "SELECT transport_mode, line_name, COUNT(*) AS cnt FROM commute_sessions "
-                    "WHERE COALESCE(line_name, '') != '' GROUP BY transport_mode, line_name ORDER BY cnt DESC LIMIT 1"
+                    "SELECT direction, AVG(total_duration_min) AS avg_min, COUNT(*) AS cnt FROM commute_sessions "
+                    "WHERE status = 'completed' AND total_duration_min > 0 GROUP BY direction ORDER BY cnt DESC LIMIT 1"
                 ).fetchone()
-                bus_hint = f" (tuyến hay đi: {pref_row['line_name']})" if pref_row and pref_row["line_name"] else ""
+                bus_hint = ""
+                if pref_row and pref_row["avg_min"]:
+                    dir_label = "đi HUST" if pref_row["direction"] == "to_hust" else "về nhà"
+                    bus_hint = f" (TB {dir_label}: {float(pref_row['avg_min']):.0f}p)"
                 if nxt and dep and str(nxt.get("date") or "") == today_iso:
                     out_lines.append(
                         f"\n🚌 Xuất phát sáng nay{bus_hint}: {nxt['title']} lúc {nxt['start_time']} → nên rời nhà lúc {dep['leave_time']} (ETA ~{dep['estimated_commute_min']}p + đệm {dep['buffer_min']}p)."

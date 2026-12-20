@@ -44,7 +44,7 @@ function renderMonthlyBudgets(items) {
       ? `<span class="text-[#352116] font-semibold">${fmtNum(b.spent)}</span><span class="text-[#9BA59D]"> / ${fmtNum(b.monthly_limit)} ₫</span>`
       : `<span class="text-[#352116] font-semibold">${fmtNum(b.spent)}</span><span class="text-[#9BA59D]"> · Set limit</span>`;
     return `
-      <div role="button" tabindex="0" data-budget-cat="${_calEsc(b.category)}" data-budget-limit="${Number(b.monthly_limit) || 0}" class="apple-inset-row items-center py-2 px-2 rounded-xl hover:bg-[#F2E4DC]/50 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#3E5247] cursor-pointer transition" style="grid-column: 1 / -1; display: grid; grid-template-columns: subgrid; column-gap: inherit;">
+      <div role="button" tabindex="0" data-budget-cat="${_calEsc(b.category)}" data-budget-limit="${Number(b.monthly_limit) || 0}" class="apple-inset-row items-center !py-2 !px-2 rounded-xl hover:bg-[#F2E4DC]/50 dark:hover:bg-white/[0.06] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#3E5247] cursor-pointer transition" style="grid-column: 1 / -1; display: grid; grid-template-columns: subgrid; column-gap: inherit;">
         <span class="text-xs font-semibold text-[#352116] truncate" title="${_calEsc(b.category)}">${_calEsc(b.category)}</span>
         <div class="w-full h-2 rounded-full overflow-hidden border border-[#BABDB2]/35 bg-[#EFECE6] dark:bg-white/15">
           <div class="h-full rounded-full transition-all duration-500" style="width: ${hasLimit ? pct : 0}%; background-color: ${barColor}"></div>
@@ -54,7 +54,7 @@ function renderMonthlyBudgets(items) {
     `;
   };
 
-  const colsTpl = 'minmax(116px, 148px) minmax(64px, 1fr) minmax(96px, max-content)';
+  const colsTpl = 'minmax(100px, 140px) minmax(56px, 1fr) minmax(88px, max-content)';
   grid.style.gridTemplateColumns = colsTpl;
 
   let html = '';
@@ -218,9 +218,18 @@ function _initXCalAppleChrome() {
     }
   }
   if (topbar && rightSlot && !document.getElementById('xcalTopSegmentedNav')) {
+    rightSlot.classList.add('flex-wrap', 'justify-end', 'max-w-full');
+    rightSlot.classList.remove('shrink-0');
+    const searchWrapEl = document.getElementById('xcalSearchWrap');
+    const searchFieldEl = document.getElementById('xcalSearchFieldWrap');
+    if (searchWrapEl) searchWrapEl.classList.add('max-w-full');
+    if (searchFieldEl) {
+      searchFieldEl.classList.remove('w-[180px]');
+      searchFieldEl.classList.add('w-[140px]', 'sm:w-[240px]', 'max-w-[52vw]');
+    }
     const seg = document.createElement('div');
     seg.id = 'xcalTopSegmentedNav';
-    seg.className = 'apple-segmented hidden md:inline-flex items-center gap-0.5 p-1 rounded-xl bg-[#F2E4DC] border border-[#BABDB2]/70 max-w-full overflow-x-auto shrink-0';
+    seg.className = 'apple-segmented hidden md:inline-flex items-center gap-0.5 p-1 rounded-xl bg-[#F2E4DC] dark:bg-white/[0.06] border border-[#BABDB2]/70 dark:border-white/[0.1] max-w-full overflow-x-auto shrink-0';
     seg.setAttribute('role', 'tablist');
     seg.innerHTML = [
       { id: 'schedule', label: 'Schedule' },
@@ -236,7 +245,7 @@ function _initXCalAppleChrome() {
       const mSel = document.createElement('select');
       mSel.id = 'xcalMobileViewSelect';
       mSel.setAttribute('aria-label', 'Calendar view mode');
-      mSel.className = 'md:hidden h-8 px-2.5 rounded-full bg-[#F2E4DC]/80 border border-[#BABDB2]/60 text-[11px] font-semibold text-[#352116] outline-none cursor-pointer shrink-0';
+      mSel.className = 'md:hidden h-8 px-2.5 rounded-full bg-[#F2E4DC]/80 dark:bg-white/[0.08] border border-[#BABDB2]/60 dark:border-white/[0.12] text-[11px] font-semibold text-[#352116] dark:text-[#F4F5F3] outline-none cursor-pointer shrink-0';
       mSel.innerHTML = [
         { id: 'month', label: 'Month' },
         { id: 'week', label: 'Week' },
@@ -522,7 +531,7 @@ function openCalEventPopover(evId, anchorEl, mouseEvent) {
       <div class="flex items-center gap-2 min-w-0">
         <i data-lucide="video" class="w-3.5 h-3.5 text-[#3E5247] shrink-0"></i>
         <span class="text-xs font-semibold text-[#352116] truncate">${isMeet ? 'Google Meet' : 'Meeting link'}</span>
-        ${meetCode ? `<span class="text-[10px] font-mono text-[#6F7C6B] truncate">${_calEsc(meetCode)}</span>` : ''}
+        ${meetCode ? `<span class="text-[11px] font-mono text-[#6F7C6B] truncate">${_calEsc(meetCode)}</span>` : ''}
       </div>
       <a href="${_calEsc(joinUrl)}" target="_blank" rel="noopener noreferrer" class="px-2.5 py-1 rounded-lg bg-[#3E5247] hover:bg-[#2F4037] text-[#FFF9F6] text-[11px] font-semibold transition shrink-0">Join</a>
     </div>
@@ -774,9 +783,9 @@ function setCalendarFilter(f) {
     const btn = document.getElementById(`calFilter_${key}`);
     if (!btn) return;
     if (key === f) {
-      btn.className = 'w-full flex items-center justify-between px-2 py-1.5 rounded-xl text-xs font-bold bg-[#EAE8E2] text-[#352116] transition cursor-pointer';
+      btn.className = 'w-full flex items-center justify-between px-2 py-1.5 rounded-xl text-xs font-bold bg-[#EAE8E2] dark:bg-white/[0.12] text-[#352116] dark:text-[#F4F5F3] transition cursor-pointer';
     } else {
-      btn.className = 'w-full flex items-center justify-between px-2 py-1.5 rounded-xl text-xs font-semibold hover:bg-[#EAE8E2] text-[#352116] transition cursor-pointer';
+      btn.className = 'w-full flex items-center justify-between px-2 py-1.5 rounded-xl text-xs font-semibold hover:bg-[#EAE8E2] dark:hover:bg-white/[0.08] text-[#352116] dark:text-[#F4F5F3] transition cursor-pointer';
     }
   });
   const dot = document.getElementById('calFeedActiveDot');
@@ -1027,7 +1036,7 @@ function renderXCalMonthView(grid, year, month, byDate, holidaysByDate) {
 
     const dayBadgeHtml = isToday
       ? `<button type="button" onclick="openCalendarDayView('${dateIso}', event)" class="cursor-pointer hover:scale-105 transition" title="Open Day view">${_xcalCookieSvg(dayNum)}</button>`
-      : `<button type="button" onclick="openCalendarDayView('${dateIso}', event)" class="inline-flex items-center justify-center w-6 h-6 rounded-full text-xs font-semibold tabular-nums ${inMonth ? (isHoliday ? 'text-[#007F73]' : 'text-[#352116]') : 'text-[#9BA09B]'} hover:bg-[#EAE8E2] cursor-pointer transition" title="Open Day view">${dayNum}</button>`;
+      : `<button type="button" onclick="openCalendarDayView('${dateIso}', event)" class="inline-flex items-center justify-center w-6 h-6 rounded-full text-xs font-semibold tabular-nums ${inMonth ? (isHoliday ? 'text-[#007F73] dark:text-[#639278]' : 'text-[#352116] dark:text-[#F4F5F3]') : 'text-[#9BA09B] dark:text-[#6E7470]'} hover:bg-[#EAE8E2] dark:hover:bg-white/[0.08] cursor-pointer transition" title="Open Day view">${dayNum}</button>`;
 
     const MAX_VISIBLE = isHoliday
       ? (dayEvents.length > 1 ? 1 : dayEvents.length)
@@ -1036,18 +1045,18 @@ function renderXCalMonthView(grid, year, month, byDate, holidaysByDate) {
     const hiddenCount = Math.max(0, dayEvents.length - visibleEvents.length);
 
     const holChip = isHoliday
-      ? `<div class="shrink-0 truncate px-1.5 py-[1.5px] rounded-[5px] bg-[#007F73]/12 text-[#00574F] dark:bg-[#639278]/20 dark:text-[#A7D7B8] text-[10px] font-semibold leading-[14px]">${_calEsc(dayHolidays[0].name)}</div>`
+      ? `<div class="shrink-0 truncate px-1.5 py-[1.5px] rounded-[5px] bg-[#007F73]/12 text-[#00574F] dark:bg-[#639278]/20 dark:text-[#A7D7B8] text-[11px] font-semibold leading-[14px]">${_calEsc(dayHolidays[0].name)}</div>`
       : '';
 
     const chipsHtml = visibleEvents.map(ev => {
       const st = _calBadgeStyle(ev.source);
       const rawShortT = _calShortTime(ev.time);
       const shortT = rawShortT === '00:00' ? '' : rawShortT;
-      return `<button type="button" data-no-ripple="true" data-xcal-ev-id="${_calEsc(ev.id)}" onclick="openCalEventPopover('${_calEsc(ev.id)}', this, event)" class="bui-cal-chip shrink-0 px-1 sm:px-1.5 text-[9px] sm:text-[10px] ${st.buiChip}" title="${_calEsc(ev.title)}"><span class="truncate block">${shortT ? `<strong class="hidden sm:inline mr-1 font-semibold tabular-nums">${_calEsc(shortT)}</strong>` : ''}${_calEsc(ev.title)}</span></button>`;
+      return `<button type="button" data-no-ripple="true" data-xcal-ev-id="${_calEsc(ev.id)}" onclick="openCalEventPopover('${_calEsc(ev.id)}', this, event)" class="bui-cal-chip shrink-0 px-1 sm:px-1.5 text-[11px] ${st.buiChip}" title="${_calEsc(ev.title)}"><span class="truncate block">${shortT ? `<strong class="hidden sm:inline mr-1 font-semibold tabular-nums">${_calEsc(shortT)}</strong>` : ''}${_calEsc(ev.title)}</span></button>`;
     }).join('');
 
     const moreHtml = hiddenCount > 0
-      ? `<button type="button" data-no-ripple="true" data-cal-more="1" onclick="openCalDayMorePopover('${dateIso}', this, event)" class="shrink-0 text-left px-1.5 py-0 rounded text-[10px] leading-[15px] font-bold text-[#3E5247] hover:bg-[#EAE8E2] transition cursor-pointer">+${hiddenCount} more</button>`
+      ? `<button type="button" data-no-ripple="true" data-cal-more="1" onclick="openCalDayMorePopover('${dateIso}', this, event)" class="shrink-0 text-left px-1.5 py-0 rounded text-[11px] leading-[15px] font-bold text-[#3E5247] dark:text-[#A7D7B8] hover:bg-[#EAE8E2] dark:hover:bg-white/[0.08] transition cursor-pointer">+${hiddenCount} more</button>`
       : '';
 
     cells.push(`
@@ -1116,7 +1125,7 @@ function renderXCalScheduleView(container, year, month, byDate, holidaysByDate) 
       const daysHtml = wk.days.map((day) => {
         const isToday = day.iso === calState.today;
         const holCards = day.holidays.map(h => `
-          <div class="xcal-schedule-card bg-[#007F73]/15 border-l-4 border-[#007F73] text-[#00574F] font-bold text-xs">
+          <div class="xcal-schedule-card bg-[#007F73]/12 dark:bg-[#639278]/20 border-l-4 border-[#007F73] dark:border-[#639278] text-[#00574F] dark:text-[#A7D7B8] font-bold text-xs">
             <div>${_calEsc(h.name)}</div>
             ${h.subtitle ? `<div class="text-[11px] opacity-80 font-medium mt-0.5">${_calEsc(h.subtitle)}</div>` : ''}
           </div>
@@ -1130,7 +1139,7 @@ function renderXCalScheduleView(container, year, month, byDate, holidaysByDate) 
                 <div class="text-xs sm:text-sm font-bold leading-snug truncate">${_calEsc(ev.title)}</div>
                 <div class="text-[11px] opacity-80 mt-0.5 truncate">${_calEsc(ev.time || 'All day')}${ev.location ? ' • ' + _calEsc(ev.location) : ''}</div>
               </div>
-              <span class="text-[10px] font-bold uppercase opacity-75 shrink-0">${_calEsc(st.tag)}</span>
+              <span class="text-[11px] font-bold uppercase opacity-75 shrink-0">${_calEsc(st.tag)}</span>
             </button>
           `;
         }).join('');
@@ -1142,7 +1151,7 @@ function renderXCalScheduleView(container, year, month, byDate, holidaysByDate) 
         return `
           <div class="flex items-start gap-3 sm:gap-5 py-1.5">
             <button type="button" onclick="openCalendarDayView('${day.iso}', event)" class="w-12 shrink-0 flex flex-col items-center pt-1 cursor-pointer group">
-              <span class="text-[10px] font-bold uppercase tracking-wider ${isToday ? 'text-[#3E5247]' : 'text-[#6F7C6B]'}">${day.wdShort}</span>
+              <span class="text-[11px] font-bold uppercase tracking-wider ${isToday ? 'text-[#3E5247]' : 'text-[#6F7C6B]'}">${day.wdShort}</span>
               ${isToday
                 ? `<span class="xcal-today-cookie mt-0.5 group-hover:scale-105 transition">${_xcalCookieSvg(day.dayNum)}</span>`
                 : `<span class="text-lg font-extrabold text-[#352116] mt-0.5 group-hover:text-[#3E5247]">${day.dayNum}</span>`}
@@ -1215,7 +1224,7 @@ function renderXCalTimeColumnsView(container, numDays, filteredEvents, holidaysB
       : `<span class="w-7 h-7 mt-1 inline-flex items-center justify-center rounded-full text-sm font-semibold tabular-nums ${day.iso === calState.selectedDate ? 'bg-[#3E5247]/15 text-[#3E5247]' : 'text-[#352116]'}">${day.dayNum}</span>`;
     headerCols += `
       <button type="button" onclick="openCalendarDayView('${day.iso}', event)" class="flex flex-col items-center py-1.5 rounded-xl hover:bg-[#F2E4DC]/50 transition cursor-pointer">
-        <span class="text-[10px] font-bold tracking-wider ${day.isToday ? 'text-[#3E5247]' : 'text-[#6F7C6B]'}">${day.wdShort}</span>
+        <span class="text-[11px] font-bold tracking-wider ${day.isToday ? 'text-[#3E5247]' : 'text-[#6F7C6B]'}">${day.wdShort}</span>
         ${badgeHtml}
       </button>
     `;
@@ -1230,17 +1239,17 @@ function renderXCalTimeColumnsView(container, numDays, filteredEvents, holidaysB
 
   let allDayRowHtml = '';
   if (hasAnyAllDay) {
-    let allDayCols = '<div class="text-[10px] font-bold text-[#6F7C6B] text-right pr-2 pt-1.5">All day</div>';
+    let allDayCols = '<div class="text-[11px] font-bold text-[#6F7C6B] text-right pr-2 pt-1.5">All day</div>';
     days.forEach((day) => {
       const hols = holidaysByDate[day.iso] || [];
       const allDay = (byDate[day.iso] || []).filter(e => !_xcalParseTimeMinutes(e.time));
-      const holBadges = hols.map(h => `<div class="truncate px-1.5 py-0.5 rounded-[5px] bg-[#007F73]/12 text-[#00574F] dark:bg-[#639278]/20 dark:text-[#A7D7B8] text-[10px] font-semibold">${_calEsc(h.name)}</div>`).join('');
+      const holBadges = hols.map(h => `<div class="truncate px-1.5 py-0.5 rounded-[5px] bg-[#007F73]/12 text-[#00574F] dark:bg-[#639278]/20 dark:text-[#A7D7B8] text-[11px] font-semibold">${_calEsc(h.name)}</div>`).join('');
       const evBadges = allDay.slice(0, 3).map((ev) => {
         const st = _calBadgeStyle(ev.source);
         return `<button type="button" data-xcal-ev-id="${_calEsc(ev.id)}" onclick="openCalEventPopover('${_calEsc(ev.id)}', this, event)" class="w-full text-left truncate px-1.5 py-0.5 rounded-[5px] bui-cal-chip ${st.buiChip}">${_calEsc(ev.title)}</button>`;
       }).join('');
       const extra = allDay.length > 3
-        ? `<button type="button" data-cal-more="1" onclick="openCalDayMorePopover('${day.iso}', this, event)" class="text-[10px] font-bold text-[#3E5247] px-1 cursor-pointer">+${allDay.length - 3} more</button>`
+        ? `<button type="button" data-cal-more="1" onclick="openCalDayMorePopover('${day.iso}', this, event)" class="text-[11px] font-bold text-[#3E5247] dark:text-[#A7D7B8] px-1 cursor-pointer">+${allDay.length - 3} more</button>`
         : '';
       allDayCols += `<div class="p-1 space-y-0.5 min-w-0">${holBadges}${evBadges}${extra}</div>`;
     });
@@ -1252,7 +1261,7 @@ function renderXCalTimeColumnsView(container, numDays, filteredEvents, holidaysB
   for (let h = 0; h <= 23; h++) {
     const label = h === 0 ? '12 am' : (h < 12 ? `${h} am` : (h === 12 ? '12 pm' : `${h - 12} pm`));
     timeLabelsHtml += `
-      <div data-xcal-hour="${h}" class="pr-2 text-right text-[10px] font-semibold text-[#6F7C6B] tabular-nums select-none" style="height: ${HOUR_HEIGHT}px;">
+      <div data-xcal-hour="${h}" class="pr-2 text-right text-[11px] font-semibold text-[#6F7C6B] tabular-nums select-none" style="height: ${HOUR_HEIGHT}px;">
         <span class="-translate-y-2 inline-block">${label}</span>
       </div>
     `;
@@ -1281,7 +1290,7 @@ function renderXCalTimeColumnsView(container, numDays, filteredEvents, holidaysB
       return `
         <button type="button" data-no-ripple="true" data-xcal-ev-id="${_calEsc(ev.id)}" onclick="openCalEventPopover('${_calEsc(ev.id)}', this, event)" class="xcal-timed-event ${st.buiChip}" style="top: ${topPx}px; height: ${heightPx}px; left: calc(${leftPct}% + 2px); width: calc(${widthPct}% - 4px); border-left-color: ${st.accent}; z-index: 15;" title="${_calEsc(ev.title)}">
           <div class="text-[11px] font-semibold leading-tight truncate">${_calEsc(ev.title)}</div>
-          ${heightPx >= 36 && shortT ? `<div class="text-[10px] opacity-80 truncate tabular-nums">${_calEsc(ev.time)}</div>` : ''}
+          ${heightPx >= 36 && shortT ? `<div class="text-[11px] opacity-80 truncate tabular-nums">${_calEsc(ev.time)}</div>` : ''}
         </button>
       `;
     }).join('');
@@ -1313,25 +1322,29 @@ function renderXCalTimeColumnsView(container, numDays, filteredEvents, holidaysB
     </div>
   `;
 
-  requestAnimationFrame(() => {
-    container.scrollTop = Math.max(0, 6 * HOUR_HEIGHT - 16);
-  });
+  if (container.dataset.xcalScrolledMode !== String(numDays)) {
+    container.dataset.xcalScrolledMode = String(numDays);
+    requestAnimationFrame(() => {
+      container.scrollTop = Math.max(0, 6 * HOUR_HEIGHT - 16);
+    });
+  }
 }
 
 function _ensureCalEventAllDayToggle() {
   const modal = document.getElementById('calendarEventModal');
   const startEl = document.getElementById('calEvStart');
   const endEl = document.getElementById('calEvEnd');
-  const timeWrap = startEl ? startEl.parentElement : null;
-  const endWrap = endEl ? endEl.parentElement : null;
+  const timeWrap = document.getElementById('calEvStartWrap') || (startEl ? startEl.parentElement : null);
+  const endWrap = document.getElementById('calEvEndWrap') || (endEl ? endEl.parentElement : null);
+  const gridRow = timeWrap ? timeWrap.parentElement : null;
   if (!modal) return null;
 
   let chk = document.getElementById('calEvAllDay');
-  if (!chk && timeWrap && timeWrap.parentElement) {
+  if (!chk && gridRow) {
     const row = document.createElement('label');
-    row.className = 'flex items-center justify-between py-1 text-xs font-semibold text-[#352116] cursor-pointer select-none';
+    row.className = 'flex items-center justify-between py-1 text-xs font-semibold text-[#352116] dark:text-[#F4F5F3] cursor-pointer select-none';
     row.innerHTML = '<span>All day</span><input type="checkbox" id="calEvAllDay" class="accent-[#3E5247] w-4 h-4 cursor-pointer">';
-    timeWrap.parentElement.insertAdjacentElement('beforebegin', row);
+    gridRow.insertAdjacentElement('beforebegin', row);
     chk = document.getElementById('calEvAllDay');
   }
 
@@ -1339,6 +1352,10 @@ function _ensureCalEventAllDayToggle() {
     const isAll = Boolean(chk && chk.checked);
     if (timeWrap) timeWrap.classList.toggle('hidden', isAll);
     if (endWrap) endWrap.classList.toggle('hidden', isAll);
+    if (gridRow && (gridRow.classList.contains('grid-cols-3') || gridRow.classList.contains('grid-cols-1'))) {
+      gridRow.classList.toggle('grid-cols-3', !isAll);
+      gridRow.classList.toggle('grid-cols-1', isAll);
+    }
     if (startEl) startEl.required = !isAll;
     if (endEl) endEl.required = !isAll;
   };
@@ -1450,8 +1467,9 @@ async function syncCalendarNow() {
   const btn = document.getElementById('calSyncBtn');
   if (btn) btn.disabled = true;
   try {
-    const res = await fetch('/api/calendar/sync', { method: 'POST' });
-    const data = await res.json();
+    const res = await fetch('/api/calendar/sync', { method: 'POST', credentials: 'same-origin' });
+    const data = await res.json().catch(() => ({}));
+    if (!res.ok) throw new Error(data.detail || data.error || `Sync failed (HTTP ${res.status})`);
     await loadCalendarMonth();
     if (typeof showToast === 'function') {
       if (data.ok) {
@@ -1461,7 +1479,7 @@ async function syncCalendarNow() {
       }
     }
   } catch (err) {
-    if (typeof showToast === 'function') showToast(err.message, 'error');
+    if (typeof showToast === 'function') showToast(err.message || 'Calendar sync failed', 'error');
   } finally {
     if (btn) btn.disabled = false;
   }
@@ -1534,7 +1552,7 @@ function renderCalSidebarMiniCalendar(year, month, byDate, holidaysByDate) {
         </button>
       `);
     } else {
-      const cls = isSel ? 'bg-[#3E5247] text-white font-bold' : 'text-[#352116] hover:bg-[#EAE8E2] font-medium';
+      const cls = isSel ? 'bg-[#3E5247] text-white font-bold' : 'text-[#352116] dark:text-[#F4F5F3] hover:bg-[#EAE8E2] dark:hover:bg-white/[0.08] font-medium';
       cells.push(`
         <button type="button" onclick="selectCalendarDay('${iso}'); toggleXCalMonthDrawer(false);" class="relative h-7 w-7 mx-auto rounded-full text-[11px] flex items-center justify-center transition cursor-pointer ${cls}">
           <span>${d}</span>
@@ -1574,22 +1592,22 @@ async function loadDebts() {
       const badgeCls = settled ? 'bg-[#F2E4DC] text-[#6F7C6B]' : (isOwedToMe ? 'bg-[#EEF1ED] text-[#3E5247]' : 'bg-[#FCEEED] text-[#C25E3A]');
       const dirTxt = isOwedToMe ? 'Owes you' : 'You owe';
       return `
-        <details class="apple-inset-row group px-3 py-2.5 ${settled ? 'opacity-65' : ''}">
+        <details class="apple-inset-row !block group !px-3 !py-2.5 ${settled ? 'opacity-65' : ''}">
           <summary class="flex items-center justify-between gap-2 cursor-pointer list-none select-none">
             <div class="flex items-center gap-2 min-w-0">
-              <span class="text-xs font-semibold text-[#352116] truncate">${_calEsc(d.person)}</span>
-              <span class="apple-badge-calm px-2 py-0.5 rounded-full text-[10px] font-semibold shrink-0 ${badgeCls}">${settled ? 'Settled' : dirTxt}</span>
+              <span class="text-xs font-semibold text-[#352116] dark:text-[#F4F5F3] truncate">${_calEsc(d.person)}</span>
+              <span class="apple-badge-calm px-2 py-0.5 rounded-full text-[11px] font-semibold shrink-0 ${badgeCls}">${settled ? 'Settled' : dirTxt}</span>
             </div>
             <div class="flex items-center gap-2 shrink-0">
-              <span class="text-xs font-bold tabular-nums ${isOwedToMe ? 'text-[#3E5247]' : 'text-[#C25E3A]'}">${fmt(d.amount)}</span>
-              <span class="text-[10px] text-[#6F7C6B] group-open:rotate-90 transition-transform">›</span>
+              <span class="text-xs font-bold tabular-nums ${isOwedToMe ? 'text-[#3E5247] dark:text-[#86B89A]' : 'text-[#C25E3A] dark:text-[#E07D5A]'}">${fmt(d.amount)}</span>
+              <span class="text-[11px] text-[#6F7C6B] group-open:rotate-90 transition-transform">›</span>
             </div>
           </summary>
-          <div class="apple-inset-detail mt-2 pt-2 border-t border-[#BABDB2]/35 flex flex-wrap items-center justify-between gap-2 text-[11px] text-[#6F7C6B]">
+          <div class="apple-inset-detail mt-2 !px-0 !pb-0 !pt-2 !bg-transparent border-t border-[#BABDB2]/35 dark:border-white/[0.08] flex flex-wrap items-center justify-between gap-2 text-[11px] text-[#6F7C6B]">
             <span class="truncate tabular-nums">${_calEsc(d.note || 'No note')}${d.due_date ? ' · Due ' + d.due_date : ''}</span>
             <div class="flex items-center gap-1.5 shrink-0">
-              <button type="button" onclick="toggleSettleDebt(${d.id})" class="px-2.5 py-1 rounded-lg bg-[#FFF9F6] border border-[#BABDB2] text-[10px] font-semibold text-[#3E5247] hover:bg-[#EEF1ED] cursor-pointer">${settled ? 'Reopen' : 'Mark Settled'}</button>
-              <button type="button" onclick="deleteDebt(${d.id})" class="px-2.5 py-1 rounded-lg bg-[#FFF9F6] border border-[#BABDB2] text-[10px] font-semibold text-[#C25E3A] hover:bg-[#FCEEED] cursor-pointer">Delete</button>
+              <button type="button" onclick="toggleSettleDebt(${d.id})" class="px-2.5 py-1 rounded-lg bg-[#FFF9F6] dark:bg-white/[0.08] border border-[#BABDB2] dark:border-white/[0.12] text-[11px] font-semibold text-[#3E5247] dark:text-[#D8EBE4] hover:bg-[#EEF1ED] dark:hover:bg-white/[0.14] cursor-pointer">${settled ? 'Reopen' : 'Mark Settled'}</button>
+              <button type="button" onclick="deleteDebt(${d.id})" class="px-2.5 py-1 rounded-lg bg-[#FFF9F6] dark:bg-white/[0.08] border border-[#BABDB2] dark:border-white/[0.12] text-[11px] font-semibold text-[#C25E3A] dark:text-[#E07D5A] hover:bg-[#FCEEED] dark:hover:bg-[#E07D5A]/20 cursor-pointer">Delete</button>
             </div>
           </div>
         </details>
@@ -1598,18 +1616,18 @@ async function loadDebts() {
 
     const openItems = items.filter((d) => d.status !== 'settled');
     const settledItems = items.filter((d) => d.status === 'settled');
-    listEl.className = 'apple-inset-group divide-y divide-[#BABDB2]/40 rounded-2xl border border-[#BABDB2]/60 bg-[#FFF0E9]/30 overflow-hidden';
+    listEl.className = 'apple-inset-group divide-y divide-[#BABDB2]/40 dark:divide-white/[0.08] rounded-2xl border border-[#BABDB2]/60 dark:border-white/[0.1] bg-[#FFF0E9]/30 overflow-hidden';
     listEl.innerHTML = [
       openItems.length
         ? openItems.map(renderDebtRow).join('')
         : '<div class="text-xs text-[#6F7C6B] py-3 px-3 text-center">No open debts.</div>',
       settledItems.length
         ? `<details class="group">
-             <summary class="px-3 py-2 text-[11px] font-semibold text-[#6F7C6B] hover:text-[#352116] cursor-pointer list-none select-none flex items-center justify-between bg-[#F2E4DC]/30">
+             <summary class="px-3 py-2 text-[11px] font-semibold text-[#6F7C6B] hover:text-[#352116] dark:hover:text-[#F4F5F3] cursor-pointer list-none select-none flex items-center justify-between bg-[#F2E4DC]/30 dark:bg-white/[0.04]">
                <span>Settled (${settledItems.length})</span>
                <span class="group-open:rotate-90 transition-transform">›</span>
              </summary>
-             <div class="divide-y divide-[#BABDB2]/35">
+             <div class="divide-y divide-[#BABDB2]/35 dark:divide-white/[0.08]">
                ${settledItems.map(renderDebtRow).join('')}
              </div>
            </details>`

@@ -47,7 +47,7 @@
     }
   </script>
   <script src="/static/vendor/lucide.min.js"></script>
-  <link rel="stylesheet" href="/static/css/style.css?v=3.1.0">
+  <link rel="stylesheet" href="/static/css/style.css?v=3.1.1">
   <style>
     /* Video-Matched Dark Mode base & Zero-Flash PIN Prelock */
     html.warm-dark body { background-color: #0F1110 !important; color: #F4F5F3 !important; }
@@ -250,19 +250,19 @@
                   <span id="calFeedActiveDot" class="hidden w-1.5 h-1.5 rounded-full bg-[#526F5D]"></span>
                 </button>
                 <div id="calFeedDropdown" class="bui-cal-dropdown hidden right-0 w-[210px] space-y-1" role="menu">
-                  <button type="button" onclick="setCalendarFilter('all')" id="calFilter_all" class="w-full flex items-center justify-between px-2 py-1.5 rounded-xl text-xs font-semibold bg-[#EAE8E2] text-[#111312] transition cursor-pointer">
+                  <button type="button" onclick="setCalendarFilter('all')" id="calFilter_all" class="w-full flex items-center justify-between px-2 py-1.5 rounded-xl text-xs font-semibold bg-[#EAE8E2] dark:bg-white/[0.1] text-[#111312] dark:text-[#F4F5F3] transition cursor-pointer">
                     <span>All sources</span><span data-cal-count="all" class="text-[11px] font-semibold opacity-75">0</span>
                   </button>
-                  <button type="button" onclick="setCalendarFilter('gcal')" id="calFilter_gcal" class="w-full flex items-center justify-between px-2 py-1.5 rounded-xl text-xs font-medium hover:bg-[#EAE8E2] text-[#111312] transition cursor-pointer">
+                  <button type="button" onclick="setCalendarFilter('gcal')" id="calFilter_gcal" class="w-full flex items-center justify-between px-2 py-1.5 rounded-xl text-xs font-medium hover:bg-[#EAE8E2] dark:hover:bg-white/[0.1] text-[#111312] dark:text-[#F4F5F3] transition cursor-pointer">
                     <span class="flex items-center gap-1.5"><span class="w-2 h-2 rounded-full bg-[#2563EB]"></span>Google</span><span data-cal-count="gcal" class="text-[11px] font-semibold opacity-75">0</span>
                   </button>
-                  <button type="button" onclick="setCalendarFilter('task')" id="calFilter_task" class="w-full flex items-center justify-between px-2 py-1.5 rounded-xl text-xs font-medium hover:bg-[#EAE8E2] text-[#111312] transition cursor-pointer">
+                  <button type="button" onclick="setCalendarFilter('task')" id="calFilter_task" class="w-full flex items-center justify-between px-2 py-1.5 rounded-xl text-xs font-medium hover:bg-[#EAE8E2] dark:hover:bg-white/[0.1] text-[#111312] dark:text-[#F4F5F3] transition cursor-pointer">
                     <span class="flex items-center gap-1.5"><span class="w-2 h-2 rounded-full bg-[#7C3AED]"></span>Tasks</span><span data-cal-count="task" class="text-[11px] font-semibold opacity-75">0</span>
                   </button>
-                  <button type="button" onclick="setCalendarFilter('subscription')" id="calFilter_subscription" class="w-full flex items-center justify-between px-2 py-1.5 rounded-xl text-xs font-medium hover:bg-[#EAE8E2] text-[#111312] transition cursor-pointer">
+                  <button type="button" onclick="setCalendarFilter('subscription')" id="calFilter_subscription" class="w-full flex items-center justify-between px-2 py-1.5 rounded-xl text-xs font-medium hover:bg-[#EAE8E2] dark:hover:bg-white/[0.1] text-[#111312] dark:text-[#F4F5F3] transition cursor-pointer">
                     <span class="flex items-center gap-1.5"><span class="w-2 h-2 rounded-full bg-[#DB2777]"></span>Subscriptions</span><span data-cal-count="subscription" class="text-[11px] font-semibold opacity-75">0</span>
                   </button>
-                  <button type="button" onclick="setCalendarFilter('birthday')" id="calFilter_birthday" class="w-full flex items-center justify-between px-2 py-1.5 rounded-xl text-xs font-medium hover:bg-[#EAE8E2] text-[#111312] transition cursor-pointer">
+                  <button type="button" onclick="setCalendarFilter('birthday')" id="calFilter_birthday" class="w-full flex items-center justify-between px-2 py-1.5 rounded-xl text-xs font-medium hover:bg-[#EAE8E2] dark:hover:bg-white/[0.1] text-[#111312] dark:text-[#F4F5F3] transition cursor-pointer">
                     <span class="flex items-center gap-1.5"><span class="w-2 h-2 rounded-full bg-[#65A30D]"></span>Birthdays</span><span data-cal-count="birthday" class="text-[11px] font-semibold opacity-75">0</span>
                   </button>
                 </div>
@@ -894,6 +894,7 @@
             <div id="todoCategoryMeter" class="ctx-meter flex-1 flex flex-col justify-center"></div>
           </div>
         </div>
+      </div>
 
       <!-- SUB-VIEW 1: TODOS (Tasks) -->
       <div id="plannerTodosView" class="space-y-6">
@@ -2111,7 +2112,7 @@
 </div>
 
   <!-- ================= SETTINGS MODAL (Segmented Apple Settings Sheet) ================= -->
-  <div id="settingsModal" role="dialog" aria-modal="true" class="hidden fixed inset-0 z-50 flex items-end md:items-center justify-center apple-modal-backdrop p-0 md:p-4 modal-overlay-animate">
+  <div id="settingsModal" role="dialog" aria-modal="true" class="hidden fixed inset-0 z-[1100] flex items-end md:items-center justify-center apple-modal-backdrop p-0 md:p-4 modal-overlay-animate">
     <div class="bg-[#FFF9F6] rounded-t-[24px] md:rounded-[22px] max-w-lg w-full p-5 sm:p-6 shadow-2xl border border-black/[0.08] dark:border-white/[0.1] relative space-y-4 modal-dialog-content modal-content-animate modal-dialog-bottomsheet max-h-[90vh] flex flex-col"><div class="sheet-handle md:hidden"></div>
       <div class="flex items-center justify-between border-b border-black/[0.06] dark:border-white/[0.08] pb-3 shrink-0">
         <div class="flex items-center gap-2.5">
@@ -2298,16 +2299,16 @@
   </div>
 
   <!-- ================= ADD TRANSACTION MODAL ================= -->
-  <div id="addTransactionModal" role="dialog" aria-modal="true" class="hidden fixed inset-0 z-50 flex items-end sm:items-center justify-center apple-modal-backdrop p-0 sm:p-4 modal-overlay-animate">
+  <div id="addTransactionModal" role="dialog" aria-modal="true" class="hidden fixed inset-0 z-[1100] flex items-end sm:items-center justify-center apple-modal-backdrop p-0 sm:p-4 modal-overlay-animate">
     <div class="bg-[#FFF9F6] rounded-t-[24px] sm:rounded-[22px] max-w-md w-full p-5 sm:p-6 shadow-2xl border border-black/[0.08] dark:border-white/[0.1] relative space-y-4 modal-dialog-content modal-content-animate modal-dialog-bottomsheet"><div class="sheet-handle md:hidden"></div>
       <div class="flex items-center justify-between border-b border-black/[0.06] dark:border-white/[0.08] pb-3">
         <div class="flex items-center gap-2">
-          <div class="w-8 h-8 rounded-xl bg-[#F4F3EF] text-[#111312] flex items-center justify-center">
+          <div class="w-8 h-8 rounded-xl bg-[#F4F3EF] dark:bg-white/[0.08] text-[#111312] dark:text-[#F4F5F3] flex items-center justify-center">
             <i data-lucide="plus" class="w-4 h-4"></i>
           </div>
-          <h3 class="font-semibold text-base text-[#111312] tracking-tight">Add Manual Transaction</h3>
+          <h3 class="font-semibold text-base text-[#111312] dark:text-[#F4F5F3] tracking-tight">Add Manual Transaction</h3>
         </div>
-        <button type="button" onclick="closeAddTransactionModal()" aria-label="Close" class="w-7 h-7 rounded-full flex items-center justify-center text-[#6E726E] hover:text-[#111312] hover:bg-black/[0.05] transition cursor-pointer">
+        <button type="button" onclick="closeAddTransactionModal()" aria-label="Close" class="w-7 h-7 rounded-full flex items-center justify-center text-[#6E726E] hover:text-[#111312] dark:hover:text-[#F4F5F3] hover:bg-black/[0.05] dark:hover:bg-white/[0.1] transition cursor-pointer">
           <i data-lucide="x" class="w-4 h-4"></i>
         </button>
       </div>
@@ -2365,19 +2366,19 @@
   </div>
 
   <!-- ================= TO-DO MODAL (CREATE / EDIT) ================= -->
-  <div id="todoModal" role="dialog" aria-modal="true" class="hidden fixed inset-0 z-50 flex items-end sm:items-center justify-center apple-modal-backdrop p-0 sm:p-4 modal-overlay-animate">
+  <div id="todoModal" role="dialog" aria-modal="true" class="hidden fixed inset-0 z-[1100] flex items-end sm:items-center justify-center apple-modal-backdrop p-0 sm:p-4 modal-overlay-animate">
     <div class="bg-[#FFF9F6] rounded-t-[24px] sm:rounded-[22px] max-w-md w-full p-5 sm:p-6 shadow-2xl border border-black/[0.08] dark:border-white/[0.1] relative space-y-4 modal-dialog-content modal-content-animate modal-dialog-bottomsheet"><div class="sheet-handle md:hidden"></div>
       <div class="flex items-center justify-between border-b border-black/[0.06] dark:border-white/[0.08] pb-3">
         <div class="flex items-center gap-2">
-          <div class="w-8 h-8 rounded-xl bg-[#EEF1ED] text-[#3E5247] flex items-center justify-center">
+          <div class="w-8 h-8 rounded-xl bg-[#EEF1ED] dark:bg-white/[0.08] text-[#3E5247] dark:text-[#D8EBE4] flex items-center justify-center">
             <i data-lucide="check-square" class="w-4 h-4"></i>
           </div>
           <div>
-            <h3 class="font-semibold text-base text-[#111312] tracking-tight" id="todoModalHeader">New Task</h3>
+            <h3 class="font-semibold text-base text-[#111312] dark:text-[#F4F5F3] tracking-tight" id="todoModalHeader">New Task</h3>
             <p class="text-xs text-[#6E726E]">Schedule &amp; set priority</p>
           </div>
         </div>
-        <button type="button" onclick="closeTodoModal()" aria-label="Close" class="w-7 h-7 rounded-full flex items-center justify-center text-[#6E726E] hover:text-[#111312] hover:bg-black/[0.05] transition cursor-pointer">
+        <button type="button" onclick="closeTodoModal()" aria-label="Close" class="w-7 h-7 rounded-full flex items-center justify-center text-[#6E726E] hover:text-[#111312] dark:hover:text-[#F4F5F3] hover:bg-black/[0.05] dark:hover:bg-white/[0.1] transition cursor-pointer">
           <i data-lucide="x" class="w-4 h-4"></i>
         </button>
       </div>
@@ -2444,19 +2445,19 @@
   </div>
 
   <!-- ================= HABIT MODAL (CREATE / EDIT) ================= -->
-  <div id="habitModal" role="dialog" aria-modal="true" class="hidden fixed inset-0 z-50 flex items-end sm:items-center justify-center apple-modal-backdrop p-0 sm:p-4 modal-overlay-animate">
+  <div id="habitModal" role="dialog" aria-modal="true" class="hidden fixed inset-0 z-[1100] flex items-end sm:items-center justify-center apple-modal-backdrop p-0 sm:p-4 modal-overlay-animate">
     <div class="bg-[#FFF9F6] rounded-t-[24px] sm:rounded-[22px] max-w-lg w-full p-5 sm:p-6 shadow-2xl border border-black/[0.08] dark:border-white/[0.1] relative space-y-4 modal-dialog-content modal-content-animate modal-dialog-bottomsheet"><div class="sheet-handle md:hidden"></div>
       <div class="flex items-center justify-between border-b border-black/[0.06] dark:border-white/[0.08] pb-3">
         <div class="flex items-center gap-2">
-          <div class="w-8 h-8 rounded-xl bg-[#EEF1ED] text-[#3E5247] flex items-center justify-center">
+          <div class="w-8 h-8 rounded-xl bg-[#EEF1ED] dark:bg-white/[0.08] text-[#3E5247] dark:text-[#D8EBE4] flex items-center justify-center">
             <i data-lucide="sparkles" class="w-4 h-4"></i>
           </div>
           <div>
-            <h3 class="font-semibold text-base text-[#111312] tracking-tight" id="habitModalHeader">New Habit</h3>
+            <h3 class="font-semibold text-base text-[#111312] dark:text-[#F4F5F3] tracking-tight" id="habitModalHeader">New Habit</h3>
             <p class="text-xs text-[#6E726E]">Build daily discipline &amp; atomic habits</p>
           </div>
         </div>
-        <button type="button" onclick="closeHabitModal()" aria-label="Close" class="w-7 h-7 rounded-full flex items-center justify-center text-[#6E726E] hover:text-[#111312] hover:bg-black/[0.05] transition cursor-pointer">
+        <button type="button" onclick="closeHabitModal()" aria-label="Close" class="w-7 h-7 rounded-full flex items-center justify-center text-[#6E726E] hover:text-[#111312] dark:hover:text-[#F4F5F3] hover:bg-black/[0.05] dark:hover:bg-white/[0.1] transition cursor-pointer">
           <i data-lucide="x" class="w-4 h-4"></i>
         </button>
       </div>
@@ -2508,16 +2509,16 @@
   </div>
 
   <!-- Global Floating Category Picker Dropdown -->
-  <div id="globalCategoryPicker" style="overscroll-behavior: contain;" class="hidden fixed bg-[#FFF9F6] rounded-2xl shadow-xl border border-[#BABDB2] p-1.5 z-50 dropdown-enter text-xs max-h-72 w-56 overflow-y-auto">
+  <div id="globalCategoryPicker" style="overscroll-behavior: contain;" class="hidden fixed bg-[#FFF9F6] rounded-2xl shadow-xl border border-[#BABDB2] p-1.5 z-[1150] dropdown-enter text-xs max-h-72 w-56 overflow-y-auto">
     <!-- Populated dynamically -->
   </div>
 
   <!-- ================= ENGLISH TRACKER MODALS ================= -->
-  <div id="englishSessionModal" role="dialog" aria-modal="true" class="hidden fixed inset-0 z-50 apple-modal-backdrop flex items-end sm:items-center justify-center p-0 sm:p-4 overflow-y-auto modal-overlay-animate">
+  <div id="englishSessionModal" role="dialog" aria-modal="true" class="hidden fixed inset-0 z-[1100] apple-modal-backdrop flex items-end sm:items-center justify-center p-0 sm:p-4 overflow-y-auto modal-overlay-animate">
     <div class="w-full max-w-lg bg-[#FFF9F6] border border-black/[0.08] dark:border-white/[0.1] rounded-t-[24px] sm:rounded-[22px] p-5 sm:p-6 shadow-2xl space-y-4 my-auto modal-dialog-content modal-content-animate modal-dialog-bottomsheet"><div class="sheet-handle md:hidden"></div>
       <div class="flex items-center justify-between border-b border-black/[0.06] dark:border-white/[0.08] pb-3">
-        <h3 id="engSessionModalTitle" class="text-base font-semibold text-[#111312] tracking-tight">Log Speaking Session</h3>
-        <button type="button" onclick="closeEnglishSessionModal()" aria-label="Close" class="w-7 h-7 rounded-full flex items-center justify-center text-[#6E726E] hover:text-[#111312] hover:bg-black/[0.05] transition cursor-pointer"><i data-lucide="x" class="w-4 h-4"></i></button>
+        <h3 id="engSessionModalTitle" class="text-base font-semibold text-[#111312] dark:text-[#F4F5F3] tracking-tight">Log Speaking Session</h3>
+        <button type="button" onclick="closeEnglishSessionModal()" aria-label="Close" class="w-7 h-7 rounded-full flex items-center justify-center text-[#6E726E] hover:text-[#111312] dark:hover:text-[#F4F5F3] hover:bg-black/[0.05] dark:hover:bg-white/[0.1] transition cursor-pointer"><i data-lucide="x" class="w-4 h-4"></i></button>
       </div>
       <form onsubmit="submitEnglishSession(event)" class="space-y-3 text-xs">
         <input type="hidden" id="engSessionIdInput" />
@@ -2575,11 +2576,11 @@
     </div>
   </div>
 
-  <div id="englishVocabModal" role="dialog" aria-modal="true" class="hidden fixed inset-0 z-50 apple-modal-backdrop flex items-end sm:items-center justify-center p-0 sm:p-4 overflow-y-auto modal-overlay-animate">
+  <div id="englishVocabModal" role="dialog" aria-modal="true" class="hidden fixed inset-0 z-[1100] apple-modal-backdrop flex items-end sm:items-center justify-center p-0 sm:p-4 overflow-y-auto modal-overlay-animate">
     <div class="w-full max-w-md bg-[#FFF9F6] border border-black/[0.08] dark:border-white/[0.1] rounded-t-[24px] sm:rounded-[22px] p-5 sm:p-6 shadow-2xl space-y-4 my-auto modal-dialog-content modal-content-animate modal-dialog-bottomsheet"><div class="sheet-handle md:hidden"></div>
       <div class="flex items-center justify-between border-b border-black/[0.06] dark:border-white/[0.08] pb-3">
-        <h3 id="engVocabModalTitle" class="text-base font-semibold text-[#111312] tracking-tight">Add Vocabulary</h3>
-        <button type="button" onclick="closeEnglishVocabModal()" aria-label="Close" class="w-7 h-7 rounded-full flex items-center justify-center text-[#6E726E] hover:text-[#111312] hover:bg-black/[0.05] transition cursor-pointer"><i data-lucide="x" class="w-4 h-4"></i></button>
+        <h3 id="engVocabModalTitle" class="text-base font-semibold text-[#111312] dark:text-[#F4F5F3] tracking-tight">Add Vocabulary</h3>
+        <button type="button" onclick="closeEnglishVocabModal()" aria-label="Close" class="w-7 h-7 rounded-full flex items-center justify-center text-[#6E726E] hover:text-[#111312] dark:hover:text-[#F4F5F3] hover:bg-black/[0.05] dark:hover:bg-white/[0.1] transition cursor-pointer"><i data-lucide="x" class="w-4 h-4"></i></button>
       </div>
       <form onsubmit="submitEnglishVocab(event)" class="space-y-3 text-xs">
         <input type="hidden" id="engVocabIdInput" />
@@ -2614,11 +2615,11 @@
   </div>
 
   <!-- ================= SUBSCRIPTION MODAL ================= -->
-  <div id="subscriptionModal" role="dialog" aria-modal="true" class="hidden fixed inset-0 z-50 apple-modal-backdrop flex items-end sm:items-center justify-center p-0 sm:p-4 modal-overlay-animate">
+  <div id="subscriptionModal" role="dialog" aria-modal="true" class="hidden fixed inset-0 z-[1100] apple-modal-backdrop flex items-end sm:items-center justify-center p-0 sm:p-4 modal-overlay-animate">
     <div class="bg-[#FFF9F6] border border-black/[0.08] dark:border-white/[0.1] rounded-t-[24px] sm:rounded-[22px] w-full max-w-md p-5 sm:p-6 shadow-2xl space-y-4 modal-dialog-content modal-content-animate modal-dialog-bottomsheet"><div class="sheet-handle md:hidden"></div>
       <div class="flex items-center justify-between border-b border-black/[0.06] dark:border-white/[0.08] pb-3">
-        <h3 id="subModalTitle" class="text-base font-semibold text-[#111312] tracking-tight">Add Subscription</h3>
-        <button type="button" onclick="closeSubscriptionModal()" aria-label="Close" class="w-7 h-7 rounded-full flex items-center justify-center text-[#6E726E] hover:text-[#111312] hover:bg-black/[0.05] transition cursor-pointer">
+        <h3 id="subModalTitle" class="text-base font-semibold text-[#111312] dark:text-[#F4F5F3] tracking-tight">Add Subscription</h3>
+        <button type="button" onclick="closeSubscriptionModal()" aria-label="Close" class="w-7 h-7 rounded-full flex items-center justify-center text-[#6E726E] hover:text-[#111312] dark:hover:text-[#F4F5F3] hover:bg-black/[0.05] dark:hover:bg-white/[0.1] transition cursor-pointer">
           <i data-lucide="x" class="w-4 h-4"></i>
         </button>
       </div>
@@ -2675,11 +2676,11 @@
   </div>
 
   <!-- Renew Subscription Modal (with Date & New Amount) -->
-  <div id="subRenewModal" role="dialog" aria-modal="true" class="hidden fixed inset-0 z-50 apple-modal-backdrop flex items-end sm:items-center justify-center p-0 sm:p-4 modal-overlay-animate">
+  <div id="subRenewModal" role="dialog" aria-modal="true" class="hidden fixed inset-0 z-[1100] apple-modal-backdrop flex items-end sm:items-center justify-center p-0 sm:p-4 modal-overlay-animate">
     <div class="bg-[#FFF9F6] border border-black/[0.08] dark:border-white/[0.1] rounded-t-[24px] sm:rounded-[22px] w-full max-w-sm p-5 sm:p-6 shadow-2xl space-y-4 modal-dialog-content modal-content-animate modal-dialog-bottomsheet"><div class="sheet-handle md:hidden"></div>
       <div class="flex items-center justify-between border-b border-black/[0.06] dark:border-white/[0.08] pb-3">
-        <h3 id="subRenewTitle" class="text-base font-semibold text-[#111312] tracking-tight">Renew Subscription</h3>
-        <button type="button" onclick="closeRenewSubscriptionModal()" aria-label="Close" class="w-7 h-7 rounded-full flex items-center justify-center text-[#6E726E] hover:text-[#111312] hover:bg-black/[0.05] transition cursor-pointer"><i data-lucide="x" class="w-4 h-4"></i></button>
+        <h3 id="subRenewTitle" class="text-base font-semibold text-[#111312] dark:text-[#F4F5F3] tracking-tight">Renew Subscription</h3>
+        <button type="button" onclick="closeRenewSubscriptionModal()" aria-label="Close" class="w-7 h-7 rounded-full flex items-center justify-center text-[#6E726E] hover:text-[#111312] dark:hover:text-[#F4F5F3] hover:bg-black/[0.05] dark:hover:bg-white/[0.1] transition cursor-pointer"><i data-lucide="x" class="w-4 h-4"></i></button>
       </div>
       <form onsubmit="submitRenewSubscription(event)" class="space-y-3 text-xs">
         <input type="hidden" id="subRenewIdInput">
@@ -2790,11 +2791,11 @@
   </div>
 
   <!-- Calendar Event Modal -->
-  <div id="calendarEventModal" role="dialog" aria-modal="true" class="hidden fixed inset-0 z-50 apple-modal-backdrop flex items-end sm:items-center justify-center p-0 sm:p-4 modal-overlay-animate">
+  <div id="calendarEventModal" role="dialog" aria-modal="true" class="hidden fixed inset-0 z-[1100] apple-modal-backdrop flex items-end sm:items-center justify-center p-0 sm:p-4 modal-overlay-animate">
     <div class="bg-[#FFF9F6] w-full max-w-md rounded-t-[24px] sm:rounded-[22px] border border-black/[0.08] dark:border-white/[0.1] shadow-2xl p-5 sm:p-6 space-y-4 modal-dialog-content modal-content-animate modal-dialog-bottomsheet"><div class="sheet-handle md:hidden"></div>
       <div class="flex items-center justify-between border-b border-black/[0.06] dark:border-white/[0.08] pb-3">
-        <h3 id="calEvModalTitle" class="text-base font-semibold text-[#111312] tracking-tight">Add Google Calendar Event</h3>
-        <button type="button" onclick="closeCalendarEventModal()" aria-label="Close" class="w-7 h-7 rounded-full flex items-center justify-center text-[#6E726E] hover:text-[#111312] hover:bg-black/[0.05] transition cursor-pointer"><i data-lucide="x" class="w-4 h-4"></i></button>
+        <h3 id="calEvModalTitle" class="text-base font-semibold text-[#111312] dark:text-[#F4F5F3] tracking-tight">Add Google Calendar Event</h3>
+        <button type="button" onclick="closeCalendarEventModal()" aria-label="Close" class="w-7 h-7 rounded-full flex items-center justify-center text-[#6E726E] hover:text-[#111312] dark:hover:text-[#F4F5F3] hover:bg-black/[0.05] dark:hover:bg-white/[0.1] transition cursor-pointer"><i data-lucide="x" class="w-4 h-4"></i></button>
       </div>
       <form onsubmit="submitCalendarEvent(event)" class="space-y-3">
         <input type="hidden" id="calEvId" value="">
@@ -2837,11 +2838,11 @@
   </div>
 
   <!-- HUST Course Edit Modal -->
-  <div id="hustCourseModal" role="dialog" aria-modal="true" class="hidden fixed inset-0 z-50 apple-modal-backdrop flex items-end sm:items-center justify-center p-0 sm:p-4 modal-overlay-animate">
+  <div id="hustCourseModal" role="dialog" aria-modal="true" class="hidden fixed inset-0 z-[1100] apple-modal-backdrop flex items-end sm:items-center justify-center p-0 sm:p-4 modal-overlay-animate">
     <div class="bg-[#FFF9F6] border border-black/[0.08] dark:border-white/[0.1] rounded-t-[24px] sm:rounded-[22px] w-full max-w-md p-5 sm:p-6 shadow-2xl space-y-3 modal-dialog-content modal-content-animate modal-dialog-bottomsheet"><div class="sheet-handle md:hidden"></div>
       <div class="flex items-center justify-between border-b border-black/[0.06] dark:border-white/[0.08] pb-3">
-        <h3 id="hustEditCourseHeader" class="text-sm font-semibold text-[#111312] tracking-tight">Cập nhật học phần</h3>
-        <button type="button" onclick="closeEditHustCourseModal()" aria-label="Close" class="w-7 h-7 rounded-full flex items-center justify-center text-[#6E726E] hover:text-[#111312] hover:bg-black/[0.05] transition cursor-pointer"><i data-lucide="x" class="w-4 h-4"></i></button>
+        <h3 id="hustEditCourseHeader" class="text-sm font-semibold text-[#111312] dark:text-[#F4F5F3] tracking-tight">Cập nhật học phần</h3>
+        <button type="button" onclick="closeEditHustCourseModal()" aria-label="Close" class="w-7 h-7 rounded-full flex items-center justify-center text-[#6E726E] hover:text-[#111312] dark:hover:text-[#F4F5F3] hover:bg-black/[0.05] dark:hover:bg-white/[0.1] transition cursor-pointer"><i data-lucide="x" class="w-4 h-4"></i></button>
       </div>
       <form onsubmit="submitEditHustCourse(event)" class="space-y-3 text-xs">
         <input type="hidden" id="hustEditCourseId">
@@ -2918,22 +2919,22 @@
   <div id="toastContainer" role="status" aria-live="polite" class="fixed top-4 left-1/2 -translate-x-1/2 z-[1200] flex flex-col items-center gap-2 pointer-events-none w-[calc(100vw-2rem)] max-w-sm"></div>
 
   <!-- Application Logic -->
-  <script src="/static/js/offline_sync.js?v=3.1.0"></script>
-  <script src="/static/js/context_meter.js?v=3.1.0"></script>
-  <script src="/static/js/bencho_otp.js?v=3.1.0"></script>
-  <script src="/static/js/app.js?v=3.1.0"></script>
-  <script src="/static/js/shadcn_ui.js?v=3.1.0"></script>
-  <script src="/static/js/life_hub.js?v=3.1.0"></script>
-  <script src="/static/js/realtime_sync.js?v=3.1.0"></script>
-  <script src="/static/js/calendar_budgets.js?v=3.1.0"></script>
-  <script src="/static/js/hust_academic.js?v=3.1.0"></script>
-  <script src="/static/js/location_tracker.js?v=3.1.0"></script>
-  <script src="/static/js/exam_countdown.js?v=3.1.0"></script>
-  <script src="/static/js/health_sync.js?v=3.1.0"></script>
-  <script src="/static/js/english_tracker.js?v=3.1.0"></script>
-  <script src="/static/js/system_health.js?v=3.1.0"></script>
-  <script src="/static/js/overview_bootstrap.js?v=3.1.0"></script>
-  <script src="/static/js/ai_chat_drawer.js?v=3.1.0"></script>
+  <script src="/static/js/offline_sync.js?v=3.1.1"></script>
+  <script src="/static/js/context_meter.js?v=3.1.1"></script>
+  <script src="/static/js/bencho_otp.js?v=3.1.1"></script>
+  <script src="/static/js/app.js?v=3.1.1"></script>
+  <script src="/static/js/shadcn_ui.js?v=3.1.1"></script>
+  <script src="/static/js/life_hub.js?v=3.1.1"></script>
+  <script src="/static/js/realtime_sync.js?v=3.1.1"></script>
+  <script src="/static/js/calendar_budgets.js?v=3.1.1"></script>
+  <script src="/static/js/hust_academic.js?v=3.1.1"></script>
+  <script src="/static/js/location_tracker.js?v=3.1.1"></script>
+  <script src="/static/js/exam_countdown.js?v=3.1.1"></script>
+  <script src="/static/js/health_sync.js?v=3.1.1"></script>
+  <script src="/static/js/english_tracker.js?v=3.1.1"></script>
+  <script src="/static/js/system_health.js?v=3.1.1"></script>
+  <script src="/static/js/overview_bootstrap.js?v=3.1.1"></script>
+  <script src="/static/js/ai_chat_drawer.js?v=3.1.1"></script>
   <script>
     if ('serviceWorker' in navigator) {
       window.addEventListener('load', () => {

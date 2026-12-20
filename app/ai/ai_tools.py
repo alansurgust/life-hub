@@ -1820,7 +1820,7 @@ def query_health_anomalies_and_prs(conn: Any) -> Dict[str, Any]:
                 "SELECT date, MAX(steps) AS best_steps FROM health_metrics WHERE steps > 0"
             ).fetchone()
             best_wo_row = conn.execute(
-                "SELECT date, activity_type, MAX(distance_m) AS best_dist, MAX(duration_sec) AS best_dur "
+                "SELECT date, sport_type, MAX(distance_m) AS best_dist, MAX(duration_sec) AS best_dur "
                 "FROM health_workouts"
             ).fetchone()
             prs = {
@@ -1864,18 +1864,23 @@ def query_commute_analytics(conn: Any, days: int = 90) -> Dict[str, Any]:
     except Exception:
         try:
             rows = conn.execute(
-                "SELECT start_time, duration_sec FROM commute_sessions "
-                "WHERE duration_sec > 60 AND duration_sec < 10800 ORDER BY id DESC LIMIT 120"
+                "SELECT date, board_time, bus_duration_min, total_duration_min FROM commute_sessions "
+                "WHERE status IN ('completed', 'arrived') AND total_duration_min > 0 ORDER BY id DESC LIMIT 120"
             ).fetchall()
             for r in rows:
                 total_trips += 1
-                dur_min = float(r["duration_sec"] or 0) / 60.0
+                dur_min = float(r["total_duration_min"] or r["bus_duration_min"] or 0)
                 dow = 0
                 hr = -1
                 try:
-                    dt = datetime.datetime.fromisoformat(str(r["start_time"] or "").replace("Z", "+00:00"))
-                    dow = dt.weekday()
-                    hr = dt.hour
+                    d_obj = datetime.date.fromisoformat(str(r["date"] or "")[:10])
+                    dow = d_obj.weekday()
+                except Exception:
+                    pass
+                try:
+                    bt = str(r["board_time"] or "").strip()
+                    if ":" in bt:
+                        hr = int(bt.split(":")[0])
                 except Exception:
                     pass
                 h_slot = f"{hr:02d}:00" if hr >= 0 else "00:00"

@@ -83,6 +83,7 @@ class CalendarEventCreate(BaseModel):
     date: str
     start_time: str = "09:00"
     end_time: str = "10:00"
+    all_day: Optional[bool] = None
     location: str = ""
     description: str = ""
 
@@ -756,6 +757,9 @@ async def create_calendar_event(payload: CalendarEventCreate):
     if not title:
         raise HTTPException(status_code=400, detail="Title and valid date (YYYY-MM-DD) are required")
     date_str, st, en = _validate_date_and_times(payload.date, payload.start_time, payload.end_time)
+    is_all_day = 1 if payload.all_day else 0
+    if is_all_day:
+        st, en = "00:00", "23:59"
     loc = (payload.location or "").strip()
     desc = (payload.description or "").strip()
 
@@ -769,9 +773,9 @@ async def create_calendar_event(payload: CalendarEventCreate):
                 INSERT INTO calendar_events (
                     id, google_event_id, date, start_time, end_time, all_day,
                     title, location, description, synced_to_google, updated_at
-                ) VALUES (?, '', ?, ?, ?, 0, ?, ?, ?, 0, CURRENT_TIMESTAMP)
+                ) VALUES (?, '', ?, ?, ?, ?, ?, ?, ?, 0, CURRENT_TIMESTAMP)
                 """,
-                (local_id, date_str, st, en, title, loc, desc),
+                (local_id, date_str, st, en, is_all_day, title, loc, desc),
             )
             conn.commit()
         finally:
@@ -833,17 +837,19 @@ async def update_calendar_event(event_id: str, payload: CalendarEventCreate):
     def _update_local():
         conn = get_db_connection()
         try:
-            row = conn.execute("SELECT google_event_id FROM calendar_events WHERE id = ?", (event_id,)).fetchone()
+            row = conn.execute("SELECT google_event_id, all_day FROM calendar_events WHERE id = ?", (event_id,)).fetchone()
             if not row:
                 return None
             gid = str(row["google_event_id"] or "")
+            new_all_day = (1 if payload.all_day else 0) if payload.all_day is not None else int(row["all_day"] or 0)
+            st_eff, en_eff = ("00:00", "23:59") if new_all_day else (st, en)
             conn.execute(
                 """
                 UPDATE calendar_events
-                SET date = ?, start_time = ?, end_time = ?, all_day = 0, title = ?, location = ?, description = ?, updated_at = CURRENT_TIMESTAMP
+                SET date = ?, start_time = ?, end_time = ?, all_day = ?, title = ?, location = ?, description = ?, updated_at = CURRENT_TIMESTAMP
                 WHERE id = ?
                 """,
-                (date_str, st, en, title, loc, desc, event_id),
+                (date_str, st_eff, en_eff, new_all_day, title, loc, desc, event_id),
             )
             conn.commit()
             return gid
