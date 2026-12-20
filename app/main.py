@@ -33,6 +33,7 @@ from app.core.sync_helpers import (
     exec_chunked_batch,
     export_extra_sync_tables,
     import_extra_sync_tables,
+    import_v3_sync_tables,
     is_secret_setting_key,
 )
 from app.routers.system_health import record_worker_heartbeat
@@ -168,6 +169,7 @@ from app.routers.health import router as health_router
 from app.routers.system_health import router as system_health_router
 from app.routers.planner import router as planner_router
 from app.routers.english import router as english_router
+from app.routers.finance_accounts import router as finance_accounts_router
 from app.routers.auth_utils import _hash_pin, _verify_pin
 
 app.include_router(budgets_router)
@@ -184,6 +186,7 @@ app.include_router(health_router)
 app.include_router(system_health_router)
 app.include_router(planner_router)
 app.include_router(english_router)
+app.include_router(finance_accounts_router)
 
 # Enable CORS with explicit trusted origins
 _cors_origins = [
@@ -6174,54 +6177,77 @@ async def upload_english_drive_endpoint(
 # =========================================================================
 
 @app.get("/api/sync/export-data")
-def export_sync_data():
+def export_sync_data(since: Optional[str] = None):
+    since_norm = _norm_sync_ts(since) if since else ""
+
+    def _filter_since(
+        rows: List[Dict[str, Any]],
+        ts_keys: Tuple[str, ...] = ("updated_at", "created_at", "ended_at", "deleted_at", "date"),
+    ) -> List[Dict[str, Any]]:
+        if not since_norm:
+            return rows
+        out: List[Dict[str, Any]] = []
+        for r in rows:
+            best_raw = None
+            for k in ts_keys:
+                if r.get(k):
+                    best_raw = r.get(k)
+                    break
+            if not best_raw:
+                out.append(r)
+                continue
+            cmp_ts = _norm_sync_ts(best_raw)
+            if cmp_ts and cmp_ts >= since_norm:
+                out.append(r)
+        return out
+
     conn = get_db_connection()
     try:
         c = conn.cursor()
         c.execute("SELECT * FROM transactions")
-        transactions = [dict(r) for r in c.fetchall()]
+        transactions = _filter_since([dict(r) for r in c.fetchall()])
 
         c.execute("SELECT * FROM todos")
-        todos = [dict(r) for r in c.fetchall()]
+        todos = _filter_since([dict(r) for r in c.fetchall()])
 
         c.execute("SELECT * FROM habits")
-        habits = [dict(r) for r in c.fetchall()]
+        habits = _filter_since([dict(r) for r in c.fetchall()])
 
         c.execute("""
             SELECT hl.*, h.name as habit_name 
             FROM habit_logs hl 
             LEFT JOIN habits h ON hl.habit_id = h.id
         """)
-        habit_logs = [dict(r) for r in c.fetchall()]
+        habit_logs = _filter_since([dict(r) for r in c.fetchall()], ("date",))
 
         c.execute("SELECT * FROM journal_entries")
-        journal_entries = [dict(r) for r in c.fetchall()]
+        journal_entries = _filter_since([dict(r) for r in c.fetchall()])
 
         c.execute("SELECT * FROM notes")
-        notes = [dict(r) for r in c.fetchall()]
+        notes = _filter_since([dict(r) for r in c.fetchall()])
 
         c.execute("SELECT * FROM english_sessions")
-        english_sessions = [dict(r) for r in c.fetchall()]
+        english_sessions = _filter_since([dict(r) for r in c.fetchall()])
 
         c.execute("SELECT * FROM english_vocab")
-        english_vocab = [dict(r) for r in c.fetchall()]
+        english_vocab = _filter_since([dict(r) for r in c.fetchall()])
 
         c.execute("SELECT * FROM subscriptions")
-        subscriptions = [dict(r) for r in c.fetchall()]
+        subscriptions = _filter_since([dict(r) for r in c.fetchall()])
 
         c.execute("SELECT * FROM category_budgets")
-        category_budgets = [dict(r) for r in c.fetchall()]
+        category_budgets = _filter_since([dict(r) for r in c.fetchall()])
 
         c.execute("SELECT * FROM calendar_events")
-        calendar_events = [dict(r) for r in c.fetchall()]
+        calendar_events = _filter_since([dict(r) for r in c.fetchall()])
 
         c.execute("SELECT * FROM debts")
-        debts = [dict(r) for r in c.fetchall()]
+        debts = _filter_since([dict(r) for r in c.fetchall()])
 
         def _safe_fetch_all(tbl: str) -> list:
             try:
                 c.execute(f"SELECT * FROM {tbl}")
-                return [dict(r) for r in c.fetchall()]
+                return _filter_since([dict(r) for r in c.fetchall()])
             except Exception:
                 return []
 
@@ -6239,15 +6265,24 @@ def export_sync_data():
         category_rules = _safe_fetch_all("category_rules")
         dismissed_refund_pairs = _safe_fetch_all("dismissed_refund_pairs")
         ai_reviews = _safe_fetch_all("ai_reviews")
-        extra_tables = export_extra_sync_tables(c)
+        accounts = _safe_fetch_all("accounts")
+        savings_goals = _safe_fetch_all("savings_goals")
+        todo_subtasks = _safe_fetch_all("todo_subtasks")
+        focus_sessions = _safe_fetch_all("focus_sessions")
+        extra_tables = export_extra_sync_tables(c, since=since_norm or None, ts_norm_fn=_norm_sync_ts)
 
         # Clean up and exclude any stale tombstones for habits that are actively logged
         active_habit_log_uids = {f"{r['habit_name']}||{r['date']}" for r in habit_logs if r.get('habit_name') and r.get('date')}
-        all_del = [dict(r) for r in c.execute("SELECT table_name, record_uid, deleted_at FROM deleted_records").fetchall()]
+        all_del = _filter_since(
+            [dict(r) for r in c.execute("SELECT table_name, record_uid, deleted_at FROM deleted_records").fetchall()],
+            ("deleted_at",),
+        )
         deleted_records = [r for r in all_del if not (r['table_name'] == 'habit_logs' and r['record_uid'] in active_habit_log_uids)]
 
         return {
             "timestamp": datetime.datetime.now().isoformat(),
+            "since": since_norm,
+            "delta": bool(since_norm),
             "deleted_records": deleted_records,
             "transactions": transactions,
             "todos": todos,
@@ -6275,6 +6310,10 @@ def export_sync_data():
             "category_rules": category_rules,
             "dismissed_refund_pairs": dismissed_refund_pairs,
             "ai_reviews": ai_reviews,
+            "accounts": accounts,
+            "savings_goals": savings_goals,
+            "todo_subtasks": todo_subtasks,
+            "focus_sessions": focus_sessions,
             **extra_tables,
         }
     finally:
@@ -6739,9 +6778,17 @@ def import_sync_data(payload: dict):
                     if row["is_manual_category"] == 1 and t.get("is_manual_category") == 0:
                         new_cat = row["category"]
                         new_manual = 1
-                    new_desc = t.get("description") if t.get("description") is not None else row["description"]
+                    inc_desc = t.get("description")
+                    loc_desc = row["description"] or ""
+                    new_desc = inc_desc if (inc_desc is not None and str(inc_desc).strip()) else loc_desc
                     new_raw = t.get("raw_description") if t.get("raw_description") is not None else row["raw_description"]
-                    new_note = t.get("note") if t.get("note") is not None else (row.get("note") or "")
+                    inc_note = t.get("note")
+                    loc_note = row.get("note") or ""
+                    new_note = inc_note if (inc_note is not None and (str(inc_note).strip() or not str(loc_note).strip())) else loc_note
+                    try:
+                        new_amount = float(t.get("amount")) if t.get("amount") is not None else float(row["amount"] or 0)
+                    except (TypeError, ValueError):
+                        new_amount = float(row["amount"] or 0)
                     new_type = t.get("type") or row["type"]
                     new_date = t.get("date") or row["date"]
                     new_month = t.get("month") or row["month"]
@@ -6750,21 +6797,27 @@ def import_sync_data(payload: dict):
                     new_created = inc_created or row["created_at"]
                     if (new_cat != row["category"] or new_manual != row["is_manual_category"] or
                         new_desc != row["description"] or new_raw != row["raw_description"] or
-                        new_note != (row.get("note") or "") or new_type != row["type"] or
-                        new_date != row["date"] or new_created != row["created_at"]):
+                        new_note != loc_note or new_amount != float(row["amount"] or 0) or
+                        new_type != row["type"] or new_date != row["date"] or new_created != row["created_at"]):
                         write_stmts.append((
                             """
                             UPDATE transactions
-                            SET date = ?, month = ?, week = ?, type = ?, category = ?, description = ?, raw_description = ?, note = ?, balance = ?, is_manual_category = ?, created_at = ?, updated_at = ?
+                            SET date = ?, month = ?, week = ?, type = ?, amount = ?, category = ?, description = ?, raw_description = ?, note = ?, balance = ?, is_manual_category = ?, created_at = ?, updated_at = ?
                             WHERE id = ?
                             """,
-                            (new_date, new_month, new_week, new_type, new_cat, new_desc, new_raw, new_note, new_bal, new_manual, new_created, rem_up, row["id"]),
+                            (new_date, new_month, new_week, new_type, new_amount, new_cat, new_desc, new_raw, new_note, new_bal, new_manual, new_created, rem_up, row["id"]),
                         ))
                         changes_count += 1
                 elif t.get("is_manual_category") == 1 and (row["category"] != t.get("category") or row["is_manual_category"] == 0):
                     write_stmts.append((
                         "UPDATE transactions SET category = ?, is_manual_category = 1, updated_at = ? WHERE id = ?",
                         (t.get("category"), rem_up or utc_now, row["id"]),
+                    ))
+                    changes_count += 1
+                elif t_note.strip() and not str(row.get("note") or "").strip():
+                    write_stmts.append((
+                        "UPDATE transactions SET note = ?, updated_at = ? WHERE id = ?",
+                        (t_note, rem_up or utc_now, row["id"]),
                     ))
                     changes_count += 1
 
@@ -7478,6 +7531,7 @@ def import_sync_data(payload: dict):
             exec_chunked_batch(conn, write_stmts, chunk_size=75)
 
         changes_count += import_extra_sync_tables(conn, payload)
+        changes_count += import_v3_sync_tables(conn, payload)
         changes_count += _import_ai_intelligence_sync_tables(conn, payload, utc_now)
 
         migrate_categories_to_english(conn)
@@ -7611,7 +7665,7 @@ def pull_from_cloud(payload: dict = None):
 @app.post("/api/sync/trigger")
 def trigger_cloud_sync(payload: dict = None):
     payload = payload or {}
-    cloud_url = payload.get("cloud_url", "").strip().rstrip("/")
+    cloud_url = (payload.get("cloud_url") or "").strip().rstrip("/")
     if not cloud_url:
         conn = get_db_connection()
         try:
@@ -7627,11 +7681,19 @@ def trigger_cloud_sync(payload: dict = None):
         cloud_url = _DEFAULT_CLOUD_URL
     cloud_url = _validate_sync_cloud_url(cloud_url)
 
+    sync_hdrs = _sync_auth_headers()
+    if not sync_hdrs and not payload.get("force"):
+        return {
+            "status": "skipped",
+            "success": False,
+            "reason": "no_sync_secret",
+            "message": "Auto-sync skipped (SYNC_API_SECRET is not configured in this environment).",
+        }
+
     import httpx
     try:
         # 1. Export local data (contains user's latest mutations on this machine)
         local_data = export_sync_data()
-        sync_hdrs = _sync_auth_headers()
 
         # 2. Push local data to Cloud Run FIRST so any fresh local edits arrive at Cloud immediately
         r_push = httpx.post(
@@ -7640,8 +7702,29 @@ def trigger_cloud_sync(payload: dict = None):
             headers=sync_hdrs,
             timeout=60.0,
         )
+        if r_push.status_code in (401, 403):
+            return {
+                "status": "skipped",
+                "success": False,
+                "reason": f"cloud_auth_{r_push.status_code}",
+                "message": "Auto-sync skipped (Cloud sync authentication rejected or missing).",
+            }
+        if r_push.status_code in (502, 503, 504):
+            return {
+                "status": "skipped",
+                "success": False,
+                "reason": f"cloud_unavailable_{r_push.status_code}",
+                "message": "Cloud sync endpoint temporarily unavailable; skipped cleanly.",
+            }
         if r_push.status_code != 200:
-            raise HTTPException(status_code=502, detail=f"Lỗi đẩy dữ liệu lên Cloud: {r_push.text}")
+            if payload.get("force"):
+                raise HTTPException(status_code=502, detail=f"Lỗi đẩy dữ liệu lên Cloud: {r_push.text}")
+            return {
+                "status": "skipped",
+                "success": False,
+                "reason": f"cloud_http_{r_push.status_code}",
+                "message": "Auto-sync skipped due to upstream response.",
+            }
 
         # 3. Pull latest cloud data into local database (incorporates any mobile additions/changes)
         pulled_changes = False
@@ -7670,6 +7753,7 @@ def trigger_cloud_sync(payload: dict = None):
             conn.close()
 
         return {
+            "status": "ok",
             "success": True,
             "message": "Đồng bộ 2 chiều thành công!",
             "last_synced": now_str,
@@ -7677,6 +7761,14 @@ def trigger_cloud_sync(payload: dict = None):
         }
     except HTTPException:
         raise
+    except (httpx.ConnectError, httpx.TimeoutException, httpx.RequestError) as e:
+        logger.info(f"[CloudSync] Skipped trigger (unreachable): {e}")
+        return {
+            "status": "skipped",
+            "success": False,
+            "reason": "cloud_unreachable",
+            "message": "Cloud sync endpoint unreachable; skipped cleanly.",
+        }
     except Exception as e:
         raise HTTPException(status_code=500, detail=f"Không thể kết nối Cloud Run: {str(e)}")
 

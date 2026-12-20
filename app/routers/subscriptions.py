@@ -5,7 +5,7 @@ import math
 import re
 from typing import Any, Dict, List, Optional
 
-from fastapi import APIRouter, HTTPException
+from fastapi import APIRouter, HTTPException, Query
 from pydantic import BaseModel
 
 from app.database import get_db_connection
@@ -163,6 +163,116 @@ def match_subscription_candidate_for_tx(conn, amount: float, description: str) -
             best_match = cand
 
     return best_match
+
+
+def _normalize_recurring_vendor(desc: str) -> str:
+    s = re.sub(r"[^a-z0-9\s]", " ", (desc or "").lower())
+    stop = {"chuyen", "tien", "thanh", "toan", "ft", "mb", "vcb", "napas", "qr", "gd", "tk", "so", "tai", "khoan", "cho"}
+    words = [w for w in s.split() if len(w) >= 3 and not w.isdigit() and w not in stop]
+    return " ".join(words[:3]).strip()
+
+
+def detect_recurring_candidates(conn, months_back: int = 6, min_occurrences: int = 2) -> List[Dict[str, Any]]:
+    """Scan past expense transactions for recurring vendor+amount payments not already tracked as active subscriptions."""
+    since_dt = _get_vn_today() - datetime.timedelta(days=max(30, min(365, int(months_back) * 31)))
+    since_iso = since_dt.isoformat()
+
+    tx_rows = conn.execute(
+        "SELECT id, date, amount, category, description, raw_description "
+        "FROM transactions WHERE type = 'expense' AND date >= ? AND amount > 0 ORDER BY date ASC, id ASC",
+        (since_iso,),
+    ).fetchall()
+    if not tx_rows:
+        return []
+
+    active_subs = [
+        dict(r)
+        for r in conn.execute("SELECT id, name, amount, notes FROM subscriptions WHERE status = 'active'").fetchall()
+    ]
+
+    groups: Dict[Tuple[str, int], List[Dict[str, Any]]] = {}
+    for r in tx_rows:
+        d_str = str(r["date"] or "")[:10]
+        try:
+            datetime.date.fromisoformat(d_str)
+        except Exception:
+            continue
+        amt = float(r["amount"] or 0)
+        if amt <= 0:
+            continue
+        vendor = _normalize_recurring_vendor(str(r["description"] or r["raw_description"] or ""))
+        if not vendor:
+            continue
+        # Bucket amount to nearest 1,000 VND to allow minor FX/fee variation
+        amt_bucket = int(round(amt / 1000.0)) * 1000
+        groups.setdefault((vendor, amt_bucket), []).append({
+            "id": r["id"],
+            "date": d_str,
+            "amount": amt,
+            "category": str(r["category"] or "Bills & Utilities"),
+            "description": str(r["description"] or ""),
+        })
+
+    candidates: List[Dict[str, Any]] = []
+    for (vendor, _bucket), items in groups.items():
+        distinct_months = sorted({it["date"][:7] for it in items})
+        if len(distinct_months) < min_occurrences:
+            continue
+
+        avg_amt = round(sum(it["amount"] for it in items) / len(items))
+        sample_desc = items[-1]["description"] or vendor
+
+        # Skip if already tracked in active subscriptions
+        already_tracked = False
+        for sub in active_subs:
+            sub_amt = float(sub.get("amount") or 0)
+            if sub_amt > 0 and abs(avg_amt - sub_amt) <= max(5000.0, sub_amt * 0.08):
+                kws = _sub_match_keywords(sub.get("name") or "", sub.get("notes") or "")
+                low_sample = f"{vendor} {sample_desc}".lower()
+                if any(kw in low_sample for kw in kws) or _normalize_recurring_vendor(sub.get("name") or "") == vendor:
+                    already_tracked = True
+                    break
+        if already_tracked:
+            continue
+
+        dates_sorted = sorted(datetime.date.fromisoformat(it["date"]) for it in items)
+        gaps = [(dates_sorted[i] - dates_sorted[i - 1]).days for i in range(1, len(dates_sorted)) if (dates_sorted[i] - dates_sorted[i - 1]).days > 0]
+        avg_gap = (sum(gaps) / len(gaps)) if gaps else 30.0
+        if avg_gap <= 10:
+            est_cycle = "weekly"
+        elif avg_gap <= 45:
+            est_cycle = "monthly"
+        elif avg_gap <= 120:
+            est_cycle = "quarterly"
+        else:
+            est_cycle = "yearly"
+
+        last_dt = dates_sorted[-1]
+        next_est = _advance_cycle_date(last_dt, est_cycle).isoformat()
+        candidates.append({
+            "vendor_key": vendor,
+            "name": sample_desc[:80],
+            "amount": avg_amt,
+            "category": items[-1]["category"],
+            "occurrences": len(items),
+            "months_count": len(distinct_months),
+            "billing_cycle": est_cycle,
+            "last_date": last_dt.isoformat(),
+            "next_estimated_date": next_est,
+        })
+
+    candidates.sort(key=lambda x: (-x["months_count"], -x["occurrences"], -x["amount"]))
+    return candidates[:20]
+
+
+@router.get("/api/subscriptions/detect-recurring")
+def get_detect_recurring_subscriptions(months_back: int = Query(6, ge=2, le=12)):
+    conn = get_db_connection()
+    try:
+        items = detect_recurring_candidates(conn, months_back=months_back)
+        return {"items": items, "count": len(items), "months_back": months_back}
+    finally:
+        conn.close()
 
 
 def confirm_subscription_renewal(

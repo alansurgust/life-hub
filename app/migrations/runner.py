@@ -1,0 +1,117 @@
+from __future__ import annotations
+
+import logging
+from typing import Any, Callable, List, Sequence, Tuple
+
+logger = logging.getLogger("life_hub.migrations")
+
+
+def ensure_migrations_table(conn: Any) -> None:
+    cur = conn.cursor()
+    cur.execute(
+        """
+        CREATE TABLE IF NOT EXISTS schema_migrations (
+            version TEXT PRIMARY KEY,
+            name TEXT NOT NULL,
+            applied_at DATETIME DEFAULT CURRENT_TIMESTAMP
+        )
+        """
+    )
+
+
+def get_applied_migrations(conn: Any) -> List[str]:
+    ensure_migrations_table(conn)
+    cur = conn.cursor()
+    rows = cur.execute("SELECT version FROM schema_migrations ORDER BY version ASC").fetchall()
+    return [str(r[0]) for r in rows]
+
+
+def _safe_add_column(cur: Any, table: str, column: str, ddl_type: str) -> None:
+    try:
+        cols = [str(r[1]) for r in cur.execute(f"PRAGMA table_info({table})").fetchall()]
+    except Exception:
+        cols = []
+    if cols and column in cols:
+        return
+    try:
+        cur.execute(f"ALTER TABLE {table} ADD COLUMN {column} {ddl_type}")
+    except Exception:
+        pass
+
+
+def _m0011_v3_0_core(conn: Any) -> None:
+    """Apply Sprint v3.0 columns, composite indexes, and default accounts idempotently."""
+    cur = conn.cursor()
+
+    column_upgrades: Sequence[Tuple[str, str, str]] = (
+        ("transactions", "receipt_url", "TEXT DEFAULT ''"),
+        ("hust_courses", "qt_weight", "INTEGER DEFAULT 30"),
+        ("hust_courses", "ck_weight", "INTEGER DEFAULT 70"),
+        ("english_vocab", "sm2_interval", "INTEGER DEFAULT 1"),
+        ("english_vocab", "sm2_ease", "REAL DEFAULT 2.5"),
+        ("english_vocab", "sm2_reps", "INTEGER DEFAULT 0"),
+        ("english_vocab", "sm2_next_review", "TEXT DEFAULT ''"),
+        ("health_metrics", "water_ml", "INTEGER DEFAULT 0"),
+        ("health_metrics", "weight_kg", "REAL DEFAULT 0"),
+    )
+    for table, col, ddl_type in column_upgrades:
+        _safe_add_column(cur, table, col, ddl_type)
+
+    composite_indexes: Sequence[str] = (
+        "CREATE INDEX IF NOT EXISTS idx_tx_date_type_cat ON transactions(date, type, category)",
+        "CREATE INDEX IF NOT EXISTS idx_loc_date_tst ON location_points(date, tst)",
+        "CREATE INDEX IF NOT EXISTS idx_todos_status_due ON todos(status, due_date)",
+        "CREATE INDEX IF NOT EXISTS idx_habit_logs_hid_date ON habit_logs(habit_id, date)",
+    )
+    for idx_sql in composite_indexes:
+        try:
+            cur.execute(idx_sql)
+        except Exception:
+            pass
+
+    # Seed default accounts only when accounts table is empty
+    try:
+        row = cur.execute("SELECT COUNT(*) FROM accounts").fetchone()
+        count = int(row[0]) if row else 0
+        if count == 0:
+            defaults = (
+                ("MB Bank", "bank", "VND", 0.0, 1),
+                ("Tiền mặt", "cash", "VND", 0.0, 0),
+                ("Thẻ / Ví", "wallet", "VND", 0.0, 0),
+            )
+            for name, acc_type, currency, bal, is_def in defaults:
+                cur.execute(
+                    """
+                    INSERT OR IGNORE INTO accounts (name, type, currency, balance, is_default)
+                    VALUES (?, ?, ?, ?, ?)
+                    """,
+                    (name, acc_type, currency, bal, is_def),
+                )
+    except Exception:
+        pass
+
+
+MIGRATIONS: List[Tuple[str, str, Callable[[Any], None]]] = [
+    ("2026-12-20-v11", "v3.0 core schema, composite indexes, and accounts", _m0011_v3_0_core),
+]
+
+
+def run_migrations(conn: Any) -> List[str]:
+    """Execute any unapplied versioned migrations in order and return newly applied versions."""
+    ensure_migrations_table(conn)
+    applied = set(get_applied_migrations(conn))
+    newly_applied: List[str] = []
+    cur = conn.cursor()
+
+    for version, name, fn in MIGRATIONS:
+        if version in applied:
+            continue
+        fn(conn)
+        cur.execute(
+            "INSERT OR IGNORE INTO schema_migrations (version, name) VALUES (?, ?)",
+            (version, name),
+        )
+        newly_applied.append(version)
+        logger.info("Applied migration %s: %s", version, name)
+
+    return newly_applied

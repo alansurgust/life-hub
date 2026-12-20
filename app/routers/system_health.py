@@ -265,6 +265,59 @@ def compute_system_health(conn: Any = None) -> Dict[str, Any]:
         except Exception:
             pass
 
+        # Proactive system alerts (delegates to maintenance.compute_system_alerts if available)
+        alerts: List[Dict[str, Any]] = []
+        try:
+            from app import maintenance as _maint_mod
+            alerts_fn = getattr(_maint_mod, "compute_system_alerts", None)
+            if callable(alerts_fn):
+                res_alerts = alerts_fn(conn)
+                if isinstance(res_alerts, list):
+                    alerts = res_alerts
+        except Exception:
+            alerts = []
+        if not alerts:
+            # Local safe fallback checks for stale webhooks (>48h) and recent AI error spikes
+            if owntracks.get("ok") and owntracks.get("age_minutes") is not None and float(owntracks["age_minutes"]) > 48 * 60:
+                alerts.append({
+                    "kind": "stale_owntracks",
+                    "code": "stale_owntracks",
+                    "level": "warning",
+                    "severity": "warning",
+                    "source": "owntracks",
+                    "message": f"OwnTracks GPS chưa cập nhật {round(float(owntracks['age_minutes']) / 60.0, 1)}h",
+                })
+            if apple_health.get("ok") and apple_health.get("days_ago") is not None and int(apple_health["days_ago"]) >= 2:
+                alerts.append({
+                    "kind": "stale_health",
+                    "code": "health_stale",
+                    "level": "warning",
+                    "severity": "warning",
+                    "source": "health",
+                    "message": f"Health Sync đã trễ {apple_health['days_ago']} ngày",
+                })
+            try:
+                err_row = _safe_fetchone(
+                    conn,
+                    "SELECT COUNT(*) FROM ai_usage_logs WHERE success = 0 AND created_at >= datetime('now', '-6 hours')",
+                )
+                if err_row and int(err_row[0] or 0) >= 3:
+                    alerts.append({
+                        "kind": "ai_error_spike",
+                        "code": "ai_error_spike",
+                        "level": "warning",
+                        "severity": "warning",
+                        "source": "ai",
+                        "message": f"Phát hiện {int(err_row[0])} lỗi AI trong 6 giờ qua",
+                    })
+            except Exception:
+                pass
+        else:
+            for al in alerts:
+                if isinstance(al, dict):
+                    al.setdefault("kind", al.get("code") or al.get("source") or "alert")
+                    al.setdefault("severity", al.get("level") or "warning")
+
         return {
             "status": "ok",
             "backend": db_info.get("backend", "sqlite"),
@@ -282,6 +335,7 @@ def compute_system_health(conn: Any = None) -> Dict[str, Any]:
             "telegram": telegram,
             "row_counts": row_counts,
             "ai_usage": ai_usage,
+            "alerts": alerts,
             "worker_heartbeats": get_worker_heartbeats(),
         }
     finally:

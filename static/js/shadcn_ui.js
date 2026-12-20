@@ -590,19 +590,78 @@
     });
   }
 
+  window.isReducedMotionPreferred = function () {
+    return typeof window.matchMedia === 'function' && window.matchMedia('(prefers-reduced-motion: reduce)').matches;
+  };
+
+  function _closeTopmostDialogOnEscape() {
+    if (_cmdState.open) {
+      window.closeCommandPalette();
+      return true;
+    }
+    const more = document.getElementById('mobileMoreNavSheet');
+    if (more && !more.classList.contains('hidden')) {
+      window.closeMobileMoreSheet();
+      return true;
+    }
+    const insp = document.getElementById('txInspectorModal');
+    if (insp) {
+      if (typeof window.closeTransactionInspector === 'function') window.closeTransactionInspector();
+      else insp.remove();
+      return true;
+    }
+    const dialogs = Array.from(document.querySelectorAll('[role="dialog"][aria-modal="true"]:not(.hidden)'))
+      .filter((el) => el.id !== 'pinLockOverlay');
+    const topDialog = dialogs[dialogs.length - 1];
+    if (topDialog) {
+      if (typeof window.closeAppModal === 'function') window.closeAppModal(topDialog.id);
+      else {
+        topDialog.classList.remove('modal-visible');
+        topDialog.classList.add('hidden');
+      }
+      return true;
+    }
+    return false;
+  }
+
+  function _handleShortcutUrlParams() {
+    try {
+      const sp = new URLSearchParams(window.location.search || '');
+      const tab = sp.get('tab');
+      const sub = sp.get('sub');
+      const action = sp.get('action');
+      const drawer = sp.get('drawer');
+      if (tab) {
+        setTimeout(() => {
+          _safeSwitchTab(tab, sub ? { subPlanner: sub } : undefined);
+          if (action === 'add' && tab === 'finance' && typeof window.openAddTransactionModal === 'function') {
+            setTimeout(() => window.openAddTransactionModal(), 120);
+          }
+        }, 120);
+      }
+      if (drawer === 'ai' && typeof window.toggleAiChatDrawer === 'function') {
+        setTimeout(() => window.toggleAiChatDrawer(true), 160);
+      }
+    } catch (_) {}
+  }
+
   document.addEventListener('keydown', (e) => {
     if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 'k') {
       e.preventDefault();
       if (_cmdState.open) window.closeCommandPalette();
       else window.openCommandPalette();
     } else if (e.key === 'Escape') {
-      window.closeMobileMoreSheet();
+      _closeTopmostDialogOnEscape();
     }
   });
 
   document.addEventListener('DOMContentLoaded', () => {
     applyShadcnChartDefaults();
     _syncPlatformShortcutHint();
+    _handleShortcutUrlParams();
+    if (window.isReducedMotionPreferred()) {
+      document.documentElement.classList.add('reduced-motion');
+    }
     if (typeof window.switchLifeTab === 'function' && !window.switchLifeTab.__lhMoreWrapped) {
       const origSwitch = window.switchLifeTab;
       const wrapped = function (tabName) {

@@ -249,9 +249,115 @@ async def _sync_google_calendar_to_turso_impl(months: Optional[List[str]] = None
 
         await asyncio.to_thread(_mark_pushed)
 
-    # 2. Pull Google Calendar events in 5-day parallel windows per month (bypasses Apps Script 25-event cap)
+    # 2. Pull Google Calendar events using gcal_sync_token when available, falling back to 5-day windows on 410/empty token
     synced_count = 0
     errors: List[str] = []
+
+    def _load_sync_token() -> str:
+        conn = get_db_connection()
+        try:
+            row = conn.execute("SELECT value FROM settings WHERE key = 'gcal_sync_token'").fetchone()
+            return str(row["value"] or "").strip() if row else ""
+        except Exception:
+            return ""
+        finally:
+            conn.close()
+
+    def _save_sync_token(tok: str) -> None:
+        conn = get_db_connection()
+        try:
+            conn.execute(
+                "INSERT INTO settings (key, value) VALUES ('gcal_sync_token', ?) ON CONFLICT(key) DO UPDATE SET value = excluded.value",
+                (tok,),
+            )
+            conn.commit()
+        except Exception:
+            pass
+        finally:
+            conn.close()
+
+    sync_token = await asyncio.to_thread(_load_sync_token)
+    if sync_token:
+        inc_res = await _call_gworkspace({"action": "calendar_list", "syncToken": sync_token})
+        err_str = str((inc_res or {}).get("error") or "") if isinstance(inc_res, dict) else ""
+        status_code = int((inc_res or {}).get("status_code") or 0) if isinstance(inc_res, dict) else 0
+        if status_code == 410 or "410" in err_str or "syncToken" in err_str.lower() or "full sync" in err_str.lower():
+            sync_token = ""
+            await asyncio.to_thread(_save_sync_token, "")
+        elif isinstance(inc_res, dict) and inc_res.get("ok"):
+            next_tok = str(inc_res.get("nextSyncToken") or inc_res.get("syncToken") or "").strip()
+            inc_events = inc_res.get("events") or []
+            deleted_gids = [str(x).strip() for x in (inc_res.get("deleted_ids") or []) if str(x).strip()]
+            inc_stmts: List[tuple] = []
+            for ev in inc_events:
+                gid = str(ev.get("id") or "").strip()
+                if not gid:
+                    continue
+                if str(ev.get("status") or "").lower() == "cancelled":
+                    deleted_gids.append(gid)
+                    continue
+                st = str(ev.get("start") or "").strip()
+                en = str(ev.get("end") or "").strip()
+                date_part = st[:10]
+                if len(date_part) != 10:
+                    continue
+                row_id = f"gcal:{gid}||{st}"
+                all_day = 1 if ev.get("all_day") else 0
+                st_time = "00:00" if all_day else (st[11:16] if len(st) >= 16 and "T" in st else "00:00")
+                en_time = "23:59" if all_day else (en[11:16] if len(en) >= 16 and "T" in en else "23:59")
+                inc_stmts.append((
+                    """
+                    INSERT INTO calendar_events (
+                        id, google_event_id, date, start_time, end_time, all_day,
+                        title, location, description, synced_to_google, updated_at
+                    ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, 1, CURRENT_TIMESTAMP)
+                    ON CONFLICT(id) DO UPDATE SET
+                        google_event_id = excluded.google_event_id,
+                        date = excluded.date,
+                        start_time = excluded.start_time,
+                        end_time = excluded.end_time,
+                        all_day = excluded.all_day,
+                        title = excluded.title,
+                        location = excluded.location,
+                        description = excluded.description,
+                        synced_to_google = 1,
+                        updated_at = CURRENT_TIMESTAMP
+                    """,
+                    (
+                        row_id, gid, date_part, st_time, en_time, all_day,
+                        str(ev.get("title") or "Event"),
+                        str(ev.get("location") or "").strip(),
+                        str(ev.get("description") or "").strip(),
+                    ),
+                ))
+                synced_count += 1
+            for dgid in deleted_gids:
+                inc_stmts.append(("DELETE FROM calendar_events WHERE google_event_id = ?", (dgid,)))
+
+            def _apply_incremental() -> None:
+                if not inc_stmts:
+                    return
+                conn = get_db_connection()
+                try:
+                    from app.core.sync_helpers import exec_chunked_batch
+                    exec_chunked_batch(conn, inc_stmts, chunk_size=75)
+                finally:
+                    conn.close()
+
+            await asyncio.to_thread(_apply_incremental)
+            if next_tok:
+                await asyncio.to_thread(_save_sync_token, next_tok)
+            now_str = _get_vn_now().strftime("%H:%M %d/%m/%Y")
+            await asyncio.to_thread(lambda: _save_last_sync_value(now_str))
+            return {
+                "ok": True,
+                "synced_count": synced_count,
+                "pushed_count": pushed_count,
+                "incremental": True,
+                "last_sync": now_str,
+                "error": "",
+            }
+
     for m_iso in months:
         try:
             y_s, m_s = m_iso.split("-")
@@ -369,20 +475,14 @@ async def _sync_google_calendar_to_turso_impl(months: Optional[List[str]] = None
         if month_ok:
             _mark_month_synced(m_iso)
 
+        for res in results:
+            if isinstance(res, dict):
+                cand_tok = str(res.get("nextSyncToken") or res.get("syncToken") or "").strip()
+                if cand_tok:
+                    await asyncio.to_thread(_save_sync_token, cand_tok)
+
     now_str = _get_vn_now().strftime("%H:%M %d/%m/%Y")
-
-    def _save_last_sync() -> None:
-        conn = get_db_connection()
-        try:
-            conn.execute(
-                "INSERT INTO settings (key, value) VALUES ('last_gcal_sync', ?) ON CONFLICT(key) DO UPDATE SET value = excluded.value",
-                (now_str,),
-            )
-            conn.commit()
-        finally:
-            conn.close()
-
-    await asyncio.to_thread(_save_last_sync)
+    await asyncio.to_thread(lambda: _save_last_sync_value(now_str))
 
     return {
         "ok": len(errors) == 0,
@@ -391,6 +491,18 @@ async def _sync_google_calendar_to_turso_impl(months: Optional[List[str]] = None
         "last_sync": now_str,
         "error": "; ".join(errors),
     }
+
+
+def _save_last_sync_value(now_str: str) -> None:
+    conn = get_db_connection()
+    try:
+        conn.execute(
+            "INSERT INTO settings (key, value) VALUES ('last_gcal_sync', ?) ON CONFLICT(key) DO UPDATE SET value = excluded.value",
+            (now_str,),
+        )
+        conn.commit()
+    finally:
+        conn.close()
 
 
 async def sync_google_calendar_upcoming(days: int = 3) -> Dict[str, Any]:

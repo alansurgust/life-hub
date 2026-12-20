@@ -1436,3 +1436,54 @@ def get_commute_copilot():
         return get_commute_copilot_summary(conn)
     finally:
         conn.close()
+
+
+@router.get("/api/commute/analytics")
+def get_commute_analytics(days: int = Query(90, ge=7, le=365)):
+    """Return average commute duration by weekday and hour slot across completed sessions."""
+    since_iso = (_now_vn().date() - datetime.timedelta(days=days)).isoformat()
+    conn = get_db_connection()
+    try:
+        rows = [
+            dict(r)
+            for r in conn.execute(
+                "SELECT date, direction, total_duration_min, bus_duration_min, walk_duration_min, jam_minutes, day_of_week, hour_slot "
+                "FROM commute_sessions WHERE status = 'completed' AND date >= ? ORDER BY date ASC",
+                (since_iso,),
+            ).fetchall()
+        ]
+    finally:
+        conn.close()
+
+    weekday_names = ["Mon", "Tue", "Wed", "Thu", "Fri", "Sat", "Sun"]
+    by_weekday: Dict[int, List[Dict[str, Any]]] = {}
+    by_hour: Dict[str, List[Dict[str, Any]]] = {}
+    for r in rows:
+        dow = int(r.get("day_of_week") or 0)
+        slot = str(r.get("hour_slot") or "").strip() or "00:00"
+        by_weekday.setdefault(dow, []).append(r)
+        by_hour.setdefault(slot, []).append(r)
+
+    def _agg_bucket(items: List[Dict[str, Any]]) -> Dict[str, Any]:
+        n = len(items)
+        return {
+            "count": n,
+            "avg_total_min": round(sum(float(x.get("total_duration_min") or 0) for x in items) / n, 1) if n else 0.0,
+            "avg_bus_min": round(sum(float(x.get("bus_duration_min") or 0) for x in items) / n, 1) if n else 0.0,
+            "avg_jam_min": round(sum(float(x.get("jam_minutes") or 0) for x in items) / n, 1) if n else 0.0,
+        }
+
+    weekday_stats = [
+        {"day_of_week": dow, "label": weekday_names[dow % 7], **_agg_bucket(by_weekday[dow])}
+        for dow in sorted(by_weekday.keys())
+    ]
+    hour_stats = [
+        {"hour_slot": slot, **_agg_bucket(by_hour[slot])}
+        for slot in sorted(by_hour.keys())
+    ]
+    return {
+        "days": days,
+        "total_trips": len(rows),
+        "by_weekday": weekday_stats,
+        "by_hour": hour_stats,
+    }

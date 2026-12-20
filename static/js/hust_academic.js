@@ -677,6 +677,8 @@ function openEditHustCourse(courseId) {
   document.getElementById('hustEditCourseHeader').textContent = `${c.code} — ${c.name} (${c.credits} TC)`;
   document.getElementById('hustEditStatus').value = c.status || 'planned';
   document.getElementById('hustEditSemester').value = c.semester || '';
+  const qtWEl = document.getElementById('hustEditQtWeight');
+  if (qtWEl) qtWEl.value = c.qt_weight !== null && c.qt_weight !== undefined ? c.qt_weight : 30;
   document.getElementById('hustEditQt').value = c.qt_score !== null && c.qt_score !== undefined ? c.qt_score : '';
   document.getElementById('hustEditExam').value = c.exam_score !== null && c.exam_score !== undefined ? c.exam_score : '';
   document.getElementById('hustEditLetter').value = c.letter_grade || '';
@@ -695,6 +697,8 @@ async function submitEditHustCourse(e) {
   const id = document.getElementById('hustEditCourseId').value;
   const qtRaw = document.getElementById('hustEditQt').value.trim();
   const examRaw = document.getElementById('hustEditExam').value.trim();
+  const qtWEl = document.getElementById('hustEditQtWeight');
+  const qtW = qtWEl && qtWEl.value !== '' ? Math.max(0, Math.min(100, parseInt(qtWEl.value, 10) || 30)) : undefined;
   const payload = {
     status: document.getElementById('hustEditStatus').value,
     semester: document.getElementById('hustEditSemester').value.trim(),
@@ -703,6 +707,10 @@ async function submitEditHustCourse(e) {
     letter_grade: document.getElementById('hustEditLetter').value.trim().toUpperCase(),
     schedule_info: document.getElementById('hustEditSchedule').value.trim(),
   };
+  if (qtW !== undefined) {
+    payload.qt_weight = qtW;
+    payload.ck_weight = 100 - qtW;
+  }
   try {
     const res = await fetch(`/api/hust/courses/${id}`, {
       method: 'PUT',

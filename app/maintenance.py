@@ -3,7 +3,7 @@ from __future__ import annotations
 import datetime
 import logging
 import time
-from typing import Any, Dict, Optional
+from typing import Any, Dict, List, Optional
 
 from app.database import get_db_connection
 
@@ -99,3 +99,131 @@ def prune_old_records(
         "pruned": pruned,
         "total_pruned": total_pruned,
     }
+
+
+def _parse_iso_dt(raw: Any) -> Optional[datetime.datetime]:
+    text = (str(raw or "")).strip()
+    if not text:
+        return None
+    normalized = text.replace("Z", "+00:00")
+    for candidate in (normalized, normalized.replace(" ", "T")):
+        try:
+            dt = datetime.datetime.fromisoformat(candidate)
+            if dt.tzinfo is None:
+                dt = dt.replace(tzinfo=VN_TZ)
+            return dt.astimezone(datetime.timezone.utc)
+        except Exception:
+            continue
+    for fmt in ("%Y-%m-%d %H:%M:%S", "%Y-%m-%d"):
+        try:
+            dt = datetime.datetime.strptime(text[:19], fmt)
+            return dt.replace(tzinfo=VN_TZ).astimezone(datetime.timezone.utc)
+        except Exception:
+            continue
+    return None
+
+
+def compute_system_alerts(
+    conn: Optional[Any] = None,
+    stale_hours: int = 48,
+) -> List[Dict[str, Any]]:
+    """
+    Compute operational alerts for stale SePay/Health webhooks (>stale_hours)
+    and recent AI error spikes. Safe on minimal schemas.
+    """
+    owns_conn = conn is None
+    db = conn if conn is not None else get_db_connection()
+    alerts: List[Dict[str, Any]] = []
+    now_utc = datetime.datetime.now(datetime.timezone.utc)
+    threshold_hours = max(1, int(stale_hours or 48))
+
+    try:
+        cur = db.cursor()
+
+        # 1. Stale SePay webhook / sync (>48h when configured)
+        try:
+            cfg_rows = cur.execute(
+                "SELECT key, value FROM settings WHERE key IN ('sepay_api_token', 'sepay_webhook_api_key', 'sepay_last_sync')"
+            ).fetchall()
+            cfg = {str(r[0]): str(r[1] or "").strip() for r in cfg_rows}
+            sepay_configured = bool(cfg.get("sepay_api_token") or cfg.get("sepay_webhook_api_key"))
+            if sepay_configured:
+                last_dt = _parse_iso_dt(cfg.get("sepay_last_sync"))
+                if last_dt is None:
+                    alerts.append({
+                        "level": "warning",
+                        "code": "sepay_stale",
+                        "source": "sepay",
+                        "message": "SePay configured but no recent sync timestamp recorded.",
+                        "age_hours": None,
+                    })
+                else:
+                    age_h = (now_utc - last_dt).total_seconds() / 3600.0
+                    if age_h > threshold_hours:
+                        alerts.append({
+                            "level": "warning",
+                            "code": "sepay_stale",
+                            "source": "sepay",
+                            "message": f"SePay sync/webhook has been stale for {age_h:.1f}h (>{threshold_hours}h).",
+                            "age_hours": round(age_h, 1),
+                        })
+        except Exception:
+            pass
+
+        # 2. Stale Health webhook (>48h when health data exists)
+        try:
+            h_row = cur.execute(
+                "SELECT MAX(updated_at), MAX(date), COUNT(*) FROM health_metrics"
+            ).fetchone()
+            h_count = int(h_row[2]) if h_row and h_row[2] is not None else 0
+            if h_count > 0:
+                last_h_dt = _parse_iso_dt(h_row[0]) or _parse_iso_dt(h_row[1])
+                if last_h_dt is not None:
+                    age_h = (now_utc - last_h_dt).total_seconds() / 3600.0
+                    if age_h > threshold_hours:
+                        alerts.append({
+                            "level": "warning",
+                            "code": "health_stale",
+                            "source": "health",
+                            "message": f"Health sync has not updated in {age_h:.1f}h (>{threshold_hours}h).",
+                            "age_hours": round(age_h, 1),
+                        })
+        except Exception:
+            pass
+
+        # 3. Recent AI error spike (last 24h)
+        try:
+            cutoff_24h = (now_utc - datetime.timedelta(hours=24)).strftime("%Y-%m-%d %H:%M:%S")
+            ai_row = cur.execute(
+                """
+                SELECT
+                    COUNT(*),
+                    SUM(CASE WHEN COALESCE(success, 1) = 0 THEN 1 ELSE 0 END)
+                FROM ai_usage_logs
+                WHERE created_at >= ?
+                """,
+                (cutoff_24h,),
+            ).fetchone()
+            total_calls = int(ai_row[0] or 0) if ai_row else 0
+            failed_calls = int(ai_row[1] or 0) if ai_row else 0
+            error_rate = (failed_calls / total_calls) if total_calls > 0 else 0.0
+            if failed_calls >= 3 or (total_calls >= 5 and error_rate >= 0.30):
+                alerts.append({
+                    "level": "error" if failed_calls >= 5 else "warning",
+                    "code": "ai_error_spike",
+                    "source": "ai",
+                    "message": f"AI error spike in last 24h: {failed_calls}/{total_calls} calls failed.",
+                    "failed_calls": failed_calls,
+                    "total_calls": total_calls,
+                    "error_rate": round(error_rate, 3),
+                })
+        except Exception:
+            pass
+    finally:
+        if owns_conn:
+            try:
+                db.close()
+            except Exception:
+                pass
+
+    return alerts

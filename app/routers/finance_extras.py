@@ -1,5 +1,7 @@
 import calendar
+import csv
 import datetime
+import html
 import io
 import math
 import re
@@ -8,7 +10,7 @@ from typing import Any, Dict, List, Optional
 import openpyxl
 from openpyxl.styles import Alignment, Font, PatternFill
 from fastapi import APIRouter, HTTPException, Query
-from fastapi.responses import StreamingResponse
+from fastapi.responses import HTMLResponse, StreamingResponse
 from pydantic import BaseModel
 
 from app.database import DEFAULT_CATEGORIES, get_db_connection
@@ -508,3 +510,113 @@ def get_finance_compare(
         "by_category": categories_out,
         "top_merchants": top_merchants,
     }
+
+
+@router.get("/api/finance/export-report")
+def export_finance_report(
+    month: Optional[str] = Query(None),
+    format: str = Query("csv"),
+):
+    """Export monthly or full financial report in formula-safe CSV or printable HTML format."""
+    month_iso = (month or "").strip() or _get_vn_today().strftime("%Y-%m")
+    all_months = month_iso == "all"
+    if not all_months and not re.match(r"^\d{4}-(0[1-9]|1[0-2])$", month_iso):
+        raise HTTPException(status_code=400, detail="Invalid month format, expected YYYY-MM or 'all'")
+    fmt = (format or "csv").strip().lower()
+    if fmt not in ("csv", "html"):
+        raise HTTPException(status_code=400, detail="Invalid format; expected csv or html")
+
+    conn = get_db_connection()
+    try:
+        if all_months:
+            txs = [dict(r) for r in conn.execute("SELECT * FROM transactions ORDER BY date DESC, id DESC").fetchall()]
+            budget_month = _get_vn_today().strftime("%Y-%m")
+        else:
+            txs = [
+                dict(r)
+                for r in conn.execute("SELECT * FROM transactions WHERE month = ? ORDER BY date DESC, id DESC", (month_iso,)).fetchall()
+            ]
+            budget_month = month_iso
+        budgets = compute_budgets_for_month(conn, budget_month)
+    finally:
+        conn.close()
+
+    inc = sum(_safe_finite(float(t.get("amount") or 0)) for t in txs if t.get("type") == "income" and t.get("category") != "Refund / Excluded")
+    ref = sum(_safe_finite(float(t.get("amount") or 0)) for t in txs if t.get("type") == "income" and t.get("category") == "Refund / Excluded")
+    raw_exp = sum(_safe_finite(float(t.get("amount") or 0)) for t in txs if t.get("type") == "expense")
+    exp = max(0.0, raw_exp - ref)
+    net = inc + ref - raw_exp
+    safe_month = re.sub(r"[^0-9A-Za-z_-]", "", month_iso) or "export"
+
+    if fmt == "csv":
+        s_buf = io.StringIO()
+        writer = csv.writer(s_buf)
+        writer.writerow(["Date", "Type", "Category", "Amount_VND", "Description", "Note", "Ref_No"])
+        for t in txs:
+            writer.writerow([
+                _safe_excel_cell(str(t.get("date") or "")),
+                _safe_excel_cell(str(t.get("type") or "")),
+                _safe_excel_cell(str(t.get("category") or "")),
+                round(_safe_finite(float(t.get("amount") or 0))),
+                _safe_excel_cell(str(t.get("description") or "")),
+                _safe_excel_cell(str(t.get("note") or "")),
+                _safe_excel_cell(str(t.get("ref_no") or "")),
+            ])
+        csv_bytes = ("\ufeff" + s_buf.getvalue()).encode("utf-8")
+        return StreamingResponse(
+            io.BytesIO(csv_bytes),
+            media_type="text/csv; charset=utf-8",
+            headers={"Content-Disposition": f'attachment; filename="lifehub_report_{safe_month}.csv"'},
+        )
+
+    rows_html = "\n".join(
+        f"<tr><td>{html.escape(str(t.get('date') or ''))}</td>"
+        f"<td>{html.escape(str(t.get('type') or ''))}</td>"
+        f"<td>{html.escape(str(t.get('category') or ''))}</td>"
+        f"<td style='text-align:right'>{round(_safe_finite(float(t.get('amount') or 0))):,} đ</td>"
+        f"<td>{html.escape(str(t.get('description') or ''))}</td></tr>"
+        for t in txs[:500]
+    )
+    budget_html = "\n".join(
+        f"<tr><td>{html.escape(str(b['category']))}</td>"
+        f"<td style='text-align:right'>{b['spent']:,} đ</td>"
+        f"<td style='text-align:right'>{b['monthly_limit']:,} đ</td>"
+        f"<td style='text-align:right'>{b['pct']}%</td></tr>"
+        for b in budgets if b["monthly_limit"] > 0
+    )
+    html_doc = f"""<!doctype html>
+<html lang="vi">
+<head>
+<meta charset="utf-8" />
+<title>Life Hub Finance Report - {html.escape(month_iso)}</title>
+<style>
+  body {{ font-family: -apple-system, BlinkMacSystemFont, 'Segoe UI', sans-serif; color: #1c1917; max-width: 920px; margin: 32px auto; padding: 0 20px; }}
+  h1, h2 {{ margin: 0 0 12px; }}
+  .summary {{ display: grid; grid-template-columns: repeat(4, 1fr); gap: 12px; margin: 16px 0 24px; }}
+  .card {{ border: 1px solid #e7e5e4; border-radius: 10px; padding: 12px; background: #fafaf9; }}
+  .lbl {{ font-size: 12px; color: #78716c; }}
+  .val {{ font-size: 18px; font-weight: 700; margin-top: 4px; font-variant-numeric: tabular-nums; }}
+  table {{ width: 100%; border-collapse: collapse; margin-bottom: 24px; font-size: 13px; }}
+  th, td {{ border-bottom: 1px solid #e7e5e4; padding: 8px 6px; text-align: left; }}
+  th {{ background: #f5f5f4; font-weight: 600; }}
+  @media print {{ body {{ margin: 0; }} .no-print {{ display: none; }} }}
+</style>
+</head>
+<body>
+  <div style="display:flex;justify-content:space-between;align-items:center;">
+    <h1>Báo cáo Tài chính Life Hub ({html.escape(month_iso)})</h1>
+    <button class="no-print" onclick="window.print()">In / Lưu PDF</button>
+  </div>
+  <div class="summary">
+    <div class="card"><div class="lbl">Thu nhập</div><div class="val">{round(inc):,} đ</div></div>
+    <div class="card"><div class="lbl">Chi tiêu ròng</div><div class="val">{round(exp):,} đ</div></div>
+    <div class="card"><div class="lbl">Hoàn tiền</div><div class="val">{round(ref):,} đ</div></div>
+    <div class="card"><div class="lbl">Cân đối</div><div class="val">{round(net):,} đ</div></div>
+  </div>
+  <h2>Ngân sách ({html.escape(budget_month)})</h2>
+  <table><thead><tr><th>Danh mục</th><th style="text-align:right">Đã chi</th><th style="text-align:right">Hạn mức</th><th style="text-align:right">Tiến độ</th></tr></thead><tbody>{budget_html}</tbody></table>
+  <h2>Giao dịch ({len(txs)})</h2>
+  <table><thead><tr><th>Ngày</th><th>Loại</th><th>Danh mục</th><th style="text-align:right">Số tiền</th><th>Mô tả</th></tr></thead><tbody>{rows_html}</tbody></table>
+</body>
+</html>"""
+    return HTMLResponse(content=html_doc)

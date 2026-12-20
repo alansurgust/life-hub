@@ -793,10 +793,16 @@ async function checkPinAuth() {
     }
     document.documentElement.classList.remove('pin-prelocked');
     window.__appPinLocked = false;
+    if (typeof window.loadFinanceAccountsAndGoals === 'function') {
+      window.loadFinanceAccountsAndGoals();
+    }
     return true;
   } catch (e) {
     document.documentElement.classList.remove('pin-prelocked');
     window.__appPinLocked = false;
+    if (typeof window.loadFinanceAccountsAndGoals === 'function') {
+      window.loadFinanceAccountsAndGoals();
+    }
     return true;
   }
 }
@@ -1329,6 +1335,9 @@ async function loadOverview() {
       }
     }
 
+    if (typeof window.loadFinanceAccountsAndGoals === 'function') {
+      window.loadFinanceAccountsAndGoals();
+    }
     return true;
   } catch (err) {
     console.error('Failed to load overview', err);
@@ -2045,6 +2054,15 @@ function openTransactionInspector(transId) {
           <label class="block font-semibold text-[#6F7C6B] mb-1">Note</label>
           <input id="txInspectorNoteInput" type="text" value="${escapeHtml(t.note || '')}" placeholder="Add a note..." class="w-full rounded-xl bg-[#FFF0E9] border border-[#BABDB2] px-3 py-2 text-xs text-[#352116] outline-none focus:border-[#3E5247]">
         </div>
+        <div class="flex items-center justify-between gap-2 pt-1">
+          <div class="min-w-0 truncate text-[11px] text-[#6F7C6B]">
+            ${t.receipt_url ? `<a href="${escapeHtml(t.receipt_url)}" target="_blank" rel="noopener noreferrer" class="font-semibold text-[#3E5247] underline">View Receipt ↗</a>` : '<span>No receipt attached</span>'}
+          </div>
+          <label class="px-2.5 py-1 rounded-lg bg-[#F4F3EF] hover:bg-[#EAE8E2] text-[#352116] text-[11px] font-semibold cursor-pointer shrink-0">
+            <span>Attach Receipt</span>
+            <input id="txInspectorReceiptInput" type="file" accept="image/*,.pdf" class="hidden">
+          </label>
+        </div>
       </div>
       <div class="flex flex-wrap items-center justify-between gap-2 pt-2 border-t border-[#BABDB2]/40">
         <div class="flex items-center gap-2">
@@ -2057,6 +2075,26 @@ function openTransactionInspector(transId) {
   `;
   document.body.appendChild(overlay);
   if (window.lucide) lucide.createIcons({ root: overlay });
+
+  const receiptInput = document.getElementById('txInspectorReceiptInput');
+  if (receiptInput) {
+    receiptInput.onchange = async () => {
+      const f = receiptInput.files && receiptInput.files[0];
+      if (!f) return;
+      const fd = new FormData();
+      fd.append('file', f);
+      try {
+        const upRes = await fetch(`/api/transactions/${t.id}/receipt`, { method: 'POST', body: fd });
+        const upData = await upRes.json().catch(() => ({}));
+        if (!upRes.ok) throw new Error(upData.detail || `HTTP ${upRes.status}`);
+        showToast('Receipt attached', 'success');
+        closeTransactionInspector();
+        await loadTransactions();
+      } catch (err) {
+        showToast(err.message || 'Receipt upload failed', 'error');
+      }
+    };
+  }
 
   const saveBtn = document.getElementById('txInspectorSaveBtn');
   if (saveBtn) {
@@ -2598,3 +2636,60 @@ async function saveSettings() {
     showToast(err.message, 'error');
   }
 }
+
+window.exportFinanceReport = function (fmt = 'csv') {
+  const m = state.selectedMonth || 'all';
+  const format = fmt === 'html' ? 'html' : 'csv';
+  window.open(`/api/finance/export-report?month=${encodeURIComponent(m)}&format=${format}`, '_blank', 'noopener');
+};
+
+window.loadFinanceAccountsAndGoals = async function () {
+  const kpiWrap = document.getElementById('financeBalanceKpiWrap');
+  if (!kpiWrap || !kpiWrap.parentElement) return;
+
+  let host = document.getElementById('financeAccountsGoalsHost');
+  if (!host) {
+    host = document.createElement('div');
+    host.id = 'financeAccountsGoalsHost';
+    host.className = 'flex flex-col lg:flex-row lg:items-center lg:justify-between gap-3 bg-[#FFF9F6] rounded-2xl border border-[#BABDB2]/70 px-4 py-3 text-xs';
+    kpiWrap.insertAdjacentElement('afterend', host);
+  }
+
+  try {
+    const [accRes, goalRes] = await Promise.allSettled([
+      fetch('/api/accounts'),
+      fetch('/api/savings-goals'),
+    ]);
+    const accData = (accRes.status === 'fulfilled' && accRes.value.ok) ? await accRes.value.json().catch(() => ({})) : {};
+    const goalData = (goalRes.status === 'fulfilled' && goalRes.value.ok) ? await goalRes.value.json().catch(() => ({})) : {};
+    const accounts = Array.isArray(accData.accounts || accData.items) ? (accData.accounts || accData.items) : [];
+    const goals = Array.isArray(goalData.goals || goalData.items) ? (goalData.goals || goalData.items) : [];
+
+    const accHtml = accounts.length
+      ? accounts.slice(0, 4).map((a) => `<span class="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-xl bg-[#F4F3EF] border border-[#BABDB2]/50 font-semibold text-[#352116] tabular-nums"><span>${escapeHtml(a.name || 'Account')}</span><span class="text-[#526F5D]">${formatCurrency(a.balance || 0)}</span></span>`).join('')
+      : '<span class="text-[#6F7C6B]">Accounts synced</span>';
+
+    const goalsHtml = goals.length
+      ? goals.slice(0, 2).map((g) => {
+          const cur = Number(g.current_amount || 0);
+          const tgt = Math.max(1, Number(g.target_amount || 1));
+          const pct = Math.min(100, Math.round((cur / tgt) * 100));
+          return `<span class="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-xl bg-[#EEF1ED] text-[#3E5247] font-semibold tabular-nums"><span>${escapeHtml(g.title || g.name || 'Goal')}</span><span>${pct}%</span></span>`;
+        }).join('')
+      : '';
+
+    host.innerHTML = `
+      <div class="flex flex-wrap items-center gap-2 min-w-0">
+        <span class="text-[11px] font-semibold uppercase tracking-wider text-[#6F7C6B]">Wallets</span>
+        ${accHtml}
+        ${goalsHtml}
+      </div>
+      <div class="flex items-center gap-1.5 shrink-0">
+        <button type="button" id="financeExportCsvBtn" onclick="exportFinanceReport('csv')" class="px-2.5 py-1 rounded-xl bg-[#F4F3EF] hover:bg-[#EAE8E2] text-[#352116] font-semibold cursor-pointer">Export CSV</button>
+        <button type="button" id="financeExportHtmlBtn" onclick="exportFinanceReport('html')" class="px-2.5 py-1 rounded-xl bg-[#F4F3EF] hover:bg-[#EAE8E2] text-[#352116] font-semibold cursor-pointer">Report</button>
+      </div>
+    `;
+  } catch (_) {
+    // Keep silent if backend is initializing
+  }
+};

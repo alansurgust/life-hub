@@ -1,13 +1,88 @@
+import asyncio
 import base64
 import sqlite3
+import threading
 import time
-from typing import Any, Iterable, List, Optional, Sequence, Tuple
+from typing import Any, Dict, Iterable, List, Optional, Sequence, Tuple
 import httpx
 
 _SHARED_HTTP_CLIENT = httpx.Client(
     timeout=30.0,
     limits=httpx.Limits(max_keepalive_connections=20, max_connections=50),
 )
+
+
+class _CircuitBreaker:
+    """Thread-safe circuit breaker guarding Turso HTTP pipeline requests."""
+
+    def __init__(self, failure_threshold: int = 5, cooldown_sec: float = 30.0):
+        self.failure_threshold = max(1, int(failure_threshold))
+        self.cooldown_sec = max(1.0, float(cooldown_sec))
+        self._lock = threading.Lock()
+        self._consecutive_failures = 0
+        self._opened_at: Optional[float] = None
+        self._half_open_in_flight = False
+
+    def allow_request(self) -> bool:
+        now = time.monotonic()
+        with self._lock:
+            if self._opened_at is None:
+                return True
+            if (now - self._opened_at) >= self.cooldown_sec:
+                if not self._half_open_in_flight:
+                    self._half_open_in_flight = True
+                    return True
+                return False
+            return False
+
+    def record_success(self) -> None:
+        with self._lock:
+            self._consecutive_failures = 0
+            self._opened_at = None
+            self._half_open_in_flight = False
+
+    def record_failure(self) -> None:
+        now = time.monotonic()
+        with self._lock:
+            self._consecutive_failures += 1
+            self._half_open_in_flight = False
+            if self._consecutive_failures >= self.failure_threshold or self._opened_at is not None:
+                self._opened_at = now
+
+    def state(self) -> Dict[str, Any]:
+        now = time.monotonic()
+        with self._lock:
+            if self._opened_at is None:
+                status = "closed"
+                retry_after = 0.0
+            else:
+                elapsed = now - self._opened_at
+                if elapsed >= self.cooldown_sec:
+                    status = "half_open"
+                    retry_after = 0.0
+                else:
+                    status = "open"
+                    retry_after = round(self.cooldown_sec - elapsed, 2)
+            return {
+                "state": status,
+                "consecutive_failures": self._consecutive_failures,
+                "failure_threshold": self.failure_threshold,
+                "cooldown_sec": self.cooldown_sec,
+                "retry_after_sec": retry_after,
+            }
+
+    def reset(self) -> None:
+        with self._lock:
+            self._consecutive_failures = 0
+            self._opened_at = None
+            self._half_open_in_flight = False
+
+
+_TURSO_CIRCUIT_BREAKER = _CircuitBreaker(failure_threshold=5, cooldown_sec=30.0)
+
+
+def get_turso_circuit_state() -> Dict[str, Any]:
+    return _TURSO_CIRCUIT_BREAKER.state()
 
 
 def _to_pipeline_url(db_url: str) -> str:
@@ -199,6 +274,9 @@ class TursoConnection:
         self.row_factory = None
 
     def _send_pipeline(self, requests_list: List[dict], allow_retry: Optional[bool] = None) -> List[dict]:
+        if not _TURSO_CIRCUIT_BREAKER.allow_request():
+            raise sqlite3.OperationalError("Turso circuit breaker open (cooldown active)")
+
         payload = {"requests": list(requests_list) + [{"type": "close"}]}
         can_retry = _is_safe_retry_pipeline(requests_list) if allow_retry is None else bool(allow_retry)
         max_retries = 2 if can_retry else 0
@@ -211,14 +289,65 @@ class TursoConnection:
                 if attempt < max_retries:
                     time.sleep(0.2 * (2 ** attempt))
                     continue
+                _TURSO_CIRCUIT_BREAKER.record_failure()
                 raise
             if resp.status_code in (502, 503, 504) and attempt < max_retries:
                 time.sleep(0.2 * (2 ** attempt))
                 continue
+            if resp.status_code >= 500:
+                _TURSO_CIRCUIT_BREAKER.record_failure()
+                raise sqlite3.OperationalError(f"Turso HTTP {resp.status_code}: {resp.text[:300]}")
             if resp.status_code >= 400:
                 raise sqlite3.OperationalError(f"Turso HTTP {resp.status_code}: {resp.text[:300]}")
+            _TURSO_CIRCUIT_BREAKER.record_success()
             data = resp.json()
             return data.get("results") or []
+        _TURSO_CIRCUIT_BREAKER.record_failure()
+        if last_exc is not None:
+            raise last_exc
+        return []
+
+    async def execute_pipeline_async(
+        self,
+        requests_list: List[dict],
+        allow_retry: Optional[bool] = None,
+    ) -> List[dict]:
+        """Non-blocking Hrana pipeline request with shared circuit breaker and backoff."""
+        if not _TURSO_CIRCUIT_BREAKER.allow_request():
+            raise sqlite3.OperationalError("Turso circuit breaker open (cooldown active)")
+
+        payload = {"requests": list(requests_list) + [{"type": "close"}]}
+        can_retry = _is_safe_retry_pipeline(requests_list) if allow_retry is None else bool(allow_retry)
+        max_retries = 2 if can_retry else 0
+        last_exc: Optional[Exception] = None
+
+        async with httpx.AsyncClient(
+            timeout=30.0,
+            limits=httpx.Limits(max_keepalive_connections=10, max_connections=20),
+        ) as client:
+            for attempt in range(max_retries + 1):
+                try:
+                    resp = await client.post(self._pipeline_url, headers=self._headers, json=payload)
+                except (httpx.TimeoutException, httpx.ConnectError, httpx.RemoteProtocolError, httpx.ReadError) as exc:
+                    last_exc = exc
+                    if attempt < max_retries:
+                        await asyncio.sleep(0.2 * (2 ** attempt))
+                        continue
+                    _TURSO_CIRCUIT_BREAKER.record_failure()
+                    raise
+                if resp.status_code in (502, 503, 504) and attempt < max_retries:
+                    await asyncio.sleep(0.2 * (2 ** attempt))
+                    continue
+                if resp.status_code >= 500:
+                    _TURSO_CIRCUIT_BREAKER.record_failure()
+                    raise sqlite3.OperationalError(f"Turso HTTP {resp.status_code}: {resp.text[:300]}")
+                if resp.status_code >= 400:
+                    raise sqlite3.OperationalError(f"Turso HTTP {resp.status_code}: {resp.text[:300]}")
+                _TURSO_CIRCUIT_BREAKER.record_success()
+                data = resp.json()
+                return data.get("results") or []
+
+        _TURSO_CIRCUIT_BREAKER.record_failure()
         if last_exc is not None:
             raise last_exc
         return []

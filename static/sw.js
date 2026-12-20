@@ -1,9 +1,24 @@
-const SW_VERSION = 'lifehub-v2.106.1';
+const SW_VERSION = 'lifehub-v3.0.0';
 const VENDOR_CACHE = `lifehub-vendor-${SW_VERSION}`;
+const SHELL_CACHE = `lifehub-shell-${SW_VERSION}`;
 const VENDOR_PREFIX = '/static/vendor/';
+const SHELL_ASSETS = [
+  '/',
+  '/static/css/style.css?v=3.0.0',
+  '/static/js/offline_sync.js?v=3.0.0',
+  '/static/manifest.json',
+];
 
 self.addEventListener('install', (event) => {
-  self.skipWaiting();
+  event.waitUntil(
+    caches.open(SHELL_CACHE).then((cache) => cache.addAll(SHELL_ASSETS).catch(() => {})).then(() => self.skipWaiting())
+  );
+});
+
+self.addEventListener('message', (event) => {
+  if (event && event.data && event.data.type === 'SKIP_WAITING') {
+    self.skipWaiting();
+  }
 });
 
 self.addEventListener('activate', (event) => {
@@ -13,15 +28,24 @@ self.addEventListener('activate', (event) => {
       .then((keys) =>
         Promise.all(
           keys
-            .filter((k) => k.startsWith('lifehub-') && k !== VENDOR_CACHE)
+            .filter((k) => k.startsWith('lifehub-') && k !== VENDOR_CACHE && k !== SHELL_CACHE)
             .map((k) => caches.delete(k))
         )
       )
       .then(() => self.clients.claim())
+      .then(() =>
+        self.clients.matchAll({ type: 'window', includeUncontrolled: true }).then((clients) => {
+          clients.forEach((c) => {
+            try {
+              c.postMessage({ type: 'SW_UPDATED', version: SW_VERSION });
+            } catch (_) {}
+          });
+        })
+      )
   );
 });
 
-// Cache-First for /static/vendor/ assets; direct network pass-through for APIs & WebSockets.
+// Cache-First for /static/vendor/ assets; Stale-While-Revalidate for shell; direct network pass-through for APIs & WebSockets.
 self.addEventListener('fetch', (event) => {
   if (event.request.method !== 'GET') return;
 
@@ -51,9 +75,13 @@ self.addEventListener('fetch', (event) => {
     event.respondWith(
       fetch(event.request).catch(
         () =>
-          new Response(
-            '<!doctype html><html><body style="font-family:-apple-system,sans-serif;padding:32px;text-align:center;"><h3>Offline</h3><p>Cannot reach Life Hub OS right now. Please reconnect and reload.</p></body></html>',
-            { status: 503, headers: { 'Content-Type': 'text/html; charset=utf-8' } }
+          caches.match('/').then(
+            (cached) =>
+              cached ||
+              new Response(
+                '<!doctype html><html><body style="font-family:-apple-system,sans-serif;padding:32px;text-align:center;"><h3>Offline</h3><p>Cannot reach Life Hub OS right now. Queued edits will sync automatically when back online.</p></body></html>',
+                { status: 503, headers: { 'Content-Type': 'text/html; charset=utf-8' } }
+              )
           )
       )
     );

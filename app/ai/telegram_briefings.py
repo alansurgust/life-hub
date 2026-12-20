@@ -396,10 +396,21 @@ async def build_morning_briefing() -> str:
 
             # Overdue backlog hint (#33)
             try:
-                from app.ai.ai_tools import find_overdue_backlog_todos
+                from app.ai.ai_tools import (
+                    find_overdue_backlog_todos,
+                    query_health_anomalies_and_prs,
+                    query_vocab_due,
+                )
                 bl = find_overdue_backlog_todos(conn, days=7)
                 if bl.get("stale_count"):
                     out_lines.append(f"\n⏳ Việc tồn đọng >=7 ngày ({bl['stale_count']}): gõ /triage để xử lý nhanh.")
+                v_due = query_vocab_due(conn, limit=5)
+                if v_due.get("due_count", 0) > 0:
+                    out_lines.append(f"\n📚 Từ vựng cần ôn SM-2 hôm nay: {v_due['due_count']} từ — gõ /sm2 để ôn nhanh.")
+                h_anom = query_health_anomalies_and_prs(conn)
+                if h_anom.get("anomalies"):
+                    first_a = h_anom["anomalies"][0]
+                    out_lines.append(f"\n🩺 Cảnh báo sức khỏe: {first_a.get('message', '')} (gõ /anomalies xem thêm)")
             except Exception:
                 pass
         finally:
@@ -1645,6 +1656,111 @@ async def check_and_send_smart_alight_reminders() -> int:
 
         await asyncio.to_thread(_mark_alight)
     return len(sent_ids)
+
+
+async def check_and_send_system_alerts(cooldown_sec: float = 21600.0) -> int:
+    """
+    Checks stale SePay/Health webhooks (>48h), ledger balance drift, and AI error spikes,
+    sending a single cooldown-gated Telegram digest alert (#49).
+    """
+    token = _get_bot_token()
+    allowed = [str(c) for c in sorted(_get_allowed_chat_ids())]
+    if not token or not allowed:
+        return 0
+
+    import time as _time_mod
+    now_e = _time_mod.time()
+
+    def _collect_alerts() -> List[str]:
+        conn = get_db_connection()
+        try:
+            r_cd = conn.execute("SELECT value FROM settings WHERE key = 'tg_last_system_alert_ts'").fetchone()
+            if r_cd and r_cd["value"]:
+                try:
+                    last_ts = float(r_cd["value"])
+                    if (now_e - last_ts) < cooldown_sec:
+                        return []
+                except Exception:
+                    pass
+
+            alerts: List[str] = []
+            try:
+                from app import maintenance as _maint_mod
+                fn_sa = getattr(_maint_mod, "compute_system_alerts", None)
+                if callable(fn_sa):
+                    res_a = fn_sa(conn)
+                    raw_list = res_a.get("alerts") if isinstance(res_a, dict) else (res_a if isinstance(res_a, list) else [])
+                    for item in raw_list:
+                        if isinstance(item, dict) and item.get("message"):
+                            alerts.append(str(item["message"]))
+                        elif isinstance(item, str) and item.strip():
+                            alerts.append(item.strip())
+            except Exception:
+                pass
+
+            if not alerts:
+                # Safe local checks (48h webhook staleness + AI error spike + balance drift)
+                try:
+                    h_row = conn.execute("SELECT MAX(updated_at) AS last_h FROM health_metrics").fetchone()
+                    if h_row and h_row["last_h"]:
+                        dt_h = datetime.datetime.fromisoformat(str(h_row["last_h"]).replace("Z", "+00:00"))
+                        if dt_h.tzinfo is None:
+                            dt_h = dt_h.replace(tzinfo=datetime.timezone.utc)
+                        age_h = (datetime.datetime.now(datetime.timezone.utc) - dt_h).total_seconds()
+                        if age_h > 48 * 3600:
+                            alerts.append(f"Health sync đã dừng >{int(age_h // 3600)}h (cập nhật cuối: {str(h_row['last_h'])[:16]}).")
+                except Exception:
+                    pass
+                try:
+                    err_row = conn.execute(
+                        "SELECT COUNT(*) FROM ai_usage_logs WHERE success = 0 AND created_at >= datetime('now', '-24 hours')"
+                    ).fetchone()
+                    err_cnt = int(err_row[0] or 0) if err_row else 0
+                    if err_cnt >= 5:
+                        alerts.append(f"OpenRouter/AI ghi nhận {err_cnt} lỗi trong 24h gần nhất.")
+                except Exception:
+                    pass
+
+            try:
+                from app.ai.ai_tools import detect_balance_drift_and_refund_pairs
+                aud = detect_balance_drift_and_refund_pairs(conn, _get_vn_today().isoformat())
+                ba = aud.get("balance_audit") or {}
+                if ba.get("has_drift"):
+                    alerts.append(
+                        f"Lệch số dư SePay {int(ba.get('diff', 0)):+,} VND (gõ /audit để xem chi tiết)."
+                    )
+            except Exception:
+                pass
+
+            return alerts[:5]
+        finally:
+            conn.close()
+
+    alert_msgs = await asyncio.to_thread(_collect_alerts)
+    if not alert_msgs:
+        return 0
+
+    body = "🚨 Cảnh báo hệ thống Life Hub OS:\n" + "\n".join(f"• {a}" for a in alert_msgs)
+    sent = 0
+    for cid in allowed:
+        if cid.lstrip("-").isdigit() and await send_logged_telegram_message(cid, body, "[SystemAlert]"):
+            sent += 1
+
+    if sent > 0:
+        def _save_cd() -> None:
+            conn = get_db_connection()
+            try:
+                conn.execute(
+                    "INSERT INTO settings (key, value) VALUES ('tg_last_system_alert_ts', ?) "
+                    "ON CONFLICT(key) DO UPDATE SET value = excluded.value",
+                    (str(now_e),),
+                )
+                conn.commit()
+            finally:
+                conn.close()
+
+        await asyncio.to_thread(_save_cd)
+    return sent
 
 
 from app.ai.telegram_bot import (  # noqa: E402, F401

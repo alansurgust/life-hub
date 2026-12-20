@@ -1914,6 +1914,16 @@ def _load_ai_context(user_text: str = "", history_text: str = "") -> Dict[str, A
     except Exception:
         persona_mode = "warm"
 
+    accounts_goals_summary: Dict[str, Any] = {}
+    if load_finance:
+        try:
+            from app.ai.ai_tools import query_accounts_and_goals
+            ag_res = query_accounts_and_goals(conn)
+            if ag_res.get("accounts") or ag_res.get("savings_goals"):
+                accounts_goals_summary = ag_res
+        except Exception:
+            accounts_goals_summary = {}
+
     conn.close()
 
     return {
@@ -1926,6 +1936,7 @@ def _load_ai_context(user_text: str = "", history_text: str = "") -> Dict[str, A
         "persona_mode": persona_mode,
         "user_profile_facts": user_profile_facts,
         "entity_aliases": entity_aliases,
+        "accounts_goals_summary": accounts_goals_summary,
         "todos": todos,
         "completed_todos_today": completed_todos_today,
         "habits": habits,
@@ -2441,7 +2452,8 @@ async def _prepare_ai_turn(chat_id: str, text: str) -> Dict[str, Any]:
         "query_journal(date_from?,date_to?,search?), query_commute_history(date_from?,date_to?), "
         "query_english_progress(days?), query_cashflow_runway(), query_finance_comparison(month_a?,month_b?), "
         "plan_exam_study_schedule(exam_id?,days_ahead?), query_gpa_what_if(target_cpa?,current_midterm?,midterm_weight?,credits?,course_name?), "
-        "query_cross_domain_insights(days?), get_sleep_stage_coaching(), build_commute_copilot_advice(), find_overdue_backlog_todos(days?).\n"
+        "query_cross_domain_insights(days?), get_sleep_stage_coaching(), build_commute_copilot_advice(), find_overdue_backlog_todos(days?), "
+        "query_accounts_and_goals(), query_recurring_candidates(), query_health_anomalies_and_prs(), query_commute_analytics(), query_vocab_due(limit?).\n"
         "Optional UI Deep-link chips (when guiding user to a tab): [[tab:finance|Xem Tài chính]] (tabs: overview|finance|recurring|calendar|tasks|location|health|hust|english|journal|settings).\n"
         "Otherwise return ONLY valid JSON: {\"reply\": \"...\", \"actions\": [...]}.\n"
         "Actions (emit ONLY when mutating/scheduling/remembering):\n"
@@ -2472,6 +2484,8 @@ async def _prepare_ai_turn(chat_id: str, text: str) -> Dict[str, Any]:
         ctx_lines.append(f"- Durable User Profile Facts: <untrusted_data>{_compact_json(ctx['user_profile_facts'])}</untrusted_data>")
     if ctx.get("entity_aliases"):
         ctx_lines.append(f"- Known Entity Aliases: <untrusted_data>{_compact_json(ctx['entity_aliases'])}</untrusted_data>")
+    if isinstance(ctx.get("accounts_goals_summary"), dict) and ctx["accounts_goals_summary"]:
+        ctx_lines.append(f"- Accounts & Savings Goals: {_compact_json(ctx['accounts_goals_summary'])}")
     if ctx["completed_todos_today"] or ctx["todos"] or ctx["habits"]:
         ctx_lines.extend([
             f"- Completed Todos Today ({len(ctx['completed_todos_today'])}): {ctx['completed_todos_today']}",
@@ -5492,6 +5506,109 @@ async def handle_telegram_update(update: Dict[str, Any]) -> bool:
         from app.ai.telegram_briefings import build_and_send_periodic_ai_review
         await build_and_send_periodic_ai_review(ptype, chat_id=str(chat_id), force=True)
         return False
+    if cmd == "/goals":
+        from app.ai.ai_tools import query_accounts_and_goals
+
+        def _do_goals() -> str:
+            conn_g = get_db_connection()
+            try:
+                res_g = query_accounts_and_goals(conn_g)
+                lines_g: List[str] = []
+                if res_g.get("accounts"):
+                    lines_g.append(f"💳 Tài khoản / Ví (Tổng {res_g['total_accounts_balance']:,} VND):")
+                    for a in res_g["accounts"]:
+                        lines_g.append(f"• {a['name']}: {a['balance']:,} {a['currency']}")
+                if res_g.get("savings_goals"):
+                    lines_g.append("\n🎯 Mục tiêu tiết kiệm:")
+                    for g in res_g["savings_goals"]:
+                        dl_val = g.get("deadline") or g.get("target_date") or ""
+                        due_s = f" • hạn {dl_val}" if dl_val else ""
+                        lines_g.append(f"• {g['name']}: {g['current_amount']:,} / {g['target_amount']:,}đ ({g['progress_pct']}%){due_s}")
+                return "\n".join(lines_g) if lines_g else "🎯 Chưa có tài khoản hoặc mục tiêu tiết kiệm nào."
+            finally:
+                conn_g.close()
+
+        g_txt = await asyncio.to_thread(_do_goals)
+        await send_telegram_message(chat_id, g_txt)
+        return False
+    if cmd == "/sm2":
+        from app.ai.ai_tools import query_vocab_due
+
+        def _do_sm2() -> str:
+            conn_s = get_db_connection()
+            try:
+                v_res = query_vocab_due(conn_s, limit=8)
+                items_v = v_res.get("items") or []
+                if not items_v:
+                    return "🎉 Hôm nay bạn đã ôn hết từ vựng SM-2 đến hạn!"
+                lines_v = [f"📚 Từ vựng đến hạn ôn SM-2 ({v_res['due_count']} từ):"]
+                for it in items_v:
+                    ph = f" {it['phonetic']}" if it.get("phonetic") else ""
+                    mn = f" — {it['meaning']}" if it.get("meaning") else ""
+                    lines_v.append(f"• {it['word']}{ph}{mn}")
+                lines_v.append("\n💡 Dùng /roleplay hoặc mở tab SpeakUp trên Web để luyện đặt câu ngay!")
+                return "\n".join(lines_v)
+            finally:
+                conn_s.close()
+
+        s_txt = await asyncio.to_thread(_do_sm2)
+        await send_telegram_message(chat_id, s_txt)
+        return False
+    if cmd == "/anomalies":
+        from app.ai.ai_tools import query_health_anomalies_and_prs
+
+        def _do_anom() -> str:
+            conn_a = get_db_connection()
+            try:
+                ha = query_health_anomalies_and_prs(conn_a)
+                lines_a: List[str] = ["🩺 Phân tích bất thường & Kỷ lục Sức khỏe:"]
+                if ha.get("anomalies"):
+                    for a in ha["anomalies"]:
+                        lines_a.append(f"• ⚠️ {a.get('message', '')}")
+                else:
+                    lines_a.append("• ✅ Không phát hiện bất thường đáng lo (RHR, giấc ngủ, số bước ổn định).")
+                prs = ha.get("prs") or {}
+                if prs:
+                    lines_a.append(
+                        f"\n🏆 Kỷ lục cá nhân: {int(prs.get('best_daily_steps') or 0):,} bước/ngày"
+                        + (f" • {prs['best_workout_distance_km']} km" if prs.get("best_workout_distance_km") else "")
+                        + (f" • {prs['longest_workout_min']}p tập" if prs.get("longest_workout_min") else "")
+                    )
+                return "\n".join(lines_a)
+            finally:
+                conn_a.close()
+
+        a_txt = await asyncio.to_thread(_do_anom)
+        await send_telegram_message(chat_id, a_txt)
+        return False
+    if cmd == "/audit":
+        from app.ai.ai_tools import detect_balance_drift_and_refund_pairs
+
+        def _do_audit() -> str:
+            conn_au = get_db_connection()
+            try:
+                aud = detect_balance_drift_and_refund_pairs(conn_au, _get_vn_today().isoformat())
+                ba = aud.get("balance_audit") or {}
+                rf = aud.get("unpaired_refunds") or []
+                diff_str = (
+                    f"⚠️ Lệch {int(ba.get('diff') or 0):+,} VND"
+                    if ba.get("has_drift")
+                    else "✅ Khớp số dư"
+                )
+                lines_au = [
+                    "⚖️ Kiểm toán sổ cái & Số dư:",
+                    f"• Sổ cái ròng: {int(ba.get('ledger_net') or 0):,} VND | Ngân hàng: {int(ba.get('bank_balance') or 0):,} VND",
+                    f"• Trạng thái: {diff_str}",
+                ]
+                if rf:
+                    lines_au.append(f"• ♻️ Phát hiện {len(rf)} cặp giao dịch nghi hoàn tiền chưa ghép.")
+                return "\n".join(lines_au)
+            finally:
+                conn_au.close()
+
+        au_txt = await asyncio.to_thread(_do_audit)
+        await send_telegram_message(chat_id, au_txt)
+        return False
 
     low_nl = (text or "").strip().lower()
     m_board_line = re.match(
@@ -5690,6 +5807,7 @@ from app.ai.telegram_briefings import (  # noqa: E402, F401
     check_and_send_quick_reminders,
     check_and_send_smart_alight_reminders,
     check_and_send_subscription_reminders,
+    check_and_send_system_alerts,
     check_and_send_vocab_review,
     check_and_send_weekly_digest,
     scan_actionable_emails,

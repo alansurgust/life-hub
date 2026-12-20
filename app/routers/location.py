@@ -358,15 +358,105 @@ def _compute_day_from_points(
     }
 
 
-def compute_day_route_summary(conn, date_iso: str) -> Dict[str, Any]:
+def _filter_and_classify_points(points: List[Dict[str, Any]]) -> Tuple[List[Dict[str, Any]], List[Dict[str, Any]]]:
+    """Filter GPS outliers (>120 km/h jump or acc > 100m), collapse tight stationary drift, and classify segment modes."""
+    if not points:
+        return [], []
+    cleaned: List[Dict[str, Any]] = []
+    for pt in points:
+        acc = int(pt.get("acc") or 0)
+        if acc > 100:
+            continue
+        if cleaned:
+            prev = cleaned[-1]
+            dt = max(0, int(pt["tst"]) - int(prev["tst"]))
+            d = _haversine_m(float(prev["lat"]), float(prev["lon"]), float(pt["lat"]), float(pt["lon"]))
+            if dt > 0 and (d / dt) * 3.6 > 120.0:
+                continue
+            # Collapse stationary points (<10m within <120s with same place)
+            if d < 10.0 and dt < 120 and str(pt.get("place_name") or "") == str(prev.get("place_name") or ""):
+                continue
+        cleaned.append(pt)
+
+    segments: List[Dict[str, Any]] = []
+    for i in range(1, len(cleaned)):
+        p1, p2 = cleaned[i - 1], cleaned[i]
+        d = _haversine_m(float(p1["lat"]), float(p1["lon"]), float(p2["lat"]), float(p2["lon"]))
+        dt = max(1, int(p2["tst"]) - int(p1["tst"]))
+        speed_kmh = round((d / dt) * 3.6, 1)
+        vel = float(p2.get("vel") or 0)
+        eff_spd = max(speed_kmh, vel) if speed_kmh <= 120.0 else vel
+        if d < 25.0 and eff_spd < 2.0:
+            mode = "stationary"
+        elif eff_spd < 7.0:
+            mode = "walking"
+        elif eff_spd < 18.0:
+            mode = "bike"
+        elif eff_spd < 40.0:
+            mode = "bus"
+        else:
+            mode = "car"
+        if segments and segments[-1]["mode"] == mode and (int(p1["tst"]) - segments[-1]["_end_tst"]) <= 180:
+            seg = segments[-1]
+            seg["distance_m"] = round(seg["distance_m"] + d, 1)
+            seg["end_time"] = p2["time"]
+            seg["_end_tst"] = int(p2["tst"])
+            seg["duration_min"] = round(max(1, seg["_end_tst"] - seg["_start_tst"]) / 60.0, 1)
+        else:
+            segments.append({
+                "mode": mode,
+                "start_time": p1["time"],
+                "end_time": p2["time"],
+                "distance_m": round(d, 1),
+                "duration_min": round(max(1, dt) / 60.0, 1),
+                "_start_tst": int(p1["tst"]),
+                "_end_tst": int(p2["tst"]),
+            })
+    for seg in segments:
+        seg.pop("_start_tst", None)
+        seg.pop("_end_tst", None)
+    return cleaned, segments
+
+
+def compute_day_route_summary(conn, date_iso: str, snapped: bool = False) -> Dict[str, Any]:
     rows = conn.execute(
         "SELECT tst, date, time, lat, lon, acc, alt, vel, batt, tid, device, trigger, place_name "
         "FROM location_points WHERE date = ? ORDER BY tst ASC, id ASC",
         (date_iso,),
     ).fetchall()
-    points = [dict(r) for r in rows]
-    places = _ensure_default_places(conn) if points else []
-    return _compute_day_from_points(conn, date_iso, points, places, include_overnight=True)
+    raw_points = [dict(r) for r in rows]
+    places = _ensure_default_places(conn) if raw_points else []
+    points, segments = _filter_and_classify_points(raw_points)
+    summary = _compute_day_from_points(conn, date_iso, points, places, include_overnight=True)
+    summary["segments"] = segments
+    summary["raw_point_count"] = len(raw_points)
+    if snapped and len(points) >= 2:
+        # Optional lightweight OSRM road-snapping cache hook (bounded to 100 pts)
+        cache_key = (date_iso, len(points), int(points[-1]["tst"]))
+        snap_cached = cache_get(f"osrm_snap:{cache_key}")
+        if isinstance(snap_cached, list):
+            summary["snapped_polyline"] = snap_cached
+        else:
+            coords = ";".join(f"{float(p['lon']):.5f},{float(p['lat']):.5f}" for p in points[:100])
+            snapped_coords: List[List[float]] = []
+            try:
+                r = httpx.get(
+                    f"https://router.project-osrm.org/match/v1/driving/{coords}",
+                    params={"overview": "simplified", "geometries": "geojson"},
+                    timeout=3.5,
+                )
+                if r.status_code == 200:
+                    matchings = r.json().get("matchings") or []
+                    for m in matchings:
+                        geom = (m.get("geometry") or {}).get("coordinates") or []
+                        for lon_v, lat_v in geom:
+                            snapped_coords.append([round(float(lat_v), 6), round(float(lon_v), 6)])
+            except Exception:
+                snapped_coords = []
+            if snapped_coords:
+                cache_set(f"osrm_snap:{cache_key}", snapped_coords, ttl_sec=600.0)
+            summary["snapped_polyline"] = snapped_coords
+    return summary
 
 
 class SavedPlaceCreate(BaseModel):
@@ -491,11 +581,25 @@ async def owntracks_webhook(request: Request):
 
 
 @router.get("/api/location/day")
-def get_location_day(date: Optional[str] = Query(None)):
+def get_location_day(date: Optional[str] = Query(None), snapped: int = Query(0, ge=0, le=1)):
     date_iso = (date or "").strip()[:10] or _get_vn_today().isoformat()
     conn = get_db_connection()
     try:
-        return compute_day_route_summary(conn, date_iso)
+        return compute_day_route_summary(conn, date_iso, snapped=bool(snapped))
+    finally:
+        conn.close()
+
+
+@router.get("/api/location/day/{date_str}")
+def get_location_day_by_path(date_str: str, snapped: int = Query(0, ge=0, le=1)):
+    date_iso = (date_str or "").strip()[:10]
+    try:
+        datetime.date.fromisoformat(date_iso)
+    except Exception:
+        raise HTTPException(status_code=400, detail="Valid date (YYYY-MM-DD) required")
+    conn = get_db_connection()
+    try:
+        return compute_day_route_summary(conn, date_iso, snapped=bool(snapped))
     finally:
         conn.close()
 
@@ -557,6 +661,32 @@ def get_location_setup():
         "auth_header": "X-OwnTracks-Secret",
         "secret": secret,
         "places": places,
+    }
+
+
+@router.get("/api/location/owntracks-config")
+def get_owntracks_config_download(include_secret: bool = Query(False)):
+    """Return downloadable .otrc OwnTracks JSON profile (secret omitted unless explicitly requested)."""
+    base_url = os.environ.get("PUBLIC_BASE_URL", "https://surgust.io.vn").strip().rstrip("/")
+    env_sec = os.environ.get("OWNTRACKS_SECRET", "").strip()
+    secret_val = get_or_create_owntracks_secret() if include_secret else ("<SET_X_OWNTRACKS_SECRET>" if not env_sec else "<CONFIGURED_IN_ENV>")
+    otrc_cfg = {
+        "_type": "configuration",
+        "mode": 3,
+        "url": f"{base_url}/api/webhook/location",
+        "username": "lifehub",
+        "password": secret_val,
+        "deviceId": "iphone",
+        "tid": "LH",
+        "locatorInterval": 60,
+        "locatorDisplacement": 100,
+        "monitoring": 1,
+        "auth": True,
+        "_note": "Set header X-OwnTracks-Secret or HTTP Basic password to your Life Hub OWNTRACKS_SECRET.",
+    }
+    return {
+        "filename": "lifehub_owntracks.otrc",
+        "config": otrc_cfg,
     }
 
 

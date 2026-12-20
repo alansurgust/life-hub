@@ -106,6 +106,31 @@
            </div>`
         : '';
 
+      const alerts = Array.isArray(data.alerts) ? data.alerts : [];
+      const alertsHtml = alerts.length
+        ? `<div class="space-y-1.5 pt-2">${alerts
+            .map((a) => {
+              const lvl = String((a && a.level) || 'warning').toLowerCase();
+              const isErr = lvl === 'error' || lvl === 'critical';
+              const tone = isErr
+                ? 'bg-[#FCEEED] text-[#C25E3A] border-[#F2C6C2]'
+                : 'bg-[#FCF5E6] text-[#9E5B13] border-[#E7C68E]';
+              const msg = typeof a === 'string' ? a : (a.message || a.title || JSON.stringify(a));
+              return `<div class="px-2.5 py-1.5 rounded-xl border text-[11px] font-medium ${tone}">${escapeHtml(msg)}</div>`;
+            })
+            .join('')}</div>`
+        : '';
+
+      const previewDiffHtml = `
+        <div class="pt-2 mt-2 border-t border-[#BABDB2]/40 space-y-2">
+          <div class="flex items-center justify-between gap-2">
+            <span class="text-[11px] font-semibold text-[#6F7C6B]">Cloud Backup Diff</span>
+            <button type="button" id="sysPreviewDiffBtn" onclick="window.previewBackupDiff && window.previewBackupDiff()" class="px-2.5 py-1 rounded-lg bg-[#F4F3EF] hover:bg-[#EAE8E2] text-[#352116] text-[10px] font-semibold cursor-pointer">Preview Diff</button>
+          </div>
+          <div id="sysBackupDiffBox" class="hidden text-[10px] text-[#6F7C6B] bg-[#FFF9F6] border border-[#BABDB2]/50 rounded-xl p-2 space-y-1 tabular-nums"></div>
+        </div>
+      `;
+
       panel.innerHTML = `
         <div class="apple-inset-group grid grid-cols-2 gap-1.5 text-[11px]">
           <div class="apple-inset-row flex items-center justify-between gap-1 px-2.5 py-1.5 rounded-xl bg-[#FFF9F6] border border-[#BABDB2]/50">
@@ -133,11 +158,41 @@
             ${badgeHtml(tgSecOn ? 'Protected' : 'Open', tgSecOn)}
           </div>
         </div>
+        ${alertsHtml}
         ${aiUsageHtml}
         ${countsHtml}
+        ${previewDiffHtml}
       `;
     } catch (err) {
       panel.innerHTML = '<div class="text-[11px] text-[#C25E3A]">Connection error while checking system health.</div>';
+    }
+  };
+
+  window.previewBackupDiff = async function () {
+    const box = document.getElementById('sysBackupDiffBox');
+    if (!box) return;
+    box.classList.remove('hidden');
+    box.textContent = 'Checking local vs cloud backup...';
+    try {
+      const res = await fetch('/api/backup/preview-diff');
+      if (!res.ok) throw new Error(`HTTP ${res.status}`);
+      const d = await res.json();
+      const diffs = d.diffs || d.local_counts || d.tables || d.diff || d.changes || {};
+      const entries = Object.entries(diffs);
+      if (!entries.length) {
+        box.textContent = d.summary || 'In sync — no pending differences.';
+        return;
+      }
+      box.innerHTML = entries
+        .map(([k, v]) => {
+          const desc = typeof v === 'object'
+            ? `local ${v.local ?? '?'} / cloud ${v.remote !== undefined && v.remote >= 0 ? v.remote : 'offline'} (Δ ${v.delta ?? 0})`
+            : String(v);
+          return `<div class="flex items-center justify-between gap-2"><span class="font-mono font-semibold text-[#352116]">${escapeHtml(k)}</span><span>${escapeHtml(desc)}</span></div>`;
+        })
+        .join('');
+    } catch (e) {
+      box.textContent = `Diff unavailable: ${e.message}`;
     }
   };
 

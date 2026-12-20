@@ -44,6 +44,16 @@ _timer_lock = threading.Lock()
 _last_gist_save_ok: Optional[bool] = None
 _last_gist_error: str = ""
 _last_gist_payload_hash: str = ""
+_last_gist_save_ts: float = 0.0
+TURSO_GIST_COLD_COOLDOWN_SEC: float = 900.0  # >=15m cold backup throttle when Turso is active
+
+
+def _is_turso_active() -> bool:
+    try:
+        from app.database import is_turso_enabled
+        return bool(is_turso_enabled())
+    except Exception:
+        return False
 
 
 def get_gist_id() -> str:
@@ -52,11 +62,16 @@ def get_gist_id() -> str:
 
 def get_gist_status() -> dict:
     gist_id = get_gist_id()
+    cooldown_remaining = 0.0
+    if _is_turso_active() and _last_gist_save_ts > 0:
+        cooldown_remaining = max(0.0, TURSO_GIST_COLD_COOLDOWN_SEC - (time.monotonic() - _last_gist_save_ts))
     return {
         "configured": bool(get_token() and gist_id),
         "gist_id": gist_id,
         "last_save_ok": _last_gist_save_ok,
         "last_error": _last_gist_error,
+        "turso_cold_cooldown_sec": TURSO_GIST_COLD_COOLDOWN_SEC,
+        "cooldown_remaining_sec": round(cooldown_remaining, 1),
     }
 
 def get_token() -> str:
@@ -184,8 +199,8 @@ def _compute_payload_hash(data_dict: dict) -> str:
     return hashlib.sha256(raw.encode("utf-8")).hexdigest()
 
 
-def save_data_to_gist_sync(data_dict: dict, _from_timer_gen: Optional[int] = None) -> bool:
-    global _last_gist_save_ok, _last_gist_error, _push_timer, _schedule_gen, _last_gist_payload_hash
+def save_data_to_gist_sync(data_dict: dict, _from_timer_gen: Optional[int] = None, force: bool = False) -> bool:
+    global _last_gist_save_ok, _last_gist_error, _push_timer, _schedule_gen, _last_gist_payload_hash, _last_gist_save_ts
     with _timer_lock:
         if _from_timer_gen is None:
             _schedule_gen += 1
@@ -213,9 +228,19 @@ def save_data_to_gist_sync(data_dict: dict, _from_timer_gen: Optional[int] = Non
             _last_gist_error = "missing_token" if not token else "missing_gist_id"
             return False
 
+        if not force and _is_turso_active() and _last_gist_save_ts > 0:
+            elapsed = time.monotonic() - _last_gist_save_ts
+            if elapsed < TURSO_GIST_COLD_COOLDOWN_SEC:
+                logger.debug(
+                    "[Gist-Storage] Throttled cold Gist backup (Turso active, %.0fs/%.0fs elapsed).",
+                    elapsed,
+                    TURSO_GIST_COLD_COOLDOWN_SEC,
+                )
+                return True
+
         try:
             payload_hash = _compute_payload_hash(data_dict)
-            if _last_gist_save_ok is True and payload_hash == _last_gist_payload_hash:
+            if not force and _last_gist_save_ok is True and payload_hash == _last_gist_payload_hash:
                 logger.debug("[Gist-Storage] Skipping Gist PATCH (unchanged payload hash).")
                 return True
 
@@ -234,6 +259,7 @@ def save_data_to_gist_sync(data_dict: dict, _from_timer_gen: Optional[int] = Non
                 _last_gist_save_ok = True
                 _last_gist_error = ""
                 _last_gist_payload_hash = payload_hash
+                _last_gist_save_ts = time.monotonic()
                 logger.info("[Gist-Storage] Successfully backed up state to GitHub Gist!")
                 return True
             else:
@@ -260,13 +286,19 @@ def cancel_gist_backup() -> None:
             _push_timer = None
 
 
-def schedule_gist_backup(export_fn, delay_sec: float = 2.0):
+def schedule_gist_backup(export_fn, delay_sec: float = 2.0, force: bool = False):
     """Debounced background backup to Gist that works from ANY thread (sync FastAPI threadpool, async loop, or background task)."""
     token = get_token()
     gist_id = get_gist_id()
     if not token or not gist_id:
         logger.debug("[Gist-Storage] Cannot schedule backup: token or GIST_ID missing.")
         return
+
+    if not force and _is_turso_active() and _last_gist_save_ts > 0:
+        elapsed = time.monotonic() - _last_gist_save_ts
+        if elapsed < TURSO_GIST_COLD_COOLDOWN_SEC:
+            logger.debug("[Gist-Storage] Skipping scheduled cold backup during Turso cooldown (%.0fs elapsed).", elapsed)
+            return
 
     global _push_timer, _schedule_gen
     with _timer_lock:
@@ -285,7 +317,7 @@ def schedule_gist_backup(export_fn, delay_sec: float = 2.0):
                         return
                 logger.info("[Gist-Storage] Executing background Gist backup...")
                 data = export_fn()
-                success = save_data_to_gist_sync(data, _from_timer_gen=my_gen)
+                success = save_data_to_gist_sync(data, _from_timer_gen=my_gen, force=force)
                 if success:
                     logger.info("⚡ [Gist-Storage] Gist backup completed successfully!")
             except Exception as e:

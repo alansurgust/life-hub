@@ -1946,7 +1946,10 @@ function renderTodoList() {
                 <span>${escapeHtml(displayTodoCategory(t.category))}</span>
                 <span class="text-[#BABDB2]">·</span>
                 <span class="${isOverdue ? 'text-[#C25E3A] font-semibold' : ''}">${dateTxt}${isOverdue ? ' (Overdue)' : ''}</span>
+                <span class="text-[#BABDB2]">·</span>
+                <button type="button" onclick="toggleTodoSubtasks(${t.id})" class="font-semibold text-[#3E5247] hover:underline cursor-pointer">Subtasks</button>
               </div>
+              <div id="todoSubtasks_${t.id}" class="hidden mt-2 pt-2 border-t border-[#BABDB2]/40 space-y-1.5 text-xs"></div>
             </div>
           </div>
 
@@ -3767,6 +3770,16 @@ function _initSubscriptionsCalmUI() {
   if (firstBtn && firstBtn.parentElement && !firstBtn.parentElement.dataset.subSegInit) {
     firstBtn.parentElement.dataset.subSegInit = '1';
     firstBtn.parentElement.className = 'apple-segmented inline-flex flex-wrap items-center gap-1 p-1 rounded-xl bg-[#F2E4DC] border border-[#BABDB2]/70';
+    if (!document.getElementById('subDetectRecurringBtn')) {
+      const wrap = firstBtn.parentElement.parentElement;
+      const btn = document.createElement('button');
+      btn.type = 'button';
+      btn.id = 'subDetectRecurringBtn';
+      btn.className = 'px-3 py-1.5 rounded-xl bg-[#EEF1ED] hover:bg-[#DDE5DB] text-[#3E5247] text-xs font-semibold cursor-pointer';
+      btn.textContent = 'Detect Recurring';
+      btn.onclick = () => window.detectRecurringSubscriptions();
+      if (wrap) wrap.appendChild(btn);
+    }
   }
 }
 
@@ -4075,3 +4088,196 @@ async function deleteSubscription(id) {
     showToast(err.message, 'error');
   }
 }
+
+window.detectRecurringSubscriptions = async function () {
+  const grid = document.getElementById('subscriptionsGrid');
+  if (!grid) return;
+  let host = document.getElementById('subRecurringHost');
+  if (!host) {
+    host = document.createElement('div');
+    host.id = 'subRecurringHost';
+    host.className = 'mb-3 bg-[#FFF9F6] rounded-2xl border border-[#BABDB2] p-3.5 space-y-2 text-xs';
+    grid.insertAdjacentElement('beforebegin', host);
+  }
+  host.innerHTML = '<div class="text-[#6F7C6B]">Scanning 6 months of transactions...</div>';
+  try {
+    const res = await fetch('/api/subscriptions/detect-recurring');
+    if (!res.ok) throw new Error(`HTTP ${res.status}`);
+    const data = await res.json();
+    const items = Array.isArray(data.candidates || data.items) ? (data.candidates || data.items) : [];
+    if (!items.length) {
+      host.innerHTML = '<div class="flex items-center justify-between"><span class="text-[#6F7C6B]">No untracked recurring payments found.</span><button type="button" onclick="document.getElementById(\'subRecurringHost\')?.remove()" class="font-semibold text-[#352116] cursor-pointer">Dismiss</button></div>';
+      return;
+    }
+    host.innerHTML = `
+      <div class="flex items-center justify-between">
+        <span class="font-semibold text-[#352116]">Detected Recurring Candidates (${items.length})</span>
+        <button type="button" onclick="document.getElementById('subRecurringHost')?.remove()" class="text-[11px] font-semibold text-[#6F7C6B] cursor-pointer">Dismiss</button>
+      </div>
+      <div class="space-y-1.5">
+        ${items.slice(0, 6).map((c) => `
+          <div class="flex items-center justify-between gap-2 px-2.5 py-1.5 rounded-xl bg-[#F4F3EF]">
+            <div class="min-w-0 truncate"><strong class="text-[#352116]">${escapeHtml(c.name || c.description || 'Recurring')}</strong> <span class="text-[#6F7C6B] tabular-nums">· ${formatVND(c.amount || 0)} (${c.occurrences || c.count || 2}x)</span></div>
+            <button type="button" onclick="quickAddDetectedSub('${escapeHtml(c.name || c.description || '')}', ${Number(c.amount || 0)})" class="px-2.5 py-1 rounded-lg bg-[#3E5247] text-white text-[11px] font-semibold shrink-0 cursor-pointer">+ Add</button>
+          </div>
+        `).join('')}
+      </div>
+    `;
+  } catch (e) {
+    host.innerHTML = `<div class="text-[#C25E3A]">Detection unavailable: ${escapeHtml(e.message)}</div>`;
+  }
+};
+
+window.quickAddDetectedSub = async function (name, amount) {
+  const today = getLocalTodayIso();
+  const nextMonth = new Date(Date.now() + 30 * 86400000).toISOString().slice(0, 10);
+  try {
+    const res = await fetch('/api/subscriptions', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ name, amount, billing_cycle: 'monthly', start_date: today, end_date: nextMonth, status: 'active' }),
+    });
+    if (!res.ok) throw new Error(`HTTP ${res.status}`);
+    showToast(`Added subscription "${name}"`, 'success');
+    await loadSubscriptions();
+  } catch (e) {
+    showToast(e.message, 'error');
+  }
+};
+
+async function toggleTodoSubtasks(todoId) {
+  const box = document.getElementById(`todoSubtasks_${todoId}`);
+  if (!box) return;
+  const willOpen = box.classList.contains('hidden');
+  box.classList.toggle('hidden', !willOpen);
+  if (!willOpen) return;
+  await _loadAndRenderSubtasks(todoId);
+}
+
+async function _loadAndRenderSubtasks(todoId) {
+  const box = document.getElementById(`todoSubtasks_${todoId}`);
+  if (!box) return;
+  box.innerHTML = '<div class="text-[11px] text-[#6F7C6B]">Loading subtasks...</div>';
+  try {
+    const res = await fetch(`/api/todos/${todoId}/subtasks`);
+    if (!res.ok) throw new Error(`HTTP ${res.status}`);
+    const data = await res.json();
+    const subs = Array.isArray(data.subtasks || data.items) ? (data.subtasks || data.items) : [];
+    box.innerHTML = `
+      <div class="space-y-1">
+        ${subs.map((s) => `
+          <label class="flex items-center gap-2 text-[11px] text-[#352116] cursor-pointer">
+            <input type="checkbox" ${s.done || s.completed || s.status === 'completed' ? 'checked' : ''} onchange="toggleTodoSubtaskDone(${todoId}, ${Number(s.id)}, this.checked)" class="accent-[#3E5247]">
+            <span class="${s.done || s.completed || s.status === 'completed' ? 'line-through text-[#6F7C6B]' : ''}">${escapeHtml(s.title || '')}</span>
+          </label>
+        `).join('')}
+      </div>
+      <div class="flex items-center gap-1.5 pt-1">
+        <input type="text" id="todoSubInput_${todoId}" placeholder="Add subtask..." class="flex-1 bg-[#FFF0E9] border border-[#BABDB2] rounded-lg px-2 py-1 text-[11px] text-[#352116] outline-none" onkeydown="if(event.key==='Enter'){event.preventDefault();addTodoSubtask(${todoId});}">
+        <button type="button" onclick="addTodoSubtask(${todoId})" class="px-2.5 py-1 rounded-lg bg-[#3E5247] text-white text-[11px] font-semibold cursor-pointer">+</button>
+      </div>
+    `;
+  } catch (e) {
+    box.innerHTML = `<div class="text-[11px] text-[#6F7C6B]">Subtasks unavailable (${escapeHtml(e.message)})</div>`;
+  }
+}
+
+async function addTodoSubtask(todoId) {
+  const inp = document.getElementById(`todoSubInput_${todoId}`);
+  const title = (inp?.value || '').trim();
+  if (!title) return;
+  try {
+    const res = await fetch(`/api/todos/${todoId}/subtasks`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ title }),
+    });
+    if (!res.ok) throw new Error(`HTTP ${res.status}`);
+    await _loadAndRenderSubtasks(todoId);
+  } catch (e) {
+    showToast(e.message, 'error');
+  }
+}
+
+async function toggleTodoSubtaskDone(todoId, subId, completed) {
+  try {
+    await fetch(`/api/todos/${todoId}/subtasks/${subId}`, {
+      method: 'PUT',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ done: Boolean(completed) }),
+    });
+    await _loadAndRenderSubtasks(todoId);
+  } catch (_) {}
+}
+
+let _focusTimerState = { seconds: 1500, durationMin: 25, running: false, intervalId: null };
+
+function _syncFocusMiniTimerUi() {
+  const disp = document.getElementById('plannerFocusDisplay');
+  const btn = document.getElementById('plannerFocusToggleBtn');
+  if (disp) {
+    const m = Math.floor(_focusTimerState.seconds / 60);
+    const s = _focusTimerState.seconds % 60;
+    disp.textContent = `${String(m).padStart(2, '0')}:${String(s).padStart(2, '0')}`;
+  }
+  if (btn) btn.textContent = _focusTimerState.running ? 'Pause' : 'Start';
+}
+
+function setPlannerFocusPreset(mins) {
+  if (_focusTimerState.intervalId) clearInterval(_focusTimerState.intervalId);
+  _focusTimerState = { seconds: mins * 60, durationMin: mins, running: false, intervalId: null };
+  _syncFocusMiniTimerUi();
+}
+
+function togglePlannerFocusTimer() {
+  if (_focusTimerState.running) {
+    if (_focusTimerState.intervalId) clearInterval(_focusTimerState.intervalId);
+    _focusTimerState.running = false;
+    _focusTimerState.intervalId = null;
+    _syncFocusMiniTimerUi();
+    return;
+  }
+  _focusTimerState.running = true;
+  _focusTimerState.intervalId = setInterval(async () => {
+    _focusTimerState.seconds -= 1;
+    if (_focusTimerState.seconds <= 0) {
+      clearInterval(_focusTimerState.intervalId);
+      _focusTimerState.running = false;
+      _focusTimerState.intervalId = null;
+      _focusTimerState.seconds = _focusTimerState.durationMin * 60;
+      _syncFocusMiniTimerUi();
+      try {
+        await fetch('/api/focus/sessions', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ duration_minutes: _focusTimerState.durationMin, mode: 'pomodoro', completed: true }),
+        });
+        showToast(`Focus session (${_focusTimerState.durationMin}m) logged!`, 'success');
+      } catch (_) {}
+      return;
+    }
+    _syncFocusMiniTimerUi();
+  }, 1000);
+  _syncFocusMiniTimerUi();
+}
+
+document.addEventListener('DOMContentLoaded', () => {
+  const todoBox = document.getElementById('todoListItems');
+  if (todoBox && !document.getElementById('plannerFocusMiniTimer')) {
+    const bar = document.createElement('div');
+    bar.id = 'plannerFocusMiniTimer';
+    bar.className = 'mb-3 flex items-center justify-between gap-2 bg-[#FFF9F6] border border-[#BABDB2]/70 rounded-2xl px-3.5 py-2 text-xs';
+    bar.innerHTML = `
+      <div class="flex items-center gap-2">
+        <span class="font-semibold text-[#352116]">Focus Timer</span>
+        <span id="plannerFocusDisplay" class="font-mono font-semibold text-[#3E5247] tabular-nums">25:00</span>
+      </div>
+      <div class="flex items-center gap-1.5">
+        <button type="button" onclick="setPlannerFocusPreset(25)" class="px-2 py-1 rounded-lg bg-[#F4F3EF] text-[#352116] text-[11px] font-semibold cursor-pointer">25m</button>
+        <button type="button" onclick="setPlannerFocusPreset(50)" class="px-2 py-1 rounded-lg bg-[#F4F3EF] text-[#352116] text-[11px] font-semibold cursor-pointer">50m</button>
+        <button type="button" id="plannerFocusToggleBtn" onclick="togglePlannerFocusTimer()" class="px-3 py-1 rounded-lg bg-[#3E5247] text-white text-[11px] font-semibold cursor-pointer">Start</button>
+      </div>
+    `;
+    todoBox.insertAdjacentElement('beforebegin', bar);
+  }
+});

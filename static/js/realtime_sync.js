@@ -79,6 +79,13 @@ async function autoCloudSync(silent = true, isBackgroundPoll = false) {
     if (res.ok) {
       const data = await res.json();
       lastAutoSyncTime = Date.now();
+      if (data && data.status === 'skipped') {
+        updateSyncStatusUI('synced');
+        if (badge && data.reason) {
+          badge.textContent = 'Local';
+        }
+        return;
+      }
       updateSyncStatusUI('synced');
       if (badge && data.last_synced) {
         badge.textContent = `Synced: ${data.last_synced}`;

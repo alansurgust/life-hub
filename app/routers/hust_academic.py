@@ -1,10 +1,12 @@
+import csv
 import datetime
+import io
 import logging
 import math
 import re
 from typing import Any, Dict, List, Optional, Tuple
 
-from fastapi import APIRouter, HTTPException, Query
+from fastapi import APIRouter, Body, HTTPException, Query
 from pydantic import BaseModel
 
 from app.database import get_db_connection
@@ -409,6 +411,8 @@ class HustCourseUpdate(BaseModel):
     qt_score: Optional[float] = None
     exam_score: Optional[float] = None
     letter_grade: Optional[str] = None
+    qt_weight: Optional[float] = None
+    ck_weight: Optional[float] = None
     class_code: Optional[str] = None
     schedule_info: Optional[str] = None
     notes: Optional[str] = None
@@ -490,6 +494,10 @@ def update_hust_course(course_id: int, payload: HustCourseUpdate):
         lg_norm = payload.letter_grade.strip().upper()
         if lg_norm != "" and lg_norm not in HUST_GRADE_MAP:
             raise HTTPException(status_code=400, detail=f"Invalid letter_grade: {payload.letter_grade}")
+    if payload.qt_weight is not None and (not math.isfinite(payload.qt_weight) or payload.qt_weight < 0 or payload.qt_weight > 100):
+        raise HTTPException(status_code=400, detail="qt_weight must be between 0 and 100")
+    if payload.ck_weight is not None and (not math.isfinite(payload.ck_weight) or payload.ck_weight < 0 or payload.ck_weight > 100):
+        raise HTTPException(status_code=400, detail="ck_weight must be between 0 and 100")
 
     conn = get_db_connection()
     try:
@@ -513,15 +521,28 @@ def update_hust_course(course_id: int, payload: HustCourseUpdate):
         schedule_info = payload.schedule_info.strip() if payload.schedule_info is not None else (row.get("schedule_info") or "")
         notes = payload.notes.strip() if payload.notes is not None else (row.get("notes") or "")
 
-        cur.execute(
-            """
-            UPDATE hust_courses
-            SET status = ?, semester = ?, qt_score = ?, exam_score = ?, letter_grade = ?, grade_point = ?,
-                class_code = ?, schedule_info = ?, notes = ?, updated_at = CURRENT_TIMESTAMP
-            WHERE id = ?
-            """,
-            (status, semester, qt_score, exam_score, letter, grade_point, class_code, schedule_info, notes, course_id),
-        )
+        qt_w = payload.qt_weight if payload.qt_weight is not None else (100.0 - payload.ck_weight if payload.ck_weight is not None else None)
+        ck_w = payload.ck_weight if payload.ck_weight is not None else (100.0 - qt_w if qt_w is not None else None)
+        if qt_w is not None and ck_w is not None and "qt_weight" in row and "ck_weight" in row:
+            cur.execute(
+                """
+                UPDATE hust_courses
+                SET status = ?, semester = ?, qt_score = ?, exam_score = ?, letter_grade = ?, grade_point = ?,
+                    qt_weight = ?, ck_weight = ?, class_code = ?, schedule_info = ?, notes = ?, updated_at = CURRENT_TIMESTAMP
+                WHERE id = ?
+                """,
+                (status, semester, qt_score, exam_score, letter, grade_point, qt_w, ck_w, class_code, schedule_info, notes, course_id),
+            )
+        else:
+            cur.execute(
+                """
+                UPDATE hust_courses
+                SET status = ?, semester = ?, qt_score = ?, exam_score = ?, letter_grade = ?, grade_point = ?,
+                    class_code = ?, schedule_info = ?, notes = ?, updated_at = CURRENT_TIMESTAMP
+                WHERE id = ?
+                """,
+                (status, semester, qt_score, exam_score, letter, grade_point, class_code, schedule_info, notes, course_id),
+            )
         conn.commit()
         return {"status": "success", "summary": compute_hust_summary(conn)}
     finally:
@@ -660,7 +681,10 @@ def compute_gpa_what_if(
     eff_target = float(target_cpa) if target_cpa is not None else float(profile.get("target_cpa") or 3.20)
     total_req = int(profile.get("total_required_credits") or 132)
 
-    rows = [dict(r) for r in conn.execute("SELECT code, name, credits, status, grade_point, qt_score FROM hust_courses").fetchall()]
+    try:
+        rows = [dict(r) for r in conn.execute("SELECT code, name, credits, status, grade_point, qt_score, qt_weight, ck_weight FROM hust_courses").fetchall()]
+    except Exception:
+        rows = [dict(r) for r in conn.execute("SELECT code, name, credits, status, grade_point, qt_score FROM hust_courses").fetchall()]
     completed_cpa = [
         r for r in rows
         if r.get("status") == "completed" and int(r.get("credits") or 0) > 0 and r.get("grade_point") is not None
@@ -691,6 +715,14 @@ def compute_gpa_what_if(
     eff_midterm = midterm_score
     if eff_midterm is None and matched_course and matched_course.get("qt_score") is not None:
         eff_midterm = float(matched_course["qt_score"])
+    eff_weight = float(midterm_weight)
+    if matched_course and matched_course.get("qt_weight") is not None and abs(midterm_weight - 0.3) < 1e-6:
+        try:
+            raw_w = float(matched_course["qt_weight"])
+            if 0.0 <= raw_w <= 100.0:
+                eff_weight = raw_w / 100.0 if raw_w > 1.0 else raw_w
+        except Exception:
+            pass
 
     needed_gpa_current = None
     if in_prog_tc > 0:
@@ -709,7 +741,7 @@ def compute_gpa_what_if(
     if eff_credits > 0:
         for min_10, letter, gp in _HUST_SCORE_CUTOFFS:
             proj_cpa = round((total_pts + eff_credits * gp) / (attempted_tc + eff_credits), 2) if (attempted_tc + eff_credits) > 0 else gp
-            req_exam = _required_exam_for_letter(min_10, eff_midterm, midterm_weight)
+            req_exam = _required_exam_for_letter(min_10, eff_midterm, eff_weight)
             feasible = True if req_exam is None else (3.0 <= req_exam <= 10.0)
             if req_exam is not None and req_exam < 3.0:
                 # HUST passing floor rule: exam score < 3.0 is point F
@@ -743,7 +775,7 @@ def compute_gpa_what_if(
             "course_name": (matched_course.get("name") if matched_course else course_name.strip()),
             "credits": eff_credits,
             "midterm_score": eff_midterm,
-            "midterm_weight": midterm_weight,
+            "midterm_weight": round(eff_weight, 2),
         },
         "course_scenarios": course_grade_scenarios,
     }
@@ -1051,5 +1083,109 @@ def delete_hust_exam(exam_id: int):
         conn.execute("DELETE FROM hust_exams WHERE id = ?", (exam_id,))
         conn.commit()
         return {"status": "success", "exams": _load_upcoming_hust_exams(conn)}
+    finally:
+        conn.close()
+
+
+@router.post("/api/hust/import-csv")
+def import_hust_sis_csv(payload: Dict[str, Any] = Body(...)):
+    """Bulk import/update HUST courses/grades or exam rooms from SIS/CTDT CSV or TSV text."""
+    raw_csv = str((payload or {}).get("csv_text") or (payload or {}).get("text") or "").strip()
+    if not raw_csv:
+        raise HTTPException(status_code=400, detail="csv_text is required")
+    delimiter = "\t" if "\t" in raw_csv.splitlines()[0] else ","
+    reader = csv.DictReader(io.StringIO(raw_csv), delimiter=delimiter)
+
+    updated = 0
+    inserted = 0
+    exams_added = 0
+    conn = get_db_connection()
+    try:
+        ensure_hust_seeded(conn)
+        cur = conn.cursor()
+        for row in reader:
+            norm = {(k or "").strip().lower(): (v or "").strip() for k, v in row.items() if k}
+            code = (norm.get("code") or norm.get("course_code") or norm.get("mã hp") or norm.get("ma hp") or "").upper()
+            if not code:
+                continue
+            name = norm.get("name") or norm.get("course_name") or norm.get("tên hp") or norm.get("ten hp") or code
+            semester = norm.get("semester") or norm.get("học kỳ") or norm.get("hoc ky") or ""
+            letter = (norm.get("letter_grade") or norm.get("grade") or norm.get("điểm chữ") or norm.get("diem chu") or "").upper()
+            gp = HUST_GRADE_MAP.get(letter)
+            qt_raw = norm.get("qt_score") or norm.get("qt") or norm.get("điểm qt") or ""
+            ex_raw = norm.get("exam_score") or norm.get("ck") or norm.get("điểm thi") or ""
+            qt_val = float(qt_raw) if qt_raw and qt_raw.replace(".", "", 1).isdigit() else None
+            ex_val = float(ex_raw) if ex_raw and ex_raw.replace(".", "", 1).isdigit() else None
+            class_code = norm.get("class_code") or norm.get("mã lớp") or ""
+            schedule_info = norm.get("schedule_info") or norm.get("lịch học") or ""
+
+            existing = cur.execute("SELECT id, status FROM hust_courses WHERE code = ?", (code,)).fetchone()
+            status_val = "completed" if gp is not None else (norm.get("status") or ("in_progress" if semester else "planned"))
+            if status_val not in VALID_COURSE_STATUSES:
+                status_val = "planned"
+
+            if existing:
+                cur.execute(
+                    """
+                    UPDATE hust_courses
+                    SET status = COALESCE(NULLIF(?, ''), status),
+                        semester = COALESCE(NULLIF(?, ''), semester),
+                        qt_score = COALESCE(?, qt_score),
+                        exam_score = COALESCE(?, exam_score),
+                        letter_grade = COALESCE(NULLIF(?, ''), letter_grade),
+                        grade_point = COALESCE(?, grade_point),
+                        class_code = COALESCE(NULLIF(?, ''), class_code),
+                        schedule_info = COALESCE(NULLIF(?, ''), schedule_info),
+                        updated_at = CURRENT_TIMESTAMP
+                    WHERE id = ?
+                    """,
+                    (status_val, semester, qt_val, ex_val, letter, gp, class_code, schedule_info, existing["id"]),
+                )
+                updated += 1
+            else:
+                credits_raw = norm.get("credits") or norm.get("tc") or "2"
+                credits = int(credits_raw) if credits_raw.isdigit() else 2
+                mod_g = (norm.get("module_group") or "KTBT").upper()
+                if mod_g not in VALID_MODULE_GROUPS:
+                    mod_g = "KTBT"
+                cur.execute(
+                    """
+                    INSERT INTO hust_courses (code, name, credits, module_group, status, semester, qt_score, exam_score, letter_grade, grade_point, class_code, schedule_info)
+                    VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+                    """,
+                    (code, name, max(0, min(20, credits)), mod_g, status_val, semester, qt_val, ex_val, letter, gp, class_code, schedule_info),
+                )
+                inserted += 1
+
+            exam_date = (norm.get("exam_date") or norm.get("ngày thi") or "")[:10]
+            exam_room = norm.get("exam_room") or norm.get("phòng thi") or ""
+            exam_time = (norm.get("exam_time") or norm.get("giờ thi") or "")[:5]
+            if len(exam_date) == 10:
+                try:
+                    datetime.date.fromisoformat(exam_date)
+                    exists_ex = cur.execute(
+                        "SELECT id FROM hust_exams WHERE course_code = ? AND date = ?",
+                        (code, exam_date),
+                    ).fetchone()
+                    if not exists_ex:
+                        cur.execute(
+                            """
+                            INSERT INTO hust_exams (course_code, course_name, exam_type, date, start_time, location, source)
+                            VALUES (?, ?, 'final', ?, ?, ?, 'sis_csv')
+                            """,
+                            (code, name, exam_date, exam_time, exam_room),
+                        )
+                        exams_added += 1
+                except Exception:
+                    pass
+
+        conn.commit()
+        return {
+            "status": "ok",
+            "updated": updated,
+            "inserted": inserted,
+            "exams_added": exams_added,
+            "summary": compute_hust_summary(conn),
+        }
     finally:
         conn.close()

@@ -21,5 +21,31 @@
       "type": "image/png",
       "purpose": "any maskable"
     }
+  ],
+  "shortcuts": [
+    {
+      "name": "Thêm chi tiêu",
+      "short_name": "Chi tiêu",
+      "url": "/?tab=finance&action=add",
+      "icons": [{ "src": "/static/Finance_500k.png?v=3", "sizes": "192x192" }]
+    },
+    {
+      "name": "Hỏi AI",
+      "short_name": "Trợ lý AI",
+      "url": "/?drawer=ai",
+      "icons": [{ "src": "/static/Finance_500k.png?v=3", "sizes": "192x192" }]
+    },
+    {
+      "name": "Check-in Habit",
+      "short_name": "Habits",
+      "url": "/?tab=todos&sub=habits",
+      "icons": [{ "src": "/static/Finance_500k.png?v=3", "sizes": "192x192" }]
+    },
+    {
+      "name": "Lịch hôm nay",
+      "short_name": "Calendar",
+      "url": "/?tab=calendar",
+      "icons": [{ "src": "/static/Finance_500k.png?v=3", "sizes": "192x192" }]
+    }
   ]
 }

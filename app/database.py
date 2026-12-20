@@ -1,14 +1,40 @@
 from __future__ import annotations
 
+import base64
 import collections
+import json
 import os
 import sqlite3
 import threading
 import time
-from typing import Any, Dict, List, Tuple
+import zlib
+from typing import Any, Dict, List, Optional, Tuple
 
 
-CURRENT_SCHEMA_VERSION = "2026-12-19-v10"
+CURRENT_SCHEMA_VERSION = "2026-12-20-v11"
+
+
+def compress_json_blob(obj: Any) -> str:
+    """Serialize JSON and compress with zlib + base64 (`zlib:` prefix) for compact storage."""
+    if obj is None:
+        return ""
+    raw = json.dumps(obj, ensure_ascii=False, separators=(",", ":")).encode("utf-8")
+    compressed = zlib.compress(raw, level=6)
+    encoded = base64.b64encode(compressed).decode("ascii")
+    return f"zlib:{encoded}"
+
+
+def decompress_json_blob(raw: Optional[str]) -> Any:
+    """Decompress a `zlib:` base64 JSON blob, falling back cleanly to plain JSON."""
+    if raw is None:
+        return None
+    text = raw.strip() if isinstance(raw, str) else str(raw)
+    if not text:
+        return None
+    if text.startswith("zlib:"):
+        payload = base64.b64decode(text[5:].encode("ascii"))
+        return json.loads(zlib.decompress(payload).decode("utf-8"))
+    return json.loads(text)
 
 _TTL_CACHE_MAXSIZE = 256
 _TTL_CACHE: "collections.OrderedDict[str, Tuple[float, Any]]" = collections.OrderedDict()
@@ -596,6 +622,7 @@ def _init_db_inner(conn):
             description TEXT NOT NULL,
             raw_description TEXT,
             note TEXT DEFAULT '',
+            receipt_url TEXT DEFAULT '',
             ref_no TEXT,
             balance REAL,
             ai_confidence REAL DEFAULT 0.8,
@@ -734,6 +761,10 @@ def _init_db_inner(conn):
             session_id TEXT,
             date_added TEXT NOT NULL,
             status TEXT DEFAULT 'new' CHECK (status IN ('new', 'practicing', 'mastered')),
+            sm2_interval INTEGER DEFAULT 1,
+            sm2_ease REAL DEFAULT 2.5,
+            sm2_reps INTEGER DEFAULT 0,
+            sm2_next_review TEXT DEFAULT '',
             created_at DATETIME DEFAULT CURRENT_TIMESTAMP,
             updated_at DATETIME DEFAULT CURRENT_TIMESTAMP
         )
@@ -842,6 +873,8 @@ def _init_db_inner(conn):
             semester TEXT DEFAULT '',
             qt_score REAL,
             exam_score REAL,
+            qt_weight INTEGER DEFAULT 30,
+            ck_weight INTEGER DEFAULT 70,
             letter_grade TEXT DEFAULT '',
             grade_point REAL,
             class_code TEXT DEFAULT '',
@@ -936,6 +969,7 @@ def _init_db_inner(conn):
             distance_km REAL DEFAULT 0,
             workout_minutes INTEGER DEFAULT 0,
             water_ml INTEGER DEFAULT 0,
+            weight_kg REAL DEFAULT 0,
             hr_series TEXT DEFAULT '',
             steps_series TEXT DEFAULT '',
             calories_series TEXT DEFAULT '',
@@ -1146,6 +1180,94 @@ def _init_db_inner(conn):
         )
         """, ()),
         ("CREATE INDEX IF NOT EXISTS idx_ai_usage_created ON ai_usage_logs(created_at DESC)", ()),
+        ("""
+        CREATE TABLE IF NOT EXISTS schema_migrations (
+            version TEXT PRIMARY KEY,
+            name TEXT NOT NULL,
+            applied_at DATETIME DEFAULT CURRENT_TIMESTAMP
+        )
+        """, ()),
+        ("""
+        CREATE TABLE IF NOT EXISTS accounts (
+            id INTEGER PRIMARY KEY AUTOINCREMENT,
+            name TEXT UNIQUE NOT NULL,
+            type TEXT DEFAULT 'bank',
+            currency TEXT DEFAULT 'VND',
+            balance REAL DEFAULT 0.0,
+            is_default INTEGER DEFAULT 0,
+            updated_at DATETIME DEFAULT CURRENT_TIMESTAMP
+        )
+        """, ()),
+        ("""
+        CREATE TABLE IF NOT EXISTS savings_goals (
+            id INTEGER PRIMARY KEY AUTOINCREMENT,
+            name TEXT NOT NULL,
+            target_amount REAL NOT NULL DEFAULT 0,
+            current_amount REAL NOT NULL DEFAULT 0,
+            deadline TEXT DEFAULT '',
+            account_id INTEGER DEFAULT NULL,
+            status TEXT DEFAULT 'active',
+            created_at DATETIME DEFAULT CURRENT_TIMESTAMP,
+            updated_at DATETIME DEFAULT CURRENT_TIMESTAMP
+        )
+        """, ()),
+        ("""
+        CREATE TABLE IF NOT EXISTS ledger_audit_logs (
+            id INTEGER PRIMARY KEY AUTOINCREMENT,
+            ledger_balance REAL DEFAULT 0,
+            bank_balance REAL DEFAULT 0,
+            diff_amount REAL DEFAULT 0,
+            status TEXT DEFAULT 'ok',
+            note TEXT DEFAULT '',
+            created_at DATETIME DEFAULT CURRENT_TIMESTAMP
+        )
+        """, ()),
+        ("""
+        CREATE TABLE IF NOT EXISTS push_subscriptions (
+            id INTEGER PRIMARY KEY AUTOINCREMENT,
+            endpoint TEXT UNIQUE NOT NULL,
+            p256dh TEXT DEFAULT '',
+            auth TEXT DEFAULT '',
+            user_agent TEXT DEFAULT '',
+            created_at DATETIME DEFAULT CURRENT_TIMESTAMP,
+            updated_at DATETIME DEFAULT CURRENT_TIMESTAMP
+        )
+        """, ()),
+        ("""
+        CREATE TABLE IF NOT EXISTS todo_subtasks (
+            id INTEGER PRIMARY KEY AUTOINCREMENT,
+            todo_id INTEGER NOT NULL,
+            title TEXT NOT NULL,
+            done INTEGER DEFAULT 0,
+            sort_order INTEGER DEFAULT 0,
+            created_at DATETIME DEFAULT CURRENT_TIMESTAMP,
+            updated_at DATETIME DEFAULT CURRENT_TIMESTAMP
+        )
+        """, ()),
+        ("CREATE INDEX IF NOT EXISTS idx_todo_subtasks_todo ON todo_subtasks(todo_id, sort_order)", ()),
+        ("""
+        CREATE TABLE IF NOT EXISTS focus_sessions (
+            id INTEGER PRIMARY KEY AUTOINCREMENT,
+            todo_id INTEGER DEFAULT NULL,
+            duration_minutes INTEGER NOT NULL DEFAULT 25,
+            mode TEXT DEFAULT 'focus',
+            status TEXT DEFAULT 'completed',
+            started_at DATETIME DEFAULT CURRENT_TIMESTAMP,
+            ended_at DATETIME DEFAULT CURRENT_TIMESTAMP
+        )
+        """, ()),
+        ("""
+        CREATE TABLE IF NOT EXISTS fx_rates (
+            currency TEXT PRIMARY KEY,
+            rate_to_vnd REAL NOT NULL,
+            source TEXT DEFAULT 'fallback',
+            updated_at DATETIME DEFAULT CURRENT_TIMESTAMP
+        )
+        """, ()),
+        ("CREATE INDEX IF NOT EXISTS idx_tx_date_type_cat ON transactions(date, type, category)", ()),
+        ("CREATE INDEX IF NOT EXISTS idx_loc_date_tst ON location_points(date, tst)", ()),
+        ("CREATE INDEX IF NOT EXISTS idx_todos_status_due ON todos(status, due_date)", ()),
+        ("CREATE INDEX IF NOT EXISTS idx_habit_logs_hid_date ON habit_logs(habit_id, date)", ()),
     ]
 
     if hasattr(conn, "execute_batch"):
@@ -1305,6 +1427,9 @@ def _init_db_inner(conn):
     ensure_initial_subscriptions(conn)
     ensure_default_budgets(conn)
     _ensure_fts5_tables(conn)
+
+    from app.migrations.runner import run_migrations
+    run_migrations(conn)
 
     try:
         cursor.execute(

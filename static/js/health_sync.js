@@ -1283,6 +1283,7 @@
         window.loadHealthWorkouts();
       }
       renderHealthHistoryTable();
+      if (typeof _loadHealthV3Extras === 'function') _loadHealthV3Extras();
     } catch (e) {
       console.error('loadHealthSummary error:', e);
       kpiIds.forEach((id) => {
@@ -2085,6 +2086,81 @@
         btn.innerHTML = origHtml;
         if (window.lucide) lucide.createIcons({ root: btn });
       }
+    }
+  };
+
+  async function _loadHealthV3Extras() {
+    const sec = document.getElementById('section-health');
+    if (!sec) return;
+    let host = document.getElementById('healthV3Host');
+    if (!host) {
+      host = document.createElement('div');
+      host.id = 'healthV3Host';
+      host.className = 'bg-[#FFF9F6] rounded-2xl border border-[#BABDB2]/80 p-4 space-y-3 text-xs';
+      sec.prepend(host);
+    }
+    try {
+      const [anomRes, prsRes] = await Promise.allSettled([
+        fetch('/api/health/anomalies'),
+        fetch('/api/health/prs'),
+      ]);
+      const anomData = (anomRes.status === 'fulfilled' && anomRes.value.ok) ? await anomRes.value.json().catch(() => ({})) : {};
+      const prsData = (prsRes.status === 'fulfilled' && prsRes.value.ok) ? await prsRes.value.json().catch(() => ({})) : {};
+      const anomalies = Array.isArray(anomData.anomalies || anomData.items) ? (anomData.anomalies || anomData.items) : [];
+      const prs = prsData.records || prsData.prs || prsData || {};
+
+      const anomHtml = anomalies.length
+        ? `<div class="flex flex-wrap gap-1.5">${anomalies.map((a) => `<span class="px-2.5 py-1 rounded-full bg-[#FCEEED] text-[#C25E3A] border border-[#F2C6C2] text-[11px] font-semibold">${escapeHtml(typeof a === 'string' ? a : (a.message || a.title || 'Health alert'))}</span>`).join('')}</div>`
+        : '';
+
+      const prPills = [];
+      const bwSteps = typeof prs.best_week_steps === 'object' && prs.best_week_steps ? prs.best_week_steps.steps : prs.best_weekly_steps;
+      const bdSteps = typeof prs.best_day_steps === 'object' && prs.best_day_steps ? prs.best_day_steps.steps : prs.best_steps_day;
+      const lwSec = typeof prs.longest_workout === 'object' && prs.longest_workout ? prs.longest_workout.duration_sec : null;
+      if (bwSteps) prPills.push(`Best 7d: ${Number(bwSteps).toLocaleString('en-US')} steps`);
+      if (lwSec) prPills.push(`Longest: ${Math.round(Number(lwSec) / 60)}m`);
+      else if (prs.longest_workout_min) prPills.push(`Longest: ${Math.round(Number(prs.longest_workout_min))}m`);
+      if (bdSteps) prPills.push(`Peak Day: ${Number(bdSteps).toLocaleString('en-US')} steps`);
+      const prsHtml = prPills.length
+        ? `<div class="flex flex-wrap items-center gap-1.5 text-[11px] tabular-nums"><span class="font-semibold text-[#6F7C6B]">PRs:</span>${prPills.map((p) => `<span class="px-2 py-0.5 rounded-full bg-[#EEF1ED] text-[#3E5247] font-semibold">${escapeHtml(p)}</span>`).join('')}</div>`
+        : '';
+
+      host.innerHTML = `
+        <div class="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-2">
+          <div class="space-y-1.5">${anomHtml || '<span class="text-[11px] font-semibold text-[#526F5D]">No health anomalies detected</span>'}${prsHtml}</div>
+          <form onsubmit="window.submitHealthQuickLog(event)" class="flex items-center gap-1.5 shrink-0 flex-wrap">
+            <input type="number" id="healthQuickWaterInput" min="0" step="50" placeholder="Water (ml)" class="w-24 bg-[#FFF0E9] border border-[#BABDB2] rounded-xl px-2.5 py-1 text-xs text-[#352116] tabular-nums outline-none">
+            <input type="number" id="healthQuickWeightInput" min="20" max="300" step="0.1" placeholder="Weight (kg)" class="w-24 bg-[#FFF0E9] border border-[#BABDB2] rounded-xl px-2.5 py-1 text-xs text-[#352116] tabular-nums outline-none">
+            <button type="submit" id="healthQuickLogBtn" class="px-3 py-1 rounded-xl bg-[#3E5247] text-white text-xs font-semibold hover:bg-[#2F4037] cursor-pointer">Quick Log</button>
+          </form>
+        </div>
+      `;
+    } catch (_) {}
+  }
+
+  window.submitHealthQuickLog = async function (e) {
+    if (e && e.preventDefault) e.preventDefault();
+    const wEl = document.getElementById('healthQuickWaterInput');
+    const kgEl = document.getElementById('healthQuickWeightInput');
+    const waterVal = wEl && wEl.value !== '' ? Number(wEl.value) : null;
+    const weightVal = kgEl && kgEl.value !== '' ? Number(kgEl.value) : null;
+    if (waterVal === null && weightVal === null) return;
+    try {
+      const payload = {};
+      if (waterVal !== null) payload.water_ml = waterVal;
+      if (weightVal !== null) payload.weight_kg = weightVal;
+      const res = await fetch('/api/health/quick-log', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify(payload),
+      });
+      if (!res.ok) throw new Error(`HTTP ${res.status}`);
+      if (wEl) wEl.value = '';
+      if (kgEl) kgEl.value = '';
+      if (typeof showToast === 'function') showToast('Logged health entry', 'success');
+      window.loadHealthSummary();
+    } catch (err) {
+      if (typeof showToast === 'function') showToast(`Quick log failed: ${err.message}`, 'error');
     }
   };
 

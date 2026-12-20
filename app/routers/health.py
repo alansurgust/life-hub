@@ -14,10 +14,11 @@ import re
 import secrets
 import threading
 import time
+import xml.etree.ElementTree as ET
 import zipfile
 from typing import Any, Dict, List, Optional, Tuple
 
-from fastapi import APIRouter, BackgroundTasks, File, Form, HTTPException, Query, Request, UploadFile
+from fastapi import APIRouter, BackgroundTasks, Body, File, Form, HTTPException, Query, Request, UploadFile
 from pydantic import BaseModel, Field
 
 from app.database import get_db_connection
@@ -58,6 +59,508 @@ def get_or_create_health_secret() -> str:
         )
         conn.commit()
         return new_sec
+    finally:
+        conn.close()
+
+
+class HealthQuickLogPayload(BaseModel):
+    date: Optional[str] = None
+    water_ml: Optional[int] = Field(None, ge=0, le=20_000)
+    weight_kg: Optional[float] = Field(None, ge=20.0, le=300.0)
+    notes: Optional[str] = ""
+
+
+@router.post("/api/webhook/health-connect")
+async def webhook_health_connect(request: Request, payload: Dict[str, Any] = Body(...)):
+    """Bridge webhook for Android Health Connect payloads (sleep_stages, moving_time, spo2, vo2max, workouts)."""
+    if not await asyncio.to_thread(_verify_health_request, request):
+        raise HTTPException(status_code=401, detail="Invalid health webhook secret")
+    if not isinstance(payload, dict) or not payload:
+        raise HTTPException(status_code=400, detail="Empty Health Connect payload")
+
+    norm_payload = dict(payload)
+    norm_payload.setdefault("source", "health_connect")
+    if norm_payload.get("moving_time") is not None and norm_payload.get("workout_minutes") is None:
+        mt = _parse_float(norm_payload.get("moving_time"))
+        if mt is not None:
+            norm_payload["workout_minutes"] = int(round(mt / 60.0)) if mt > 300 else int(round(mt))
+
+    workouts_in = payload.get("workouts") if isinstance(payload.get("workouts"), list) else []
+
+    def _persist_hc() -> Tuple[Dict[str, Any], List[str], int]:
+        conn = get_db_connection()
+        try:
+            merged, ticked = upsert_health_metrics(conn, norm_payload)
+            w_saved = 0
+            for idx, w in enumerate(workouts_in[:20]):
+                if not isinstance(w, dict):
+                    continue
+                w_date = _normalize_date(w.get("date") or merged["date"])
+                w_start = _parse_hhmm(w.get("start_time")) or "07:00"
+                wid = str(w.get("id") or w.get("uid") or f"hc:{w_date}:{w_start}:{idx}")
+                dur_s = int(_parse_int(w.get("duration_sec")) or ((_parse_int(w.get("duration_min")) or 0) * 60))
+                dist_m = float(_parse_float(w.get("distance_m")) or ((_parse_float(w.get("distance_km")) or 0.0) * 1000.0))
+                cal = float(_parse_float(w.get("calories")) or 0.0)
+                avg_hr = float(_parse_float(w.get("avg_hr")) or 0.0)
+                max_hr = float(_parse_float(w.get("max_hr")) or 0.0)
+                try:
+                    conn.execute(
+                        """
+                        INSERT INTO health_workouts (
+                            strava_id, date, start_time, sport_type, name, duration_sec, distance_m,
+                            calories, avg_hr, max_hr, source, raw_json, updated_at
+                        ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'health_connect', ?, CURRENT_TIMESTAMP)
+                        ON CONFLICT(strava_id) DO UPDATE SET
+                            duration_sec = excluded.duration_sec,
+                            distance_m = excluded.distance_m,
+                            calories = excluded.calories,
+                            avg_hr = excluded.avg_hr,
+                            max_hr = excluded.max_hr,
+                            raw_json = excluded.raw_json,
+                            updated_at = CURRENT_TIMESTAMP
+                        """,
+                        (
+                            wid, w_date, w_start,
+                            str(w.get("sport_type") or "Workout"),
+                            str(w.get("name") or w.get("sport_type") or "Health Connect Workout"),
+                            dur_s, dist_m, cal, avg_hr, max_hr,
+                            json.dumps(w, ensure_ascii=False)[:4000],
+                        ),
+                    )
+                    w_saved += 1
+                except Exception:
+                    pass
+            conn.commit()
+            return merged, ticked, w_saved
+        finally:
+            conn.close()
+
+    merged, ticked, workouts_saved = await asyncio.to_thread(_persist_hc)
+    invalidate_health_summary_cache()
+    return {
+        "status": "ok",
+        "date": merged["date"],
+        "spo2": _parse_float(payload.get("spo2")),
+        "vo2max": _parse_float(payload.get("vo2max")),
+        "workouts_saved": workouts_saved,
+        "metrics": merged,
+        "auto_ticked_habits": ticked,
+    }
+
+
+def _haversine_m_health(lat1: float, lon1: float, lat2: float, lon2: float) -> float:
+    import math as _m
+    r = 6371000.0
+    p1, p2 = _m.radians(lat1), _m.radians(lat2)
+    dp, dl = _m.radians(lat2 - lat1), _m.radians(lon2 - lon1)
+    a = _m.sin(dp / 2.0) ** 2 + _m.cos(p1) * _m.cos(p2) * (_m.sin(dl / 2.0) ** 2)
+    return 2.0 * r * _m.atan2(_m.sqrt(a), _m.sqrt(max(0.0, 1.0 - a)))
+
+
+def _parse_gpx_track_xml(xml_bytes: bytes) -> Dict[str, Any]:
+    root = ET.fromstring(xml_bytes.decode("utf-8", errors="replace"))
+    pts: List[Tuple[float, float, Optional[float], Optional[float]]] = []
+    name_txt = ""
+    for el in root.iter():
+        if el.tag.endswith("name") and not name_txt and (el.text or "").strip():
+            name_txt = (el.text or "").strip()
+        if el.tag.endswith("trkpt"):
+            try:
+                lat = float(el.attrib["lat"])
+                lon = float(el.attrib["lon"])
+            except Exception:
+                continue
+            ele: Optional[float] = None
+            ts_sec: Optional[float] = None
+            for child in el:
+                if child.tag.endswith("ele") and child.text:
+                    try:
+                        ele = float(child.text.strip())
+                    except Exception:
+                        pass
+                elif child.tag.endswith("time") and child.text:
+                    try:
+                        dt = datetime.datetime.fromisoformat(child.text.strip().replace("Z", "+00:00"))
+                        ts_sec = dt.timestamp()
+                    except Exception:
+                        pass
+            pts.append((lat, lon, ele, ts_sec))
+
+    if len(pts) < 2:
+        raise ValueError("GPX track must contain at least 2 trackpoints")
+
+    total_m = 0.0
+    elev_gain = 0.0
+    splits: List[Dict[str, Any]] = []
+    split_km = 1
+    split_start_t = pts[0][3]
+    for i in range(1, len(pts)):
+        d = _haversine_m_health(pts[i - 1][0], pts[i - 1][1], pts[i][0], pts[i][1])
+        dt_s = (pts[i][3] - pts[i - 1][3]) if (pts[i][3] is not None and pts[i - 1][3] is not None) else None
+        is_sane_jump = (d / float(dt_s) * 3.6 <= 120.0) if (dt_s is not None and dt_s > 0) else (d <= 2000.0)
+        if is_sane_jump:
+            total_m += d
+        if pts[i][2] is not None and pts[i - 1][2] is not None:
+            de = float(pts[i][2]) - float(pts[i - 1][2])
+            if 0.0 < de < 50.0:
+                elev_gain += de
+        if total_m >= split_km * 1000.0:
+            t_cur = pts[i][3]
+            dur_s = int(round(t_cur - split_start_t)) if (t_cur is not None and split_start_t is not None and t_cur > split_start_t) else 0
+            splits.append({"km": split_km, "time_sec": dur_s})
+            split_start_t = t_cur
+            split_km = max(split_km + 1, int(total_m // 1000.0) + 1)
+
+    t0 = next((p[3] for p in pts if p[3] is not None), None)
+    t1 = next((p[3] for p in reversed(pts) if p[3] is not None), None)
+    duration_sec = max(0, int(round(t1 - t0))) if (t0 is not None and t1 is not None and t1 >= t0) else 0
+    if t0 is not None:
+        dt_start = datetime.datetime.fromtimestamp(t0, tz=datetime.timezone.utc).astimezone(VN_TZ)
+        date_iso = dt_start.strftime("%Y-%m-%d")
+        start_hhmm = dt_start.strftime("%H:%M")
+    else:
+        date_iso = _get_vn_today().isoformat()
+        start_hhmm = "06:30"
+
+    max_pts = 280
+    if len(pts) > max_pts:
+        step = (len(pts) - 1) / float(max_pts - 1)
+        sampled = [[round(pts[int(round(i * step))][0], 6), round(pts[int(round(i * step))][1], 6)] for i in range(max_pts - 1)]
+        sampled.append([round(pts[-1][0], 6), round(pts[-1][1], 6)])
+    else:
+        sampled = [[round(p[0], 6), round(p[1], 6)] for p in pts]
+
+    return {
+        "name": name_txt or "GPX Workout",
+        "date": date_iso,
+        "start_time": start_hhmm,
+        "duration_sec": duration_sec,
+        "distance_m": round(total_m, 1),
+        "elevation_gain_m": round(elev_gain, 1),
+        "point_count": len(pts),
+        "track": sampled,
+        "splits": splits[:30],
+    }
+
+
+@router.post("/api/health/workouts/upload-track")
+async def upload_health_workout_track(
+    file: UploadFile = File(...),
+    sport_type: str = Form("Run"),
+    name: str = Form(""),
+):
+    raw_bytes = await file.read()
+    if not raw_bytes:
+        raise HTTPException(status_code=400, detail="Uploaded GPX file is empty")
+    if len(raw_bytes) > 10 * 1024 * 1024:
+        raise HTTPException(status_code=413, detail="GPX file too large (max 10MB)")
+
+    try:
+        parsed = await asyncio.to_thread(_parse_gpx_track_xml, raw_bytes)
+    except Exception as exc:
+        raise HTTPException(status_code=400, detail=f"Invalid GPX XML: {exc}")
+
+    w_name = (name or "").strip() or parsed["name"]
+    w_sport = (sport_type or "Run").strip() or "Run"
+    sid = f"gpx:{parsed['date']}:{parsed['start_time']}:{int(parsed['distance_m'])}"
+    raw_obj = {
+        "map_source": "gpx_upload",
+        "mi_fitness_track": parsed["track"],
+        "total_elevation_gain": parsed["elevation_gain_m"],
+        "splits": parsed["splits"],
+    }
+
+    def _save_gpx_workout() -> None:
+        conn = get_db_connection()
+        try:
+            conn.execute(
+                """
+                INSERT INTO health_workouts (
+                    strava_id, date, start_time, sport_type, name, duration_sec, distance_m,
+                    calories, avg_hr, max_hr, source, raw_json, updated_at
+                ) VALUES (?, ?, ?, ?, ?, ?, ?, 0, 0, 0, 'gpx', ?, CURRENT_TIMESTAMP)
+                ON CONFLICT(strava_id) DO UPDATE SET
+                    sport_type = excluded.sport_type,
+                    name = excluded.name,
+                    duration_sec = excluded.duration_sec,
+                    distance_m = excluded.distance_m,
+                    raw_json = excluded.raw_json,
+                    updated_at = CURRENT_TIMESTAMP
+                """,
+                (
+                    sid, parsed["date"], parsed["start_time"], w_sport, w_name,
+                    parsed["duration_sec"], parsed["distance_m"],
+                    json.dumps(raw_obj, ensure_ascii=False),
+                ),
+            )
+            conn.commit()
+        finally:
+            conn.close()
+
+    await asyncio.to_thread(_save_gpx_workout)
+    return {
+        "status": "ok",
+        "strava_id": sid,
+        "name": w_name,
+        "sport_type": w_sport,
+        "date": parsed["date"],
+        "start_time": parsed["start_time"],
+        "duration_sec": parsed["duration_sec"],
+        "distance_km": round(parsed["distance_m"] / 1000.0, 2),
+        "elevation_gain_m": parsed["elevation_gain_m"],
+        "splits": parsed["splits"],
+        "point_count": parsed["point_count"],
+    }
+
+
+def compute_health_anomalies(conn) -> Dict[str, Any]:
+    """Detect RHR spike (>7 bpm vs 7d avg), 3-night sleep deficit (<6h), or step drop (>40%)."""
+    rows = [
+        dict(r)
+        for r in conn.execute(
+            "SELECT date, steps, sleep_minutes, resting_hr, avg_hr FROM health_metrics ORDER BY date DESC LIMIT 10"
+        ).fetchall()
+    ]
+    anomalies: List[Dict[str, Any]] = []
+    if not rows:
+        return {"has_anomalies": False, "anomalies": []}
+
+    latest = rows[0]
+    baseline = rows[1:8]
+
+    # 1. Resting HR spike > 7 bpm vs trailing 7d avg
+    latest_rhr = int(latest.get("resting_hr") or latest.get("avg_hr") or 0)
+    base_rhrs = [int(r.get("resting_hr") or r.get("avg_hr") or 0) for r in baseline if int(r.get("resting_hr") or r.get("avg_hr") or 0) > 0]
+    if latest_rhr > 0 and len(base_rhrs) >= 2:
+        avg_rhr = sum(base_rhrs) / float(len(base_rhrs))
+        delta_rhr = round(latest_rhr - avg_rhr, 1)
+        if delta_rhr > 7.0:
+            anomalies.append({
+                "kind": "rhr_spike",
+                "severity": "warning",
+                "date": latest["date"],
+                "value": latest_rhr,
+                "baseline": round(avg_rhr, 1),
+                "message": f"Nhịp tim nghỉ tăng +{delta_rhr} bpm ({latest_rhr} vs TB {avg_rhr:.0f} bpm) — cân nhắc nghỉ ngơi.",
+            })
+
+    # 2. 3-night consecutive sleep deficit (< 360 min / 6h)
+    sleep_rows = [r for r in rows if int(r.get("sleep_minutes") or 0) > 0][:3]
+    if len(sleep_rows) == 3 and all(int(r.get("sleep_minutes") or 0) < 360 for r in sleep_rows):
+        avg_slp = int(round(sum(int(r["sleep_minutes"]) for r in sleep_rows) / 3.0))
+        anomalies.append({
+            "kind": "sleep_deficit_3d",
+            "severity": "critical",
+            "date": sleep_rows[0]["date"],
+            "value": avg_slp,
+            "baseline": 420,
+            "message": f"Thiếu ngủ 3 đêm liên tiếp (<6h/đêm, TB {_format_sleep_vn(avg_slp)}).",
+        })
+
+    # 3. Step drop > 40% vs trailing 7d avg
+    latest_steps = int(latest.get("steps") or 0)
+    base_steps = [int(r.get("steps") or 0) for r in baseline if int(r.get("steps") or 0) > 0]
+    if latest_steps > 0 and len(base_steps) >= 3:
+        avg_steps = sum(base_steps) / float(len(base_steps))
+        if avg_steps >= 2000 and latest_steps < avg_steps * 0.6:
+            drop_pct = int(round(((avg_steps - latest_steps) / avg_steps) * 100.0))
+            anomalies.append({
+                "kind": "step_drop",
+                "severity": "info",
+                "date": latest["date"],
+                "value": latest_steps,
+                "baseline": int(round(avg_steps)),
+                "message": f"Số bước giảm {drop_pct}% so với TB 7 ngày ({latest_steps:,} vs {int(round(avg_steps)):,}).",
+            })
+
+    return {"has_anomalies": bool(anomalies), "anomalies": anomalies}
+
+
+@router.get("/api/health/anomalies")
+def get_health_anomalies():
+    conn = get_db_connection()
+    try:
+        return compute_health_anomalies(conn)
+    finally:
+        conn.close()
+
+
+@router.post("/api/health/quick-log")
+def post_health_quick_log(payload: HealthQuickLogPayload):
+    if payload.weight_kg is not None and not math.isfinite(payload.weight_kg):
+        raise HTTPException(status_code=400, detail="Invalid weight_kg")
+    if payload.water_ml is None and payload.weight_kg is None and not (payload.notes or "").strip():
+        raise HTTPException(status_code=400, detail="Provide water_ml, weight_kg, or notes")
+
+    date_iso = _normalize_date(payload.date)
+    conn = get_db_connection()
+    try:
+        existing = conn.execute("SELECT * FROM health_metrics WHERE date = ?", (date_iso,)).fetchone()
+        if not existing:
+            upsert_health_metrics(conn, {"date": date_iso, "water_ml": int(payload.water_ml or 0), "source": "manual"})
+
+        cols = set()
+        try:
+            cols = {str(r[1]) for r in conn.execute("PRAGMA table_info(health_metrics)").fetchall()}
+        except Exception:
+            cols = {"water_ml", "raw_json"}
+
+        updates: List[str] = []
+        params: List[Any] = []
+        if payload.water_ml is not None:
+            cur_water = int((dict(existing).get("water_ml") or 0) if existing else 0)
+            new_water = int(payload.water_ml) if existing else int(payload.water_ml)
+            updates.append("water_ml = ?")
+            params.append(max(0, new_water))
+
+        if payload.weight_kg is not None and "weight_kg" in cols:
+            updates.append("weight_kg = ?")
+            params.append(round(float(payload.weight_kg), 2))
+
+        notes_clean = (payload.notes or "").strip()
+        if notes_clean or (payload.weight_kg is not None and "weight_kg" not in cols):
+            cur_raw: Dict[str, Any] = {}
+            if existing and dict(existing).get("raw_json"):
+                try:
+                    parsed_r = json.loads(str(dict(existing)["raw_json"]))
+                    if isinstance(parsed_r, dict):
+                        cur_raw = parsed_r
+                except Exception:
+                    cur_raw = {}
+            if payload.weight_kg is not None:
+                cur_raw["weight_kg"] = round(float(payload.weight_kg), 2)
+            if notes_clean:
+                cur_raw["notes"] = notes_clean
+            updates.append("raw_json = ?")
+            params.append(json.dumps(cur_raw, ensure_ascii=False)[:4000])
+
+        if updates:
+            updates.append("updated_at = CURRENT_TIMESTAMP")
+            params.append(date_iso)
+            conn.execute(f"UPDATE health_metrics SET {', '.join(updates)} WHERE date = ?", params)
+
+        row_after = dict(conn.execute("SELECT * FROM health_metrics WHERE date = ?", (date_iso,)).fetchone())
+        ticked = _auto_tick_health_habits(conn, date_iso, row_after)
+        conn.commit()
+        invalidate_health_summary_cache()
+        return {
+            "status": "ok",
+            "date": date_iso,
+            "water_ml": int(row_after.get("water_ml") or 0),
+            "weight_kg": row_after.get("weight_kg") if "weight_kg" in row_after else payload.weight_kg,
+            "auto_ticked_habits": ticked,
+        }
+    finally:
+        conn.close()
+
+
+def compute_health_personal_records(conn) -> Dict[str, Any]:
+    """Compute personal records across steps and workouts (best day, best 7d steps, longest workout, fastest 1K/5K/10K)."""
+    step_rows = [
+        dict(r)
+        for r in conn.execute("SELECT date, steps FROM health_metrics WHERE steps > 0 ORDER BY date ASC").fetchall()
+    ]
+    best_day_steps: Optional[Dict[str, Any]] = None
+    best_week_steps: Optional[Dict[str, Any]] = None
+    if step_rows:
+        top_day = max(step_rows, key=lambda x: int(x["steps"] or 0))
+        best_day_steps = {"date": top_day["date"], "steps": int(top_day["steps"] or 0)}
+
+        # Rolling 7-day calendar window
+        parsed_steps = []
+        for sr in step_rows:
+            try:
+                parsed_steps.append((datetime.date.fromisoformat(str(sr["date"])[:10]), int(sr["steps"] or 0)))
+            except Exception:
+                continue
+        best_w_sum = 0
+        best_w_end = ""
+        for i, (d_end, _) in enumerate(parsed_steps):
+            w_start = d_end - datetime.timedelta(days=6)
+            w_sum = sum(st for d_cur, st in parsed_steps if w_start <= d_cur <= d_end)
+            if w_sum > best_w_sum:
+                best_w_sum = w_sum
+                best_w_end = d_end.isoformat()
+        if best_w_sum > 0:
+            best_week_steps = {"end_date": best_w_end, "steps": best_w_sum}
+
+    w_rows: List[Dict[str, Any]] = []
+    try:
+        w_rows = [
+            dict(r)
+            for r in conn.execute(
+                "SELECT strava_id, date, sport_type, name, duration_sec, distance_m FROM health_workouts ORDER BY date DESC"
+            ).fetchall()
+        ]
+    except Exception:
+        w_rows = []
+
+    longest_workout: Optional[Dict[str, Any]] = None
+    farthest_workout: Optional[Dict[str, Any]] = None
+    fastest_1k: Optional[Dict[str, Any]] = None
+    fastest_5k: Optional[Dict[str, Any]] = None
+    fastest_10k: Optional[Dict[str, Any]] = None
+
+    if w_rows:
+        top_dur = max(w_rows, key=lambda x: int(x.get("duration_sec") or 0))
+        if int(top_dur.get("duration_sec") or 0) > 0:
+            longest_workout = {
+                "date": top_dur["date"],
+                "name": top_dur["name"] or top_dur["sport_type"],
+                "duration_sec": int(top_dur["duration_sec"]),
+                "distance_km": round(float(top_dur.get("distance_m") or 0) / 1000.0, 2),
+            }
+        top_dist = max(w_rows, key=lambda x: float(x.get("distance_m") or 0))
+        if float(top_dist.get("distance_m") or 0) > 0:
+            farthest_workout = {
+                "date": top_dist["date"],
+                "name": top_dist["name"] or top_dist["sport_type"],
+                "distance_km": round(float(top_dist["distance_m"]) / 1000.0, 2),
+                "duration_sec": int(top_dist.get("duration_sec") or 0),
+            }
+
+        def _best_pace_for(min_m: float, target_m: float) -> Optional[Dict[str, Any]]:
+            cands = [
+                w for w in w_rows
+                if float(w.get("distance_m") or 0) >= min_m
+                and int(w.get("duration_sec") or 0) > 0
+                and str(w.get("sport_type") or "").lower() in ("run", "trailrun", "virtualrun", "walk", "hike")
+            ]
+            if not cands:
+                return None
+            best = min(cands, key=lambda w: float(w["duration_sec"]) / float(w["distance_m"]))
+            est_sec = int(round((float(best["duration_sec"]) / float(best["distance_m"])) * target_m))
+            mins, secs = divmod(est_sec, 60)
+            hrs, mins = divmod(mins, 60)
+            label = f"{hrs}:{mins:02d}:{secs:02d}" if hrs > 0 else f"{mins}:{secs:02d}"
+            return {
+                "date": best["date"],
+                "name": best["name"] or best["sport_type"],
+                "estimated_sec": est_sec,
+                "time_label": label,
+            }
+
+        fastest_1k = _best_pace_for(1000.0, 1000.0)
+        fastest_5k = _best_pace_for(4800.0, 5000.0)
+        fastest_10k = _best_pace_for(9600.0, 10000.0)
+
+    return {
+        "best_day_steps": best_day_steps,
+        "best_week_steps": best_week_steps,
+        "longest_workout": longest_workout,
+        "farthest_workout": farthest_workout,
+        "fastest_1k": fastest_1k,
+        "fastest_5k": fastest_5k,
+        "fastest_10k": fastest_10k,
+        "total_workouts": len(w_rows),
+    }
+
+
+@router.get("/api/health/prs")
+def get_health_prs():
+    conn = get_db_connection()
+    try:
+        return compute_health_personal_records(conn)
     finally:
         conn.close()
 
@@ -421,6 +924,20 @@ def _decode_sleep_stages(raw: Any) -> Dict[str, Any]:
 
 
 CALORIES_GOAL = 700.0
+_SOURCE_PRIORITY: Dict[str, int] = {
+    "strava": 3,
+    "strava+mi_fitness": 3,
+    "mi_band": 2,
+    "mi_fitness": 2,
+    "mi_fitness_export": 2,
+    "health_connect": 2,
+    "apple_health": 1,
+    "manual": 1,
+}
+
+
+def _source_rank(source_name: str) -> int:
+    return _SOURCE_PRIORITY.get((source_name or "").strip().lower(), 0)
 
 
 def _decode_ai_review(raw: Any) -> Optional[Dict[str, Any]]:
@@ -885,17 +1402,21 @@ def upsert_health_metrics(conn, payload: Dict[str, Any]) -> Tuple[Dict[str, Any]
         stages_in = _decode_sleep_stages(sleep_stages_str)
 
     source_in = str(payload.get("source") or "").strip()
-    source_val = source_in or str(existing.get("source") or "apple_health")
+    existing_source = str(existing.get("source") or "").strip()
+    inc_rank = _source_rank(source_in)
+    old_rank = _source_rank(existing_source)
+    prefer_incoming = (not existing_source) or (inc_rank >= old_rank)
+    source_val = source_in if (source_in and prefer_incoming) else (existing_source or source_in or "apple_health")
 
     def _merge_int(new_val: Optional[int], old_val: Any) -> int:
         old_i = int(old_val or 0)
-        if new_val is not None and (new_val > 0 or old_i == 0):
+        if new_val is not None and new_val > 0 and (old_i == 0 or prefer_incoming):
             return max(0, new_val)
         return max(0, old_i)
 
     def _merge_float(new_val: Optional[float], old_val: Any) -> float:
         old_f = float(old_val or 0.0)
-        if new_val is not None and (new_val > 0 or old_f == 0.0):
+        if new_val is not None and new_val > 0 and (old_f == 0.0 or prefer_incoming):
             return round(max(0.0, new_val), 2)
         return round(max(0.0, old_f), 2)
 
@@ -1269,6 +1790,508 @@ def get_health_summary(
         conn.close()
 
 
+class HealthQuickLogPayload(BaseModel):
+    date: Optional[str] = None
+    water_ml: Optional[int] = Field(None, ge=0, le=20_000)
+    weight_kg: Optional[float] = Field(None, ge=20.0, le=300.0)
+    notes: Optional[str] = ""
+
+
+@router.post("/api/webhook/health-connect")
+async def webhook_health_connect(request: Request, payload: Dict[str, Any] = Body(...)):
+    """Bridge webhook for Android Health Connect payloads (sleep_stages, moving_time, spo2, vo2max, workouts)."""
+    if not await asyncio.to_thread(_verify_health_request, request):
+        raise HTTPException(status_code=401, detail="Invalid health webhook secret")
+    if not isinstance(payload, dict) or not payload:
+        raise HTTPException(status_code=400, detail="Empty Health Connect payload")
+
+    norm_payload = dict(payload)
+    norm_payload.setdefault("source", "health_connect")
+    if norm_payload.get("moving_time") is not None and norm_payload.get("workout_minutes") is None:
+        mt = _parse_float(norm_payload.get("moving_time"))
+        if mt is not None:
+            norm_payload["workout_minutes"] = int(round(mt / 60.0)) if mt > 300 else int(round(mt))
+
+    workouts_in = payload.get("workouts") if isinstance(payload.get("workouts"), list) else []
+
+    def _persist_hc() -> Tuple[Dict[str, Any], List[str], int]:
+        conn = get_db_connection()
+        try:
+            merged, ticked = upsert_health_metrics(conn, norm_payload)
+            w_saved = 0
+            for idx, w in enumerate(workouts_in[:20]):
+                if not isinstance(w, dict):
+                    continue
+                w_date = _normalize_date(w.get("date") or merged["date"])
+                w_start = _parse_hhmm(w.get("start_time")) or "07:00"
+                wid = str(w.get("id") or w.get("uid") or f"hc:{w_date}:{w_start}:{idx}")
+                dur_s = int(_parse_int(w.get("duration_sec")) or ((_parse_int(w.get("duration_min")) or 0) * 60))
+                dist_m = float(_parse_float(w.get("distance_m")) or ((_parse_float(w.get("distance_km")) or 0.0) * 1000.0))
+                cal = float(_parse_float(w.get("calories")) or 0.0)
+                avg_hr = float(_parse_float(w.get("avg_hr")) or 0.0)
+                max_hr = float(_parse_float(w.get("max_hr")) or 0.0)
+                try:
+                    conn.execute(
+                        """
+                        INSERT INTO health_workouts (
+                            strava_id, date, start_time, sport_type, name, duration_sec, distance_m,
+                            calories, avg_hr, max_hr, source, raw_json, updated_at
+                        ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'health_connect', ?, CURRENT_TIMESTAMP)
+                        ON CONFLICT(strava_id) DO UPDATE SET
+                            duration_sec = excluded.duration_sec,
+                            distance_m = excluded.distance_m,
+                            calories = excluded.calories,
+                            avg_hr = excluded.avg_hr,
+                            max_hr = excluded.max_hr,
+                            raw_json = excluded.raw_json,
+                            updated_at = CURRENT_TIMESTAMP
+                        """,
+                        (
+                            wid, w_date, w_start,
+                            str(w.get("sport_type") or "Workout"),
+                            str(w.get("name") or w.get("sport_type") or "Health Connect Workout"),
+                            dur_s, dist_m, cal, avg_hr, max_hr,
+                            json.dumps(w, ensure_ascii=False)[:4000],
+                        ),
+                    )
+                    w_saved += 1
+                except Exception:
+                    pass
+            conn.commit()
+            return merged, ticked, w_saved
+        finally:
+            conn.close()
+
+    merged, ticked, workouts_saved = await asyncio.to_thread(_persist_hc)
+    invalidate_health_summary_cache()
+    return {
+        "status": "ok",
+        "date": merged["date"],
+        "spo2": _parse_float(payload.get("spo2")),
+        "vo2max": _parse_float(payload.get("vo2max")),
+        "workouts_saved": workouts_saved,
+        "metrics": merged,
+        "auto_ticked_habits": ticked,
+    }
+
+
+def _haversine_m_health(lat1: float, lon1: float, lat2: float, lon2: float) -> float:
+    import math as _m
+    r = 6371000.0
+    p1, p2 = _m.radians(lat1), _m.radians(lat2)
+    dp, dl = _m.radians(lat2 - lat1), _m.radians(lon2 - lon1)
+    a = _m.sin(dp / 2.0) ** 2 + _m.cos(p1) * _m.cos(p2) * (_m.sin(dl / 2.0) ** 2)
+    return 2.0 * r * _m.atan2(_m.sqrt(a), _m.sqrt(max(0.0, 1.0 - a)))
+
+
+def _parse_gpx_track_xml(xml_bytes: bytes) -> Dict[str, Any]:
+    root = ET.fromstring(xml_bytes.decode("utf-8", errors="replace"))
+    pts: List[Tuple[float, float, Optional[float], Optional[float]]] = []
+    name_txt = ""
+    for el in root.iter():
+        if el.tag.endswith("name") and not name_txt and (el.text or "").strip():
+            name_txt = (el.text or "").strip()
+        if el.tag.endswith("trkpt"):
+            try:
+                lat = float(el.attrib["lat"])
+                lon = float(el.attrib["lon"])
+            except Exception:
+                continue
+            ele: Optional[float] = None
+            ts_sec: Optional[float] = None
+            for child in el:
+                if child.tag.endswith("ele") and child.text:
+                    try:
+                        ele = float(child.text.strip())
+                    except Exception:
+                        pass
+                elif child.tag.endswith("time") and child.text:
+                    try:
+                        dt = datetime.datetime.fromisoformat(child.text.strip().replace("Z", "+00:00"))
+                        ts_sec = dt.timestamp()
+                    except Exception:
+                        pass
+            pts.append((lat, lon, ele, ts_sec))
+
+    if len(pts) < 2:
+        raise ValueError("GPX track must contain at least 2 trackpoints")
+
+    total_m = 0.0
+    elev_gain = 0.0
+    splits: List[Dict[str, Any]] = []
+    split_km = 1
+    split_start_t = pts[0][3]
+    for i in range(1, len(pts)):
+        d = _haversine_m_health(pts[i - 1][0], pts[i - 1][1], pts[i][0], pts[i][1])
+        dt_s = (pts[i][3] - pts[i - 1][3]) if (pts[i][3] is not None and pts[i - 1][3] is not None) else None
+        is_sane_jump = (d / float(dt_s) * 3.6 <= 120.0) if (dt_s is not None and dt_s > 0) else (d <= 2000.0)
+        if is_sane_jump:
+            total_m += d
+        if pts[i][2] is not None and pts[i - 1][2] is not None:
+            de = float(pts[i][2]) - float(pts[i - 1][2])
+            if 0.0 < de < 50.0:
+                elev_gain += de
+        if total_m >= split_km * 1000.0:
+            t_cur = pts[i][3]
+            dur_s = int(round(t_cur - split_start_t)) if (t_cur is not None and split_start_t is not None and t_cur > split_start_t) else 0
+            splits.append({"km": split_km, "time_sec": dur_s})
+            split_start_t = t_cur
+            split_km = max(split_km + 1, int(total_m // 1000.0) + 1)
+
+    t0 = next((p[3] for p in pts if p[3] is not None), None)
+    t1 = next((p[3] for p in reversed(pts) if p[3] is not None), None)
+    duration_sec = max(0, int(round(t1 - t0))) if (t0 is not None and t1 is not None and t1 >= t0) else 0
+    if t0 is not None:
+        dt_start = datetime.datetime.fromtimestamp(t0, tz=datetime.timezone.utc).astimezone(VN_TZ)
+        date_iso = dt_start.strftime("%Y-%m-%d")
+        start_hhmm = dt_start.strftime("%H:%M")
+    else:
+        date_iso = _get_vn_today().isoformat()
+        start_hhmm = "06:30"
+
+    max_pts = 280
+    if len(pts) > max_pts:
+        step = (len(pts) - 1) / float(max_pts - 1)
+        sampled = [[round(pts[int(round(i * step))][0], 6), round(pts[int(round(i * step))][1], 6)] for i in range(max_pts - 1)]
+        sampled.append([round(pts[-1][0], 6), round(pts[-1][1], 6)])
+    else:
+        sampled = [[round(p[0], 6), round(p[1], 6)] for p in pts]
+
+    return {
+        "name": name_txt or "GPX Workout",
+        "date": date_iso,
+        "start_time": start_hhmm,
+        "duration_sec": duration_sec,
+        "distance_m": round(total_m, 1),
+        "elevation_gain_m": round(elev_gain, 1),
+        "point_count": len(pts),
+        "track": sampled,
+        "splits": splits[:30],
+    }
+
+
+@router.post("/api/health/workouts/upload-track")
+async def upload_health_workout_track(
+    file: UploadFile = File(...),
+    sport_type: str = Form("Run"),
+    name: str = Form(""),
+):
+    raw_bytes = await file.read()
+    if not raw_bytes:
+        raise HTTPException(status_code=400, detail="Uploaded GPX file is empty")
+    if len(raw_bytes) > 10 * 1024 * 1024:
+        raise HTTPException(status_code=413, detail="GPX file too large (max 10MB)")
+
+    try:
+        parsed = await asyncio.to_thread(_parse_gpx_track_xml, raw_bytes)
+    except Exception as exc:
+        raise HTTPException(status_code=400, detail=f"Invalid GPX XML: {exc}")
+
+    w_name = (name or "").strip() or parsed["name"]
+    w_sport = (sport_type or "Run").strip() or "Run"
+    sid = f"gpx:{parsed['date']}:{parsed['start_time']}:{int(parsed['distance_m'])}"
+    raw_obj = {
+        "map_source": "gpx_upload",
+        "mi_fitness_track": parsed["track"],
+        "total_elevation_gain": parsed["elevation_gain_m"],
+        "splits": parsed["splits"],
+    }
+
+    def _save_gpx_workout() -> None:
+        conn = get_db_connection()
+        try:
+            conn.execute(
+                """
+                INSERT INTO health_workouts (
+                    strava_id, date, start_time, sport_type, name, duration_sec, distance_m,
+                    calories, avg_hr, max_hr, source, raw_json, updated_at
+                ) VALUES (?, ?, ?, ?, ?, ?, ?, 0, 0, 0, 'gpx', ?, CURRENT_TIMESTAMP)
+                ON CONFLICT(strava_id) DO UPDATE SET
+                    sport_type = excluded.sport_type,
+                    name = excluded.name,
+                    duration_sec = excluded.duration_sec,
+                    distance_m = excluded.distance_m,
+                    raw_json = excluded.raw_json,
+                    updated_at = CURRENT_TIMESTAMP
+                """,
+                (
+                    sid, parsed["date"], parsed["start_time"], w_sport, w_name,
+                    parsed["duration_sec"], parsed["distance_m"],
+                    json.dumps(raw_obj, ensure_ascii=False),
+                ),
+            )
+            conn.commit()
+        finally:
+            conn.close()
+
+    await asyncio.to_thread(_save_gpx_workout)
+    return {
+        "status": "ok",
+        "strava_id": sid,
+        "name": w_name,
+        "sport_type": w_sport,
+        "date": parsed["date"],
+        "start_time": parsed["start_time"],
+        "duration_sec": parsed["duration_sec"],
+        "distance_km": round(parsed["distance_m"] / 1000.0, 2),
+        "elevation_gain_m": parsed["elevation_gain_m"],
+        "splits": parsed["splits"],
+        "point_count": parsed["point_count"],
+    }
+
+
+def compute_health_anomalies(conn) -> Dict[str, Any]:
+    """Detect RHR spike (>7 bpm vs 7d avg), 3-night sleep deficit (<6h), or step drop (>40%)."""
+    rows = [
+        dict(r)
+        for r in conn.execute(
+            "SELECT date, steps, sleep_minutes, resting_hr, avg_hr FROM health_metrics ORDER BY date DESC LIMIT 10"
+        ).fetchall()
+    ]
+    anomalies: List[Dict[str, Any]] = []
+    if not rows:
+        return {"has_anomalies": False, "anomalies": []}
+
+    latest = rows[0]
+    baseline = rows[1:8]
+
+    # 1. Resting HR spike > 7 bpm vs trailing 7d avg
+    latest_rhr = int(latest.get("resting_hr") or latest.get("avg_hr") or 0)
+    base_rhrs = [int(r.get("resting_hr") or r.get("avg_hr") or 0) for r in baseline if int(r.get("resting_hr") or r.get("avg_hr") or 0) > 0]
+    if latest_rhr > 0 and len(base_rhrs) >= 2:
+        avg_rhr = sum(base_rhrs) / float(len(base_rhrs))
+        delta_rhr = round(latest_rhr - avg_rhr, 1)
+        if delta_rhr > 7.0:
+            anomalies.append({
+                "kind": "rhr_spike",
+                "severity": "warning",
+                "date": latest["date"],
+                "value": latest_rhr,
+                "baseline": round(avg_rhr, 1),
+                "message": f"Nhịp tim nghỉ tăng +{delta_rhr} bpm ({latest_rhr} vs TB {avg_rhr:.0f} bpm) — cân nhắc nghỉ ngơi.",
+            })
+
+    # 2. 3-night consecutive sleep deficit (< 360 min / 6h)
+    sleep_rows = [r for r in rows if int(r.get("sleep_minutes") or 0) > 0][:3]
+    if len(sleep_rows) == 3 and all(int(r.get("sleep_minutes") or 0) < 360 for r in sleep_rows):
+        avg_slp = int(round(sum(int(r["sleep_minutes"]) for r in sleep_rows) / 3.0))
+        anomalies.append({
+            "kind": "sleep_deficit_3d",
+            "severity": "critical",
+            "date": sleep_rows[0]["date"],
+            "value": avg_slp,
+            "baseline": 420,
+            "message": f"Thiếu ngủ 3 đêm liên tiếp (<6h/đêm, TB {_format_sleep_vn(avg_slp)}).",
+        })
+
+    # 3. Step drop > 40% vs trailing 7d avg
+    latest_steps = int(latest.get("steps") or 0)
+    base_steps = [int(r.get("steps") or 0) for r in baseline if int(r.get("steps") or 0) > 0]
+    if latest_steps > 0 and len(base_steps) >= 3:
+        avg_steps = sum(base_steps) / float(len(base_steps))
+        if avg_steps >= 2000 and latest_steps < avg_steps * 0.6:
+            drop_pct = int(round(((avg_steps - latest_steps) / avg_steps) * 100.0))
+            anomalies.append({
+                "kind": "step_drop",
+                "severity": "info",
+                "date": latest["date"],
+                "value": latest_steps,
+                "baseline": int(round(avg_steps)),
+                "message": f"Số bước giảm {drop_pct}% so với TB 7 ngày ({latest_steps:,} vs {int(round(avg_steps)):,}).",
+            })
+
+    return {"has_anomalies": bool(anomalies), "anomalies": anomalies}
+
+
+@router.get("/api/health/anomalies")
+def get_health_anomalies():
+    conn = get_db_connection()
+    try:
+        return compute_health_anomalies(conn)
+    finally:
+        conn.close()
+
+
+@router.post("/api/health/quick-log")
+def post_health_quick_log(payload: HealthQuickLogPayload):
+    if payload.weight_kg is not None and not math.isfinite(payload.weight_kg):
+        raise HTTPException(status_code=400, detail="Invalid weight_kg")
+    if payload.water_ml is None and payload.weight_kg is None and not (payload.notes or "").strip():
+        raise HTTPException(status_code=400, detail="Provide water_ml, weight_kg, or notes")
+
+    date_iso = _normalize_date(payload.date)
+    conn = get_db_connection()
+    try:
+        existing = conn.execute("SELECT * FROM health_metrics WHERE date = ?", (date_iso,)).fetchone()
+        if not existing:
+            upsert_health_metrics(conn, {"date": date_iso, "water_ml": int(payload.water_ml or 0), "source": "manual"})
+
+        cols = set()
+        try:
+            cols = {str(r[1]) for r in conn.execute("PRAGMA table_info(health_metrics)").fetchall()}
+        except Exception:
+            cols = {"water_ml", "raw_json"}
+
+        updates: List[str] = []
+        params: List[Any] = []
+        if payload.water_ml is not None:
+            cur_water = int((dict(existing).get("water_ml") or 0) if existing else 0)
+            new_water = int(payload.water_ml) if existing else int(payload.water_ml)
+            updates.append("water_ml = ?")
+            params.append(max(0, new_water))
+
+        if payload.weight_kg is not None and "weight_kg" in cols:
+            updates.append("weight_kg = ?")
+            params.append(round(float(payload.weight_kg), 2))
+
+        notes_clean = (payload.notes or "").strip()
+        if notes_clean or (payload.weight_kg is not None and "weight_kg" not in cols):
+            cur_raw: Dict[str, Any] = {}
+            if existing and dict(existing).get("raw_json"):
+                try:
+                    parsed_r = json.loads(str(dict(existing)["raw_json"]))
+                    if isinstance(parsed_r, dict):
+                        cur_raw = parsed_r
+                except Exception:
+                    cur_raw = {}
+            if payload.weight_kg is not None:
+                cur_raw["weight_kg"] = round(float(payload.weight_kg), 2)
+            if notes_clean:
+                cur_raw["notes"] = notes_clean
+            updates.append("raw_json = ?")
+            params.append(json.dumps(cur_raw, ensure_ascii=False)[:4000])
+
+        if updates:
+            updates.append("updated_at = CURRENT_TIMESTAMP")
+            params.append(date_iso)
+            conn.execute(f"UPDATE health_metrics SET {', '.join(updates)} WHERE date = ?", params)
+
+        row_after = dict(conn.execute("SELECT * FROM health_metrics WHERE date = ?", (date_iso,)).fetchone())
+        ticked = _auto_tick_health_habits(conn, date_iso, row_after)
+        conn.commit()
+        invalidate_health_summary_cache()
+        return {
+            "status": "ok",
+            "date": date_iso,
+            "water_ml": int(row_after.get("water_ml") or 0),
+            "weight_kg": row_after.get("weight_kg") if "weight_kg" in row_after else payload.weight_kg,
+            "auto_ticked_habits": ticked,
+        }
+    finally:
+        conn.close()
+
+
+def compute_health_personal_records(conn) -> Dict[str, Any]:
+    """Compute personal records across steps and workouts (best day, best 7d steps, longest workout, fastest 1K/5K/10K)."""
+    step_rows = [
+        dict(r)
+        for r in conn.execute("SELECT date, steps FROM health_metrics WHERE steps > 0 ORDER BY date ASC").fetchall()
+    ]
+    best_day_steps: Optional[Dict[str, Any]] = None
+    best_week_steps: Optional[Dict[str, Any]] = None
+    if step_rows:
+        top_day = max(step_rows, key=lambda x: int(x["steps"] or 0))
+        best_day_steps = {"date": top_day["date"], "steps": int(top_day["steps"] or 0)}
+
+        # Rolling 7-day calendar window
+        parsed_steps = []
+        for sr in step_rows:
+            try:
+                parsed_steps.append((datetime.date.fromisoformat(str(sr["date"])[:10]), int(sr["steps"] or 0)))
+            except Exception:
+                continue
+        best_w_sum = 0
+        best_w_end = ""
+        for i, (d_end, _) in enumerate(parsed_steps):
+            w_start = d_end - datetime.timedelta(days=6)
+            w_sum = sum(st for d_cur, st in parsed_steps if w_start <= d_cur <= d_end)
+            if w_sum > best_w_sum:
+                best_w_sum = w_sum
+                best_w_end = d_end.isoformat()
+        if best_w_sum > 0:
+            best_week_steps = {"end_date": best_w_end, "steps": best_w_sum}
+
+    w_rows: List[Dict[str, Any]] = []
+    try:
+        w_rows = [
+            dict(r)
+            for r in conn.execute(
+                "SELECT strava_id, date, sport_type, name, duration_sec, distance_m FROM health_workouts ORDER BY date DESC"
+            ).fetchall()
+        ]
+    except Exception:
+        w_rows = []
+
+    longest_workout: Optional[Dict[str, Any]] = None
+    farthest_workout: Optional[Dict[str, Any]] = None
+    fastest_1k: Optional[Dict[str, Any]] = None
+    fastest_5k: Optional[Dict[str, Any]] = None
+    fastest_10k: Optional[Dict[str, Any]] = None
+
+    if w_rows:
+        top_dur = max(w_rows, key=lambda x: int(x.get("duration_sec") or 0))
+        if int(top_dur.get("duration_sec") or 0) > 0:
+            longest_workout = {
+                "date": top_dur["date"],
+                "name": top_dur["name"] or top_dur["sport_type"],
+                "duration_sec": int(top_dur["duration_sec"]),
+                "distance_km": round(float(top_dur.get("distance_m") or 0) / 1000.0, 2),
+            }
+        top_dist = max(w_rows, key=lambda x: float(x.get("distance_m") or 0))
+        if float(top_dist.get("distance_m") or 0) > 0:
+            farthest_workout = {
+                "date": top_dist["date"],
+                "name": top_dist["name"] or top_dist["sport_type"],
+                "distance_km": round(float(top_dist["distance_m"]) / 1000.0, 2),
+                "duration_sec": int(top_dist.get("duration_sec") or 0),
+            }
+
+        def _best_pace_for(min_m: float, target_m: float) -> Optional[Dict[str, Any]]:
+            cands = [
+                w for w in w_rows
+                if float(w.get("distance_m") or 0) >= min_m
+                and int(w.get("duration_sec") or 0) > 0
+                and str(w.get("sport_type") or "").lower() in ("run", "trailrun", "virtualrun", "walk", "hike")
+            ]
+            if not cands:
+                return None
+            best = min(cands, key=lambda w: float(w["duration_sec"]) / float(w["distance_m"]))
+            est_sec = int(round((float(best["duration_sec"]) / float(best["distance_m"])) * target_m))
+            mins, secs = divmod(est_sec, 60)
+            hrs, mins = divmod(mins, 60)
+            label = f"{hrs}:{mins:02d}:{secs:02d}" if hrs > 0 else f"{mins}:{secs:02d}"
+            return {
+                "date": best["date"],
+                "name": best["name"] or best["sport_type"],
+                "estimated_sec": est_sec,
+                "time_label": label,
+            }
+
+        fastest_1k = _best_pace_for(1000.0, 1000.0)
+        fastest_5k = _best_pace_for(4800.0, 5000.0)
+        fastest_10k = _best_pace_for(9600.0, 10000.0)
+
+    return {
+        "best_day_steps": best_day_steps,
+        "best_week_steps": best_week_steps,
+        "longest_workout": longest_workout,
+        "farthest_workout": farthest_workout,
+        "fastest_1k": fastest_1k,
+        "fastest_5k": fastest_5k,
+        "fastest_10k": fastest_10k,
+        "total_workouts": len(w_rows),
+    }
+
+
+@router.get("/api/health/prs")
+def get_health_prs():
+    conn = get_db_connection()
+    try:
+        return compute_health_personal_records(conn)
+    finally:
+        conn.close()
+
+
 @router.post("/api/health-metrics/doctor-review")
 async def post_doctor_review(date: Optional[str] = Query(None)):
     def _load_context():
@@ -1402,6 +2425,508 @@ def post_manual_health(payload: ManualHealthPayload):
         conn.commit()
     finally:
         conn.close()
+
+
+class HealthQuickLogPayload(BaseModel):
+    date: Optional[str] = None
+    water_ml: Optional[int] = Field(None, ge=0, le=20_000)
+    weight_kg: Optional[float] = Field(None, ge=20.0, le=300.0)
+    notes: Optional[str] = ""
+
+
+@router.post("/api/webhook/health-connect")
+async def webhook_health_connect(request: Request, payload: Dict[str, Any] = Body(...)):
+    """Bridge webhook for Android Health Connect payloads (sleep_stages, moving_time, spo2, vo2max, workouts)."""
+    if not await asyncio.to_thread(_verify_health_request, request):
+        raise HTTPException(status_code=401, detail="Invalid health webhook secret")
+    if not isinstance(payload, dict) or not payload:
+        raise HTTPException(status_code=400, detail="Empty Health Connect payload")
+
+    norm_payload = dict(payload)
+    norm_payload.setdefault("source", "health_connect")
+    if norm_payload.get("moving_time") is not None and norm_payload.get("workout_minutes") is None:
+        mt = _parse_float(norm_payload.get("moving_time"))
+        if mt is not None:
+            norm_payload["workout_minutes"] = int(round(mt / 60.0)) if mt > 300 else int(round(mt))
+
+    workouts_in = payload.get("workouts") if isinstance(payload.get("workouts"), list) else []
+
+    def _persist_hc() -> Tuple[Dict[str, Any], List[str], int]:
+        conn = get_db_connection()
+        try:
+            merged, ticked = upsert_health_metrics(conn, norm_payload)
+            w_saved = 0
+            for idx, w in enumerate(workouts_in[:20]):
+                if not isinstance(w, dict):
+                    continue
+                w_date = _normalize_date(w.get("date") or merged["date"])
+                w_start = _parse_hhmm(w.get("start_time")) or "07:00"
+                wid = str(w.get("id") or w.get("uid") or f"hc:{w_date}:{w_start}:{idx}")
+                dur_s = int(_parse_int(w.get("duration_sec")) or ((_parse_int(w.get("duration_min")) or 0) * 60))
+                dist_m = float(_parse_float(w.get("distance_m")) or ((_parse_float(w.get("distance_km")) or 0.0) * 1000.0))
+                cal = float(_parse_float(w.get("calories")) or 0.0)
+                avg_hr = float(_parse_float(w.get("avg_hr")) or 0.0)
+                max_hr = float(_parse_float(w.get("max_hr")) or 0.0)
+                try:
+                    conn.execute(
+                        """
+                        INSERT INTO health_workouts (
+                            strava_id, date, start_time, sport_type, name, duration_sec, distance_m,
+                            calories, avg_hr, max_hr, source, raw_json, updated_at
+                        ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'health_connect', ?, CURRENT_TIMESTAMP)
+                        ON CONFLICT(strava_id) DO UPDATE SET
+                            duration_sec = excluded.duration_sec,
+                            distance_m = excluded.distance_m,
+                            calories = excluded.calories,
+                            avg_hr = excluded.avg_hr,
+                            max_hr = excluded.max_hr,
+                            raw_json = excluded.raw_json,
+                            updated_at = CURRENT_TIMESTAMP
+                        """,
+                        (
+                            wid, w_date, w_start,
+                            str(w.get("sport_type") or "Workout"),
+                            str(w.get("name") or w.get("sport_type") or "Health Connect Workout"),
+                            dur_s, dist_m, cal, avg_hr, max_hr,
+                            json.dumps(w, ensure_ascii=False)[:4000],
+                        ),
+                    )
+                    w_saved += 1
+                except Exception:
+                    pass
+            conn.commit()
+            return merged, ticked, w_saved
+        finally:
+            conn.close()
+
+    merged, ticked, workouts_saved = await asyncio.to_thread(_persist_hc)
+    invalidate_health_summary_cache()
+    return {
+        "status": "ok",
+        "date": merged["date"],
+        "spo2": _parse_float(payload.get("spo2")),
+        "vo2max": _parse_float(payload.get("vo2max")),
+        "workouts_saved": workouts_saved,
+        "metrics": merged,
+        "auto_ticked_habits": ticked,
+    }
+
+
+def _haversine_m_health(lat1: float, lon1: float, lat2: float, lon2: float) -> float:
+    import math as _m
+    r = 6371000.0
+    p1, p2 = _m.radians(lat1), _m.radians(lat2)
+    dp, dl = _m.radians(lat2 - lat1), _m.radians(lon2 - lon1)
+    a = _m.sin(dp / 2.0) ** 2 + _m.cos(p1) * _m.cos(p2) * (_m.sin(dl / 2.0) ** 2)
+    return 2.0 * r * _m.atan2(_m.sqrt(a), _m.sqrt(max(0.0, 1.0 - a)))
+
+
+def _parse_gpx_track_xml(xml_bytes: bytes) -> Dict[str, Any]:
+    root = ET.fromstring(xml_bytes.decode("utf-8", errors="replace"))
+    pts: List[Tuple[float, float, Optional[float], Optional[float]]] = []
+    name_txt = ""
+    for el in root.iter():
+        if el.tag.endswith("name") and not name_txt and (el.text or "").strip():
+            name_txt = (el.text or "").strip()
+        if el.tag.endswith("trkpt"):
+            try:
+                lat = float(el.attrib["lat"])
+                lon = float(el.attrib["lon"])
+            except Exception:
+                continue
+            ele: Optional[float] = None
+            ts_sec: Optional[float] = None
+            for child in el:
+                if child.tag.endswith("ele") and child.text:
+                    try:
+                        ele = float(child.text.strip())
+                    except Exception:
+                        pass
+                elif child.tag.endswith("time") and child.text:
+                    try:
+                        dt = datetime.datetime.fromisoformat(child.text.strip().replace("Z", "+00:00"))
+                        ts_sec = dt.timestamp()
+                    except Exception:
+                        pass
+            pts.append((lat, lon, ele, ts_sec))
+
+    if len(pts) < 2:
+        raise ValueError("GPX track must contain at least 2 trackpoints")
+
+    total_m = 0.0
+    elev_gain = 0.0
+    splits: List[Dict[str, Any]] = []
+    split_km = 1
+    split_start_t = pts[0][3]
+    for i in range(1, len(pts)):
+        d = _haversine_m_health(pts[i - 1][0], pts[i - 1][1], pts[i][0], pts[i][1])
+        dt_s = (pts[i][3] - pts[i - 1][3]) if (pts[i][3] is not None and pts[i - 1][3] is not None) else None
+        is_sane_jump = (d / float(dt_s) * 3.6 <= 120.0) if (dt_s is not None and dt_s > 0) else (d <= 2000.0)
+        if is_sane_jump:
+            total_m += d
+        if pts[i][2] is not None and pts[i - 1][2] is not None:
+            de = float(pts[i][2]) - float(pts[i - 1][2])
+            if 0.0 < de < 50.0:
+                elev_gain += de
+        if total_m >= split_km * 1000.0:
+            t_cur = pts[i][3]
+            dur_s = int(round(t_cur - split_start_t)) if (t_cur is not None and split_start_t is not None and t_cur > split_start_t) else 0
+            splits.append({"km": split_km, "time_sec": dur_s})
+            split_start_t = t_cur
+            split_km = max(split_km + 1, int(total_m // 1000.0) + 1)
+
+    t0 = next((p[3] for p in pts if p[3] is not None), None)
+    t1 = next((p[3] for p in reversed(pts) if p[3] is not None), None)
+    duration_sec = max(0, int(round(t1 - t0))) if (t0 is not None and t1 is not None and t1 >= t0) else 0
+    if t0 is not None:
+        dt_start = datetime.datetime.fromtimestamp(t0, tz=datetime.timezone.utc).astimezone(VN_TZ)
+        date_iso = dt_start.strftime("%Y-%m-%d")
+        start_hhmm = dt_start.strftime("%H:%M")
+    else:
+        date_iso = _get_vn_today().isoformat()
+        start_hhmm = "06:30"
+
+    max_pts = 280
+    if len(pts) > max_pts:
+        step = (len(pts) - 1) / float(max_pts - 1)
+        sampled = [[round(pts[int(round(i * step))][0], 6), round(pts[int(round(i * step))][1], 6)] for i in range(max_pts - 1)]
+        sampled.append([round(pts[-1][0], 6), round(pts[-1][1], 6)])
+    else:
+        sampled = [[round(p[0], 6), round(p[1], 6)] for p in pts]
+
+    return {
+        "name": name_txt or "GPX Workout",
+        "date": date_iso,
+        "start_time": start_hhmm,
+        "duration_sec": duration_sec,
+        "distance_m": round(total_m, 1),
+        "elevation_gain_m": round(elev_gain, 1),
+        "point_count": len(pts),
+        "track": sampled,
+        "splits": splits[:30],
+    }
+
+
+@router.post("/api/health/workouts/upload-track")
+async def upload_health_workout_track(
+    file: UploadFile = File(...),
+    sport_type: str = Form("Run"),
+    name: str = Form(""),
+):
+    raw_bytes = await file.read()
+    if not raw_bytes:
+        raise HTTPException(status_code=400, detail="Uploaded GPX file is empty")
+    if len(raw_bytes) > 10 * 1024 * 1024:
+        raise HTTPException(status_code=413, detail="GPX file too large (max 10MB)")
+
+    try:
+        parsed = await asyncio.to_thread(_parse_gpx_track_xml, raw_bytes)
+    except Exception as exc:
+        raise HTTPException(status_code=400, detail=f"Invalid GPX XML: {exc}")
+
+    w_name = (name or "").strip() or parsed["name"]
+    w_sport = (sport_type or "Run").strip() or "Run"
+    sid = f"gpx:{parsed['date']}:{parsed['start_time']}:{int(parsed['distance_m'])}"
+    raw_obj = {
+        "map_source": "gpx_upload",
+        "mi_fitness_track": parsed["track"],
+        "total_elevation_gain": parsed["elevation_gain_m"],
+        "splits": parsed["splits"],
+    }
+
+    def _save_gpx_workout() -> None:
+        conn = get_db_connection()
+        try:
+            conn.execute(
+                """
+                INSERT INTO health_workouts (
+                    strava_id, date, start_time, sport_type, name, duration_sec, distance_m,
+                    calories, avg_hr, max_hr, source, raw_json, updated_at
+                ) VALUES (?, ?, ?, ?, ?, ?, ?, 0, 0, 0, 'gpx', ?, CURRENT_TIMESTAMP)
+                ON CONFLICT(strava_id) DO UPDATE SET
+                    sport_type = excluded.sport_type,
+                    name = excluded.name,
+                    duration_sec = excluded.duration_sec,
+                    distance_m = excluded.distance_m,
+                    raw_json = excluded.raw_json,
+                    updated_at = CURRENT_TIMESTAMP
+                """,
+                (
+                    sid, parsed["date"], parsed["start_time"], w_sport, w_name,
+                    parsed["duration_sec"], parsed["distance_m"],
+                    json.dumps(raw_obj, ensure_ascii=False),
+                ),
+            )
+            conn.commit()
+        finally:
+            conn.close()
+
+    await asyncio.to_thread(_save_gpx_workout)
+    return {
+        "status": "ok",
+        "strava_id": sid,
+        "name": w_name,
+        "sport_type": w_sport,
+        "date": parsed["date"],
+        "start_time": parsed["start_time"],
+        "duration_sec": parsed["duration_sec"],
+        "distance_km": round(parsed["distance_m"] / 1000.0, 2),
+        "elevation_gain_m": parsed["elevation_gain_m"],
+        "splits": parsed["splits"],
+        "point_count": parsed["point_count"],
+    }
+
+
+def compute_health_anomalies(conn) -> Dict[str, Any]:
+    """Detect RHR spike (>7 bpm vs 7d avg), 3-night sleep deficit (<6h), or step drop (>40%)."""
+    rows = [
+        dict(r)
+        for r in conn.execute(
+            "SELECT date, steps, sleep_minutes, resting_hr, avg_hr FROM health_metrics ORDER BY date DESC LIMIT 10"
+        ).fetchall()
+    ]
+    anomalies: List[Dict[str, Any]] = []
+    if not rows:
+        return {"has_anomalies": False, "anomalies": []}
+
+    latest = rows[0]
+    baseline = rows[1:8]
+
+    # 1. Resting HR spike > 7 bpm vs trailing 7d avg
+    latest_rhr = int(latest.get("resting_hr") or latest.get("avg_hr") or 0)
+    base_rhrs = [int(r.get("resting_hr") or r.get("avg_hr") or 0) for r in baseline if int(r.get("resting_hr") or r.get("avg_hr") or 0) > 0]
+    if latest_rhr > 0 and len(base_rhrs) >= 2:
+        avg_rhr = sum(base_rhrs) / float(len(base_rhrs))
+        delta_rhr = round(latest_rhr - avg_rhr, 1)
+        if delta_rhr > 7.0:
+            anomalies.append({
+                "kind": "rhr_spike",
+                "severity": "warning",
+                "date": latest["date"],
+                "value": latest_rhr,
+                "baseline": round(avg_rhr, 1),
+                "message": f"Nhịp tim nghỉ tăng +{delta_rhr} bpm ({latest_rhr} vs TB {avg_rhr:.0f} bpm) — cân nhắc nghỉ ngơi.",
+            })
+
+    # 2. 3-night consecutive sleep deficit (< 360 min / 6h)
+    sleep_rows = [r for r in rows if int(r.get("sleep_minutes") or 0) > 0][:3]
+    if len(sleep_rows) == 3 and all(int(r.get("sleep_minutes") or 0) < 360 for r in sleep_rows):
+        avg_slp = int(round(sum(int(r["sleep_minutes"]) for r in sleep_rows) / 3.0))
+        anomalies.append({
+            "kind": "sleep_deficit_3d",
+            "severity": "critical",
+            "date": sleep_rows[0]["date"],
+            "value": avg_slp,
+            "baseline": 420,
+            "message": f"Thiếu ngủ 3 đêm liên tiếp (<6h/đêm, TB {_format_sleep_vn(avg_slp)}).",
+        })
+
+    # 3. Step drop > 40% vs trailing 7d avg
+    latest_steps = int(latest.get("steps") or 0)
+    base_steps = [int(r.get("steps") or 0) for r in baseline if int(r.get("steps") or 0) > 0]
+    if latest_steps > 0 and len(base_steps) >= 3:
+        avg_steps = sum(base_steps) / float(len(base_steps))
+        if avg_steps >= 2000 and latest_steps < avg_steps * 0.6:
+            drop_pct = int(round(((avg_steps - latest_steps) / avg_steps) * 100.0))
+            anomalies.append({
+                "kind": "step_drop",
+                "severity": "info",
+                "date": latest["date"],
+                "value": latest_steps,
+                "baseline": int(round(avg_steps)),
+                "message": f"Số bước giảm {drop_pct}% so với TB 7 ngày ({latest_steps:,} vs {int(round(avg_steps)):,}).",
+            })
+
+    return {"has_anomalies": bool(anomalies), "anomalies": anomalies}
+
+
+@router.get("/api/health/anomalies")
+def get_health_anomalies():
+    conn = get_db_connection()
+    try:
+        return compute_health_anomalies(conn)
+    finally:
+        conn.close()
+
+
+@router.post("/api/health/quick-log")
+def post_health_quick_log(payload: HealthQuickLogPayload):
+    if payload.weight_kg is not None and not math.isfinite(payload.weight_kg):
+        raise HTTPException(status_code=400, detail="Invalid weight_kg")
+    if payload.water_ml is None and payload.weight_kg is None and not (payload.notes or "").strip():
+        raise HTTPException(status_code=400, detail="Provide water_ml, weight_kg, or notes")
+
+    date_iso = _normalize_date(payload.date)
+    conn = get_db_connection()
+    try:
+        existing = conn.execute("SELECT * FROM health_metrics WHERE date = ?", (date_iso,)).fetchone()
+        if not existing:
+            upsert_health_metrics(conn, {"date": date_iso, "water_ml": int(payload.water_ml or 0), "source": "manual"})
+
+        cols = set()
+        try:
+            cols = {str(r[1]) for r in conn.execute("PRAGMA table_info(health_metrics)").fetchall()}
+        except Exception:
+            cols = {"water_ml", "raw_json"}
+
+        updates: List[str] = []
+        params: List[Any] = []
+        if payload.water_ml is not None:
+            cur_water = int((dict(existing).get("water_ml") or 0) if existing else 0)
+            new_water = int(payload.water_ml) if existing else int(payload.water_ml)
+            updates.append("water_ml = ?")
+            params.append(max(0, new_water))
+
+        if payload.weight_kg is not None and "weight_kg" in cols:
+            updates.append("weight_kg = ?")
+            params.append(round(float(payload.weight_kg), 2))
+
+        notes_clean = (payload.notes or "").strip()
+        if notes_clean or (payload.weight_kg is not None and "weight_kg" not in cols):
+            cur_raw: Dict[str, Any] = {}
+            if existing and dict(existing).get("raw_json"):
+                try:
+                    parsed_r = json.loads(str(dict(existing)["raw_json"]))
+                    if isinstance(parsed_r, dict):
+                        cur_raw = parsed_r
+                except Exception:
+                    cur_raw = {}
+            if payload.weight_kg is not None:
+                cur_raw["weight_kg"] = round(float(payload.weight_kg), 2)
+            if notes_clean:
+                cur_raw["notes"] = notes_clean
+            updates.append("raw_json = ?")
+            params.append(json.dumps(cur_raw, ensure_ascii=False)[:4000])
+
+        if updates:
+            updates.append("updated_at = CURRENT_TIMESTAMP")
+            params.append(date_iso)
+            conn.execute(f"UPDATE health_metrics SET {', '.join(updates)} WHERE date = ?", params)
+
+        row_after = dict(conn.execute("SELECT * FROM health_metrics WHERE date = ?", (date_iso,)).fetchone())
+        ticked = _auto_tick_health_habits(conn, date_iso, row_after)
+        conn.commit()
+        invalidate_health_summary_cache()
+        return {
+            "status": "ok",
+            "date": date_iso,
+            "water_ml": int(row_after.get("water_ml") or 0),
+            "weight_kg": row_after.get("weight_kg") if "weight_kg" in row_after else payload.weight_kg,
+            "auto_ticked_habits": ticked,
+        }
+    finally:
+        conn.close()
+
+
+def compute_health_personal_records(conn) -> Dict[str, Any]:
+    """Compute personal records across steps and workouts (best day, best 7d steps, longest workout, fastest 1K/5K/10K)."""
+    step_rows = [
+        dict(r)
+        for r in conn.execute("SELECT date, steps FROM health_metrics WHERE steps > 0 ORDER BY date ASC").fetchall()
+    ]
+    best_day_steps: Optional[Dict[str, Any]] = None
+    best_week_steps: Optional[Dict[str, Any]] = None
+    if step_rows:
+        top_day = max(step_rows, key=lambda x: int(x["steps"] or 0))
+        best_day_steps = {"date": top_day["date"], "steps": int(top_day["steps"] or 0)}
+
+        # Rolling 7-day calendar window
+        parsed_steps = []
+        for sr in step_rows:
+            try:
+                parsed_steps.append((datetime.date.fromisoformat(str(sr["date"])[:10]), int(sr["steps"] or 0)))
+            except Exception:
+                continue
+        best_w_sum = 0
+        best_w_end = ""
+        for i, (d_end, _) in enumerate(parsed_steps):
+            w_start = d_end - datetime.timedelta(days=6)
+            w_sum = sum(st for d_cur, st in parsed_steps if w_start <= d_cur <= d_end)
+            if w_sum > best_w_sum:
+                best_w_sum = w_sum
+                best_w_end = d_end.isoformat()
+        if best_w_sum > 0:
+            best_week_steps = {"end_date": best_w_end, "steps": best_w_sum}
+
+    w_rows: List[Dict[str, Any]] = []
+    try:
+        w_rows = [
+            dict(r)
+            for r in conn.execute(
+                "SELECT strava_id, date, sport_type, name, duration_sec, distance_m FROM health_workouts ORDER BY date DESC"
+            ).fetchall()
+        ]
+    except Exception:
+        w_rows = []
+
+    longest_workout: Optional[Dict[str, Any]] = None
+    farthest_workout: Optional[Dict[str, Any]] = None
+    fastest_1k: Optional[Dict[str, Any]] = None
+    fastest_5k: Optional[Dict[str, Any]] = None
+    fastest_10k: Optional[Dict[str, Any]] = None
+
+    if w_rows:
+        top_dur = max(w_rows, key=lambda x: int(x.get("duration_sec") or 0))
+        if int(top_dur.get("duration_sec") or 0) > 0:
+            longest_workout = {
+                "date": top_dur["date"],
+                "name": top_dur["name"] or top_dur["sport_type"],
+                "duration_sec": int(top_dur["duration_sec"]),
+                "distance_km": round(float(top_dur.get("distance_m") or 0) / 1000.0, 2),
+            }
+        top_dist = max(w_rows, key=lambda x: float(x.get("distance_m") or 0))
+        if float(top_dist.get("distance_m") or 0) > 0:
+            farthest_workout = {
+                "date": top_dist["date"],
+                "name": top_dist["name"] or top_dist["sport_type"],
+                "distance_km": round(float(top_dist["distance_m"]) / 1000.0, 2),
+                "duration_sec": int(top_dist.get("duration_sec") or 0),
+            }
+
+        def _best_pace_for(min_m: float, target_m: float) -> Optional[Dict[str, Any]]:
+            cands = [
+                w for w in w_rows
+                if float(w.get("distance_m") or 0) >= min_m
+                and int(w.get("duration_sec") or 0) > 0
+                and str(w.get("sport_type") or "").lower() in ("run", "trailrun", "virtualrun", "walk", "hike")
+            ]
+            if not cands:
+                return None
+            best = min(cands, key=lambda w: float(w["duration_sec"]) / float(w["distance_m"]))
+            est_sec = int(round((float(best["duration_sec"]) / float(best["distance_m"])) * target_m))
+            mins, secs = divmod(est_sec, 60)
+            hrs, mins = divmod(mins, 60)
+            label = f"{hrs}:{mins:02d}:{secs:02d}" if hrs > 0 else f"{mins}:{secs:02d}"
+            return {
+                "date": best["date"],
+                "name": best["name"] or best["sport_type"],
+                "estimated_sec": est_sec,
+                "time_label": label,
+            }
+
+        fastest_1k = _best_pace_for(1000.0, 1000.0)
+        fastest_5k = _best_pace_for(4800.0, 5000.0)
+        fastest_10k = _best_pace_for(9600.0, 10000.0)
+
+    return {
+        "best_day_steps": best_day_steps,
+        "best_week_steps": best_week_steps,
+        "longest_workout": longest_workout,
+        "farthest_workout": farthest_workout,
+        "fastest_1k": fastest_1k,
+        "fastest_5k": fastest_5k,
+        "fastest_10k": fastest_10k,
+        "total_workouts": len(w_rows),
+    }
+
+
+@router.get("/api/health/prs")
+def get_health_prs():
+    conn = get_db_connection()
+    try:
+        return compute_health_personal_records(conn)
+    finally:
+        conn.close()
     invalidate_health_summary_cache()
     return {"status": "ok", "metrics": merged, "auto_ticked_habits": ticked}
 
@@ -1490,6 +3015,508 @@ def get_health_workouts(limit: int = Query(200, ge=1, le=300), days: int = Query
     conn = get_db_connection()
     try:
         return get_workouts_summary(conn, limit=limit, days=days)
+    finally:
+        conn.close()
+
+
+class HealthQuickLogPayload(BaseModel):
+    date: Optional[str] = None
+    water_ml: Optional[int] = Field(None, ge=0, le=20_000)
+    weight_kg: Optional[float] = Field(None, ge=20.0, le=300.0)
+    notes: Optional[str] = ""
+
+
+@router.post("/api/webhook/health-connect")
+async def webhook_health_connect(request: Request, payload: Dict[str, Any] = Body(...)):
+    """Bridge webhook for Android Health Connect payloads (sleep_stages, moving_time, spo2, vo2max, workouts)."""
+    if not await asyncio.to_thread(_verify_health_request, request):
+        raise HTTPException(status_code=401, detail="Invalid health webhook secret")
+    if not isinstance(payload, dict) or not payload:
+        raise HTTPException(status_code=400, detail="Empty Health Connect payload")
+
+    norm_payload = dict(payload)
+    norm_payload.setdefault("source", "health_connect")
+    if norm_payload.get("moving_time") is not None and norm_payload.get("workout_minutes") is None:
+        mt = _parse_float(norm_payload.get("moving_time"))
+        if mt is not None:
+            norm_payload["workout_minutes"] = int(round(mt / 60.0)) if mt > 300 else int(round(mt))
+
+    workouts_in = payload.get("workouts") if isinstance(payload.get("workouts"), list) else []
+
+    def _persist_hc() -> Tuple[Dict[str, Any], List[str], int]:
+        conn = get_db_connection()
+        try:
+            merged, ticked = upsert_health_metrics(conn, norm_payload)
+            w_saved = 0
+            for idx, w in enumerate(workouts_in[:20]):
+                if not isinstance(w, dict):
+                    continue
+                w_date = _normalize_date(w.get("date") or merged["date"])
+                w_start = _parse_hhmm(w.get("start_time")) or "07:00"
+                wid = str(w.get("id") or w.get("uid") or f"hc:{w_date}:{w_start}:{idx}")
+                dur_s = int(_parse_int(w.get("duration_sec")) or ((_parse_int(w.get("duration_min")) or 0) * 60))
+                dist_m = float(_parse_float(w.get("distance_m")) or ((_parse_float(w.get("distance_km")) or 0.0) * 1000.0))
+                cal = float(_parse_float(w.get("calories")) or 0.0)
+                avg_hr = float(_parse_float(w.get("avg_hr")) or 0.0)
+                max_hr = float(_parse_float(w.get("max_hr")) or 0.0)
+                try:
+                    conn.execute(
+                        """
+                        INSERT INTO health_workouts (
+                            strava_id, date, start_time, sport_type, name, duration_sec, distance_m,
+                            calories, avg_hr, max_hr, source, raw_json, updated_at
+                        ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'health_connect', ?, CURRENT_TIMESTAMP)
+                        ON CONFLICT(strava_id) DO UPDATE SET
+                            duration_sec = excluded.duration_sec,
+                            distance_m = excluded.distance_m,
+                            calories = excluded.calories,
+                            avg_hr = excluded.avg_hr,
+                            max_hr = excluded.max_hr,
+                            raw_json = excluded.raw_json,
+                            updated_at = CURRENT_TIMESTAMP
+                        """,
+                        (
+                            wid, w_date, w_start,
+                            str(w.get("sport_type") or "Workout"),
+                            str(w.get("name") or w.get("sport_type") or "Health Connect Workout"),
+                            dur_s, dist_m, cal, avg_hr, max_hr,
+                            json.dumps(w, ensure_ascii=False)[:4000],
+                        ),
+                    )
+                    w_saved += 1
+                except Exception:
+                    pass
+            conn.commit()
+            return merged, ticked, w_saved
+        finally:
+            conn.close()
+
+    merged, ticked, workouts_saved = await asyncio.to_thread(_persist_hc)
+    invalidate_health_summary_cache()
+    return {
+        "status": "ok",
+        "date": merged["date"],
+        "spo2": _parse_float(payload.get("spo2")),
+        "vo2max": _parse_float(payload.get("vo2max")),
+        "workouts_saved": workouts_saved,
+        "metrics": merged,
+        "auto_ticked_habits": ticked,
+    }
+
+
+def _haversine_m_health(lat1: float, lon1: float, lat2: float, lon2: float) -> float:
+    import math as _m
+    r = 6371000.0
+    p1, p2 = _m.radians(lat1), _m.radians(lat2)
+    dp, dl = _m.radians(lat2 - lat1), _m.radians(lon2 - lon1)
+    a = _m.sin(dp / 2.0) ** 2 + _m.cos(p1) * _m.cos(p2) * (_m.sin(dl / 2.0) ** 2)
+    return 2.0 * r * _m.atan2(_m.sqrt(a), _m.sqrt(max(0.0, 1.0 - a)))
+
+
+def _parse_gpx_track_xml(xml_bytes: bytes) -> Dict[str, Any]:
+    root = ET.fromstring(xml_bytes.decode("utf-8", errors="replace"))
+    pts: List[Tuple[float, float, Optional[float], Optional[float]]] = []
+    name_txt = ""
+    for el in root.iter():
+        if el.tag.endswith("name") and not name_txt and (el.text or "").strip():
+            name_txt = (el.text or "").strip()
+        if el.tag.endswith("trkpt"):
+            try:
+                lat = float(el.attrib["lat"])
+                lon = float(el.attrib["lon"])
+            except Exception:
+                continue
+            ele: Optional[float] = None
+            ts_sec: Optional[float] = None
+            for child in el:
+                if child.tag.endswith("ele") and child.text:
+                    try:
+                        ele = float(child.text.strip())
+                    except Exception:
+                        pass
+                elif child.tag.endswith("time") and child.text:
+                    try:
+                        dt = datetime.datetime.fromisoformat(child.text.strip().replace("Z", "+00:00"))
+                        ts_sec = dt.timestamp()
+                    except Exception:
+                        pass
+            pts.append((lat, lon, ele, ts_sec))
+
+    if len(pts) < 2:
+        raise ValueError("GPX track must contain at least 2 trackpoints")
+
+    total_m = 0.0
+    elev_gain = 0.0
+    splits: List[Dict[str, Any]] = []
+    split_km = 1
+    split_start_t = pts[0][3]
+    for i in range(1, len(pts)):
+        d = _haversine_m_health(pts[i - 1][0], pts[i - 1][1], pts[i][0], pts[i][1])
+        dt_s = (pts[i][3] - pts[i - 1][3]) if (pts[i][3] is not None and pts[i - 1][3] is not None) else None
+        is_sane_jump = (d / float(dt_s) * 3.6 <= 120.0) if (dt_s is not None and dt_s > 0) else (d <= 2000.0)
+        if is_sane_jump:
+            total_m += d
+        if pts[i][2] is not None and pts[i - 1][2] is not None:
+            de = float(pts[i][2]) - float(pts[i - 1][2])
+            if 0.0 < de < 50.0:
+                elev_gain += de
+        if total_m >= split_km * 1000.0:
+            t_cur = pts[i][3]
+            dur_s = int(round(t_cur - split_start_t)) if (t_cur is not None and split_start_t is not None and t_cur > split_start_t) else 0
+            splits.append({"km": split_km, "time_sec": dur_s})
+            split_start_t = t_cur
+            split_km = max(split_km + 1, int(total_m // 1000.0) + 1)
+
+    t0 = next((p[3] for p in pts if p[3] is not None), None)
+    t1 = next((p[3] for p in reversed(pts) if p[3] is not None), None)
+    duration_sec = max(0, int(round(t1 - t0))) if (t0 is not None and t1 is not None and t1 >= t0) else 0
+    if t0 is not None:
+        dt_start = datetime.datetime.fromtimestamp(t0, tz=datetime.timezone.utc).astimezone(VN_TZ)
+        date_iso = dt_start.strftime("%Y-%m-%d")
+        start_hhmm = dt_start.strftime("%H:%M")
+    else:
+        date_iso = _get_vn_today().isoformat()
+        start_hhmm = "06:30"
+
+    max_pts = 280
+    if len(pts) > max_pts:
+        step = (len(pts) - 1) / float(max_pts - 1)
+        sampled = [[round(pts[int(round(i * step))][0], 6), round(pts[int(round(i * step))][1], 6)] for i in range(max_pts - 1)]
+        sampled.append([round(pts[-1][0], 6), round(pts[-1][1], 6)])
+    else:
+        sampled = [[round(p[0], 6), round(p[1], 6)] for p in pts]
+
+    return {
+        "name": name_txt or "GPX Workout",
+        "date": date_iso,
+        "start_time": start_hhmm,
+        "duration_sec": duration_sec,
+        "distance_m": round(total_m, 1),
+        "elevation_gain_m": round(elev_gain, 1),
+        "point_count": len(pts),
+        "track": sampled,
+        "splits": splits[:30],
+    }
+
+
+@router.post("/api/health/workouts/upload-track")
+async def upload_health_workout_track(
+    file: UploadFile = File(...),
+    sport_type: str = Form("Run"),
+    name: str = Form(""),
+):
+    raw_bytes = await file.read()
+    if not raw_bytes:
+        raise HTTPException(status_code=400, detail="Uploaded GPX file is empty")
+    if len(raw_bytes) > 10 * 1024 * 1024:
+        raise HTTPException(status_code=413, detail="GPX file too large (max 10MB)")
+
+    try:
+        parsed = await asyncio.to_thread(_parse_gpx_track_xml, raw_bytes)
+    except Exception as exc:
+        raise HTTPException(status_code=400, detail=f"Invalid GPX XML: {exc}")
+
+    w_name = (name or "").strip() or parsed["name"]
+    w_sport = (sport_type or "Run").strip() or "Run"
+    sid = f"gpx:{parsed['date']}:{parsed['start_time']}:{int(parsed['distance_m'])}"
+    raw_obj = {
+        "map_source": "gpx_upload",
+        "mi_fitness_track": parsed["track"],
+        "total_elevation_gain": parsed["elevation_gain_m"],
+        "splits": parsed["splits"],
+    }
+
+    def _save_gpx_workout() -> None:
+        conn = get_db_connection()
+        try:
+            conn.execute(
+                """
+                INSERT INTO health_workouts (
+                    strava_id, date, start_time, sport_type, name, duration_sec, distance_m,
+                    calories, avg_hr, max_hr, source, raw_json, updated_at
+                ) VALUES (?, ?, ?, ?, ?, ?, ?, 0, 0, 0, 'gpx', ?, CURRENT_TIMESTAMP)
+                ON CONFLICT(strava_id) DO UPDATE SET
+                    sport_type = excluded.sport_type,
+                    name = excluded.name,
+                    duration_sec = excluded.duration_sec,
+                    distance_m = excluded.distance_m,
+                    raw_json = excluded.raw_json,
+                    updated_at = CURRENT_TIMESTAMP
+                """,
+                (
+                    sid, parsed["date"], parsed["start_time"], w_sport, w_name,
+                    parsed["duration_sec"], parsed["distance_m"],
+                    json.dumps(raw_obj, ensure_ascii=False),
+                ),
+            )
+            conn.commit()
+        finally:
+            conn.close()
+
+    await asyncio.to_thread(_save_gpx_workout)
+    return {
+        "status": "ok",
+        "strava_id": sid,
+        "name": w_name,
+        "sport_type": w_sport,
+        "date": parsed["date"],
+        "start_time": parsed["start_time"],
+        "duration_sec": parsed["duration_sec"],
+        "distance_km": round(parsed["distance_m"] / 1000.0, 2),
+        "elevation_gain_m": parsed["elevation_gain_m"],
+        "splits": parsed["splits"],
+        "point_count": parsed["point_count"],
+    }
+
+
+def compute_health_anomalies(conn) -> Dict[str, Any]:
+    """Detect RHR spike (>7 bpm vs 7d avg), 3-night sleep deficit (<6h), or step drop (>40%)."""
+    rows = [
+        dict(r)
+        for r in conn.execute(
+            "SELECT date, steps, sleep_minutes, resting_hr, avg_hr FROM health_metrics ORDER BY date DESC LIMIT 10"
+        ).fetchall()
+    ]
+    anomalies: List[Dict[str, Any]] = []
+    if not rows:
+        return {"has_anomalies": False, "anomalies": []}
+
+    latest = rows[0]
+    baseline = rows[1:8]
+
+    # 1. Resting HR spike > 7 bpm vs trailing 7d avg
+    latest_rhr = int(latest.get("resting_hr") or latest.get("avg_hr") or 0)
+    base_rhrs = [int(r.get("resting_hr") or r.get("avg_hr") or 0) for r in baseline if int(r.get("resting_hr") or r.get("avg_hr") or 0) > 0]
+    if latest_rhr > 0 and len(base_rhrs) >= 2:
+        avg_rhr = sum(base_rhrs) / float(len(base_rhrs))
+        delta_rhr = round(latest_rhr - avg_rhr, 1)
+        if delta_rhr > 7.0:
+            anomalies.append({
+                "kind": "rhr_spike",
+                "severity": "warning",
+                "date": latest["date"],
+                "value": latest_rhr,
+                "baseline": round(avg_rhr, 1),
+                "message": f"Nhịp tim nghỉ tăng +{delta_rhr} bpm ({latest_rhr} vs TB {avg_rhr:.0f} bpm) — cân nhắc nghỉ ngơi.",
+            })
+
+    # 2. 3-night consecutive sleep deficit (< 360 min / 6h)
+    sleep_rows = [r for r in rows if int(r.get("sleep_minutes") or 0) > 0][:3]
+    if len(sleep_rows) == 3 and all(int(r.get("sleep_minutes") or 0) < 360 for r in sleep_rows):
+        avg_slp = int(round(sum(int(r["sleep_minutes"]) for r in sleep_rows) / 3.0))
+        anomalies.append({
+            "kind": "sleep_deficit_3d",
+            "severity": "critical",
+            "date": sleep_rows[0]["date"],
+            "value": avg_slp,
+            "baseline": 420,
+            "message": f"Thiếu ngủ 3 đêm liên tiếp (<6h/đêm, TB {_format_sleep_vn(avg_slp)}).",
+        })
+
+    # 3. Step drop > 40% vs trailing 7d avg
+    latest_steps = int(latest.get("steps") or 0)
+    base_steps = [int(r.get("steps") or 0) for r in baseline if int(r.get("steps") or 0) > 0]
+    if latest_steps > 0 and len(base_steps) >= 3:
+        avg_steps = sum(base_steps) / float(len(base_steps))
+        if avg_steps >= 2000 and latest_steps < avg_steps * 0.6:
+            drop_pct = int(round(((avg_steps - latest_steps) / avg_steps) * 100.0))
+            anomalies.append({
+                "kind": "step_drop",
+                "severity": "info",
+                "date": latest["date"],
+                "value": latest_steps,
+                "baseline": int(round(avg_steps)),
+                "message": f"Số bước giảm {drop_pct}% so với TB 7 ngày ({latest_steps:,} vs {int(round(avg_steps)):,}).",
+            })
+
+    return {"has_anomalies": bool(anomalies), "anomalies": anomalies}
+
+
+@router.get("/api/health/anomalies")
+def get_health_anomalies():
+    conn = get_db_connection()
+    try:
+        return compute_health_anomalies(conn)
+    finally:
+        conn.close()
+
+
+@router.post("/api/health/quick-log")
+def post_health_quick_log(payload: HealthQuickLogPayload):
+    if payload.weight_kg is not None and not math.isfinite(payload.weight_kg):
+        raise HTTPException(status_code=400, detail="Invalid weight_kg")
+    if payload.water_ml is None and payload.weight_kg is None and not (payload.notes or "").strip():
+        raise HTTPException(status_code=400, detail="Provide water_ml, weight_kg, or notes")
+
+    date_iso = _normalize_date(payload.date)
+    conn = get_db_connection()
+    try:
+        existing = conn.execute("SELECT * FROM health_metrics WHERE date = ?", (date_iso,)).fetchone()
+        if not existing:
+            upsert_health_metrics(conn, {"date": date_iso, "water_ml": int(payload.water_ml or 0), "source": "manual"})
+
+        cols = set()
+        try:
+            cols = {str(r[1]) for r in conn.execute("PRAGMA table_info(health_metrics)").fetchall()}
+        except Exception:
+            cols = {"water_ml", "raw_json"}
+
+        updates: List[str] = []
+        params: List[Any] = []
+        if payload.water_ml is not None:
+            cur_water = int((dict(existing).get("water_ml") or 0) if existing else 0)
+            new_water = int(payload.water_ml) if existing else int(payload.water_ml)
+            updates.append("water_ml = ?")
+            params.append(max(0, new_water))
+
+        if payload.weight_kg is not None and "weight_kg" in cols:
+            updates.append("weight_kg = ?")
+            params.append(round(float(payload.weight_kg), 2))
+
+        notes_clean = (payload.notes or "").strip()
+        if notes_clean or (payload.weight_kg is not None and "weight_kg" not in cols):
+            cur_raw: Dict[str, Any] = {}
+            if existing and dict(existing).get("raw_json"):
+                try:
+                    parsed_r = json.loads(str(dict(existing)["raw_json"]))
+                    if isinstance(parsed_r, dict):
+                        cur_raw = parsed_r
+                except Exception:
+                    cur_raw = {}
+            if payload.weight_kg is not None:
+                cur_raw["weight_kg"] = round(float(payload.weight_kg), 2)
+            if notes_clean:
+                cur_raw["notes"] = notes_clean
+            updates.append("raw_json = ?")
+            params.append(json.dumps(cur_raw, ensure_ascii=False)[:4000])
+
+        if updates:
+            updates.append("updated_at = CURRENT_TIMESTAMP")
+            params.append(date_iso)
+            conn.execute(f"UPDATE health_metrics SET {', '.join(updates)} WHERE date = ?", params)
+
+        row_after = dict(conn.execute("SELECT * FROM health_metrics WHERE date = ?", (date_iso,)).fetchone())
+        ticked = _auto_tick_health_habits(conn, date_iso, row_after)
+        conn.commit()
+        invalidate_health_summary_cache()
+        return {
+            "status": "ok",
+            "date": date_iso,
+            "water_ml": int(row_after.get("water_ml") or 0),
+            "weight_kg": row_after.get("weight_kg") if "weight_kg" in row_after else payload.weight_kg,
+            "auto_ticked_habits": ticked,
+        }
+    finally:
+        conn.close()
+
+
+def compute_health_personal_records(conn) -> Dict[str, Any]:
+    """Compute personal records across steps and workouts (best day, best 7d steps, longest workout, fastest 1K/5K/10K)."""
+    step_rows = [
+        dict(r)
+        for r in conn.execute("SELECT date, steps FROM health_metrics WHERE steps > 0 ORDER BY date ASC").fetchall()
+    ]
+    best_day_steps: Optional[Dict[str, Any]] = None
+    best_week_steps: Optional[Dict[str, Any]] = None
+    if step_rows:
+        top_day = max(step_rows, key=lambda x: int(x["steps"] or 0))
+        best_day_steps = {"date": top_day["date"], "steps": int(top_day["steps"] or 0)}
+
+        # Rolling 7-day calendar window
+        parsed_steps = []
+        for sr in step_rows:
+            try:
+                parsed_steps.append((datetime.date.fromisoformat(str(sr["date"])[:10]), int(sr["steps"] or 0)))
+            except Exception:
+                continue
+        best_w_sum = 0
+        best_w_end = ""
+        for i, (d_end, _) in enumerate(parsed_steps):
+            w_start = d_end - datetime.timedelta(days=6)
+            w_sum = sum(st for d_cur, st in parsed_steps if w_start <= d_cur <= d_end)
+            if w_sum > best_w_sum:
+                best_w_sum = w_sum
+                best_w_end = d_end.isoformat()
+        if best_w_sum > 0:
+            best_week_steps = {"end_date": best_w_end, "steps": best_w_sum}
+
+    w_rows: List[Dict[str, Any]] = []
+    try:
+        w_rows = [
+            dict(r)
+            for r in conn.execute(
+                "SELECT strava_id, date, sport_type, name, duration_sec, distance_m FROM health_workouts ORDER BY date DESC"
+            ).fetchall()
+        ]
+    except Exception:
+        w_rows = []
+
+    longest_workout: Optional[Dict[str, Any]] = None
+    farthest_workout: Optional[Dict[str, Any]] = None
+    fastest_1k: Optional[Dict[str, Any]] = None
+    fastest_5k: Optional[Dict[str, Any]] = None
+    fastest_10k: Optional[Dict[str, Any]] = None
+
+    if w_rows:
+        top_dur = max(w_rows, key=lambda x: int(x.get("duration_sec") or 0))
+        if int(top_dur.get("duration_sec") or 0) > 0:
+            longest_workout = {
+                "date": top_dur["date"],
+                "name": top_dur["name"] or top_dur["sport_type"],
+                "duration_sec": int(top_dur["duration_sec"]),
+                "distance_km": round(float(top_dur.get("distance_m") or 0) / 1000.0, 2),
+            }
+        top_dist = max(w_rows, key=lambda x: float(x.get("distance_m") or 0))
+        if float(top_dist.get("distance_m") or 0) > 0:
+            farthest_workout = {
+                "date": top_dist["date"],
+                "name": top_dist["name"] or top_dist["sport_type"],
+                "distance_km": round(float(top_dist["distance_m"]) / 1000.0, 2),
+                "duration_sec": int(top_dist.get("duration_sec") or 0),
+            }
+
+        def _best_pace_for(min_m: float, target_m: float) -> Optional[Dict[str, Any]]:
+            cands = [
+                w for w in w_rows
+                if float(w.get("distance_m") or 0) >= min_m
+                and int(w.get("duration_sec") or 0) > 0
+                and str(w.get("sport_type") or "").lower() in ("run", "trailrun", "virtualrun", "walk", "hike")
+            ]
+            if not cands:
+                return None
+            best = min(cands, key=lambda w: float(w["duration_sec"]) / float(w["distance_m"]))
+            est_sec = int(round((float(best["duration_sec"]) / float(best["distance_m"])) * target_m))
+            mins, secs = divmod(est_sec, 60)
+            hrs, mins = divmod(mins, 60)
+            label = f"{hrs}:{mins:02d}:{secs:02d}" if hrs > 0 else f"{mins}:{secs:02d}"
+            return {
+                "date": best["date"],
+                "name": best["name"] or best["sport_type"],
+                "estimated_sec": est_sec,
+                "time_label": label,
+            }
+
+        fastest_1k = _best_pace_for(1000.0, 1000.0)
+        fastest_5k = _best_pace_for(4800.0, 5000.0)
+        fastest_10k = _best_pace_for(9600.0, 10000.0)
+
+    return {
+        "best_day_steps": best_day_steps,
+        "best_week_steps": best_week_steps,
+        "longest_workout": longest_workout,
+        "farthest_workout": farthest_workout,
+        "fastest_1k": fastest_1k,
+        "fastest_5k": fastest_5k,
+        "fastest_10k": fastest_10k,
+        "total_workouts": len(w_rows),
+    }
+
+
+@router.get("/api/health/prs")
+def get_health_prs():
+    conn = get_db_connection()
+    try:
+        return compute_health_personal_records(conn)
     finally:
         conn.close()
 
@@ -1981,5 +4008,507 @@ def get_health_sleep_coach(target_wake_hhmm: str = Query("")):
     conn = get_db_connection()
     try:
         return compute_sleep_recovery_coaching(conn, target_wake_hhmm=wake_in)
+    finally:
+        conn.close()
+
+
+class HealthQuickLogPayload(BaseModel):
+    date: Optional[str] = None
+    water_ml: Optional[int] = Field(None, ge=0, le=20_000)
+    weight_kg: Optional[float] = Field(None, ge=20.0, le=300.0)
+    notes: Optional[str] = ""
+
+
+@router.post("/api/webhook/health-connect")
+async def webhook_health_connect(request: Request, payload: Dict[str, Any] = Body(...)):
+    """Bridge webhook for Android Health Connect payloads (sleep_stages, moving_time, spo2, vo2max, workouts)."""
+    if not await asyncio.to_thread(_verify_health_request, request):
+        raise HTTPException(status_code=401, detail="Invalid health webhook secret")
+    if not isinstance(payload, dict) or not payload:
+        raise HTTPException(status_code=400, detail="Empty Health Connect payload")
+
+    norm_payload = dict(payload)
+    norm_payload.setdefault("source", "health_connect")
+    if norm_payload.get("moving_time") is not None and norm_payload.get("workout_minutes") is None:
+        mt = _parse_float(norm_payload.get("moving_time"))
+        if mt is not None:
+            norm_payload["workout_minutes"] = int(round(mt / 60.0)) if mt > 300 else int(round(mt))
+
+    workouts_in = payload.get("workouts") if isinstance(payload.get("workouts"), list) else []
+
+    def _persist_hc() -> Tuple[Dict[str, Any], List[str], int]:
+        conn = get_db_connection()
+        try:
+            merged, ticked = upsert_health_metrics(conn, norm_payload)
+            w_saved = 0
+            for idx, w in enumerate(workouts_in[:20]):
+                if not isinstance(w, dict):
+                    continue
+                w_date = _normalize_date(w.get("date") or merged["date"])
+                w_start = _parse_hhmm(w.get("start_time")) or "07:00"
+                wid = str(w.get("id") or w.get("uid") or f"hc:{w_date}:{w_start}:{idx}")
+                dur_s = int(_parse_int(w.get("duration_sec")) or ((_parse_int(w.get("duration_min")) or 0) * 60))
+                dist_m = float(_parse_float(w.get("distance_m")) or ((_parse_float(w.get("distance_km")) or 0.0) * 1000.0))
+                cal = float(_parse_float(w.get("calories")) or 0.0)
+                avg_hr = float(_parse_float(w.get("avg_hr")) or 0.0)
+                max_hr = float(_parse_float(w.get("max_hr")) or 0.0)
+                try:
+                    conn.execute(
+                        """
+                        INSERT INTO health_workouts (
+                            strava_id, date, start_time, sport_type, name, duration_sec, distance_m,
+                            calories, avg_hr, max_hr, source, raw_json, updated_at
+                        ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'health_connect', ?, CURRENT_TIMESTAMP)
+                        ON CONFLICT(strava_id) DO UPDATE SET
+                            duration_sec = excluded.duration_sec,
+                            distance_m = excluded.distance_m,
+                            calories = excluded.calories,
+                            avg_hr = excluded.avg_hr,
+                            max_hr = excluded.max_hr,
+                            raw_json = excluded.raw_json,
+                            updated_at = CURRENT_TIMESTAMP
+                        """,
+                        (
+                            wid, w_date, w_start,
+                            str(w.get("sport_type") or "Workout"),
+                            str(w.get("name") or w.get("sport_type") or "Health Connect Workout"),
+                            dur_s, dist_m, cal, avg_hr, max_hr,
+                            json.dumps(w, ensure_ascii=False)[:4000],
+                        ),
+                    )
+                    w_saved += 1
+                except Exception:
+                    pass
+            conn.commit()
+            return merged, ticked, w_saved
+        finally:
+            conn.close()
+
+    merged, ticked, workouts_saved = await asyncio.to_thread(_persist_hc)
+    invalidate_health_summary_cache()
+    return {
+        "status": "ok",
+        "date": merged["date"],
+        "spo2": _parse_float(payload.get("spo2")),
+        "vo2max": _parse_float(payload.get("vo2max")),
+        "workouts_saved": workouts_saved,
+        "metrics": merged,
+        "auto_ticked_habits": ticked,
+    }
+
+
+def _haversine_m_health(lat1: float, lon1: float, lat2: float, lon2: float) -> float:
+    import math as _m
+    r = 6371000.0
+    p1, p2 = _m.radians(lat1), _m.radians(lat2)
+    dp, dl = _m.radians(lat2 - lat1), _m.radians(lon2 - lon1)
+    a = _m.sin(dp / 2.0) ** 2 + _m.cos(p1) * _m.cos(p2) * (_m.sin(dl / 2.0) ** 2)
+    return 2.0 * r * _m.atan2(_m.sqrt(a), _m.sqrt(max(0.0, 1.0 - a)))
+
+
+def _parse_gpx_track_xml(xml_bytes: bytes) -> Dict[str, Any]:
+    root = ET.fromstring(xml_bytes.decode("utf-8", errors="replace"))
+    pts: List[Tuple[float, float, Optional[float], Optional[float]]] = []
+    name_txt = ""
+    for el in root.iter():
+        if el.tag.endswith("name") and not name_txt and (el.text or "").strip():
+            name_txt = (el.text or "").strip()
+        if el.tag.endswith("trkpt"):
+            try:
+                lat = float(el.attrib["lat"])
+                lon = float(el.attrib["lon"])
+            except Exception:
+                continue
+            ele: Optional[float] = None
+            ts_sec: Optional[float] = None
+            for child in el:
+                if child.tag.endswith("ele") and child.text:
+                    try:
+                        ele = float(child.text.strip())
+                    except Exception:
+                        pass
+                elif child.tag.endswith("time") and child.text:
+                    try:
+                        dt = datetime.datetime.fromisoformat(child.text.strip().replace("Z", "+00:00"))
+                        ts_sec = dt.timestamp()
+                    except Exception:
+                        pass
+            pts.append((lat, lon, ele, ts_sec))
+
+    if len(pts) < 2:
+        raise ValueError("GPX track must contain at least 2 trackpoints")
+
+    total_m = 0.0
+    elev_gain = 0.0
+    splits: List[Dict[str, Any]] = []
+    split_km = 1
+    split_start_t = pts[0][3]
+    for i in range(1, len(pts)):
+        d = _haversine_m_health(pts[i - 1][0], pts[i - 1][1], pts[i][0], pts[i][1])
+        dt_s = (pts[i][3] - pts[i - 1][3]) if (pts[i][3] is not None and pts[i - 1][3] is not None) else None
+        is_sane_jump = (d / float(dt_s) * 3.6 <= 120.0) if (dt_s is not None and dt_s > 0) else (d <= 2000.0)
+        if is_sane_jump:
+            total_m += d
+        if pts[i][2] is not None and pts[i - 1][2] is not None:
+            de = float(pts[i][2]) - float(pts[i - 1][2])
+            if 0.0 < de < 50.0:
+                elev_gain += de
+        if total_m >= split_km * 1000.0:
+            t_cur = pts[i][3]
+            dur_s = int(round(t_cur - split_start_t)) if (t_cur is not None and split_start_t is not None and t_cur > split_start_t) else 0
+            splits.append({"km": split_km, "time_sec": dur_s})
+            split_start_t = t_cur
+            split_km = max(split_km + 1, int(total_m // 1000.0) + 1)
+
+    t0 = next((p[3] for p in pts if p[3] is not None), None)
+    t1 = next((p[3] for p in reversed(pts) if p[3] is not None), None)
+    duration_sec = max(0, int(round(t1 - t0))) if (t0 is not None and t1 is not None and t1 >= t0) else 0
+    if t0 is not None:
+        dt_start = datetime.datetime.fromtimestamp(t0, tz=datetime.timezone.utc).astimezone(VN_TZ)
+        date_iso = dt_start.strftime("%Y-%m-%d")
+        start_hhmm = dt_start.strftime("%H:%M")
+    else:
+        date_iso = _get_vn_today().isoformat()
+        start_hhmm = "06:30"
+
+    max_pts = 280
+    if len(pts) > max_pts:
+        step = (len(pts) - 1) / float(max_pts - 1)
+        sampled = [[round(pts[int(round(i * step))][0], 6), round(pts[int(round(i * step))][1], 6)] for i in range(max_pts - 1)]
+        sampled.append([round(pts[-1][0], 6), round(pts[-1][1], 6)])
+    else:
+        sampled = [[round(p[0], 6), round(p[1], 6)] for p in pts]
+
+    return {
+        "name": name_txt or "GPX Workout",
+        "date": date_iso,
+        "start_time": start_hhmm,
+        "duration_sec": duration_sec,
+        "distance_m": round(total_m, 1),
+        "elevation_gain_m": round(elev_gain, 1),
+        "point_count": len(pts),
+        "track": sampled,
+        "splits": splits[:30],
+    }
+
+
+@router.post("/api/health/workouts/upload-track")
+async def upload_health_workout_track(
+    file: UploadFile = File(...),
+    sport_type: str = Form("Run"),
+    name: str = Form(""),
+):
+    raw_bytes = await file.read()
+    if not raw_bytes:
+        raise HTTPException(status_code=400, detail="Uploaded GPX file is empty")
+    if len(raw_bytes) > 10 * 1024 * 1024:
+        raise HTTPException(status_code=413, detail="GPX file too large (max 10MB)")
+
+    try:
+        parsed = await asyncio.to_thread(_parse_gpx_track_xml, raw_bytes)
+    except Exception as exc:
+        raise HTTPException(status_code=400, detail=f"Invalid GPX XML: {exc}")
+
+    w_name = (name or "").strip() or parsed["name"]
+    w_sport = (sport_type or "Run").strip() or "Run"
+    sid = f"gpx:{parsed['date']}:{parsed['start_time']}:{int(parsed['distance_m'])}"
+    raw_obj = {
+        "map_source": "gpx_upload",
+        "mi_fitness_track": parsed["track"],
+        "total_elevation_gain": parsed["elevation_gain_m"],
+        "splits": parsed["splits"],
+    }
+
+    def _save_gpx_workout() -> None:
+        conn = get_db_connection()
+        try:
+            conn.execute(
+                """
+                INSERT INTO health_workouts (
+                    strava_id, date, start_time, sport_type, name, duration_sec, distance_m,
+                    calories, avg_hr, max_hr, source, raw_json, updated_at
+                ) VALUES (?, ?, ?, ?, ?, ?, ?, 0, 0, 0, 'gpx', ?, CURRENT_TIMESTAMP)
+                ON CONFLICT(strava_id) DO UPDATE SET
+                    sport_type = excluded.sport_type,
+                    name = excluded.name,
+                    duration_sec = excluded.duration_sec,
+                    distance_m = excluded.distance_m,
+                    raw_json = excluded.raw_json,
+                    updated_at = CURRENT_TIMESTAMP
+                """,
+                (
+                    sid, parsed["date"], parsed["start_time"], w_sport, w_name,
+                    parsed["duration_sec"], parsed["distance_m"],
+                    json.dumps(raw_obj, ensure_ascii=False),
+                ),
+            )
+            conn.commit()
+        finally:
+            conn.close()
+
+    await asyncio.to_thread(_save_gpx_workout)
+    return {
+        "status": "ok",
+        "strava_id": sid,
+        "name": w_name,
+        "sport_type": w_sport,
+        "date": parsed["date"],
+        "start_time": parsed["start_time"],
+        "duration_sec": parsed["duration_sec"],
+        "distance_km": round(parsed["distance_m"] / 1000.0, 2),
+        "elevation_gain_m": parsed["elevation_gain_m"],
+        "splits": parsed["splits"],
+        "point_count": parsed["point_count"],
+    }
+
+
+def compute_health_anomalies(conn) -> Dict[str, Any]:
+    """Detect RHR spike (>7 bpm vs 7d avg), 3-night sleep deficit (<6h), or step drop (>40%)."""
+    rows = [
+        dict(r)
+        for r in conn.execute(
+            "SELECT date, steps, sleep_minutes, resting_hr, avg_hr FROM health_metrics ORDER BY date DESC LIMIT 10"
+        ).fetchall()
+    ]
+    anomalies: List[Dict[str, Any]] = []
+    if not rows:
+        return {"has_anomalies": False, "anomalies": []}
+
+    latest = rows[0]
+    baseline = rows[1:8]
+
+    # 1. Resting HR spike > 7 bpm vs trailing 7d avg
+    latest_rhr = int(latest.get("resting_hr") or latest.get("avg_hr") or 0)
+    base_rhrs = [int(r.get("resting_hr") or r.get("avg_hr") or 0) for r in baseline if int(r.get("resting_hr") or r.get("avg_hr") or 0) > 0]
+    if latest_rhr > 0 and len(base_rhrs) >= 2:
+        avg_rhr = sum(base_rhrs) / float(len(base_rhrs))
+        delta_rhr = round(latest_rhr - avg_rhr, 1)
+        if delta_rhr > 7.0:
+            anomalies.append({
+                "kind": "rhr_spike",
+                "severity": "warning",
+                "date": latest["date"],
+                "value": latest_rhr,
+                "baseline": round(avg_rhr, 1),
+                "message": f"Nhịp tim nghỉ tăng +{delta_rhr} bpm ({latest_rhr} vs TB {avg_rhr:.0f} bpm) — cân nhắc nghỉ ngơi.",
+            })
+
+    # 2. 3-night consecutive sleep deficit (< 360 min / 6h)
+    sleep_rows = [r for r in rows if int(r.get("sleep_minutes") or 0) > 0][:3]
+    if len(sleep_rows) == 3 and all(int(r.get("sleep_minutes") or 0) < 360 for r in sleep_rows):
+        avg_slp = int(round(sum(int(r["sleep_minutes"]) for r in sleep_rows) / 3.0))
+        anomalies.append({
+            "kind": "sleep_deficit_3d",
+            "severity": "critical",
+            "date": sleep_rows[0]["date"],
+            "value": avg_slp,
+            "baseline": 420,
+            "message": f"Thiếu ngủ 3 đêm liên tiếp (<6h/đêm, TB {_format_sleep_vn(avg_slp)}).",
+        })
+
+    # 3. Step drop > 40% vs trailing 7d avg
+    latest_steps = int(latest.get("steps") or 0)
+    base_steps = [int(r.get("steps") or 0) for r in baseline if int(r.get("steps") or 0) > 0]
+    if latest_steps > 0 and len(base_steps) >= 3:
+        avg_steps = sum(base_steps) / float(len(base_steps))
+        if avg_steps >= 2000 and latest_steps < avg_steps * 0.6:
+            drop_pct = int(round(((avg_steps - latest_steps) / avg_steps) * 100.0))
+            anomalies.append({
+                "kind": "step_drop",
+                "severity": "info",
+                "date": latest["date"],
+                "value": latest_steps,
+                "baseline": int(round(avg_steps)),
+                "message": f"Số bước giảm {drop_pct}% so với TB 7 ngày ({latest_steps:,} vs {int(round(avg_steps)):,}).",
+            })
+
+    return {"has_anomalies": bool(anomalies), "anomalies": anomalies}
+
+
+@router.get("/api/health/anomalies")
+def get_health_anomalies():
+    conn = get_db_connection()
+    try:
+        return compute_health_anomalies(conn)
+    finally:
+        conn.close()
+
+
+@router.post("/api/health/quick-log")
+def post_health_quick_log(payload: HealthQuickLogPayload):
+    if payload.weight_kg is not None and not math.isfinite(payload.weight_kg):
+        raise HTTPException(status_code=400, detail="Invalid weight_kg")
+    if payload.water_ml is None and payload.weight_kg is None and not (payload.notes or "").strip():
+        raise HTTPException(status_code=400, detail="Provide water_ml, weight_kg, or notes")
+
+    date_iso = _normalize_date(payload.date)
+    conn = get_db_connection()
+    try:
+        existing = conn.execute("SELECT * FROM health_metrics WHERE date = ?", (date_iso,)).fetchone()
+        if not existing:
+            upsert_health_metrics(conn, {"date": date_iso, "water_ml": int(payload.water_ml or 0), "source": "manual"})
+
+        cols = set()
+        try:
+            cols = {str(r[1]) for r in conn.execute("PRAGMA table_info(health_metrics)").fetchall()}
+        except Exception:
+            cols = {"water_ml", "raw_json"}
+
+        updates: List[str] = []
+        params: List[Any] = []
+        if payload.water_ml is not None:
+            cur_water = int((dict(existing).get("water_ml") or 0) if existing else 0)
+            new_water = int(payload.water_ml) if existing else int(payload.water_ml)
+            updates.append("water_ml = ?")
+            params.append(max(0, new_water))
+
+        if payload.weight_kg is not None and "weight_kg" in cols:
+            updates.append("weight_kg = ?")
+            params.append(round(float(payload.weight_kg), 2))
+
+        notes_clean = (payload.notes or "").strip()
+        if notes_clean or (payload.weight_kg is not None and "weight_kg" not in cols):
+            cur_raw: Dict[str, Any] = {}
+            if existing and dict(existing).get("raw_json"):
+                try:
+                    parsed_r = json.loads(str(dict(existing)["raw_json"]))
+                    if isinstance(parsed_r, dict):
+                        cur_raw = parsed_r
+                except Exception:
+                    cur_raw = {}
+            if payload.weight_kg is not None:
+                cur_raw["weight_kg"] = round(float(payload.weight_kg), 2)
+            if notes_clean:
+                cur_raw["notes"] = notes_clean
+            updates.append("raw_json = ?")
+            params.append(json.dumps(cur_raw, ensure_ascii=False)[:4000])
+
+        if updates:
+            updates.append("updated_at = CURRENT_TIMESTAMP")
+            params.append(date_iso)
+            conn.execute(f"UPDATE health_metrics SET {', '.join(updates)} WHERE date = ?", params)
+
+        row_after = dict(conn.execute("SELECT * FROM health_metrics WHERE date = ?", (date_iso,)).fetchone())
+        ticked = _auto_tick_health_habits(conn, date_iso, row_after)
+        conn.commit()
+        invalidate_health_summary_cache()
+        return {
+            "status": "ok",
+            "date": date_iso,
+            "water_ml": int(row_after.get("water_ml") or 0),
+            "weight_kg": row_after.get("weight_kg") if "weight_kg" in row_after else payload.weight_kg,
+            "auto_ticked_habits": ticked,
+        }
+    finally:
+        conn.close()
+
+
+def compute_health_personal_records(conn) -> Dict[str, Any]:
+    """Compute personal records across steps and workouts (best day, best 7d steps, longest workout, fastest 1K/5K/10K)."""
+    step_rows = [
+        dict(r)
+        for r in conn.execute("SELECT date, steps FROM health_metrics WHERE steps > 0 ORDER BY date ASC").fetchall()
+    ]
+    best_day_steps: Optional[Dict[str, Any]] = None
+    best_week_steps: Optional[Dict[str, Any]] = None
+    if step_rows:
+        top_day = max(step_rows, key=lambda x: int(x["steps"] or 0))
+        best_day_steps = {"date": top_day["date"], "steps": int(top_day["steps"] or 0)}
+
+        # Rolling 7-day calendar window
+        parsed_steps = []
+        for sr in step_rows:
+            try:
+                parsed_steps.append((datetime.date.fromisoformat(str(sr["date"])[:10]), int(sr["steps"] or 0)))
+            except Exception:
+                continue
+        best_w_sum = 0
+        best_w_end = ""
+        for i, (d_end, _) in enumerate(parsed_steps):
+            w_start = d_end - datetime.timedelta(days=6)
+            w_sum = sum(st for d_cur, st in parsed_steps if w_start <= d_cur <= d_end)
+            if w_sum > best_w_sum:
+                best_w_sum = w_sum
+                best_w_end = d_end.isoformat()
+        if best_w_sum > 0:
+            best_week_steps = {"end_date": best_w_end, "steps": best_w_sum}
+
+    w_rows: List[Dict[str, Any]] = []
+    try:
+        w_rows = [
+            dict(r)
+            for r in conn.execute(
+                "SELECT strava_id, date, sport_type, name, duration_sec, distance_m FROM health_workouts ORDER BY date DESC"
+            ).fetchall()
+        ]
+    except Exception:
+        w_rows = []
+
+    longest_workout: Optional[Dict[str, Any]] = None
+    farthest_workout: Optional[Dict[str, Any]] = None
+    fastest_1k: Optional[Dict[str, Any]] = None
+    fastest_5k: Optional[Dict[str, Any]] = None
+    fastest_10k: Optional[Dict[str, Any]] = None
+
+    if w_rows:
+        top_dur = max(w_rows, key=lambda x: int(x.get("duration_sec") or 0))
+        if int(top_dur.get("duration_sec") or 0) > 0:
+            longest_workout = {
+                "date": top_dur["date"],
+                "name": top_dur["name"] or top_dur["sport_type"],
+                "duration_sec": int(top_dur["duration_sec"]),
+                "distance_km": round(float(top_dur.get("distance_m") or 0) / 1000.0, 2),
+            }
+        top_dist = max(w_rows, key=lambda x: float(x.get("distance_m") or 0))
+        if float(top_dist.get("distance_m") or 0) > 0:
+            farthest_workout = {
+                "date": top_dist["date"],
+                "name": top_dist["name"] or top_dist["sport_type"],
+                "distance_km": round(float(top_dist["distance_m"]) / 1000.0, 2),
+                "duration_sec": int(top_dist.get("duration_sec") or 0),
+            }
+
+        def _best_pace_for(min_m: float, target_m: float) -> Optional[Dict[str, Any]]:
+            cands = [
+                w for w in w_rows
+                if float(w.get("distance_m") or 0) >= min_m
+                and int(w.get("duration_sec") or 0) > 0
+                and str(w.get("sport_type") or "").lower() in ("run", "trailrun", "virtualrun", "walk", "hike")
+            ]
+            if not cands:
+                return None
+            best = min(cands, key=lambda w: float(w["duration_sec"]) / float(w["distance_m"]))
+            est_sec = int(round((float(best["duration_sec"]) / float(best["distance_m"])) * target_m))
+            mins, secs = divmod(est_sec, 60)
+            hrs, mins = divmod(mins, 60)
+            label = f"{hrs}:{mins:02d}:{secs:02d}" if hrs > 0 else f"{mins}:{secs:02d}"
+            return {
+                "date": best["date"],
+                "name": best["name"] or best["sport_type"],
+                "estimated_sec": est_sec,
+                "time_label": label,
+            }
+
+        fastest_1k = _best_pace_for(1000.0, 1000.0)
+        fastest_5k = _best_pace_for(4800.0, 5000.0)
+        fastest_10k = _best_pace_for(9600.0, 10000.0)
+
+    return {
+        "best_day_steps": best_day_steps,
+        "best_week_steps": best_week_steps,
+        "longest_workout": longest_workout,
+        "farthest_workout": farthest_workout,
+        "fastest_1k": fastest_1k,
+        "fastest_5k": fastest_5k,
+        "fastest_10k": fastest_10k,
+        "total_workouts": len(w_rows),
+    }
+
+
+@router.get("/api/health/prs")
+def get_health_prs():
+    conn = get_db_connection()
+    try:
+        return compute_health_personal_records(conn)
     finally:
         conn.close()

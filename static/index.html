@@ -67,7 +67,7 @@
     }
   </script>
   <script src="/static/vendor/lucide.min.js"></script>
-  <link rel="stylesheet" href="/static/css/style.css?v=2.106.1">
+  <link rel="stylesheet" href="/static/css/style.css?v=3.0.0">
   <style>
     /* Video-Matched Dark Mode base & Zero-Flash PIN Prelock */
     html.warm-dark body { background-color: #0F1110 !important; color: #F4F5F3 !important; }
@@ -195,6 +195,7 @@
             </button>
 
             <!-- Global Command Palette Trigger (Spotlight Cmd+K) -->
+            <span id="offlineQueueBadge" class="hidden text-[10px] font-semibold px-2 py-0.5 rounded-full bg-[#FCF5E6] text-[#9E5B13] border border-[#E7C68E] tabular-nums shrink-0"></span>
             <button type="button" id="headerCmdTrigger" onclick="openCommandPalette()" class="sc-cmd-trigger px-2 sm:px-2.5" title="Spotlight Search (Cmd+K / Ctrl+K)" aria-label="Search">
               <i data-lucide="search" class="w-3.5 h-3.5 shrink-0"></i>
               <span class="hidden lg:inline">Quick jump...</span>
@@ -2975,6 +2976,10 @@
           </div>
         </div>
         <div>
+          <label class="block font-bold text-[#352116] mb-1">Trọng số QT (% — mặc định 30%)</label>
+          <input id="hustEditQtWeight" type="number" min="0" max="100" step="5" value="30" class="w-full rounded-xl px-2.5 py-2 border border-[#BABDB2] bg-[#FFF0E9] tabular-nums">
+        </div>
+        <div>
           <label class="block font-bold text-[#352116] mb-1">Lịch học / Ghi chú phòng học</label>
           <textarea id="hustEditSchedule" rows="2" class="w-full rounded-xl px-2.5 py-2 border border-[#BABDB2] bg-[#FFF0E9]"></textarea>
         </div>
@@ -2989,25 +2994,33 @@
   <!-- Anchored BoardUI Event Details Popover -->
   <div id="calEventPopover" class="bui-cal-popover hidden" role="dialog" aria-label="Event details"></div>
 
+  <!-- SW Update Available Banner -->
+  <div id="swUpdateBanner" role="status" aria-live="polite" class="hidden fixed bottom-20 md:bottom-5 left-1/2 -translate-x-1/2 z-[1190] material-chrome border border-black/[0.08] dark:border-white/[0.12] rounded-full px-4 py-2 shadow-xl flex items-center gap-3 text-xs">
+    <span class="font-semibold text-[#111312] dark:text-[#F4F5F3]">Có bản cập nhật mới</span>
+    <button type="button" onclick="window.location.reload()" class="px-3 py-1 rounded-full bg-[#3E5247] hover:bg-[#2F4037] text-white font-semibold cursor-pointer">Tải lại</button>
+    <button type="button" onclick="document.getElementById('swUpdateBanner')?.classList.add('hidden')" aria-label="Dismiss update" class="text-[#6E726E] hover:text-[#111312] cursor-pointer"><i data-lucide="x" class="w-3.5 h-3.5"></i></button>
+  </div>
+
   <!-- Dynamic Island Centered Toast Container -->
   <div id="toastContainer" role="status" aria-live="polite" class="fixed top-4 left-1/2 -translate-x-1/2 z-[1200] flex flex-col items-center gap-2 pointer-events-none w-[calc(100vw-2rem)] max-w-sm"></div>
 
   <!-- Application Logic -->
-  <script src="/static/js/context_meter.js?v=2.106.1"></script>
-  <script src="/static/js/bencho_otp.js?v=2.106.1"></script>
-  <script src="/static/js/app.js?v=2.106.1"></script>
-  <script src="/static/js/shadcn_ui.js?v=2.106.1"></script>
-  <script src="/static/js/life_hub.js?v=2.106.1"></script>
-  <script src="/static/js/realtime_sync.js?v=2.106.1"></script>
-  <script src="/static/js/calendar_budgets.js?v=2.106.1"></script>
-  <script src="/static/js/hust_academic.js?v=2.106.1"></script>
-  <script src="/static/js/location_tracker.js?v=2.106.1"></script>
-  <script src="/static/js/exam_countdown.js?v=2.106.1"></script>
-  <script src="/static/js/health_sync.js?v=2.106.1"></script>
-  <script src="/static/js/english_tracker.js?v=2.106.1"></script>
-  <script src="/static/js/system_health.js?v=2.106.1"></script>
-  <script src="/static/js/overview_bootstrap.js?v=2.106.1"></script>
-  <script src="/static/js/ai_chat_drawer.js?v=2.106.1"></script>
+  <script src="/static/js/offline_sync.js?v=3.0.0"></script>
+  <script src="/static/js/context_meter.js?v=3.0.0"></script>
+  <script src="/static/js/bencho_otp.js?v=3.0.0"></script>
+  <script src="/static/js/app.js?v=3.0.0"></script>
+  <script src="/static/js/shadcn_ui.js?v=3.0.0"></script>
+  <script src="/static/js/life_hub.js?v=3.0.0"></script>
+  <script src="/static/js/realtime_sync.js?v=3.0.0"></script>
+  <script src="/static/js/calendar_budgets.js?v=3.0.0"></script>
+  <script src="/static/js/hust_academic.js?v=3.0.0"></script>
+  <script src="/static/js/location_tracker.js?v=3.0.0"></script>
+  <script src="/static/js/exam_countdown.js?v=3.0.0"></script>
+  <script src="/static/js/health_sync.js?v=3.0.0"></script>
+  <script src="/static/js/english_tracker.js?v=3.0.0"></script>
+  <script src="/static/js/system_health.js?v=3.0.0"></script>
+  <script src="/static/js/overview_bootstrap.js?v=3.0.0"></script>
+  <script src="/static/js/ai_chat_drawer.js?v=3.0.0"></script>
   <script>
     if ('serviceWorker' in navigator) {
       window.addEventListener('load', () => {

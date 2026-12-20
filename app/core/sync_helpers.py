@@ -1,7 +1,7 @@
 from __future__ import annotations
 
 import logging
-from typing import Any, Dict, Iterable, List, Sequence, Tuple
+from typing import Any, Callable, Dict, Iterable, List, Optional, Sequence, Tuple
 
 logger = logging.getLogger("life_hub.sync_helpers")
 
@@ -63,13 +63,27 @@ def exec_chunked_batch(
     return total
 
 
-def export_extra_sync_tables(cursor: Any) -> Dict[str, List[Dict[str, Any]]]:
-    """Export the 6 extended domain tables for full backup & sync."""
+def export_extra_sync_tables(
+    cursor: Any,
+    since: Optional[str] = None,
+    ts_norm_fn: Optional[Callable[[Any], str]] = None,
+) -> Dict[str, List[Dict[str, Any]]]:
+    """Export the 6 extended domain tables for full or delta (`since`) backup & sync."""
     out: Dict[str, List[Dict[str, Any]]] = {}
+    since_cmp = ts_norm_fn(since) if (since and ts_norm_fn) else (since or "")
     for tbl in EXTRA_SYNC_TABLES:
         try:
             cursor.execute(f"SELECT * FROM {tbl}")
-            out[tbl] = [dict(r) for r in cursor.fetchall()]
+            rows = [dict(r) for r in cursor.fetchall()]
+            if since_cmp:
+                filtered: List[Dict[str, Any]] = []
+                for row in rows:
+                    raw_ts = row.get("updated_at") or row.get("created_at") or row.get("date")
+                    cmp_val = ts_norm_fn(raw_ts) if (raw_ts and ts_norm_fn) else str(raw_ts or "")
+                    if not raw_ts or (cmp_val and cmp_val >= since_cmp):
+                        filtered.append(row)
+                rows = filtered
+            out[tbl] = rows
         except Exception as exc:
             logger.debug(f"[SyncExport] Skipped table {tbl}: {exc}")
             out[tbl] = []
@@ -303,6 +317,135 @@ def import_extra_sync_tables(conn: Any, payload: Dict[str, Any]) -> int:
                 int(st.get("transaction_count") or 0),
             ),
         ))
+
+    if not stmts:
+        return 0
+    return exec_chunked_batch(conn, stmts, chunk_size=75)
+
+
+def import_v3_sync_tables(conn: Any, payload: Dict[str, Any]) -> int:
+    """Idempotently sync v3.0 accounts, savings_goals, and focus_sessions (safe on minimal schemas)."""
+    c = conn.cursor()
+    stmts: List[Tuple[str, Tuple[Any, ...]]] = []
+
+    # 1. accounts (UNIQUE name)
+    accounts = payload.get("accounts") or []
+    if accounts:
+        try:
+            existing_acc = {
+                str(r[0]): str(r[1] or "")
+                for r in c.execute("SELECT name, COALESCE(updated_at, '') FROM accounts").fetchall()
+            }
+            for acc in accounts:
+                name = str(acc.get("name") or "").strip()
+                if not name:
+                    continue
+                rem_up = str(acc.get("updated_at") or "")
+                if name in existing_acc and existing_acc[name] and rem_up and rem_up <= existing_acc[name]:
+                    continue
+                stmts.append((
+                    """
+                    INSERT INTO accounts (name, type, currency, balance, is_default, updated_at)
+                    VALUES (?, ?, ?, ?, ?, COALESCE(?, CURRENT_TIMESTAMP))
+                    ON CONFLICT(name) DO UPDATE SET
+                        type = excluded.type,
+                        currency = excluded.currency,
+                        balance = excluded.balance,
+                        is_default = excluded.is_default,
+                        updated_at = excluded.updated_at
+                    """,
+                    (
+                        name,
+                        str(acc.get("type") or "bank"),
+                        str(acc.get("currency") or "VND"),
+                        float(acc.get("balance") or 0),
+                        1 if acc.get("is_default") else 0,
+                        acc.get("updated_at"),
+                    ),
+                ))
+        except Exception:
+            pass
+
+    # 2. savings_goals (dedup by name + created_at)
+    goals = payload.get("savings_goals") or []
+    if goals:
+        try:
+            existing_goals = {
+                str(r[0]): str(r[1] or "")
+                for r in c.execute("SELECT name, COALESCE(updated_at, '') FROM savings_goals").fetchall()
+            }
+            for g in goals:
+                name = str(g.get("name") or "").strip()
+                if not name:
+                    continue
+                rem_up = str(g.get("updated_at") or "")
+                if name in existing_goals:
+                    if existing_goals[name] and rem_up and rem_up <= existing_goals[name]:
+                        continue
+                    stmts.append((
+                        """
+                        UPDATE savings_goals
+                        SET target_amount = ?, current_amount = ?, deadline = ?, status = ?, updated_at = COALESCE(?, CURRENT_TIMESTAMP)
+                        WHERE name = ?
+                        """,
+                        (
+                            float(g.get("target_amount") or 0),
+                            float(g.get("current_amount") or 0),
+                            str(g.get("deadline") or ""),
+                            str(g.get("status") or "active"),
+                            g.get("updated_at"),
+                            name,
+                        ),
+                    ))
+                else:
+                    existing_goals[name] = rem_up
+                    stmts.append((
+                        """
+                        INSERT INTO savings_goals (name, target_amount, current_amount, deadline, account_id, status, updated_at)
+                        VALUES (?, ?, ?, ?, ?, ?, COALESCE(?, CURRENT_TIMESTAMP))
+                        """,
+                        (
+                            name,
+                            float(g.get("target_amount") or 0),
+                            float(g.get("current_amount") or 0),
+                            str(g.get("deadline") or ""),
+                            g.get("account_id"),
+                            str(g.get("status") or "active"),
+                            g.get("updated_at"),
+                        ),
+                    ))
+        except Exception:
+            pass
+
+    # 3. focus_sessions (dedup by started_at + duration_minutes + mode)
+    focus = payload.get("focus_sessions") or []
+    if focus:
+        try:
+            existing_focus = {
+                (str(r[0] or ""), int(r[1] or 0), str(r[2] or ""))
+                for r in c.execute("SELECT started_at, duration_minutes, mode FROM focus_sessions").fetchall()
+            }
+            for fs in focus:
+                fkey = (str(fs.get("started_at") or ""), int(fs.get("duration_minutes") or 25), str(fs.get("mode") or "focus"))
+                if not fkey[0] or fkey in existing_focus:
+                    continue
+                existing_focus.add(fkey)
+                stmts.append((
+                    """
+                    INSERT INTO focus_sessions (todo_id, duration_minutes, mode, status, started_at, ended_at)
+                    VALUES (?, ?, ?, ?, ?, ?)
+                    """,
+                    (
+                        fs.get("todo_id"),
+                        fkey[1],
+                        fkey[2],
+                        str(fs.get("status") or "completed"),
+                        fkey[0],
+                        str(fs.get("ended_at") or fkey[0]),
+                    ),
+                ))
+        except Exception:
+            pass
 
     if not stmts:
         return 0

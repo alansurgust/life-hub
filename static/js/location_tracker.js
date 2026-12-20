@@ -441,14 +441,42 @@
     }
   };
 
+  window.downloadOwntracksConfig = async function () {
+    try {
+      const res = await fetch('/api/location/owntracks-config');
+      if (!res.ok) throw new Error(`HTTP ${res.status}`);
+      const data = await res.json();
+      const otrcPayload = (data && typeof data.config === 'object' && data.config) ? data.config : data;
+      const fname = (data && data.filename) ? String(data.filename) : 'lifehub.otrc';
+      const blob = new Blob([JSON.stringify(otrcPayload, null, 2)], { type: 'application/json' });
+      const url = URL.createObjectURL(blob);
+      const a = document.createElement('a');
+      a.href = url;
+      a.download = fname;
+      document.body.appendChild(a);
+      a.click();
+      a.remove();
+      URL.revokeObjectURL(url);
+      if (typeof showToast === 'function') showToast('Downloaded OwnTracks .otrc config', 'success');
+    } catch (e) {
+      if (typeof showToast === 'function') showToast(`Could not export .otrc: ${e.message}`, 'error');
+    }
+  };
+
   function renderSavedPlaces(places) {
     const el = document.getElementById('routesSavedPlacesList');
     if (!el) return;
+    const headerBar = `
+      <div class="flex items-center justify-between gap-2 pb-2">
+        <span class="text-[11px] font-semibold text-[#6F7C6B]">Saved anchors (${places.length})</span>
+        <button type="button" id="routesExportOtrcBtn" onclick="window.downloadOwntracksConfig && window.downloadOwntracksConfig()" class="px-2.5 py-1 rounded-lg bg-[#F4F3EF] hover:bg-[#EAE8E2] text-[#352116] text-[10px] font-semibold cursor-pointer">Export .otrc</button>
+      </div>
+    `;
     if (!places.length) {
-      el.innerHTML = renderRoutesEmpty('No saved places yet.');
+      el.innerHTML = headerBar + renderRoutesEmpty('No saved places yet.');
       return;
     }
-    el.innerHTML = `<div class="apple-inset-group divide-y divide-[#BABDB2]/40">${places
+    el.innerHTML = `${headerBar}<div class="apple-inset-group divide-y divide-[#BABDB2]/40">${places
       .map((p) => `
         <details class="apple-inset-row group py-2 px-1">
           <summary class="flex items-center justify-between gap-2 cursor-pointer list-none select-none">

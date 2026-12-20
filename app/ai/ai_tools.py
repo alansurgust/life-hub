@@ -1641,6 +1641,315 @@ def try_local_rule_fallback(conn: Any, user_text: str, today_iso: str) -> Option
     return None
 
 
+def query_accounts_and_goals(conn: Any) -> Dict[str, Any]:
+    """Query wallet/bank account balances (#15) and savings goal progress (#17)."""
+    accounts: List[Dict[str, Any]] = []
+    goals: List[Dict[str, Any]] = []
+    try:
+        rows_acc = conn.execute(
+            "SELECT id, name, type, balance, currency FROM accounts ORDER BY id ASC LIMIT 20"
+        ).fetchall()
+        for r in rows_acc:
+            accounts.append({
+                "id": int(r["id"]),
+                "name": str(r["name"] or ""),
+                "type": str(r["type"] or "bank"),
+                "balance": int(round(float(r["balance"] or 0))),
+                "currency": str(r["currency"] or "VND"),
+            })
+    except Exception:
+        accounts = []
+
+    try:
+        rows_g = conn.execute(
+            "SELECT id, name, target_amount, current_amount, deadline, status FROM savings_goals ORDER BY id ASC LIMIT 20"
+        ).fetchall()
+        for g in rows_g:
+            tgt = float(g["target_amount"] or 0)
+            cur = float(g["current_amount"] or 0)
+            pct = round((cur / tgt) * 100.0, 1) if tgt > 0 else 0.0
+            dl_str = str(g["deadline"] or "")
+            goals.append({
+                "id": int(g["id"]),
+                "name": str(g["name"] or ""),
+                "current_amount": int(round(cur)),
+                "target_amount": int(round(tgt)),
+                "remaining_amount": int(round(max(0.0, tgt - cur))),
+                "progress_pct": pct,
+                "deadline": dl_str,
+                "target_date": dl_str,
+                "status": str(g["status"] or "active"),
+            })
+    except Exception:
+        goals = []
+
+    return {
+        "accounts_count": len(accounts),
+        "total_accounts_balance": sum(a["balance"] for a in accounts),
+        "accounts": accounts,
+        "goals_count": len(goals),
+        "savings_goals": goals,
+    }
+
+
+def query_recurring_candidates(conn: Any) -> Dict[str, Any]:
+    """Detect repeated expense payments not yet tracked in subscriptions (#18)."""
+    try:
+        from app.routers import subscriptions as _sub_mod
+        fn = getattr(_sub_mod, "detect_recurring_candidates", None)
+        if callable(fn):
+            res = fn(conn)
+            if isinstance(res, dict):
+                return res
+            if isinstance(res, list):
+                return {"count": len(res), "candidates": res}
+    except Exception:
+        pass
+
+    vn_tz = datetime.timezone(datetime.timedelta(hours=7))
+    today = datetime.datetime.now(vn_tz).date()
+    start_iso = (today - datetime.timedelta(days=180)).isoformat()
+    active_sub_names: List[str] = []
+    try:
+        for sr in conn.execute("SELECT name FROM subscriptions WHERE LOWER(status) = 'active'").fetchall():
+            if sr["name"]:
+                active_sub_names.append(_strip_vn_accents(str(sr["name"])))
+    except Exception:
+        pass
+
+    groups: Dict[str, List[Dict[str, Any]]] = {}
+    try:
+        tx_rows = conn.execute(
+            "SELECT date, month, amount, category, description FROM transactions "
+            "WHERE date >= ? AND type = 'expense' AND amount > 0 ORDER BY date DESC LIMIT 400",
+            (start_iso,),
+        ).fetchall()
+        for r in tx_rows:
+            desc_raw = str(r["description"] or "").strip()
+            norm = re.sub(r"\d+", "", _strip_vn_accents(desc_raw)).strip()
+            norm = re.sub(r"\s+", " ", norm)[:40]
+            if len(norm) < 3:
+                continue
+            if any(sn and (sn in norm or norm in sn) for sn in active_sub_names):
+                continue
+            amt = float(r["amount"] or 0)
+            bucket = f"{norm}::{int(round(amt / 5000.0) * 5000)}"
+            groups.setdefault(bucket, []).append({
+                "date": str(r["date"] or "")[:10],
+                "month": str(r["month"] or "")[:7],
+                "amount": amt,
+                "category": str(r["category"] or "Other"),
+                "description": desc_raw,
+            })
+    except Exception:
+        pass
+
+    candidates: List[Dict[str, Any]] = []
+    for _key, items in groups.items():
+        distinct_months = sorted({it["month"] for it in items if it.get("month")})
+        if len(items) >= 2 and len(distinct_months) >= 2:
+            avg_amt = int(round(sum(it["amount"] for it in items) / len(items)))
+            candidates.append({
+                "description": items[0]["description"],
+                "category": items[0]["category"],
+                "avg_amount": avg_amt,
+                "occurrences": len(items),
+                "months": distinct_months[-4:],
+                "last_date": items[0]["date"],
+            })
+    candidates.sort(key=lambda c: (-c["occurrences"], -c["avg_amount"]))
+    return {"count": len(candidates[:10]), "candidates": candidates[:10]}
+
+
+def query_health_anomalies_and_prs(conn: Any) -> Dict[str, Any]:
+    """Check health anomalies (RHR spike, 3-night sleep deficit, step drop) & personal records (#25, #27)."""
+    anomalies: List[Dict[str, Any]] = []
+    prs: Dict[str, Any] = {}
+    try:
+        from app.routers import health as _h_mod
+        fn_a = getattr(_h_mod, "compute_health_anomalies", None)
+        if callable(fn_a):
+            a_res = fn_a(conn)
+            if isinstance(a_res, dict) and isinstance(a_res.get("anomalies"), list):
+                anomalies = a_res["anomalies"]
+        fn_p = getattr(_h_mod, "compute_health_prs", None)
+        if callable(fn_p):
+            p_res = fn_p(conn)
+            if isinstance(p_res, dict):
+                prs = p_res
+    except Exception:
+        pass
+
+    if not anomalies:
+        try:
+            h_rows = [
+                dict(r)
+                for r in conn.execute(
+                    "SELECT date, steps, sleep_minutes, resting_hr FROM health_metrics ORDER BY date DESC LIMIT 14"
+                ).fetchall()
+            ]
+            rhr_vals = [float(r["resting_hr"]) for r in h_rows if float(r.get("resting_hr") or 0) > 0]
+            if len(rhr_vals) >= 4:
+                baseline_rhr = sum(rhr_vals[1:8]) / len(rhr_vals[1:8])
+                if rhr_vals[0] - baseline_rhr > 7.0:
+                    anomalies.append({
+                        "type": "rhr_spike",
+                        "message": f"Nhịp tim nghỉ tăng +{rhr_vals[0] - baseline_rhr:.0f} bpm ({rhr_vals[0]:.0f} vs TB {baseline_rhr:.0f} bpm).",
+                    })
+            sleep_recent = [int(r["sleep_minutes"]) for r in h_rows[:3] if int(r.get("sleep_minutes") or 0) > 0]
+            if len(sleep_recent) == 3 and all(s < 360 for s in sleep_recent):
+                anomalies.append({
+                    "type": "sleep_deficit",
+                    "message": "Thiếu ngủ 3 đêm liên tiếp (<6 giờ/đêm).",
+                })
+            step_vals = [int(r["steps"]) for r in h_rows if int(r.get("steps") or 0) > 0]
+            if len(step_vals) >= 4:
+                avg_steps = sum(step_vals[1:8]) / len(step_vals[1:8])
+                if avg_steps >= 2000 and step_vals[0] < avg_steps * 0.6:
+                    drop_pct = round((1.0 - step_vals[0] / avg_steps) * 100.0)
+                    anomalies.append({
+                        "type": "step_drop",
+                        "message": f"Số bước gần nhất ({step_vals[0]:,}) giảm {drop_pct}% so với TB 7 ngày ({int(avg_steps):,}).",
+                    })
+        except Exception:
+            pass
+
+    if not prs:
+        try:
+            max_st_row = conn.execute(
+                "SELECT date, MAX(steps) AS best_steps FROM health_metrics WHERE steps > 0"
+            ).fetchone()
+            best_wo_row = conn.execute(
+                "SELECT date, activity_type, MAX(distance_m) AS best_dist, MAX(duration_sec) AS best_dur "
+                "FROM health_workouts"
+            ).fetchone()
+            prs = {
+                "best_daily_steps": int(max_st_row["best_steps"] or 0) if max_st_row else 0,
+                "best_workout_distance_km": round(float((best_wo_row["best_dist"] or 0) / 1000.0), 2) if best_wo_row else 0.0,
+                "longest_workout_min": int(round(float((best_wo_row["best_dur"] or 0) / 60.0))) if best_wo_row else 0,
+            }
+        except Exception:
+            prs = {}
+
+    return {"anomalies": anomalies, "anomaly_count": len(anomalies), "prs": prs}
+
+
+def query_commute_analytics(conn: Any, days: int = 90) -> Dict[str, Any]:
+    """Aggregate completed commute_sessions by weekday & departure hour slot (#31)."""
+    vn_tz = datetime.timezone(datetime.timedelta(hours=7))
+    since_iso = (datetime.datetime.now(vn_tz).date() - datetime.timedelta(days=max(7, int(days or 90)))).isoformat()
+    weekday_names = ["T2", "T3", "T4", "T5", "T6", "T7", "CN"]
+    by_weekday: Dict[int, List[float]] = {}
+    by_hour: Dict[str, List[float]] = {}
+    by_slot: Dict[Tuple[str, int], List[float]] = {}
+    total_trips = 0
+    try:
+        rows = conn.execute(
+            "SELECT date, total_duration_min, day_of_week, hour_slot FROM commute_sessions "
+            "WHERE status = 'completed' AND date >= ? AND total_duration_min > 0 ORDER BY date DESC LIMIT 200",
+            (since_iso,),
+        ).fetchall()
+        for r in rows:
+            total_trips += 1
+            dur_min = float(r["total_duration_min"] or 0)
+            dow = int(r["day_of_week"] or 0) % 7
+            h_slot = str(r["hour_slot"] or "").strip() or "00:00"
+            try:
+                hr = int(h_slot.split(":")[0])
+            except Exception:
+                hr = -1
+            by_weekday.setdefault(dow, []).append(dur_min)
+            by_hour.setdefault(h_slot, []).append(dur_min)
+            by_slot.setdefault((weekday_names[dow], hr), []).append(dur_min)
+    except Exception:
+        try:
+            rows = conn.execute(
+                "SELECT start_time, duration_sec FROM commute_sessions "
+                "WHERE duration_sec > 60 AND duration_sec < 10800 ORDER BY id DESC LIMIT 120"
+            ).fetchall()
+            for r in rows:
+                total_trips += 1
+                dur_min = float(r["duration_sec"] or 0) / 60.0
+                dow = 0
+                hr = -1
+                try:
+                    dt = datetime.datetime.fromisoformat(str(r["start_time"] or "").replace("Z", "+00:00"))
+                    dow = dt.weekday()
+                    hr = dt.hour
+                except Exception:
+                    pass
+                h_slot = f"{hr:02d}:00" if hr >= 0 else "00:00"
+                by_weekday.setdefault(dow, []).append(dur_min)
+                by_hour.setdefault(h_slot, []).append(dur_min)
+                by_slot.setdefault((weekday_names[dow], hr), []).append(dur_min)
+        except Exception:
+            pass
+
+    weekday_stats = [
+        {"day_of_week": dow, "label": weekday_names[dow], "count": len(vals), "avg_total_min": round(sum(vals) / len(vals), 1)}
+        for dow, vals in sorted(by_weekday.items())
+    ]
+    hour_stats = [
+        {"hour_slot": sl, "count": len(vals), "avg_total_min": round(sum(vals) / len(vals), 1)}
+        for sl, vals in sorted(by_hour.items())
+    ]
+    slots = [
+        {"weekday": wk, "hour": hr, "avg_minutes": round(sum(vals) / len(vals), 1), "trips": len(vals)}
+        for (wk, hr), vals in sorted(by_slot.items(), key=lambda kv: (-len(kv[1]), kv[0][0], kv[0][1]))
+    ]
+    return {
+        "total_trips": total_trips,
+        "by_weekday": weekday_stats,
+        "by_hour": hour_stats,
+        "slots": slots[:12],
+    }
+
+
+def query_vocab_due(conn: Any, limit: int = 10) -> Dict[str, Any]:
+    """Return due English SM-2 vocabulary flashcards (guarded if SM-2 columns absent) (#39)."""
+    vn_tz = datetime.timezone(datetime.timedelta(hours=7))
+    today_iso = datetime.datetime.now(vn_tz).date().isoformat()
+    lim = max(1, min(int(limit or 10), 30))
+    items: List[Dict[str, Any]] = []
+    due_total = 0
+    try:
+        rows = conn.execute(
+            """
+            SELECT id, word, phonetic, meaning, example, status, sm2_interval, sm2_reps, sm2_next_review
+            FROM english_vocab
+            WHERE (COALESCE(sm2_next_review, '') = '' AND status != 'mastered')
+               OR (sm2_next_review != '' AND substr(sm2_next_review, 1, 10) <= ?)
+            ORDER BY CASE WHEN COALESCE(sm2_next_review, '') = '' THEN 0 ELSE 1 END,
+                     sm2_next_review ASC, created_at ASC
+            LIMIT ?
+            """,
+            (today_iso, lim),
+        ).fetchall()
+        cnt_r = conn.execute(
+            "SELECT COUNT(*) FROM english_vocab WHERE (COALESCE(sm2_next_review, '') = '' AND status != 'mastered') "
+            "OR (sm2_next_review != '' AND substr(sm2_next_review, 1, 10) <= ?)",
+            (today_iso,),
+        ).fetchone()
+        due_total = int(cnt_r[0] or 0) if cnt_r else len(rows)
+        items = [dict(r) for r in rows]
+    except Exception:
+        try:
+            rows = conn.execute(
+                "SELECT id, word, phonetic, meaning, example, status FROM english_vocab "
+                "WHERE status IN ('new', 'practicing') ORDER BY created_at ASC LIMIT ?",
+                (lim,),
+            ).fetchall()
+            cnt_r = conn.execute(
+                "SELECT COUNT(*) FROM english_vocab WHERE status IN ('new', 'practicing')"
+            ).fetchone()
+            due_total = int(cnt_r[0] or 0) if cnt_r else len(rows)
+            items = [dict(r) for r in rows]
+        except Exception:
+            items = []
+            due_total = 0
+    return {"today": today_iso, "due_count": due_total, "items": items}
+
+
 def try_deterministic_assistant_answer(
     conn: Any,
     user_text: str,
@@ -1749,6 +2058,14 @@ def execute_ai_tool_calls(conn: Any, tool_calls: List[Dict[str, Any]], today_iso
         "find_overdue_backlog_todos": lambda a: find_overdue_backlog_todos(
             conn,
             days=int(a.get("days") or 7),
+        ),
+        "query_accounts_and_goals": lambda _a: query_accounts_and_goals(conn),
+        "query_recurring_candidates": lambda _a: query_recurring_candidates(conn),
+        "query_health_anomalies_and_prs": lambda _a: query_health_anomalies_and_prs(conn),
+        "query_commute_analytics": lambda _a: query_commute_analytics(conn),
+        "query_vocab_due": lambda a: query_vocab_due(
+            conn,
+            limit=int(a.get("limit") or 10),
         ),
     }
 
