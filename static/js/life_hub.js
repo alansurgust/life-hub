@@ -3829,7 +3829,7 @@ function renderSubscriptions() {
   }
 
   const cycleLabel = { monthly: 'Monthly', yearly: 'Yearly', quarterly: 'Quarterly', weekly: 'Weekly' };
-  grid.className = 'apple-inset-group bg-[#FFF9F6] rounded-2xl border border-[#BABDB2]/80 divide-y divide-[#BABDB2]/40 overflow-hidden';
+  grid.className = 'grid grid-cols-1 md:grid-cols-2 xl:grid-cols-3 gap-4';
 
   grid.innerHTML = filtered.map(s => {
     const isPaused = s.status === 'paused';
@@ -3859,13 +3859,13 @@ function renderSubscriptions() {
 
     const renewals = Array.isArray(s.renewals) ? s.renewals : [];
     const historyHtml = renewals.length
-      ? `<div class="space-y-1 max-h-28 overflow-y-auto pr-0.5">
+      ? `<div class="space-y-1 max-h-24 overflow-y-auto pr-0.5">
           ${renewals.map(r => `
-            <div class="flex items-center justify-between text-[11px] px-2.5 py-1 rounded-lg bg-[#FFF0E9]/60 text-[#352116]">
+            <div class="flex items-center justify-between text-[11px] px-2 py-1 rounded-lg bg-[#FFF0E9]/60 text-[#352116]">
               <div class="flex items-center gap-1.5 min-w-0">
                 <span class="font-semibold tabular-nums">${_formatSubDate(r.renewed_date)}</span>
                 ${r.source === 'sepay_confirmed' ? '<span class="apple-badge-calm px-1.5 py-0.2 rounded bg-[#EEF1ED] text-[#3E5247] text-[9px] font-bold">MB</span>' : ''}
-                ${r.note ? `<span class="text-[#6F7C6B] truncate max-w-[140px]" title="${escapeHtml(r.note)}">${escapeHtml(r.note)}</span>` : ''}
+                ${r.note ? `<span class="text-[#6F7C6B] truncate max-w-[120px]" title="${escapeHtml(r.note)}">${escapeHtml(r.note)}</span>` : ''}
               </div>
               <div class="flex items-center gap-1.5 shrink-0">
                 <span class="font-semibold tabular-nums">${formatVND(r.amount)}</span>
@@ -3877,48 +3877,46 @@ function renderSubscriptions() {
       : '';
 
     return `
-      <details class="apple-inset-row group p-4 transition hover:bg-[#FFF0E9]/25">
-        <summary class="flex items-center justify-between gap-3 cursor-pointer list-none select-none">
-          <div class="min-w-0 flex-1">
-            <div class="flex items-center gap-2 flex-wrap">
-              <h4 class="text-sm font-semibold text-[#352116] truncate">${escapeHtml(s.name)}</h4>
-              <span class="apple-badge-calm px-2 py-0.5 rounded-full bg-[#F2E4DC]/70 text-[10px] font-semibold text-[#6F7C6B]">${cycleLabel[s.billing_cycle] || s.billing_cycle}</span>
-              <span class="apple-badge-calm px-2 py-0.5 rounded-full text-[10px] font-semibold tabular-nums ${badgeClass}">${daysText}</span>
+      <div class="bg-[#FFF9F6] rounded-2xl border border-[#BABDB2]/80 p-4 flex flex-col justify-between gap-3.5 shadow-2xs hover:border-[#3E5247]/40 transition">
+        <div class="space-y-3">
+          <div class="flex items-start justify-between gap-2.5">
+            <div class="min-w-0 flex-1">
+              <h4 class="text-sm font-bold text-[#352116] truncate">${escapeHtml(s.name)}</h4>
+              ${s.notes ? `<p class="text-[11px] text-[#6F7C6B] mt-0.5 truncate">${escapeHtml(s.notes)}</p>` : `<p class="text-[11px] text-[#9BA59D] mt-0.5">${cycleLabel[s.billing_cycle] || s.billing_cycle} plan</p>`}
             </div>
-            ${s.notes ? `<p class="text-[11px] text-[#6F7C6B] mt-0.5 truncate">${escapeHtml(s.notes)}</p>` : ''}
+            <span class="apple-badge-calm shrink-0 px-2 py-0.5 rounded-full text-[10px] font-bold tabular-nums ${badgeClass}">${daysText}</span>
           </div>
-          <div class="flex items-center gap-2.5 shrink-0">
-            <span class="text-sm sm:text-base font-semibold text-[#352116] tabular-nums">${formatVND(s.amount)}</span>
-            <span class="text-xs text-[#9BA59D] group-open:rotate-90 transition-transform">›</span>
-          </div>
-        </summary>
 
-        <div class="apple-inset-detail mt-3 pt-3 border-t border-[#BABDB2]/40 space-y-3">
+          <div class="flex items-baseline justify-between gap-2">
+            <span class="text-lg font-semibold text-[#352116] tracking-tight tabular-nums">${formatVND(s.amount)}</span>
+            <span class="text-[11px] font-semibold text-[#6F7C6B] px-2 py-0.5 rounded-full bg-[#F2E4DC]/65">${cycleLabel[s.billing_cycle] || s.billing_cycle}</span>
+          </div>
+
           <div class="space-y-1.5">
-            <div class="w-full h-1.5 rounded-full bg-[#F2E4DC] overflow-hidden">
+            <div class="w-full h-1.5 rounded-full bg-[#EFECE6] overflow-hidden border border-[#BABDB2]/30">
               <div class="h-full rounded-full transition-all duration-500 ${barColor}" style="width: ${s.pct}%"></div>
             </div>
             <div class="flex items-center justify-between text-[11px] font-medium text-[#6F7C6B] tabular-nums">
-              <span>Start ${_formatSubDate(s.start_date)}</span>
-              <span>${s.pct}% elapsed</span>
-              <span>End ${_formatSubDate(s.end_date)}</span>
+              <span>${_formatSubDate(s.start_date)}</span>
+              <span>${s.pct}%</span>
+              <span>${_formatSubDate(s.end_date)}</span>
             </div>
           </div>
 
           ${historyHtml ? `
-            <div class="space-y-1.5">
-              <div class="text-[10px] font-semibold text-[#6F7C6B] uppercase tracking-wider">Renewal History (${renewals.length})</div>
+            <div class="pt-2 border-t border-[#BABDB2]/35 space-y-1.5">
+              <div class="text-[10px] font-semibold text-[#6F7C6B] uppercase tracking-wider">Renewals (${renewals.length})</div>
               ${historyHtml}
             </div>
           ` : ''}
-
-          <div class="flex items-center justify-end gap-1.5 pt-1">
-            <button type="button" onclick="openRenewSubscriptionModal(${s.id})" class="px-3 py-1 rounded-lg bg-[#EEF1ED] hover:bg-[#3E5247] hover:text-[#FFF9F6] text-[#3E5247] text-[11px] font-semibold transition cursor-pointer" title="Renew for next cycle">Renew</button>
-            <button type="button" onclick="openSubscriptionModal(${s.id})" class="px-3 py-1 rounded-lg bg-[#FFF0E9] hover:bg-[#F2E4DC] text-[#352116] text-[11px] font-semibold transition cursor-pointer">Edit</button>
-            <button type="button" onclick="deleteSubscription(${s.id})" class="px-3 py-1 rounded-lg text-[#C25E3A] hover:bg-[#FCEEED] text-[11px] font-semibold transition cursor-pointer">Delete</button>
-          </div>
         </div>
-      </details>
+
+        <div class="flex items-center justify-end gap-1.5 pt-2 border-t border-[#BABDB2]/35">
+          <button type="button" onclick="openRenewSubscriptionModal(${s.id})" class="px-3 py-1.5 rounded-lg bg-[#EEF1ED] hover:bg-[#3E5247] hover:text-[#FFF9F6] text-[#3E5247] text-[11px] font-semibold transition cursor-pointer" title="Renew for next cycle">Renew</button>
+          <button type="button" onclick="openSubscriptionModal(${s.id})" class="px-3 py-1.5 rounded-lg bg-[#F4F3EF] hover:bg-[#E8E6DF] text-[#352116] text-[11px] font-semibold transition cursor-pointer">Edit</button>
+          <button type="button" onclick="deleteSubscription(${s.id})" class="px-3 py-1.5 rounded-lg text-[#C25E3A] hover:bg-[#FCEEED] text-[11px] font-semibold transition cursor-pointer">Delete</button>
+        </div>
+      </div>
     `;
   }).join('');
 }

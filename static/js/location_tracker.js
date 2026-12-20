@@ -162,12 +162,104 @@
         return;
       }
 
-      const latlngs = pts.map((p) => [p.lat, p.lon]);
-      if (latlngs.length >= 2) {
-        L.polyline(latlngs, {
+      const latlngs = pts.map((p) => [Number(p.lat), Number(p.lon)]).filter(([la, lo]) => Number.isFinite(la) && Number.isFinite(lo));
+      const _haversineMeters = (a, b) => {
+        const R = 6371000;
+        const dLat = ((b[0] - a[0]) * Math.PI) / 180;
+        const dLon = ((b[1] - a[1]) * Math.PI) / 180;
+        const s1 = Math.sin(dLat / 2);
+        const s2 = Math.sin(dLon / 2);
+        const h = s1 * s1 + Math.cos((a[0] * Math.PI) / 180) * Math.cos((b[0] * Math.PI) / 180) * s2 * s2;
+        return 2 * R * Math.atan2(Math.sqrt(h), Math.sqrt(Math.max(0, 1 - h)));
+      };
+
+      // Collapse stationary GPS jitter clusters (within 70m) into single clean points
+      const cleanedPts = [];
+      let clusterPts = [];
+      const flushCluster = () => {
+        if (!clusterPts.length) return;
+        const avgLat = clusterPts.reduce((s, p) => s + p[0], 0) / clusterPts.length;
+        const avgLon = clusterPts.reduce((s, p) => s + p[1], 0) / clusterPts.length;
+        cleanedPts.push({ lat: avgLat, lon: avgLon, stationary: clusterPts.length >= 3, count: clusterPts.length });
+        clusterPts = [];
+      };
+      for (const ll of latlngs) {
+        if (!clusterPts.length) {
+          clusterPts.push(ll);
+          continue;
+        }
+        const anchor = clusterPts[0];
+        if (_haversineMeters(anchor, ll) <= 70) {
+          clusterPts.push(ll);
+        } else {
+          flushCluster();
+          clusterPts.push(ll);
+        }
+      }
+      flushCluster();
+
+      // Render collapsed stationary dwell dots cleanly
+      cleanedPts.forEach((cp) => {
+        if (cp.stationary && cleanedPts.length > 1) {
+          L.circleMarker([cp.lat, cp.lon], {
+            radius: 4.5,
+            color: '#3E5247',
+            weight: 1.5,
+            fillColor: '#526F5D',
+            fillOpacity: 0.75,
+          }).addTo(routeLayerGroup);
+        }
+      });
+
+      const drawRouteCoords = cleanedPts.map((p) => [p.lat, p.lon]);
+      if (drawRouteCoords.length >= 2) {
+        let matchedCoords = null;
+        try {
+          window._routeSnapCache = window._routeSnapCache || {};
+          const cacheKey = `${data.date || ''}:${drawRouteCoords.length}:${drawRouteCoords[0][0].toFixed(4)},${drawRouteCoords[0][1].toFixed(4)}:${drawRouteCoords[drawRouteCoords.length - 1][0].toFixed(4)},${drawRouteCoords[drawRouteCoords.length - 1][1].toFixed(4)}`;
+          if (window._routeSnapCache[cacheKey]) {
+            matchedCoords = window._routeSnapCache[cacheKey];
+          } else {
+            // Sample at most 60 clean waypoints for OSRM match/route API
+            const maxPts = 60;
+            const step = Math.max(1, Math.ceil(drawRouteCoords.length / maxPts));
+            const sampled = drawRouteCoords.filter((_, i) => i === 0 || i === drawRouteCoords.length - 1 || i % step === 0);
+            const coordStr = sampled.map(([la, lo]) => `${lo.toFixed(6)},${la.toFixed(6)}`).join(';');
+            const radiuses = sampled.map(() => '45').join(';');
+            const osrmUrl = `https://router.project-osrm.org/match/v1/driving/${coordStr}?geometries=geojson&overview=full&tidy=true&radiuses=${radiuses}`;
+            const ctrl = new AbortController();
+            const timer = setTimeout(() => ctrl.abort(), 3500);
+            try {
+              const mRes = await fetch(osrmUrl, { signal: ctrl.signal });
+              if (mRes.ok) {
+                const mJson = await mRes.json();
+                if (mJson.code === 'Ok' && Array.isArray(mJson.matchings) && mJson.matchings.length) {
+                  const snapped = [];
+                  mJson.matchings.forEach((mg) => {
+                    const coords = mg?.geometry?.coordinates || [];
+                    coords.forEach(([lo, la]) => snapped.push([la, lo]));
+                  });
+                  if (snapped.length >= 2) {
+                    matchedCoords = snapped;
+                    window._routeSnapCache[cacheKey] = snapped;
+                  }
+                }
+              }
+            } finally {
+              clearTimeout(timer);
+            }
+          }
+        } catch (_) {
+          // Graceful fallback to clustered polyline when offline/rate-limited
+        }
+
+        const polyCoords = (matchedCoords && matchedCoords.length >= 2) ? matchedCoords : drawRouteCoords;
+        L.polyline(polyCoords, {
           color: '#526F5D',
           weight: 4,
           opacity: 0.9,
+          lineJoin: 'round',
+          lineCap: 'round',
         }).addTo(routeLayerGroup);
       }
 

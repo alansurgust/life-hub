@@ -444,6 +444,34 @@ function setHustCourseFilter(filterVal) {
   renderHustModulesTable();
 }
 
+// Standard HUST midterm/final grading weights (QT/CK) by course code/prefix
+const HUST_COURSE_WEIGHTS = {
+  MI1111: '50/50', MI1121: '50/50', MI1131: '50/50', MI1141: '50/50',
+  MI2020: '50/50', MI2110: '50/50', MI3052: '50/50',
+  PH1110: '30/70', PH1120: '30/70', PH1131: '30/70',
+  SSH1111: '30/70', SSH1121: '30/70', SSH1131: '30/70', SSH1141: '30/70', SSH1151: '30/70',
+  EM1170: '30/70', EM1180: '40/60', EM1010: '30/70',
+  IT1110: '40/60', IT1140: '40/60',
+  ME2011: '40/60', ME2012: '40/60', ME2020: '40/60', ME2032: '30/70',
+  ME3123: '40/60', ME3213: '40/60', ME2112: '30/70',
+  EE2012: '30/70', EE2020: '30/70',
+};
+
+function getHustCourseWeight(c) {
+  if (c && c.weight_ratio) return String(c.weight_ratio);
+  const code = String((c && c.code) || '').trim().toUpperCase();
+  if (HUST_COURSE_WEIGHTS[code]) return HUST_COURSE_WEIGHTS[code];
+  if (code.startsWith('MI')) return '50/50';
+  if (code.startsWith('SSH')) return '30/70';
+  if (code.startsWith('PH')) return '30/70';
+  if (code.startsWith('IT')) return '40/60';
+  if (code.startsWith('PE')) return '50/50';
+  if (code.startsWith('MIL')) return '50/50';
+  if (code.startsWith('FL')) return '40/60';
+  if (code.startsWith('ME') || code.startsWith('EE')) return '30/70';
+  return '30/70';
+}
+
 function renderHustCourseRowHtml(c) {
   const statusBadge = (s) => {
     if (s === 'completed') return '<span class="px-2 py-0.5 rounded-full text-[10px] font-bold bg-[#E2E8E0] text-[#3E5247]">Đã xong</span>';
@@ -456,6 +484,7 @@ function renderHustCourseRowHtml(c) {
       <td class="py-2 px-2 font-medium text-[#352116]">${escHust(c.name)}</td>
       <td class="py-2 px-2 text-center font-semibold">${c.credits}</td>
       <td class="py-2 px-2 text-center text-[#6F7C6B]">${c.semester ? escHust(c.semester) : 'Kỳ ' + (c.recommended_term || '-')}</td>
+      <td class="py-2 px-2 text-center text-[11px] font-semibold text-[#3E5247] whitespace-nowrap">${escHust(getHustCourseWeight(c))}</td>
       <td class="py-2 px-2 text-center">${c.qt_score !== null && c.qt_score !== undefined ? c.qt_score : '-'}</td>
       <td class="py-2 px-2 text-center">${c.exam_score !== null && c.exam_score !== undefined ? c.exam_score : '-'}</td>
       <td class="py-2 px-2 text-center font-bold text-[#352116]">${escHust(c.letter_grade || '-')}</td>
@@ -501,7 +530,7 @@ function renderHustCoursesTable() {
   ];
 
   if (!orderedKeys.length) {
-    tbody.innerHTML = '<tr><td colspan="9" class="py-4 text-center text-xs text-[#6F7C6B]">Không có học phần nào khớp bộ lọc.</td></tr>';
+    tbody.innerHTML = '<tr><td colspan="10" class="py-4 text-center text-xs text-[#6F7C6B]">Không có học phần nào khớp bộ lọc.</td></tr>';
     return;
   }
 
@@ -513,7 +542,7 @@ function renderHustCoursesTable() {
     const isCollapsed = !q && hustCollapsedBlocks.has(grpKey);
     const headerRow = `
       <tr onclick="toggleHustBlock('${escHust(grpKey)}')" class="bg-[#F2E4DC]/70 border-y border-[#BABDB2]/70 cursor-pointer hover:bg-[#F2E4DC] transition select-none">
-        <td colspan="9" class="py-2 px-2.5 text-xs font-bold text-[#352116]">
+        <td colspan="10" class="py-2 px-2.5 text-xs font-bold text-[#352116]">
           <div class="flex items-center justify-between gap-2">
             <span class="flex items-center gap-1.5">
               <span class="inline-block text-[11px] text-[#6F7C6B] transition-transform ${isCollapsed ? '' : 'rotate-90'}">›</span>
@@ -561,7 +590,7 @@ function renderHustModulesTable() {
   });
 
   if (!hustVisibleModules.length) {
-    tbody.innerHTML = '<tr><td colspan="9" class="py-5 text-center text-xs text-[#6F7C6B]">Chọn ít nhất 1 mô đun ở trên để hiển thị danh sách học phần.</td></tr>';
+    tbody.innerHTML = '<tr><td colspan="10" class="py-5 text-center text-xs text-[#6F7C6B]">Chọn ít nhất 1 mô đun ở trên để hiển thị danh sách học phần.</td></tr>';
     return;
   }
 

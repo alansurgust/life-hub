@@ -1472,9 +1472,7 @@ function renderCashflowStackedBars(hostEl, items, axisLabels) {
   const buildSegments = (val, kind) => {
     const num = Number(val || 0);
     if (num <= 0) {
-      const stub = document.createElement('div');
-      stub.className = 'bencho-sb-stub';
-      return [stub];
+      return [];
     }
     const ratio = Math.min(1, num / maxVal);
     const heightPct = Math.max(6, Math.round(ratio * 96));

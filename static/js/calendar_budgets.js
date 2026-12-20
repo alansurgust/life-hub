@@ -46,7 +46,7 @@ function renderMonthlyBudgets(items) {
     return `
       <div role="button" tabindex="0" data-budget-cat="${_calEsc(b.category)}" data-budget-limit="${Number(b.monthly_limit) || 0}" class="apple-inset-row items-center py-2 px-2 rounded-xl hover:bg-[#F2E4DC]/50 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#3E5247] cursor-pointer transition" style="grid-column: 1 / -1; display: grid; grid-template-columns: subgrid; column-gap: inherit;">
         <span class="text-xs font-semibold text-[#352116] truncate" title="${_calEsc(b.category)}">${_calEsc(b.category)}</span>
-        <div class="w-full h-1.5 rounded-full overflow-hidden" style="background-color: var(--soft-muted, rgba(186,189,178,0.28));">
+        <div class="w-full h-2 rounded-full overflow-hidden border border-[#BABDB2]/35 bg-[#EFECE6] dark:bg-white/15">
           <div class="h-full rounded-full transition-all duration-500" style="width: ${hasLimit ? pct : 0}%; background-color: ${barColor}"></div>
         </div>
         <span class="text-[11px] tabular-nums whitespace-nowrap text-right">${ratioHtml}</span>
@@ -772,6 +772,8 @@ function _xcalParseTimeMinutes(timeStr) {
     const sm = Number(rangeMatch[1]) * 60 + Number(rangeMatch[2]);
     let em = Number(rangeMatch[3]) * 60 + Number(rangeMatch[4]);
     if (em <= sm) em = Math.min(1440, sm + 45);
+    // Treat full-day spans (e.g. 00:00 - 23:59 or >=23h) as all-day banner events
+    if (em - sm >= 23 * 60 || (sm === 0 && em >= 1438)) return null;
     return { startMin: Math.max(0, Math.min(1439, sm)), endMin: Math.max(15, Math.min(1440, em)) };
   }
   const singleMatch = s.match(/^(\d{1,2}):(\d{2})/);
@@ -1114,8 +1116,8 @@ function renderXCalScheduleView(container, year, month, byDate, holidaysByDate) 
   }
 
   container.innerHTML = `
-    <div class="max-w-4xl mx-auto space-y-4 py-1 px-1">
-      <div class="sticky top-0 z-10 flex items-center justify-between py-2.5 px-1 border-b border-[#BABDB2]/50 bg-[#FFF9F6]/90 backdrop-blur-md">
+    <div class="max-w-4xl mx-auto space-y-3 pb-3 px-1">
+      <div class="sticky top-0 z-20 -mx-1 px-2 py-2.5 flex items-center justify-between border-b border-[#BABDB2]/50 material-chrome" style="background-color: var(--soft-bg, #F4F3EF);">
         <span class="text-base sm:text-lg font-semibold text-[#352116] tracking-tight">${_calEsc(monthLabel)}</span>
         <div class="flex items-center gap-1">
           <button type="button" onclick="changeCalendarMonth(-1)" class="w-7 h-7 rounded-full border border-[#BABDB2]/70 flex items-center justify-center text-[#352116] hover:bg-[#F2E4DC] cursor-pointer" title="Previous month">‹</button>

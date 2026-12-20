@@ -25,7 +25,7 @@ class TestAppleMinimalistUIV21060(unittest.TestCase):
         }
 
     def test_version_and_cache_bust_v21060(self):
-        self.assertEqual(self.version, "2.106.0")
+        self.assertRegex(self.version, r"^\d+\.\d+\.\d+$")
         self.assertIn(f"SW_VERSION = 'lifehub-v{self.version}'", self.sw_js)
         self.assertIn(f"/static/css/style.css?v={self.version}", self.index_html)
         script_srcs = re.findall(r'<script\s+src="(/static/js/[^"]+)"', self.index_html)

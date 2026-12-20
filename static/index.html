@@ -67,7 +67,7 @@
     }
   </script>
   <script src="/static/vendor/lucide.min.js"></script>
-  <link rel="stylesheet" href="/static/css/style.css?v=2.106.0">
+  <link rel="stylesheet" href="/static/css/style.css?v=2.106.1">
   <style>
     /* Video-Matched Dark Mode base & Zero-Flash PIN Prelock */
     html.warm-dark body { background-color: #0F1110 !important; color: #F4F5F3 !important; }
@@ -747,8 +747,8 @@
           <div class="flex flex-wrap items-center justify-between gap-2">
             <div class="flex items-center gap-2 flex-wrap">
               <h3 class="font-extrabold text-base sm:text-lg text-[#352116] tracking-tight">Transactions</h3>
-              <span id="selectedDateBadge" class="text-xs px-2.5 py-0.5 rounded-full bg-[#EEF1ED] text-[#3E5247] font-bold border border-[#CFD5CE]">Whole month</span>
-              <span id="tableCountBadge" class="text-xs px-2 py-0.5 rounded-full bg-[#F2E4DC] text-[#352116] font-bold border border-[#BABDB2]">0 items</span>
+              <span id="selectedDateBadge" class="hidden">Whole month</span>
+              <span id="tableCountBadge" class="hidden">0 items</span>
             </div>
 
             <div class="flex items-center gap-1.5">
@@ -1993,6 +1993,7 @@
                 <th class="py-2 px-2">Tên học phần</th>
                 <th class="py-2 px-2 text-center">TC</th>
                 <th class="py-2 px-2 text-center">Kỳ</th>
+                <th class="py-2 px-2 text-center">Hệ số</th>
                 <th class="py-2 px-2 text-center">QT</th>
                 <th class="py-2 px-2 text-center">Thi</th>
                 <th class="py-2 px-2 text-center">Chữ</th>
@@ -2060,6 +2061,7 @@
                 <th class="py-2 px-2">Tên học phần</th>
                 <th class="py-2 px-2 text-center">TC</th>
                 <th class="py-2 px-2 text-center">Kỳ</th>
+                <th class="py-2 px-2 text-center">Hệ số</th>
                 <th class="py-2 px-2 text-center">QT</th>
                 <th class="py-2 px-2 text-center">Thi</th>
                 <th class="py-2 px-2 text-center">Chữ</th>
@@ -2991,21 +2993,21 @@
   <div id="toastContainer" role="status" aria-live="polite" class="fixed top-4 left-1/2 -translate-x-1/2 z-[1200] flex flex-col items-center gap-2 pointer-events-none w-[calc(100vw-2rem)] max-w-sm"></div>
 
   <!-- Application Logic -->
-  <script src="/static/js/context_meter.js?v=2.106.0"></script>
-  <script src="/static/js/bencho_otp.js?v=2.106.0"></script>
-  <script src="/static/js/app.js?v=2.106.0"></script>
-  <script src="/static/js/shadcn_ui.js?v=2.106.0"></script>
-  <script src="/static/js/life_hub.js?v=2.106.0"></script>
-  <script src="/static/js/realtime_sync.js?v=2.106.0"></script>
-  <script src="/static/js/calendar_budgets.js?v=2.106.0"></script>
-  <script src="/static/js/hust_academic.js?v=2.106.0"></script>
-  <script src="/static/js/location_tracker.js?v=2.106.0"></script>
-  <script src="/static/js/exam_countdown.js?v=2.106.0"></script>
-  <script src="/static/js/health_sync.js?v=2.106.0"></script>
-  <script src="/static/js/english_tracker.js?v=2.106.0"></script>
-  <script src="/static/js/system_health.js?v=2.106.0"></script>
-  <script src="/static/js/overview_bootstrap.js?v=2.106.0"></script>
-  <script src="/static/js/ai_chat_drawer.js?v=2.106.0"></script>
+  <script src="/static/js/context_meter.js?v=2.106.1"></script>
+  <script src="/static/js/bencho_otp.js?v=2.106.1"></script>
+  <script src="/static/js/app.js?v=2.106.1"></script>
+  <script src="/static/js/shadcn_ui.js?v=2.106.1"></script>
+  <script src="/static/js/life_hub.js?v=2.106.1"></script>
+  <script src="/static/js/realtime_sync.js?v=2.106.1"></script>
+  <script src="/static/js/calendar_budgets.js?v=2.106.1"></script>
+  <script src="/static/js/hust_academic.js?v=2.106.1"></script>
+  <script src="/static/js/location_tracker.js?v=2.106.1"></script>
+  <script src="/static/js/exam_countdown.js?v=2.106.1"></script>
+  <script src="/static/js/health_sync.js?v=2.106.1"></script>
+  <script src="/static/js/english_tracker.js?v=2.106.1"></script>
+  <script src="/static/js/system_health.js?v=2.106.1"></script>
+  <script src="/static/js/overview_bootstrap.js?v=2.106.1"></script>
+  <script src="/static/js/ai_chat_drawer.js?v=2.106.1"></script>
   <script>
     if ('serviceWorker' in navigator) {
       window.addEventListener('load', () => {
