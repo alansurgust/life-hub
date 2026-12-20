@@ -2419,8 +2419,10 @@ class TestLifeHubCore(unittest.TestCase):
         import app.database as db_mod
         import app.main as main_mod
         import app.ai.telegram_bot as tg_mod
+        from app.cloud_persistence import cancel_gist_backup
 
-        with tempfile.TemporaryDirectory() as tmp_dir:
+        cancel_gist_backup()
+        with tempfile.TemporaryDirectory(ignore_cleanup_errors=True) as tmp_dir:
             db_path = os.path.join(tmp_dir, "web_ai_chat.db")
             orig_db_path = db_mod.DB_PATH
             try:
@@ -2447,6 +2449,8 @@ class TestLifeHubCore(unittest.TestCase):
                 patch.dict(os.environ, {"APP_PIN": ""}, clear=False),
                 patch("app.ai.telegram_bot._handle_ai_message", side_effect=_fake_handle),
                 patch("app.ai.places_search.is_place_search_query", return_value=False),
+                patch("app.cloud_persistence.schedule_gist_backup", lambda *a, **k: None),
+                patch.object(main_mod, "schedule_cloud_push", lambda *a, **k: None),
             ):
                 main_mod.cache_invalidate("auth:")
 
@@ -2479,7 +2483,7 @@ class TestLifeHubCore(unittest.TestCase):
         import app.database as db_mod
         import app.main as main_mod
 
-        with tempfile.TemporaryDirectory() as tmp_dir:
+        with tempfile.TemporaryDirectory(ignore_cleanup_errors=True) as tmp_dir:
             db_path = os.path.join(tmp_dir, "prelock.db")
             orig_db_path = db_mod.DB_PATH
             try:

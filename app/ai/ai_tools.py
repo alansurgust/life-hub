@@ -591,9 +591,15 @@ def query_hust_courses(conn: Any, semester: str = "", status: str = "", search: 
 
 def query_journal(conn: Any, date_from: str = "", date_to: str = "", search: str = "") -> Dict[str, Any]:
     """Query journal_entries and daily_activity_logs with accent-folded search."""
-    today_iso = datetime.datetime.now(datetime.timezone(datetime.timedelta(hours=7))).date().isoformat()
+    vn_tz = datetime.timezone(datetime.timedelta(hours=7))
+    today_iso = datetime.datetime.now(vn_tz).date().isoformat()
     d_to = (date_to or today_iso).strip()[:10]
-    d_from = (date_from or (datetime.date.fromisoformat(d_to) - datetime.timedelta(days=14)).isoformat()).strip()[:10]
+    try:
+        d_to_dt = datetime.date.fromisoformat(d_to)
+    except Exception:
+        d_to = today_iso
+        d_to_dt = datetime.date.fromisoformat(today_iso)
+    d_from = (date_from or (d_to_dt - datetime.timedelta(days=14)).isoformat()).strip()[:10]
     entries: List[Dict[str, Any]] = []
     try:
         entries = [
@@ -1772,7 +1778,7 @@ def query_health_anomalies_and_prs(conn: Any) -> Dict[str, Any]:
             a_res = fn_a(conn)
             if isinstance(a_res, dict) and isinstance(a_res.get("anomalies"), list):
                 anomalies = a_res["anomalies"]
-        fn_p = getattr(_h_mod, "compute_health_prs", None)
+        fn_p = getattr(_h_mod, "compute_health_personal_records", None)
         if callable(fn_p):
             p_res = fn_p(conn)
             if isinstance(p_res, dict):

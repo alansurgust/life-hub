@@ -1,3 +1,20 @@
+## v3.1.3 (10 Targeted Bug Fixes & Windows Test Stability — 2026-12-20)
+- **Finance & Overview JS (`static/js/app.js`):**
+  1. Sửa phụ đề KPI Tài chính luôn rơi về `"vs prev month"` (dùng `forecast_expense` / `total_transactions` / `All-time spend`) và hiển thị `#cardSavingsDeltaPill` dạng `tabular-nums` thuần khi `balance_mom_pct` null thay vì mũi tên MoM giả.
+  2. Mở rộng cột `Amount` của bảng Transactions (`w-[118px] sm:w-[132px]`) để không cắt số tiền VND `>= 10.000.000 ₫` trong `table-fixed`.
+  3. Chống xung đột `Escape` keydown listener giữa `app.js` và `shadcn_ui.js`, đóng sạch `#txInspectorModal` mà không đóng kép modal phía dưới.
+- **Health & Routes JS (`static/js/health_sync.js`, `static/js/location_tracker.js`):**
+  4. Không tạo 3 instance Chart.js ẩn khi các card Health đang thu gọn (`_healthExpandedCards`) và escape HTML `<option>` ngày.
+  5. Escape chuỗi khuyến nghị AI trong `renderDoctorReview()` (`escapeHtmlStr(r)`) trước khi gán `innerHTML`.
+  6. Bỏ chọn DOM dễ gãy `el.previousElementSibling` trong `renderSavedPlaces()` (tìm heading trực tiếp trên `cardEl.children`) và bổ sung `dark:` cho nút `Export .otrc`, divider và tiêu đề Saved Places.
+- **Backend & AI (`app/routers/finance_accounts.py`, `app/routers/calendar.py`, `app/ai/ai_tools.py`, `tests/test_core.py`):**
+  7. Offload mã hóa base64 + lưu DB trong `async def upload_transaction_receipt` sang `asyncio.to_thread(...)` để tránh block event loop.
+  8. Trả `(gid, st_eff, en_eff)` từ `_update_local()` trong `update_calendar_event` để đồng bộ Google Calendar dùng đúng giờ `00:00`/`23:59` cho sự kiện `all_day`.
+  9. Sửa tên helper PR trong `query_health_anomalies_and_prs` từ `compute_health_prs` -> `compute_health_personal_records`.
+  10. Bắt `ValueError` cho `date_to` không chuẩn ISO trong `query_journal` (fallback về `today_iso`) và xử lý dứt điểm lỗi khóa handle tạm `WinError 32` trong `tests/test_core.py` (`cancel_gist_backup()` + stub backup timer trong `test_web_ai_chat_endpoints`).
+
+---
+
 ## v3.1.2 (Cluster 3 Polish & Mobile Fixes — 2026-12-20)
 - **CSS Responsive & Polish (`static/css/style.css`):** Chuyển layout đẩy `.ai-chat-drawer` sang `>=1024px` (màn hình tablet `768px–1023px` giữ dạng overlay để tránh bóp nội dung), mở rộng compact header sang `<=767px`, tinh chỉnh padding đáy `#mainScrollArea` và đồng bộ thanh cuộn `4px`.
 - **Shell, AI Drawer, SW & Sync (`static/index.html`, `ai_chat_drawer.js`, `sw.js`, `realtime_sync.js`):** Bổ sung `aria-hidden="true"` + `inert` cho `#aiChatDrawer` khi đóng, chặn `Escape` đóng kép khi có modal nổi phía trên, gỡ `self.skipWaiting()` khỏi SW `install` để kích hoạt qua nút Reload, dừng retry WebSocket khi offline và bổ sung dark mode cho badge/arrows/settings.

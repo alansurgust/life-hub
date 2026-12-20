@@ -433,6 +433,15 @@ document.addEventListener('DOMContentLoaded', async () => {
       dynamicOverlay.dispatchEvent(new CustomEvent('lh:cancel'));
       return;
     }
+    const txInspector = document.getElementById('txInspectorModal');
+    if (txInspector) {
+      closeTransactionInspector();
+      return;
+    }
+    // Defer to shadcn_ui's Escape handler when available so a single Escape never closes two stacked overlays
+    if (typeof window.closeCommandPalette === 'function' || typeof window.closeMobileMoreSheet === 'function') {
+      return;
+    }
     for (let i = ALL_APP_MODAL_IDS.length - 1; i >= 0; i--) {
       const id = ALL_APP_MODAL_IDS[i];
       const el = document.getElementById(id);
@@ -1278,12 +1287,15 @@ async function loadOverview() {
       if (typeof animateNumberValue === 'function') animateNumberValue(expEl, data.total_expense, 650, v => formatCurrency(v));
       else expEl.textContent = formatCurrency(data.total_expense);
     }
+    const hasExpMom = data.expense_mom_pct !== null && data.expense_mom_pct !== undefined;
     const forecastEl = document.getElementById('cardExpenseForecast');
     if (forecastEl) {
       forecastEl.className = 'truncate text-xs text-[#6F7C6B] font-medium tabular-nums';
-      forecastEl.textContent = data.expense_count ? `${data.expense_count} outflows` : 'vs prev month';
+      forecastEl.textContent = data.forecast_expense !== null && data.forecast_expense !== undefined
+        ? `Est. ${formatCompactMoney(data.forecast_expense)}`
+        : (hasExpMom ? 'vs prev month' : (state.selectedMonth === 'all' ? 'All-time spend' : `${data.total_transactions || 0} txns`));
     }
-    renderBuiDeltaPill(document.getElementById('cardExpenseDeltaPill'), data.expense_mom_pct, { invertGood: true, fallbackText: '0%' });
+    renderBuiDeltaPill(document.getElementById('cardExpenseDeltaPill'), data.expense_mom_pct, { invertGood: true, fallbackText: '—' });
 
     const incEl = document.getElementById('cardTotalIncome');
     if (incEl) {
@@ -1291,12 +1303,15 @@ async function loadOverview() {
       if (typeof animateNumberValue === 'function') animateNumberValue(incEl, data.total_income, 650, v => formatCurrency(v));
       else incEl.textContent = formatCurrency(data.total_income);
     }
+    const hasIncMom = data.income_mom_pct !== null && data.income_mom_pct !== undefined;
     const incCaptionEl = document.getElementById('cardIncomeCount');
     if (incCaptionEl) {
       incCaptionEl.className = 'truncate text-xs text-[#6F7C6B] font-medium tabular-nums';
-      incCaptionEl.textContent = data.income_count ? `${data.income_count} inflows` : 'vs prev month';
+      incCaptionEl.textContent = hasIncMom
+        ? 'vs prev month'
+        : (state.selectedMonth === 'all' ? 'All-time inflow' : `${data.total_transactions || 0} txns`);
     }
-    renderBuiDeltaPill(document.getElementById('cardIncomeDeltaPill'), data.income_mom_pct, { invertGood: false, fallbackText: '0%' });
+    renderBuiDeltaPill(document.getElementById('cardIncomeDeltaPill'), data.income_mom_pct, { invertGood: false, fallbackText: '—' });
 
     const netElem = document.getElementById('cardNetBalance');
     if (netElem) {
@@ -1317,8 +1332,10 @@ async function loadOverview() {
     }
     if (hasBalMom) {
       renderBuiDeltaPill(balDeltaPill, data.balance_mom_pct, { invertGood: false, fallbackText: `${rate}%` });
-    } else {
-      renderBuiDeltaPill(balDeltaPill, rate, { invertGood: false, fallbackText: `${rate}%` });
+    } else if (balDeltaPill) {
+      const rateCls = rate > 0 ? 'bui-delta-lime' : (rate < 0 ? 'bui-delta-rose' : 'bui-delta-neutral');
+      balDeltaPill.className = `bui-stat-delta ${rateCls}`;
+      balDeltaPill.innerHTML = `<span class="tabular-nums">${rate}%</span>`;
     }
     if (!window._buiHintOutsideBound) {
       window._buiHintOutsideBound = true;
@@ -1934,6 +1951,12 @@ async function loadTransactions() {
     const endIdx = Math.min(state.currentPage * state.pageSize, state.totalTransactions);
     if (paginationInfo) paginationInfo.textContent = `${startIdx} - ${endIdx} of ${state.totalTransactions}`;
 
+    const tbl = tbody ? tbody.closest('table') : null;
+    const amtTh = tbl ? tbl.querySelector('thead th:nth-child(4)') : null;
+    if (amtTh) {
+      amtTh.classList.remove('w-[100px]');
+      amtTh.classList.add('w-[118px]', 'sm:w-[132px]');
+    }
     if (tbody) {
       tbody.innerHTML = '';
       items.forEach(t => {
@@ -1986,7 +2009,7 @@ async function loadTransactions() {
             </span>
           </td>
           <td class="py-3 px-2 sm:px-3 text-right whitespace-nowrap align-top">
-            <span class="${amountClass} text-xs">
+            <span class="${amountClass} text-xs inline-block max-w-full">
               ${amountSign}${formatMoney(t.amount)} ₫
             </span>
           </td>

@@ -841,7 +841,7 @@
     if (recsEl) {
       const recs = Array.isArray(rev.recommendations) ? rev.recommendations : [];
       if (recs.length) {
-        recsEl.innerHTML = recs.map((r) => `<li>${r}</li>`).join('');
+        recsEl.innerHTML = recs.map((r) => `<li>${escapeHtmlStr(r)}</li>`).join('');
         recsEl.classList.remove('hidden');
       } else {
         recsEl.innerHTML = '';
@@ -1298,7 +1298,7 @@
       if (selEl) {
         if (_healthHistory.length > 0) {
           selEl.innerHTML = _healthHistory
-            .map((h) => `<option value="${h.date}">${h.date === _todayDate ? `${h.date} (Today)` : h.date}</option>`)
+            .map((h) => `<option value="${escapeHtmlStr(h.date)}">${escapeHtmlStr(h.date === _todayDate ? `${h.date} (Today)` : h.date)}</option>`)
             .join('');
           syncHealthDateDropdownUI(selEl);
         }
@@ -1306,9 +1306,9 @@
 
       const target = data.today || data.latest;
       renderDayTarget(target);
-      renderPeriodChart('steps');
-      renderPeriodChart('sleep');
-      renderPeriodChart('calories');
+      if (_healthExpandedCards.steps) renderPeriodChart('steps');
+      if (_healthExpandedCards.sleep) renderPeriodChart('sleep');
+      if (_healthExpandedCards.calories) renderPeriodChart('calories');
       if (typeof window.loadHealthWorkouts === 'function') {
         window.loadHealthWorkouts();
       }

@@ -27,13 +27,13 @@ class TestBugfixV312(unittest.TestCase):
         cls.tg_actions_py = Path(_ROOT_DIR, "app", "ai", "telegram_actions.py").read_text(encoding="utf-8")
 
     def test_version_and_cache_bust_v312(self):
-        self.assertEqual(self.version, "3.1.2")
-        self.assertIn("SW_VERSION = 'lifehub-v3.1.2'", self.sw_js)
-        self.assertIn("/static/css/style.css?v=3.1.2", self.index_html)
+        self.assertRegex(self.version, r"^3\.1\.\d+$")
+        self.assertIn(f"SW_VERSION = 'lifehub-v{self.version}'", self.sw_js)
+        self.assertIn(f"/static/css/style.css?v={self.version}", self.index_html)
         scripts = re.findall(r'<script\s+src="(/static/js/[^"]+)"', self.index_html)
         self.assertGreaterEqual(len(scripts), 16)
         for src in scripts:
-            self.assertTrue(src.endswith("?v=3.1.2"), f"Expected ?v=3.1.2 on {src}")
+            self.assertTrue(src.endswith(f"?v={self.version}"), f"Expected ?v={self.version} on {src}")
 
     def test_sw_and_shell_cluster3_contracts(self):
         install_m = re.search(

@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import asyncio
 import base64
 import datetime
 import json
@@ -510,36 +511,39 @@ async def upload_transaction_receipt(tx_id: int, file: UploadFile = File(...)):
     if not mime:
         raise HTTPException(status_code=400, detail="Unsupported receipt format (allowed: PNG, JPG, WEBP, GIF, PDF)")
 
-    encoded = base64.b64encode(raw).decode("ascii")
+    encoded = await asyncio.to_thread(lambda: base64.b64encode(raw).decode("ascii"))
     receipt_url = f"data:{mime};base64,{encoded}"
 
-    conn = _open_conn()
-    try:
-        cur = conn.cursor()
-        exists = cur.execute("SELECT id FROM transactions WHERE id = ?", (tx_id,)).fetchone()
-        if not exists:
-            raise HTTPException(status_code=404, detail="Transaction not found")
+    def _save_receipt() -> Dict[str, Any]:
+        conn = _open_conn()
         try:
-            cur.execute(
-                "UPDATE transactions SET receipt_url = ?, updated_at = ? WHERE id = ?",
-                (receipt_url, _now_vn_str(), tx_id),
-            )
-        except Exception:
-            cur.execute("ALTER TABLE transactions ADD COLUMN receipt_url TEXT DEFAULT ''")
-            cur.execute(
-                "UPDATE transactions SET receipt_url = ?, updated_at = ? WHERE id = ?",
-                (receipt_url, _now_vn_str(), tx_id),
-            )
-        conn.commit()
-        return {
-            "status": "ok",
-            "tx_id": tx_id,
-            "receipt_url": receipt_url,
-            "content_type": mime,
-            "size_bytes": len(raw),
-        }
-    finally:
-        conn.close()
+            cur = conn.cursor()
+            exists = cur.execute("SELECT id FROM transactions WHERE id = ?", (tx_id,)).fetchone()
+            if not exists:
+                raise HTTPException(status_code=404, detail="Transaction not found")
+            try:
+                cur.execute(
+                    "UPDATE transactions SET receipt_url = ?, updated_at = ? WHERE id = ?",
+                    (receipt_url, _now_vn_str(), tx_id),
+                )
+            except Exception:
+                cur.execute("ALTER TABLE transactions ADD COLUMN receipt_url TEXT DEFAULT ''")
+                cur.execute(
+                    "UPDATE transactions SET receipt_url = ?, updated_at = ? WHERE id = ?",
+                    (receipt_url, _now_vn_str(), tx_id),
+                )
+            conn.commit()
+            return {
+                "status": "ok",
+                "tx_id": tx_id,
+                "receipt_url": receipt_url,
+                "content_type": mime,
+                "size_bytes": len(raw),
+            }
+        finally:
+            conn.close()
+
+    return await asyncio.to_thread(_save_receipt)
 
 
 # ---------------------------------------------------------------------------

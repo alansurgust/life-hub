@@ -488,17 +488,18 @@
     const el = document.getElementById('routesSavedPlacesList');
     if (!el) return;
     // Place Export .otrc cleanly beside the "Saved Places" card heading
-    const headingEl = el.previousElementSibling;
+    const cardEl = el.parentElement;
+    const headingEl = cardEl ? Array.from(cardEl.children).find((ch) => /^H[1-6]$/.test(ch.tagName)) : null;
     if (headingEl && !document.getElementById('routesExportOtrcBtn')) {
       const headerWrap = document.createElement('div');
       headerWrap.className = 'flex items-center justify-between gap-2';
-      headingEl.parentElement.insertBefore(headerWrap, headingEl);
+      cardEl.insertBefore(headerWrap, headingEl);
       headerWrap.appendChild(headingEl);
       const exportBtn = document.createElement('button');
       exportBtn.type = 'button';
       exportBtn.id = 'routesExportOtrcBtn';
       exportBtn.setAttribute('onclick', 'window.downloadOwntracksConfig && window.downloadOwntracksConfig()');
-      exportBtn.className = 'text-[11px] font-semibold text-[#6F7C6B] hover:text-[#352116] hover:underline cursor-pointer shrink-0';
+      exportBtn.className = 'text-[11px] font-semibold text-[#6F7C6B] dark:text-[#A3ACA2] hover:text-[#352116] dark:hover:text-[#F4F3EF] hover:underline cursor-pointer shrink-0';
       exportBtn.textContent = 'Export .otrc';
       headerWrap.appendChild(exportBtn);
     }
@@ -506,12 +507,12 @@
       el.innerHTML = renderRoutesEmpty('No saved places yet.');
       return;
     }
-    el.innerHTML = `<div class="apple-inset-group divide-y divide-[#BABDB2]/40">${places
+    el.innerHTML = `<div class="apple-inset-group divide-y divide-[#BABDB2]/40 dark:divide-white/10">${places
       .map((p) => `
         <details class="apple-inset-row group py-2 px-1">
           <summary class="flex items-center justify-between gap-2 cursor-pointer list-none select-none">
             <div class="min-w-0">
-              <div class="font-semibold text-[#352116] truncate">${escapeHtml(p.name)}</div>
+              <div class="font-semibold text-[#352116] dark:text-[#F4F3EF] truncate">${escapeHtml(p.name)}</div>
             </div>
             <div class="flex items-center gap-2 shrink-0 text-[11px] text-[#6F7C6B] tabular-nums">
               <span class="apple-badge-calm px-2 py-0.5 rounded-full bg-[#F2E4DC]/60 dark:bg-white/10 dark:text-[#D5E1DA]">${p.radius_m || 150} m</span>

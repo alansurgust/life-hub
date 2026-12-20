@@ -852,13 +852,14 @@ async def update_calendar_event(event_id: str, payload: CalendarEventCreate):
                 (date_str, st_eff, en_eff, new_all_day, title, loc, desc, event_id),
             )
             conn.commit()
-            return gid
+            return gid, st_eff, en_eff
         finally:
             conn.close()
 
-    gid = await asyncio.to_thread(_update_local)
-    if gid is None:
+    res_upd = await asyncio.to_thread(_update_local)
+    if res_upd is None:
         raise HTTPException(status_code=404, detail="Calendar event not found")
+    gid, st_eff, en_eff = res_upd
 
     google_synced = False
     if gid:
@@ -870,8 +871,8 @@ async def update_calendar_event(event_id: str, payload: CalendarEventCreate):
                     "action": "calendar_update",
                     "event_id": gid,
                     "title": title,
-                    "start": f"{date_str}T{st}:00+07:00",
-                    "end": f"{date_str}T{en}:00+07:00",
+                    "start": f"{date_str}T{st_eff}:00+07:00",
+                    "end": f"{date_str}T{en_eff}:00+07:00",
                     "location": loc,
                     "description": desc,
                 })
