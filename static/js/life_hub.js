@@ -1946,8 +1946,9 @@ function renderTodoList() {
                 <span>${escapeHtml(displayTodoCategory(t.category))}</span>
                 <span class="text-[#BABDB2]">·</span>
                 <span class="${isOverdue ? 'text-[#C25E3A] font-semibold' : ''}">${dateTxt}${isOverdue ? ' (Overdue)' : ''}</span>
-                <span class="text-[#BABDB2]">·</span>
-                <button type="button" onclick="toggleTodoSubtasks(${t.id})" class="font-semibold text-[#3E5247] hover:underline cursor-pointer">Subtasks</button>
+                ${Number(t.subtask_count || (Array.isArray(t.subtasks) ? t.subtasks.length : 0)) > 0
+                  ? `<span class="text-[#BABDB2]">·</span><button type="button" onclick="toggleTodoSubtasks(${t.id})" class="font-medium text-[#6F7C6B] hover:text-[#3E5247] hover:underline cursor-pointer tabular-nums">${Number(t.subtask_count || t.subtasks.length)} subtasks</button>`
+                  : `<button type="button" onclick="toggleTodoSubtasks(${t.id})" class="opacity-0 group-hover:opacity-100 focus:opacity-100 transition-opacity text-[#6F7C6B] hover:text-[#3E5247] cursor-pointer">+ subtask</button>`}
               </div>
               <div id="todoSubtasks_${t.id}" class="hidden mt-2 pt-2 border-t border-[#BABDB2]/40 space-y-1.5 text-xs"></div>
             </div>
@@ -2867,7 +2868,7 @@ function _initJournalCalmUI() {
   if (!view || view.dataset.journalCalmInit === '1') return;
   view.dataset.journalCalmInit = '1';
 
-  // Clean mood button labels (no emojis) + subtle segmented feel
+  // Clean mood button labels only if emojis remain in initial HTML (idempotent)
   const moodMap = {
     great: 'Great',
     good: 'Good',
@@ -2877,7 +2878,7 @@ function _initJournalCalmUI() {
   };
   Object.entries(moodMap).forEach(([k, label]) => {
     const btn = document.getElementById(`moodBtn_${k}`);
-    if (btn) btn.textContent = label;
+    if (btn && btn.textContent.trim() !== label) btn.textContent = label;
   });
 
   // Soften prompt cards into distraction-free Notes canvas
@@ -3772,13 +3773,22 @@ function _initSubscriptionsCalmUI() {
     firstBtn.parentElement.className = 'apple-segmented inline-flex flex-wrap items-center gap-1 p-1 rounded-xl bg-[#F2E4DC] border border-[#BABDB2]/70';
     if (!document.getElementById('subDetectRecurringBtn')) {
       const wrap = firstBtn.parentElement.parentElement;
+      const addBtn = wrap ? wrap.querySelector('button[onclick*="openSubscriptionModal"]') : null;
       const btn = document.createElement('button');
       btn.type = 'button';
       btn.id = 'subDetectRecurringBtn';
-      btn.className = 'px-3 py-1.5 rounded-xl bg-[#EEF1ED] hover:bg-[#DDE5DB] text-[#3E5247] text-xs font-semibold cursor-pointer';
+      btn.className = 'px-3 py-2 rounded-xl bg-[#EEF1ED] hover:bg-[#DDE5DB] text-[#3E5247] text-xs font-semibold cursor-pointer';
       btn.textContent = 'Detect Recurring';
       btn.onclick = () => window.detectRecurringSubscriptions();
-      if (wrap) wrap.appendChild(btn);
+      if (addBtn && addBtn.parentElement === wrap) {
+        const cluster = document.createElement('div');
+        cluster.className = 'flex items-center gap-2 shrink-0';
+        wrap.insertBefore(cluster, addBtn);
+        cluster.appendChild(btn);
+        cluster.appendChild(addBtn);
+      } else if (wrap) {
+        wrap.appendChild(btn);
+      }
     }
   }
 }
@@ -3917,17 +3927,25 @@ function renderSubscriptions() {
           </div>
 
           ${historyHtml ? `
-            <div class="pt-2 border-t border-[#BABDB2]/35 space-y-1.5">
-              <div class="text-[10px] font-semibold text-[#6F7C6B] uppercase tracking-wider">Renewals (${renewals.length})</div>
-              ${historyHtml}
-            </div>
+            <details class="pt-2 border-t border-[#BABDB2]/35 group">
+              <summary class="text-[10px] font-semibold text-[#6F7C6B] hover:text-[#352116] uppercase tracking-wider cursor-pointer select-none flex items-center justify-between">
+                <span>Renewals (${renewals.length})</span>
+                <span class="transition-transform group-open:rotate-90">›</span>
+              </summary>
+              <div class="pt-1.5">${historyHtml}</div>
+            </details>
           ` : ''}
         </div>
 
-        <div class="flex items-center justify-end gap-1.5 pt-2 border-t border-[#BABDB2]/35">
+        <div class="flex items-center justify-end gap-1.5 pt-2 border-t border-[#BABDB2]/35 relative">
           <button type="button" onclick="openRenewSubscriptionModal(${s.id})" class="px-3 py-1.5 rounded-lg bg-[#EEF1ED] hover:bg-[#3E5247] hover:text-[#FFF9F6] text-[#3E5247] text-[11px] font-semibold transition cursor-pointer" title="Renew for next cycle">Renew</button>
-          <button type="button" onclick="openSubscriptionModal(${s.id})" class="px-3 py-1.5 rounded-lg bg-[#F4F3EF] hover:bg-[#E8E6DF] text-[#352116] text-[11px] font-semibold transition cursor-pointer">Edit</button>
-          <button type="button" onclick="deleteSubscription(${s.id})" class="px-3 py-1.5 rounded-lg text-[#C25E3A] hover:bg-[#FCEEED] text-[11px] font-semibold transition cursor-pointer">Delete</button>
+          <details class="relative">
+            <summary class="list-none px-2.5 py-1.5 rounded-lg bg-[#F4F3EF] hover:bg-[#E8E6DF] text-[#352116] text-[11px] font-semibold cursor-pointer select-none" aria-label="More actions">•••</summary>
+            <div class="absolute right-0 bottom-full mb-1 z-20 min-w-[100px] rounded-xl bg-[#FFF9F6] border border-[#BABDB2]/70 shadow-lg p-1 flex flex-col text-[11px]">
+              <button type="button" onclick="this.closest('details')?.removeAttribute('open'); openSubscriptionModal(${s.id})" class="text-left px-2.5 py-1.5 rounded-lg hover:bg-[#F4F3EF] text-[#352116] font-semibold cursor-pointer">Edit</button>
+              <button type="button" onclick="this.closest('details')?.removeAttribute('open'); deleteSubscription(${s.id})" class="text-left px-2.5 py-1.5 rounded-lg hover:bg-[#FCEEED] text-[#C25E3A] font-semibold cursor-pointer">Delete</button>
+            </div>
+          </details>
         </div>
       </div>
     `;
@@ -4099,7 +4117,7 @@ window.detectRecurringSubscriptions = async function () {
     host.className = 'mb-3 bg-[#FFF9F6] rounded-2xl border border-[#BABDB2] p-3.5 space-y-2 text-xs';
     grid.insertAdjacentElement('beforebegin', host);
   }
-  host.innerHTML = '<div class="text-[#6F7C6B]">Scanning 6 months of transactions...</div>';
+  host.innerHTML = '<div class="space-y-1.5"><div class="h-8 rounded-xl skeleton skeleton-shimmer"></div><div class="h-8 rounded-xl skeleton skeleton-shimmer"></div></div>';
   try {
     const res = await fetch('/api/subscriptions/detect-recurring');
     if (!res.ok) throw new Error(`HTTP ${res.status}`);
@@ -4210,58 +4228,44 @@ async function toggleTodoSubtaskDone(todoId, subId, completed) {
   } catch (_) {}
 }
 
-let _focusTimerState = { seconds: 1500, durationMin: 25, running: false, intervalId: null };
-
+// Unified Planner Focus Timer bar delegating directly to lifeState.pomo*
 function _syncFocusMiniTimerUi() {
   const disp = document.getElementById('plannerFocusDisplay');
   const btn = document.getElementById('plannerFocusToggleBtn');
   if (disp) {
-    const m = Math.floor(_focusTimerState.seconds / 60);
-    const s = _focusTimerState.seconds % 60;
+    const secs = Number.isFinite(lifeState.pomoTimeLeft) ? lifeState.pomoTimeLeft : 25 * 60;
+    const m = Math.floor(secs / 60);
+    const s = secs % 60;
     disp.textContent = `${String(m).padStart(2, '0')}:${String(s).padStart(2, '0')}`;
   }
-  if (btn) btn.textContent = _focusTimerState.running ? 'Pause' : 'Start';
+  if (btn) btn.textContent = lifeState.pomoIsRunning ? 'Pause' : 'Start';
 }
 
 function setPlannerFocusPreset(mins) {
-  if (_focusTimerState.intervalId) clearInterval(_focusTimerState.intervalId);
-  _focusTimerState = { seconds: mins * 60, durationMin: mins, running: false, intervalId: null };
+  if (lifeState.pomoIsRunning) {
+    clearInterval(lifeState.pomoTimerId);
+    lifeState.pomoIsRunning = false;
+  }
+  lifeState.pomoMode = 'focus';
+  lifeState.pomoTimeLeft = mins * 60;
+  if (typeof updatePomoUI === 'function') updatePomoUI();
   _syncFocusMiniTimerUi();
 }
 
 function togglePlannerFocusTimer() {
-  if (_focusTimerState.running) {
-    if (_focusTimerState.intervalId) clearInterval(_focusTimerState.intervalId);
-    _focusTimerState.running = false;
-    _focusTimerState.intervalId = null;
-    _syncFocusMiniTimerUi();
-    return;
-  }
-  _focusTimerState.running = true;
-  _focusTimerState.intervalId = setInterval(async () => {
-    _focusTimerState.seconds -= 1;
-    if (_focusTimerState.seconds <= 0) {
-      clearInterval(_focusTimerState.intervalId);
-      _focusTimerState.running = false;
-      _focusTimerState.intervalId = null;
-      _focusTimerState.seconds = _focusTimerState.durationMin * 60;
-      _syncFocusMiniTimerUi();
-      try {
-        await fetch('/api/focus/sessions', {
-          method: 'POST',
-          headers: { 'Content-Type': 'application/json' },
-          body: JSON.stringify({ duration_minutes: _focusTimerState.durationMin, mode: 'pomodoro', completed: true }),
-        });
-        showToast(`Focus session (${_focusTimerState.durationMin}m) logged!`, 'success');
-      } catch (_) {}
-      return;
-    }
-    _syncFocusMiniTimerUi();
-  }, 1000);
+  if (typeof togglePomodoro === 'function') togglePomodoro();
   _syncFocusMiniTimerUi();
 }
 
 document.addEventListener('DOMContentLoaded', () => {
+  const origUpdatePomo = typeof updatePomoUI === 'function' ? updatePomoUI : null;
+  if (origUpdatePomo && !origUpdatePomo._lhWrapped) {
+    window.updatePomoUI = function () {
+      origUpdatePomo();
+      _syncFocusMiniTimerUi();
+    };
+    window.updatePomoUI._lhWrapped = true;
+  }
   const todoBox = document.getElementById('todoListItems');
   if (todoBox && !document.getElementById('plannerFocusMiniTimer')) {
     const bar = document.createElement('div');
@@ -4269,7 +4273,7 @@ document.addEventListener('DOMContentLoaded', () => {
     bar.className = 'mb-3 flex items-center justify-between gap-2 bg-[#FFF9F6] border border-[#BABDB2]/70 rounded-2xl px-3.5 py-2 text-xs';
     bar.innerHTML = `
       <div class="flex items-center gap-2">
-        <span class="font-semibold text-[#352116]">Focus Timer</span>
+        <span class="font-semibold text-[#352116]">Focus</span>
         <span id="plannerFocusDisplay" class="font-mono font-semibold text-[#3E5247] tabular-nums">25:00</span>
       </div>
       <div class="flex items-center gap-1.5">
@@ -4279,5 +4283,6 @@ document.addEventListener('DOMContentLoaded', () => {
       </div>
     `;
     todoBox.insertAdjacentElement('beforebegin', bar);
+    _syncFocusMiniTimerUi();
   }
 });

@@ -324,10 +324,35 @@
     return hits.slice(0, 8);
   }
 
+  const RECENT_TABS_KEY = 'lh_cmd_recent_tabs';
+  const DEFAULT_RECENT_TAB_IDS = ['nav-dash', 'nav-fin', 'nav-todos', 'nav-cal'];
+
+  function _getRecentTabIds() {
+    try {
+      const raw = JSON.parse(localStorage.getItem(RECENT_TABS_KEY) || 'null');
+      if (Array.isArray(raw) && raw.length) return raw.slice(0, 4);
+    } catch (_) {}
+    return DEFAULT_RECENT_TAB_IDS;
+  }
+
+  function _recordRecentTabId(cmdId) {
+    if (!cmdId || !String(cmdId).startsWith('nav-')) return;
+    try {
+      const next = [cmdId, ..._getRecentTabIds().filter((id) => id !== cmdId)].slice(0, 4);
+      localStorage.setItem(RECENT_TABS_KEY, JSON.stringify(next));
+    } catch (_) {}
+  }
+
   function _filterCommands(q) {
     const trimmed = String(q || '').trim().toLowerCase();
     const base = _buildStaticCommands();
-    if (!trimmed) return base;
+    if (!trimmed) {
+      const quick = base.filter((it) => it.group === 'Quick Actions');
+      const recentIds = _getRecentTabIds();
+      const byId = new Map(base.filter((it) => it.group === 'Navigate').map((it) => [it.id, it]));
+      const recentNav = recentIds.map((id) => byId.get(id)).filter(Boolean);
+      return [...quick, ...recentNav];
+    }
 
     const staticMatches = base.filter((item) => {
       const hay = `${item.label} ${item.hint || ''} ${item.keywords || ''}`.toLowerCase();
@@ -358,12 +383,12 @@
           <span class="sc-kbd">ESC</span>
         </div>
         <div id="scCommandList" class="sc-cmd-list"></div>
-        <div class="sc-cmd-footer">
+        <div class="sc-cmd-footer hidden sm:flex">
           <div class="flex items-center gap-2">
             <span class="sc-kbd">↑↓</span><span>Navigate</span>
-            <span class="sc-kbd">↵</span><span>Run</span>
+            <span class="sc-kbd">↵</span><span>Open</span>
           </div>
-          <span>Spotlight</span>
+          <span class="text-[11px] opacity-70">Type to search all tabs</span>
         </div>
       </div>
     `;
@@ -438,6 +463,7 @@
   }
 
   function _executeCommandItem(item) {
+    if (item && item.id) _recordRecentTabId(item.id);
     window.closeCommandPalette();
     if (item && typeof item.run === 'function') {
       item.run();
@@ -536,11 +562,19 @@
   // ---------------- 4. MOBILE MORE SHEET & SETTINGS SEGMENTS ----------------
   const MORE_TABS = new Set(['subscriptions', 'routes', 'health', 'study', 'english', 'journal']);
 
+  let _moreSheetCloseTimer = null;
+
   window.closeMobileMoreSheet = function () {
     const sheet = document.getElementById('mobileMoreNavSheet');
     if (sheet) {
       sheet.classList.remove('modal-visible');
-      sheet.classList.add('hidden');
+      if (_moreSheetCloseTimer) clearTimeout(_moreSheetCloseTimer);
+      _moreSheetCloseTimer = setTimeout(() => {
+        if (!sheet.classList.contains('modal-visible')) {
+          sheet.classList.add('hidden');
+        }
+        _moreSheetCloseTimer = null;
+      }, 180);
     }
     const moreBtn = document.getElementById('mobileNav_more');
     if (moreBtn) moreBtn.setAttribute('aria-expanded', 'false');
@@ -552,15 +586,38 @@
     const openNow = !sheet.classList.contains('hidden');
     const nextOpen = typeof forceState === 'boolean' ? forceState : !openNow;
     if (nextOpen) {
+      if (_moreSheetCloseTimer) {
+        clearTimeout(_moreSheetCloseTimer);
+        _moreSheetCloseTimer = null;
+      }
       sheet.classList.remove('hidden');
-      sheet.classList.add('modal-visible');
+      requestAnimationFrame(() => sheet.classList.add('modal-visible'));
       if (window.lucide) window.lucide.createIcons({ root: sheet });
+      const moreBtn = document.getElementById('mobileNav_more');
+      if (moreBtn) moreBtn.setAttribute('aria-expanded', 'true');
     } else {
-      sheet.classList.remove('modal-visible');
-      sheet.classList.add('hidden');
+      window.closeMobileMoreSheet();
     }
-    const moreBtn = document.getElementById('mobileNav_more');
-    if (moreBtn) moreBtn.setAttribute('aria-expanded', nextOpen ? 'true' : 'false');
+  };
+
+  window.syncManualTransTypeUI = function () {
+    const sel = document.getElementById('transType');
+    const bar = document.getElementById('transTypeSegBar');
+    if (!sel || !bar) return;
+    const val = String(sel.value || 'expense');
+    bar.querySelectorAll('[data-trans-type]').forEach((btn) => {
+      const active = btn.getAttribute('data-trans-type') === val;
+      btn.classList.toggle('is-active', active);
+      btn.setAttribute('aria-pressed', active ? 'true' : 'false');
+    });
+  };
+
+  window.selectManualTransType = function (val) {
+    const sel = document.getElementById('transType');
+    if (!sel) return;
+    sel.value = String(val || 'expense');
+    sel.dispatchEvent(new Event('change', { bubbles: true }));
+    window.syncManualTransTypeUI();
   };
 
   function _syncMobileMoreButtonHighlight() {
@@ -674,5 +731,15 @@
       window.switchLifeTab = wrapped;
     }
     _syncMobileMoreButtonHighlight();
+    if (typeof window.openAddTransactionModal === 'function' && !window.openAddTransactionModal.__lhTransSegWrapped) {
+      const origOpenTx = window.openAddTransactionModal;
+      const wrappedOpenTx = function () {
+        const res = origOpenTx.apply(this, arguments);
+        window.syncManualTransTypeUI();
+        return res;
+      };
+      wrappedOpenTx.__lhTransSegWrapped = true;
+      window.openAddTransactionModal = wrappedOpenTx;
+    }
   });
 })();

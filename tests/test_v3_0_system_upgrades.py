@@ -367,9 +367,10 @@ class TestV30SystemUpgrades(unittest.TestCase):
         finally:
             conn.close()
 
-        # Check frontend v3.0.0 & CI workflow artifacts
-        self.assertEqual(Path(_ROOT_DIR, "VERSION").read_text(encoding="utf-8").strip(), "3.0.0")
-        self.assertIn("SW_VERSION = 'lifehub-v3.0.0'", Path(_ROOT_DIR, "static", "sw.js").read_text(encoding="utf-8"))
+        # Check frontend v3.x & CI workflow artifacts
+        ver = Path(_ROOT_DIR, "VERSION").read_text(encoding="utf-8").strip()
+        self.assertRegex(ver, r"^3\.\d+\.\d+$")
+        self.assertIn(f"SW_VERSION = 'lifehub-v{ver}'", Path(_ROOT_DIR, "static", "sw.js").read_text(encoding="utf-8"))
         self.assertTrue(Path(_ROOT_DIR, "static", "js", "offline_sync.js").is_file())
         manifest = json.loads(Path(_ROOT_DIR, "static", "manifest.json").read_text(encoding="utf-8"))
         self.assertEqual(len(manifest.get("shortcuts") or []), 4)

@@ -31,15 +31,17 @@
     });
   }
 
-  function clearOverviewSkeletons() {
+  function clearOverviewSkeletons(succeeded = false) {
     if (!_skeletonActive || typeof document === 'undefined') return;
     _skeletonActive = false;
     SKELETON_TARGETS.forEach(({ id }) => {
       const el = document.getElementById(id);
       if (!el) return;
       const shim = el.querySelector('.skeleton-shimmer');
-      if (shim && el.dataset.lhOrigText !== undefined) {
-        el.textContent = el.dataset.lhOrigText;
+      if (shim) {
+        const orig = String(el.dataset.lhOrigText || '').trim();
+        const isLoadingText = /đang tải|loading/i.test(orig);
+        el.textContent = (succeeded && orig && !isLoadingText) ? orig : '—';
       }
       el.dataset.lhHydrated = '1';
     });
@@ -65,7 +67,7 @@
   window.fetchBootstrapData = async function (forceRefresh = false) {
     const now = Date.now();
     if (!forceRefresh && _cachedData && (now - _cachedAt) < BOOTSTRAP_TTL_MS) {
-      clearOverviewSkeletons();
+      clearOverviewSkeletons(true);
       return _cachedData;
     }
     if (!forceRefresh && _inflightPromise) {
@@ -75,17 +77,19 @@
     if (!_cachedData) applyOverviewSkeletons();
 
     _inflightPromise = (async () => {
+      let succeeded = false;
       try {
         const res = await fetch('/api/bootstrap', { credentials: 'same-origin' });
         if (!res.ok) return null;
         const data = await res.json();
         _cachedData = data;
         _cachedAt = Date.now();
+        succeeded = Boolean(data);
         return data;
       } catch (_) {
         return null;
       } finally {
-        clearOverviewSkeletons();
+        clearOverviewSkeletons(succeeded);
         _inflightPromise = null;
       }
     })();

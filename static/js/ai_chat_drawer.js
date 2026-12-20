@@ -19,6 +19,7 @@
     tab: 'style',
     persona_mode: 'warm',
     unified_session: false,
+    editingBudget: false,
     facts: [],
     aliases: [],
     notes: [],
@@ -95,31 +96,31 @@
     if (!box) return;
     const chips = SUGGESTIONS.map((q) => {
       const safeQ = _esc(q).replace(/'/g, '&#39;');
-      return `<button type="button" onclick="sendAiQuickPrompt('${safeQ}')" class="w-full text-left px-3.5 py-2.5 rounded-2xl bg-[#F4F3EF] hover:bg-[#EAE8E2] text-xs font-semibold text-[#111312] transition cursor-pointer flex items-center justify-between gap-2">
+      return `<button type="button" onclick="sendAiQuickPrompt('${safeQ}')" class="w-full text-left px-3.5 py-2.5 rounded-2xl bg-[#F4F3EF] dark:bg-white/[0.06] hover:bg-[#EAE8E2] dark:hover:bg-white/[0.1] text-xs font-semibold text-[#111312] dark:text-[#F4F5F3] transition cursor-pointer flex items-center justify-between gap-2">
         <span class="truncate">${_esc(q)}</span>
-        <span class="text-[#526F5D] shrink-0">↗</span>
+        <span class="text-[#526F5D] dark:text-[#A7D7B8] shrink-0">↗</span>
       </button>`;
     }).join('');
 
     box.innerHTML = `
       <div class="flex flex-col items-center text-center pt-5 pb-3 px-2 space-y-2.5" data-ai-welcome="true">
-        <div class="w-12 h-12 rounded-2xl border border-[#BABDB2] bg-[#FFFFFF] flex items-center justify-center shadow-xs overflow-hidden ai-static-eye-cube" aria-hidden="true">
+        <div class="w-12 h-12 rounded-2xl border border-black/[0.06] dark:border-white/[0.08] bg-white dark:bg-[#262626] flex items-center justify-center overflow-hidden ai-static-eye-cube" aria-hidden="true">
           <svg class="w-full h-full block" viewBox="0 0 100 100">
-            <rect x="0" y="0" width="100" height="100" rx="24" ry="24" fill="currentColor" class="text-[#FFFFFF]" />
+            <rect x="0" y="0" width="100" height="100" rx="24" ry="24" fill="currentColor" class="text-white dark:text-[#262626]" />
             <rect x="31.75" y="38.75" width="13.5" height="22.5" rx="6.75" class="ai-static-eye-pupil" />
             <rect x="54.75" y="38.75" width="13.5" height="22.5" rx="6.75" class="ai-static-eye-pupil" />
           </svg>
         </div>
         <div>
-          <h4 class="text-sm font-extrabold text-[#352116]">Tiểu Cường</h4>
-          <p class="text-[11px] text-[#6F7C6B] mt-0.5">Hỏi tài chính, lịch học, sức khỏe hoặc nhắn ghi chú nhanh.</p>
+          <h4 class="text-sm font-semibold text-[#111312] dark:text-[#F4F5F3]">Tiểu Cường</h4>
+          <p class="text-[11px] text-[#6E726E] mt-0.5">Ask about finance, schedule, health, or quick notes.</p>
         </div>
       </div>
       <div class="space-y-1.5 px-1 pt-1">
         ${chips}
-        <button type="button" id="aiRoleplayStartChip" onclick="startAiRoleplayMode('daily')" class="w-full text-left px-3.5 py-2.5 rounded-2xl bg-[#EEF1ED] hover:bg-[#E1E7DF] text-xs font-bold text-[#3E5247] transition cursor-pointer flex items-center justify-between gap-2 border border-[#CFD5CE]">
-          <span class="truncate">🗣️ Roleplay Speaking Coach (EN)</span>
-          <span class="text-[#3E5247] shrink-0">→</span>
+        <button type="button" id="aiRoleplayStartChip" onclick="startAiRoleplayMode('daily')" class="w-full text-left px-3.5 py-2.5 rounded-2xl bg-[#EEF1ED] dark:bg-[#526F5D]/15 hover:bg-[#E1E7DF] dark:hover:bg-[#526F5D]/25 text-xs font-semibold text-[#3E5247] dark:text-[#D8EBE4] transition cursor-pointer flex items-center justify-between gap-2 border border-black/[0.06] dark:border-white/[0.08]">
+          <span class="inline-flex items-center gap-1.5 truncate"><i data-lucide="mic" class="w-3.5 h-3.5 shrink-0"></i><span class="truncate">Roleplay Speaking Coach (EN)</span></span>
+          <span class="text-[#3E5247] dark:text-[#D8EBE4] shrink-0">→</span>
         </button>
       </div>
     `;
@@ -780,8 +781,8 @@
     _roleplayActive = true;
     _roleplayScenario = scenario || 'daily';
     const inp = document.getElementById('aiChatInput');
-    if (inp) inp.placeholder = 'Đang luyện nói tiếng Anh... (gõ "stop" để kết thúc)';
-    _appendBubble('user', `🗣️ Bắt đầu Roleplay (${_roleplayScenario})`, false);
+    if (inp) inp.placeholder = 'Practicing English... (type "stop" to finish)';
+    _appendBubble('user', `Roleplay (${_roleplayScenario})`, false);
     const typingEl = _showTypingIndicator();
     try {
       const res = await fetch('/api/ai/speaking/roleplay', {
@@ -826,7 +827,7 @@
         if (!res.ok) throw new Error(data.detail || `HTTP ${res.status}`);
         _roleplayActive = Boolean(data.active);
         if (!_roleplayActive) {
-          inp.placeholder = 'Hỏi hoặc nhắn việc cần làm... (kéo thả / Ctrl+V ảnh)';
+          inp.placeholder = 'Ask or drop an image...';
         }
         let replyTxt = data.reply || 'Nice!';
         if (Array.isArray(data.new_vocab_saved) && data.new_vocab_saved.length) {
@@ -1349,59 +1350,59 @@
     if (!panel) return;
 
     const personas = [
-      { id: 'warm', label: 'Ấm áp' },
-      { id: 'concise', label: 'Súc tích' },
-      { id: 'strict_coach', label: 'Nghiêm khắc' },
+      { id: 'warm', label: 'Warm' },
+      { id: 'concise', label: 'Concise' },
+      { id: 'strict_coach', label: 'Coach' },
     ];
 
     const personaPills = personas.map((p) => {
       const active = _memoryState.persona_mode === p.id;
-      return `<button type="button" data-persona-mode="${p.id}" class="flex-1 px-2.5 py-1.5 rounded-xl text-[11px] font-bold transition cursor-pointer ${active ? 'bg-[#3E5247] text-[#FFF9F6] shadow-2xs' : 'text-[#6F7C6B] hover:text-[#352116]'}">${p.label}</button>`;
+      return `<button type="button" data-persona-mode="${p.id}" class="apple-seg-btn flex-1 ${active ? 'is-active' : ''}">${p.label}</button>`;
     }).join('');
 
     const facts = Array.isArray(_memoryState.facts) ? _memoryState.facts : [];
     const aliases = Array.isArray(_memoryState.aliases) ? _memoryState.aliases : [];
 
     const factsHtml = _memoryState.loading
-      ? '<div class="text-[11px] text-[#6F7C6B] py-2">Đang tải trí nhớ...</div>'
+      ? '<div class="text-[11px] text-[#6E726E] py-2">Loading memories...</div>'
       : facts.length
         ? facts.map((f) => {
             const fid = Number(f.id);
             const fKey = _esc(f.fact_key || f.key || '');
             const fVal = _esc(f.fact_value || f.value || f.content || '');
             return `
-              <div class="flex items-start justify-between gap-2 px-2.5 py-2 rounded-xl bg-[#F4F3EF] border border-[#BABDB2]/50 text-xs">
+              <div class="flex items-start justify-between gap-2 px-3 py-2 rounded-xl bg-[#F4F3EF] dark:bg-white/[0.06] border border-black/[0.06] dark:border-white/[0.08] text-xs">
                 <div class="min-w-0">
-                  ${fKey ? `<div class="text-[10px] font-bold text-[#526F5D] uppercase tracking-wide truncate">${fKey}</div>` : ''}
-                  <div class="text-xs font-medium text-[#352116] break-words">${fVal}</div>
+                  ${fKey ? `<div class="text-[11px] font-semibold text-[#526F5D] uppercase tracking-wide truncate">${fKey}</div>` : ''}
+                  <div class="text-xs font-medium text-[#111312] dark:text-[#F4F5F3] break-words">${fVal}</div>
                 </div>
-                <button type="button" data-del-fact-id="${fid}" title="Xóa ghi nhớ" class="p-1 rounded-lg text-[#9BA59D] hover:text-[#D05D0A] hover:bg-[#FCEEED] shrink-0 cursor-pointer">
+                <button type="button" data-del-fact-id="${fid}" title="Delete memory" class="p-1 rounded-lg text-[#9BA09B] hover:text-[#C25E3A] hover:bg-black/[0.05] dark:hover:bg-white/[0.08] shrink-0 cursor-pointer">
                   <i data-lucide="trash-2" class="w-3.5 h-3.5"></i>
                 </button>
               </div>
             `;
           }).join('')
-        : '<div class="text-[11px] text-[#9BA59D] py-1">Chưa có ghi nhớ hồ sơ nào.</div>';
+        : '<div class="text-[11px] text-[#9BA09B] py-1">No saved profile memories yet.</div>';
 
     const aliasesHtml = _memoryState.loading
-      ? '<div class="text-[11px] text-[#6F7C6B] py-2">Đang tải biệt danh...</div>'
+      ? '<div class="text-[11px] text-[#6E726E] py-2">Loading aliases...</div>'
       : aliases.length
         ? aliases.map((a) => {
             const aid = Number(a.id);
             return `
-              <div class="flex items-center justify-between gap-2 px-2.5 py-1.5 rounded-xl bg-[#F4F3EF] border border-[#BABDB2]/50 text-xs">
+              <div class="flex items-center justify-between gap-2 px-3 py-1.5 rounded-xl bg-[#F4F3EF] dark:bg-white/[0.06] border border-black/[0.06] dark:border-white/[0.08] text-xs">
                 <div class="min-w-0 truncate">
-                  <span class="font-bold text-[#352116]">${_esc(a.alias)}</span>
-                  <span class="text-[#6F7C6B] mx-1">→</span>
-                  <span class="font-semibold text-[#3E5247]">${_esc(a.canonical_name)}</span>
+                  <span class="font-semibold text-[#111312] dark:text-[#F4F5F3]">${_esc(a.alias)}</span>
+                  <span class="text-[#6E726E] mx-1">→</span>
+                  <span class="font-semibold text-[#526F5D] dark:text-[#8FB9A0]">${_esc(a.canonical_name)}</span>
                 </div>
-                <button type="button" data-del-alias-id="${aid}" title="Xóa biệt danh" class="p-1 rounded-lg text-[#9BA59D] hover:text-[#D05D0A] hover:bg-[#FCEEED] shrink-0 cursor-pointer">
+                <button type="button" data-del-alias-id="${aid}" title="Delete alias" class="p-1 rounded-lg text-[#9BA09B] hover:text-[#C25E3A] hover:bg-black/[0.05] dark:hover:bg-white/[0.08] shrink-0 cursor-pointer">
                   <i data-lucide="trash-2" class="w-3.5 h-3.5"></i>
                 </button>
               </div>
             `;
           }).join('')
-        : '<div class="text-[11px] text-[#9BA59D] py-1">Chưa có biệt danh nào.</div>';
+        : '<div class="text-[11px] text-[#9BA09B] py-1">No aliases configured yet.</div>';
 
     const u = _memoryState.usage && typeof _memoryState.usage === 'object' ? _memoryState.usage : null;
     const uTokens = u ? Number(u.total_tokens || 0) : 0;
@@ -1433,49 +1434,53 @@
 
         <div class="${activeTab === 'style' ? 'space-y-4' : 'hidden'}">
           <section class="space-y-2">
-            <div class="text-[11px] font-semibold uppercase tracking-wider text-[#6E726E]">Phong cách (Persona)</div>
-            <div class="flex items-center gap-1 p-1 rounded-2xl bg-[#F4F3EF] dark:bg-white/[0.05] border border-black/[0.06] dark:border-white/[0.08]">${personaPills}</div>
+            <div class="text-[11px] font-semibold uppercase tracking-wider text-[#6E726E]">Persona</div>
+            <div class="apple-segmented w-full flex">${personaPills}</div>
             <label class="apple-inset-group flex items-center justify-between gap-3 px-3.5 py-2.5 cursor-pointer">
-              <span class="text-xs font-medium text-[#111312] dark:text-[#F4F5F3]">Đồng bộ ngữ cảnh Telegram ↔ Web</span>
+              <span class="text-xs font-medium text-[#111312] dark:text-[#F4F5F3]">Sync Telegram ↔ Web context</span>
               <input type="checkbox" id="aiUnifiedSessionToggle" class="w-4 h-4 accent-[#526F5D] cursor-pointer" ${_memoryState.unified_session ? 'checked' : ''} />
             </label>
           </section>
 
           <section class="space-y-2">
             <div class="flex items-center justify-between">
-              <span class="text-[11px] font-semibold uppercase tracking-wider text-[#6E726E]">Token AI hôm nay</span>
-              ${uExceeded ? '<span class="text-[10px] font-semibold px-2 py-0.5 rounded-full bg-[#F6DDD4]/70 text-[#C25E3A]">Đã chạm hạn mức</span>' : ''}
+              <span class="text-[11px] font-semibold uppercase tracking-wider text-[#6E726E]">Daily Token Usage</span>
+              ${uExceeded ? '<span class="text-[11px] font-semibold px-2 py-0.5 rounded-full bg-[#F6DDD4]/70 text-[#C25E3A]">Limit reached</span>' : ''}
             </div>
-            <div class="apple-inset-group p-3.5 space-y-2.5 text-xs">
+            <div class="apple-inset-group p-3.5 space-y-2 text-xs">
               <div class="flex items-center justify-between tabular-nums">
-                <span class="text-[#6E726E]">Đã dùng / Hạn mức:</span>
-                <strong class="font-semibold text-[#111312] dark:text-[#F4F5F3]">${uTokens.toLocaleString('en-US')}${uBudget > 0 ? ` / ${uBudget.toLocaleString('en-US')}` : ' (Không giới hạn)'}</strong>
+                <span class="text-[#6E726E]">Used / Limit</span>
+                <div class="flex items-center gap-2">
+                  <strong class="font-semibold text-[#111312] dark:text-[#F4F5F3]">${uTokens.toLocaleString('en-US')}${uBudget > 0 ? ` / ${uBudget.toLocaleString('en-US')}` : ' (Unlimited)'}</strong>
+                  <button type="button" id="aiTokenBudgetEditBtn" class="text-[11px] font-semibold text-[#526F5D] hover:underline cursor-pointer">${_memoryState.editingBudget ? 'Cancel' : 'Edit limit'}</button>
+                </div>
               </div>
               <div class="flex items-center justify-between text-[11px] text-[#6E726E] tabular-nums">
-                <span>${uCalls} lượt gọi hôm nay</span>
-                <span>TB ${uLat} ms</span>
+                <span>${uCalls} calls today</span>
+                <span>Avg ${uLat} ms</span>
               </div>
-              <div class="flex items-center gap-1.5 pt-1">
-                <input type="number" min="0" step="1000" id="aiTokenBudgetInput" value="${uBudget}" placeholder="0 = Không giới hạn" class="flex-1 min-w-0 bg-white/80 dark:bg-white/[0.06] border border-black/[0.08] rounded-xl px-2.5 py-1.5 text-xs text-[#111312] outline-none focus:border-[#526F5D] tabular-nums" />
-                <button type="button" id="aiTokenBudgetSaveBtn" class="px-3 py-1.5 rounded-xl bg-[#526F5D] hover:bg-[#425B4C] text-white text-[11px] font-semibold shrink-0 cursor-pointer">Đặt hạn mức</button>
-              </div>
+              ${_memoryState.editingBudget ? `
+              <div class="flex items-center gap-1.5 pt-1.5 border-t border-black/[0.05] dark:border-white/[0.08]">
+                <input type="number" min="0" step="1000" id="aiTokenBudgetInput" value="${uBudget}" placeholder="0 = Unlimited" class="flex-1 min-w-0 bg-white/80 dark:bg-white/[0.06] border border-black/[0.08] dark:border-white/[0.1] rounded-xl px-2.5 py-1.5 text-xs text-[#111312] dark:text-[#F4F5F3] outline-none focus:border-[#526F5D] tabular-nums" />
+                <button type="button" id="aiTokenBudgetSaveBtn" class="px-3 py-1.5 rounded-xl bg-[#526F5D] hover:bg-[#425B4C] text-white text-[11px] font-semibold shrink-0 cursor-pointer">Save</button>
+              </div>` : ''}
             </div>
           </section>
         </div>
 
         <section class="${activeTab === 'memories' ? 'space-y-2.5' : 'hidden'}">
           <div class="flex items-center gap-1.5">
-            <input type="text" id="aiFactValueInput" placeholder="VD: Đang giảm cân, thích trà ít đường..." class="flex-1 min-w-0 bg-[#F4F3EF] border border-black/[0.08] rounded-xl px-3 py-2 text-xs text-[#111312] outline-none focus:border-[#526F5D]" />
-            <button type="button" id="aiFactAddBtn" class="px-3.5 py-2 rounded-xl bg-[#526F5D] hover:bg-[#425B4C] text-white text-xs font-semibold shrink-0 cursor-pointer">Lưu</button>
+            <input type="text" id="aiFactValueInput" placeholder="e.g. Prefer low-sugar tea, cutting budget..." class="flex-1 min-w-0 bg-[#F4F3EF] dark:bg-white/[0.06] border border-black/[0.08] dark:border-white/[0.1] rounded-xl px-3 py-2 text-xs text-[#111312] dark:text-[#F4F5F3] outline-none focus:border-[#526F5D]" />
+            <button type="button" id="aiFactAddBtn" class="px-3.5 py-2 rounded-xl bg-[#526F5D] hover:bg-[#425B4C] text-white text-xs font-semibold shrink-0 cursor-pointer">Save</button>
           </div>
           <div class="space-y-1.5">${factsHtml}</div>
         </section>
 
         <section class="${activeTab === 'aliases' ? 'space-y-2.5 pb-2' : 'hidden'}">
           <div class="grid grid-cols-12 gap-1.5">
-            <input type="text" id="aiAliasInput" placeholder="TDAT" class="col-span-4 bg-[#F4F3EF] border border-black/[0.08] rounded-xl px-2.5 py-2 text-xs text-[#111312] outline-none focus:border-[#526F5D]" />
-            <input type="text" id="aiAliasCanonicalInput" placeholder="Nguyễn Tuấn Đạt" class="col-span-5 bg-[#F4F3EF] border border-black/[0.08] rounded-xl px-2.5 py-2 text-xs text-[#111312] outline-none focus:border-[#526F5D]" />
-            <button type="button" id="aiAliasAddBtn" class="col-span-3 px-2 py-2 rounded-xl bg-[#526F5D] hover:bg-[#425B4C] text-white text-xs font-semibold cursor-pointer">Thêm</button>
+            <input type="text" id="aiAliasInput" placeholder="TDAT" class="col-span-4 bg-[#F4F3EF] dark:bg-white/[0.06] border border-black/[0.08] dark:border-white/[0.1] rounded-xl px-2.5 py-2 text-xs text-[#111312] dark:text-[#F4F5F3] outline-none focus:border-[#526F5D]" />
+            <input type="text" id="aiAliasCanonicalInput" placeholder="Canonical name" class="col-span-5 bg-[#F4F3EF] dark:bg-white/[0.06] border border-black/[0.08] dark:border-white/[0.1] rounded-xl px-2.5 py-2 text-xs text-[#111312] dark:text-[#F4F5F3] outline-none focus:border-[#526F5D]" />
+            <button type="button" id="aiAliasAddBtn" class="col-span-3 px-2 py-2 rounded-xl bg-[#526F5D] hover:bg-[#425B4C] text-white text-xs font-semibold cursor-pointer">Add</button>
           </div>
           <div class="space-y-1.5">${aliasesHtml}</div>
         </section>
@@ -1630,6 +1635,7 @@
         body: JSON.stringify({ budget_tokens: val }),
       });
       if (!res.ok) throw new Error(`HTTP ${res.status}`);
+      _memoryState.editingBudget = false;
       await _loadAiMemoryData();
       if (typeof showToast === 'function') showToast('Đã lưu hạn mức token AI.', 'success');
     } catch (err) {
@@ -1723,6 +1729,14 @@
         }
         if (e.target.closest('#aiAliasAddBtn')) {
           _addAiAlias();
+          return;
+        }
+        if (e.target.closest('#aiTokenBudgetEditBtn')) {
+          _memoryState.editingBudget = !_memoryState.editingBudget;
+          _renderAiMemoryPanel();
+          if (_memoryState.editingBudget) {
+            setTimeout(() => document.getElementById('aiTokenBudgetInput')?.focus(), 20);
+          }
           return;
         }
         if (e.target.closest('#aiTokenBudgetSaveBtn')) {

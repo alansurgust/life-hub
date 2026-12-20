@@ -713,16 +713,18 @@
       if (!card || card.dataset.healthCalmInit === '1') return;
       card.dataset.healthCalmInit = '1';
 
-      // Style period buttons as .apple-segmented
+      // Style period buttons as .apple-segmented and remember container to move inside drawer
+      let periodSegEl = null;
       if (cfg.periodWrap) {
         const firstBtn = card.querySelector(cfg.periodWrap);
         if (firstBtn && firstBtn.parentElement) {
-          firstBtn.parentElement.classList.add('apple-segmented');
-          firstBtn.parentElement.querySelectorAll('button').forEach((b) => b.classList.add('apple-seg-btn'));
+          periodSegEl = firstBtn.parentElement;
+          periodSegEl.classList.add('apple-segmented');
+          periodSegEl.querySelectorAll('button').forEach((b) => b.classList.add('apple-seg-btn'));
         }
       }
 
-      // Wrap chart + period stepper + totals inside a collapsible detail container
+      // Wrap period selector + chart + period stepper + totals inside a collapsible detail container
       const detailNodes = new Set();
       card.querySelectorAll(cfg.bodySelector).forEach((el) => {
         let block = el;
@@ -736,11 +738,26 @@
         const ordered = Array.from(card.children).filter((ch) => detailNodes.has(ch));
         if (ordered.length) {
           card.insertBefore(detailWrap, ordered[0]);
+          if (periodSegEl) {
+            const segRow = document.createElement('div');
+            segRow.className = 'flex items-center justify-end';
+            segRow.appendChild(periodSegEl);
+            detailWrap.appendChild(segRow);
+          }
           ordered.forEach((ch) => detailWrap.appendChild(ch));
         }
       }
 
-      // Add subtle "Trends" toggle chip in card header
+      // Hide doctor-review footer until AI review actually populates text
+      const docSpan = card.querySelector('[id^="healthDoc"]');
+      if (docSpan && docSpan.parentElement) {
+        const txt = (docSpan.textContent || '').trim();
+        if (!txt || txt === 'No review yet.' || txt === '--') {
+          docSpan.parentElement.classList.add('hidden');
+        }
+      }
+
+      // Add subtle "Charts ›" toggle chip in card header
       const header = card.firstElementChild;
       if (header) {
         const btn = document.createElement('button');
@@ -800,15 +817,22 @@
     const hrEl = document.getElementById('healthDocHr');
     const calEl = document.getElementById('healthDocCalories');
 
+    const setDocRow = (el, text) => {
+      if (!el) return;
+      const clean = String(text || '').trim();
+      const hasReview = Boolean(clean) && clean !== '--' && clean !== 'No review yet.';
+      el.textContent = hasReview ? clean : '';
+      if (el.parentElement) el.parentElement.classList.toggle('hidden', !hasReview);
+    };
+
     if (!rev) {
       if (ovEl) ovEl.textContent = 'Click Generate Review for today\'s summary.';
       if (updEl) updEl.textContent = '';
       if (recsEl) { recsEl.innerHTML = ''; recsEl.classList.add('hidden'); }
-      const ph = 'No review yet.';
-      if (sEl) sEl.textContent = ph;
-      if (slEl) slEl.textContent = ph;
-      if (hrEl) hrEl.textContent = ph;
-      if (calEl) calEl.textContent = ph;
+      setDocRow(sEl, '');
+      setDocRow(slEl, '');
+      setDocRow(hrEl, '');
+      setDocRow(calEl, '');
       return;
     }
 
@@ -824,10 +848,10 @@
         recsEl.classList.add('hidden');
       }
     }
-    if (sEl) sEl.textContent = rev.steps || '--';
-    if (slEl) slEl.textContent = rev.sleep || '--';
-    if (hrEl) hrEl.textContent = rev.heart_rate || '--';
-    if (calEl) calEl.textContent = rev.calories || '--';
+    setDocRow(sEl, rev.steps);
+    setDocRow(slEl, rev.sleep);
+    setDocRow(hrEl, rev.heart_rate);
+    setDocRow(calEl, rev.calories);
   }
 
   window.generateDoctorReviewForSelectedDay = async function () {
@@ -2089,16 +2113,52 @@
     }
   };
 
+  window.toggleHealthQuickLog = function () {
+    const pop = document.getElementById('healthQuickLogPopover');
+    if (!pop) return;
+    pop.classList.toggle('hidden');
+    if (!pop.classList.contains('hidden')) {
+      const inp = document.getElementById('healthQuickWaterInput');
+      if (inp) inp.focus();
+    }
+  };
+
   async function _loadHealthV3Extras() {
     const sec = document.getElementById('section-health');
     if (!sec) return;
-    let host = document.getElementById('healthV3Host');
-    if (!host) {
-      host = document.createElement('div');
-      host.id = 'healthV3Host';
-      host.className = 'bg-[#FFF9F6] rounded-2xl border border-[#BABDB2]/80 p-4 space-y-3 text-xs';
-      sec.prepend(host);
+
+    // 1. Mount compact "+ Log" toggle button inside the Health top header beside AI Review
+    const docBtn = document.getElementById('healthDoctorBtn');
+    if (docBtn && docBtn.parentElement && !document.getElementById('healthQuickLogToggleBtn')) {
+      const toggleBtn = document.createElement('button');
+      toggleBtn.type = 'button';
+      toggleBtn.id = 'healthQuickLogToggleBtn';
+      toggleBtn.setAttribute('onclick', 'window.toggleHealthQuickLog()');
+      toggleBtn.className = 'text-xs sm:text-sm font-semibold px-3 py-2 rounded-xl border border-[#BABDB2]/80 bg-[#FFF9F6] text-[#352116] hover:bg-[#F2E4DC]/60 transition cursor-pointer inline-flex items-center gap-1';
+      toggleBtn.textContent = '+ Log';
+      docBtn.parentElement.insertBefore(toggleBtn, docBtn);
     }
+
+    // Mount collapsible Quick Log popover directly under the top header row
+    const topCard = docBtn ? docBtn.closest('.bg-\\[\\#FFF9F6\\]') : sec.firstElementChild;
+    if (topCard && !document.getElementById('healthQuickLogPopover')) {
+      const pop = document.createElement('form');
+      pop.id = 'healthQuickLogPopover';
+      pop.className = 'hidden flex flex-wrap items-center justify-end gap-2 pt-3 border-t border-[#BABDB2]/40 text-xs';
+      pop.setAttribute('onsubmit', 'window.submitHealthQuickLog(event)');
+      pop.innerHTML = `
+        <input type="number" id="healthQuickWaterInput" min="0" step="50" placeholder="Water (ml)" class="w-28 bg-[#F4F3EF] border border-[#BABDB2]/70 rounded-xl px-2.5 py-1.5 text-xs text-[#352116] tabular-nums outline-none focus:border-[#3E5247]">
+        <input type="number" id="healthQuickWeightInput" min="20" max="300" step="0.1" placeholder="Weight (kg)" class="w-28 bg-[#F4F3EF] border border-[#BABDB2]/70 rounded-xl px-2.5 py-1.5 text-xs text-[#352116] tabular-nums outline-none focus:border-[#3E5247]">
+        <button type="submit" id="healthQuickLogBtn" class="px-3.5 py-1.5 rounded-xl bg-[#3E5247] text-white text-xs font-semibold hover:bg-[#2F4037] cursor-pointer">Save</button>
+      `;
+      const headerRow = docBtn ? docBtn.closest('.flex.flex-wrap') : null;
+      if (headerRow && headerRow.parentElement) {
+        headerRow.insertAdjacentElement('afterend', pop);
+      } else {
+        topCard.appendChild(pop);
+      }
+    }
+
     try {
       const [anomRes, prsRes] = await Promise.allSettled([
         fetch('/api/health/anomalies'),
@@ -2109,10 +2169,29 @@
       const anomalies = Array.isArray(anomData.anomalies || anomData.items) ? (anomData.anomalies || anomData.items) : [];
       const prs = prsData.records || prsData.prs || prsData || {};
 
-      const anomHtml = anomalies.length
-        ? `<div class="flex flex-wrap gap-1.5">${anomalies.map((a) => `<span class="px-2.5 py-1 rounded-full bg-[#FCEEED] text-[#C25E3A] border border-[#F2C6C2] text-[11px] font-semibold">${escapeHtml(typeof a === 'string' ? a : (a.message || a.title || 'Health alert'))}</span>`).join('')}</div>`
-        : '';
+      // 2. Render anomaly banner ONLY when anomalies exist (no permanent green empty banner)
+      let host = document.getElementById('healthV3Host');
+      if (anomalies.length > 0) {
+        if (!host) {
+          host = document.createElement('div');
+          host.id = 'healthV3Host';
+          host.className = 'flex flex-wrap items-center gap-1.5 text-xs';
+          if (topCard && topCard.parentElement === sec) {
+            topCard.insertAdjacentElement('afterend', host);
+          } else {
+            sec.prepend(host);
+          }
+        }
+        host.classList.remove('hidden');
+        host.innerHTML = anomalies
+          .map((a) => `<span class="px-2.5 py-1 rounded-full bg-[#FCEEED] text-[#C25E3A] border border-[#F2C6C2] text-[11px] font-semibold">${escapeHtml(typeof a === 'string' ? a : (a.message || a.title || 'Health alert'))}</span>`)
+          .join('');
+      } else if (host) {
+        host.innerHTML = '';
+        host.classList.add('hidden');
+      }
 
+      // 3. Render PR pills calmly in the Workouts card footer
       const prPills = [];
       const bwSteps = typeof prs.best_week_steps === 'object' && prs.best_week_steps ? prs.best_week_steps.steps : prs.best_weekly_steps;
       const bdSteps = typeof prs.best_day_steps === 'object' && prs.best_day_steps ? prs.best_day_steps.steps : prs.best_steps_day;
@@ -2121,20 +2200,21 @@
       if (lwSec) prPills.push(`Longest: ${Math.round(Number(lwSec) / 60)}m`);
       else if (prs.longest_workout_min) prPills.push(`Longest: ${Math.round(Number(prs.longest_workout_min))}m`);
       if (bdSteps) prPills.push(`Peak Day: ${Number(bdSteps).toLocaleString('en-US')} steps`);
-      const prsHtml = prPills.length
-        ? `<div class="flex flex-wrap items-center gap-1.5 text-[11px] tabular-nums"><span class="font-semibold text-[#6F7C6B]">PRs:</span>${prPills.map((p) => `<span class="px-2 py-0.5 rounded-full bg-[#EEF1ED] text-[#3E5247] font-semibold">${escapeHtml(p)}</span>`).join('')}</div>`
-        : '';
 
-      host.innerHTML = `
-        <div class="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-2">
-          <div class="space-y-1.5">${anomHtml || '<span class="text-[11px] font-semibold text-[#526F5D]">No health anomalies detected</span>'}${prsHtml}</div>
-          <form onsubmit="window.submitHealthQuickLog(event)" class="flex items-center gap-1.5 shrink-0 flex-wrap">
-            <input type="number" id="healthQuickWaterInput" min="0" step="50" placeholder="Water (ml)" class="w-24 bg-[#FFF0E9] border border-[#BABDB2] rounded-xl px-2.5 py-1 text-xs text-[#352116] tabular-nums outline-none">
-            <input type="number" id="healthQuickWeightInput" min="20" max="300" step="0.1" placeholder="Weight (kg)" class="w-24 bg-[#FFF0E9] border border-[#BABDB2] rounded-xl px-2.5 py-1 text-xs text-[#352116] tabular-nums outline-none">
-            <button type="submit" id="healthQuickLogBtn" class="px-3 py-1 rounded-xl bg-[#3E5247] text-white text-xs font-semibold hover:bg-[#2F4037] cursor-pointer">Quick Log</button>
-          </form>
-        </div>
-      `;
+      const workoutsCard = document.getElementById('healthCardWorkouts');
+      let prFooter = document.getElementById('healthWorkoutsPrFooter');
+      if (workoutsCard && prPills.length > 0) {
+        if (!prFooter) {
+          prFooter = document.createElement('div');
+          prFooter.id = 'healthWorkoutsPrFooter';
+          prFooter.className = 'pt-3 border-t border-[#BABDB2]/40 flex flex-wrap items-center gap-2 text-[11px] tabular-nums';
+          workoutsCard.appendChild(prFooter);
+        }
+        prFooter.classList.remove('hidden');
+        prFooter.innerHTML = `<span class="font-semibold text-[#6F7C6B]">Personal Records</span>${prPills.map((p) => `<span class="px-2 py-0.5 rounded-full bg-[#EEF1ED] text-[#3E5247] font-medium">${escapeHtml(p)}</span>`).join('')}`;
+      } else if (prFooter) {
+        prFooter.classList.add('hidden');
+      }
     } catch (_) {}
   }
 
@@ -2157,6 +2237,8 @@
       if (!res.ok) throw new Error(`HTTP ${res.status}`);
       if (wEl) wEl.value = '';
       if (kgEl) kgEl.value = '';
+      const pop = document.getElementById('healthQuickLogPopover');
+      if (pop) pop.classList.add('hidden');
       if (typeof showToast === 'function') showToast('Logged health entry', 'success');
       window.loadHealthSummary();
     } catch (err) {

@@ -82,7 +82,18 @@ function _initEnglishCalmUI() {
   if (retryBtn) retryBtn.textContent = 'Re-assess Recording';
 
   const fcWrap = document.getElementById('engFcFilter_unmastered')?.parentElement;
-  if (fcWrap) fcWrap.className = 'apple-segmented inline-flex items-center gap-1 p-1 rounded-xl bg-[#F2E4DC] border border-[#BABDB2]/70';
+  if (fcWrap) {
+    fcWrap.className = 'apple-segmented inline-flex items-center gap-1 p-1 rounded-xl bg-[#F2E4DC] border border-[#BABDB2]/70';
+    if (!document.getElementById('engFcFilter_due')) {
+      const dueBtn = document.createElement('button');
+      dueBtn.type = 'button';
+      dueBtn.id = 'engFcFilter_due';
+      dueBtn.onclick = () => setEnglishFlashcardFilter('due');
+      dueBtn.className = 'apple-seg-btn px-3 py-1 rounded-lg text-xs font-medium text-[#6F7C6B] hover:text-[#352116] cursor-pointer';
+      dueBtn.textContent = 'Due (SM-2)';
+      fcWrap.insertBefore(dueBtn, fcWrap.firstChild);
+    }
+  }
   const vocabWrap = document.getElementById('engVocabFilter_all')?.parentElement;
   if (vocabWrap) vocabWrap.className = 'apple-segmented inline-flex flex-wrap items-center gap-1 p-1 rounded-xl bg-[#F2E4DC] border border-[#BABDB2]/70';
 }
@@ -446,7 +457,7 @@ function renderEnglishLatestSession(ordered = _engSortedSessions()) {
           <p class="text-[11px] text-[#6F7C6B] mt-0.5">${_engEsc(s.date)}${s.duration ? ' • ' + _engEsc(s.duration) : ''}</p>
         </div>
         <div class="flex items-center gap-1.5 shrink-0">
-          ${_engSafeHttpUrl(s.audio_url) ? `<a href="${_engEsc(_engSafeHttpUrl(s.audio_url))}" target="_blank" rel="noopener noreferrer" class="px-2.5 py-1 rounded-xl bg-[#EEF1ED] text-[#3E5247] border border-[#CFD5CE] text-[11px] font-bold hover:bg-[#E2E8E0]">🎧 Listen</a>` : ''}
+          ${_engSafeHttpUrl(s.audio_url) ? `<a href="${_engEsc(_engSafeHttpUrl(s.audio_url))}" target="_blank" rel="noopener noreferrer" class="inline-flex items-center gap-1 px-2.5 py-1 rounded-xl bg-[#EEF1ED] text-[#3E5247] border border-[#CFD5CE] text-[11px] font-semibold hover:bg-[#E2E8E0]"><i data-lucide="headphones" class="w-3 h-3"></i><span>Listen</span></a>` : ''}
           <span class="px-2.5 py-1 rounded-xl bg-[#3E5247] text-[#FFF9F6] text-xs font-extrabold tabular-nums">${avg} / 10</span>
         </div>
       </div>
@@ -470,17 +481,17 @@ function renderEnglishReviewVocab() {
     return;
   }
 
-  box.innerHTML = `<div class="space-y-2">${pending.map(v => `
-    <div class="flex items-start justify-between gap-2 p-2.5 rounded-xl bg-[#FFF0E9]/80 border border-[#BABDB2]/70">
+  box.innerHTML = `<div class="apple-inset-group divide-y divide-[#BABDB2]/35 rounded-2xl border border-[#BABDB2]/60 bg-[#FFF9F6]/60 overflow-hidden">${pending.map(v => `
+    <div class="apple-inset-row flex items-center justify-between gap-2.5 px-3 py-2.5">
       <div class="min-w-0">
         <div class="flex items-center gap-1.5 flex-wrap">
-          <span class="font-extrabold text-xs text-[#352116]">${_engEsc(v.word)}</span>
+          <span class="font-semibold text-xs text-[#352116]">${_engEsc(v.word)}</span>
           ${v.phonetic ? `<span class="text-[11px] text-[#6F7C6B] font-mono">${_engEsc(v.phonetic)}</span>` : ''}
         </div>
-        <p class="text-[11px] text-[#6F7C6B] mt-0.5 line-clamp-2">${_engEsc(v.meaning)}</p>
+        <p class="text-[11px] text-[#6F7C6B] mt-0.5 line-clamp-1">${_engEsc(v.meaning)}</p>
       </div>
       <button type="button" data-speak-text="${_engEsc(v.word)}" onclick="speakEnglishFromEl(this)" title="Listen"
-        class="p-1.5 rounded-lg bg-[#FFF9F6] border border-[#BABDB2] text-[#3E5247] hover:bg-[#EEF1ED] shrink-0 cursor-pointer">
+        class="p-1.5 rounded-lg text-[#3E5247] hover:bg-[#EEF1ED] shrink-0 cursor-pointer">
         <i data-lucide="volume-2" class="w-3.5 h-3.5"></i>
       </button>
     </div>
@@ -523,24 +534,24 @@ function renderEnglishSessions() {
             <p class="text-xs text-[#6F7C6B] mt-0.5">${_engEsc(s.date)}${s.duration ? ' • ' + _engEsc(s.duration) : ''}</p>
           </div>
           <div class="flex items-center gap-1.5">
-            ${_engSafeHttpUrl(s.audio_url) ? `<a href="${_engEsc(_engSafeHttpUrl(s.audio_url))}" target="_blank" rel="noopener noreferrer" class="px-2.5 py-1 rounded-xl bg-[#EEF1ED] hover:bg-[#E2E8E0] border border-[#CFD5CE] text-xs font-bold text-[#3E5247]">🎧 Listen (Drive)</a>` : ''}
+            ${_engSafeHttpUrl(s.audio_url) ? `<a href="${_engEsc(_engSafeHttpUrl(s.audio_url))}" target="_blank" rel="noopener noreferrer" class="inline-flex items-center gap-1 px-2.5 py-1 rounded-xl bg-[#EEF1ED] hover:bg-[#E2E8E0] border border-[#CFD5CE] text-xs font-semibold text-[#3E5247]"><i data-lucide="headphones" class="w-3.5 h-3.5"></i><span>Listen</span></a>` : ''}
             <button type="button" onclick="openEnglishSessionModal('${s.id}')" class="px-2.5 py-1 rounded-xl bg-[#FFF0E9] hover:bg-[#F2E4DC] border border-[#BABDB2] text-xs font-semibold text-[#352116] cursor-pointer">Edit</button>
             <button type="button" onclick="deleteEnglishSession('${s.id}')" class="px-2.5 py-1 rounded-xl bg-[#FFF0E9] hover:bg-[#FCEEED] border border-[#BABDB2] text-xs font-semibold text-[#D05D0A] cursor-pointer">Delete</button>
           </div>
         </div>
 
-        <div class="grid grid-cols-2 sm:grid-cols-4 gap-2">
-          <div class="bg-[#FFF0E9] rounded-xl px-3 py-2 border border-[#BABDB2]/60 text-xs flex justify-between">
-            <span class="text-[#6F7C6B]">Pronunciation</span><strong class="text-[#352116] tabular-nums">${Number(sc.pronunciation || 0).toFixed(1)}</strong>
+        <div class="grid grid-cols-2 sm:grid-cols-4 divide-y sm:divide-y-0 sm:divide-x divide-[#BABDB2]/40 rounded-xl border border-[#BABDB2]/50 bg-[#FFF0E9]/35 overflow-hidden text-xs">
+          <div class="px-3 py-2 flex items-center justify-between gap-2">
+            <span class="text-[#6F7C6B]">Pronunciation</span><strong class="text-[#352116] font-semibold tabular-nums">${Number(sc.pronunciation || 0).toFixed(1)}</strong>
           </div>
-          <div class="bg-[#FFF0E9] rounded-xl px-3 py-2 border border-[#BABDB2]/60 text-xs flex justify-between">
-            <span class="text-[#6F7C6B]">Vocabulary</span><strong class="text-[#352116] tabular-nums">${Number(sc.vocabulary || 0).toFixed(1)}</strong>
+          <div class="px-3 py-2 flex items-center justify-between gap-2">
+            <span class="text-[#6F7C6B]">Vocabulary</span><strong class="text-[#352116] font-semibold tabular-nums">${Number(sc.vocabulary || 0).toFixed(1)}</strong>
           </div>
-          <div class="bg-[#FFF0E9] rounded-xl px-3 py-2 border border-[#BABDB2]/60 text-xs flex justify-between">
-            <span class="text-[#6F7C6B]">Grammar</span><strong class="text-[#352116] tabular-nums">${Number(sc.grammar || 0).toFixed(1)}</strong>
+          <div class="px-3 py-2 flex items-center justify-between gap-2">
+            <span class="text-[#6F7C6B]">Grammar</span><strong class="text-[#352116] font-semibold tabular-nums">${Number(sc.grammar || 0).toFixed(1)}</strong>
           </div>
-          <div class="bg-[#FFF0E9] rounded-xl px-3 py-2 border border-[#BABDB2]/60 text-xs flex justify-between">
-            <span class="text-[#6F7C6B]">Fluency</span><strong class="text-[#352116] tabular-nums">${Number(sc.fluency || 0).toFixed(1)}</strong>
+          <div class="px-3 py-2 flex items-center justify-between gap-2">
+            <span class="text-[#6F7C6B]">Fluency</span><strong class="text-[#352116] font-semibold tabular-nums">${Number(sc.fluency || 0).toFixed(1)}</strong>
           </div>
         </div>
 
@@ -582,10 +593,9 @@ function renderEnglishVocabulary() {
   if (!document.getElementById('engSm2Toolbar')) {
     const tb = document.createElement('div');
     tb.id = 'engSm2Toolbar';
-    tb.className = 'flex items-center justify-between gap-2 mb-3';
+    tb.className = 'flex items-center justify-end gap-2 mb-2';
     tb.innerHTML = `
-      <span class="text-xs font-semibold text-[#6F7C6B]">Spaced Repetition (SM-2)</span>
-      <button type="button" id="engSm2ReviewBtn" onclick="openEnglishSm2Review()" class="px-3 py-1.5 rounded-xl bg-[#3E5247] hover:bg-[#2F4037] text-white text-xs font-semibold cursor-pointer">SM-2 Review Due</button>
+      <button type="button" id="engSm2ReviewBtn" onclick="openEnglishSm2Review()" class="inline-flex items-center gap-1.5 text-xs font-semibold text-[#3E5247] hover:underline cursor-pointer"><i data-lucide="layers" class="w-3.5 h-3.5"></i><span>Review due (SM-2)</span></button>
     `;
     grid.insertAdjacentElement('beforebegin', tb);
   }
@@ -658,14 +668,21 @@ function _rebuildEnglishFlashcardOrder() {
 
 function setEnglishFlashcardFilter(filter) {
   engState.fcFilter = filter;
-  ['unmastered', 'all'].forEach(f => {
+  ['due', 'unmastered', 'all'].forEach(f => {
     const btn = document.getElementById(`engFcFilter_${f}`);
     if (btn) {
-      btn.className = f === filter
-        ? 'px-3 py-1.5 rounded-xl text-xs font-bold bg-[#3E5247] text-[#FFF9F6] cursor-pointer'
-        : 'px-3 py-1.5 rounded-xl text-xs font-semibold bg-[#FFF0E9] text-[#6F7C6B] border border-[#BABDB2] cursor-pointer';
+      const active = f === filter;
+      btn.className = active
+        ? 'apple-seg-btn is-active px-3 py-1 rounded-lg text-xs font-semibold bg-[#FFF9F6] text-[#352116] shadow-2xs cursor-pointer'
+        : 'apple-seg-btn px-3 py-1 rounded-lg text-xs font-medium text-[#6F7C6B] hover:text-[#352116] cursor-pointer';
     }
   });
+  if (filter === 'due') {
+    _loadSm2IntoFlashcards();
+    return;
+  }
+  document.getElementById('engSm2ReviewCard')?.classList.add('hidden');
+  document.getElementById('engFlashcardContainer')?.classList.remove('hidden');
   _rebuildEnglishFlashcardOrder();
   renderEnglishFlashcards();
   if (window.lucide) lucide.createIcons({ root: document.getElementById('section-english') || document.body });
@@ -1034,8 +1051,8 @@ async function startEnglishRecording() {
     const btnLabel = document.getElementById('engRecordBtnLabel');
     const statusEl = document.getElementById('engRecordStatus');
     if (timerEl) timerEl.textContent = '00:00';
-    if (btn) btn.className = 'inline-flex items-center gap-2.5 px-6 py-3.5 rounded-2xl bg-[#D05D0A] hover:bg-[#B34E06] text-[#FFF9F6] font-extrabold text-sm shadow-md animate-pulse transition cursor-pointer';
-    if (btnLabel) btnLabel.textContent = 'Stop & Assess';
+    if (btn) btn.className = 'inline-flex items-center gap-2.5 px-6 py-3.5 rounded-2xl bg-[#C25E3A] hover:bg-[#A64B2C] text-[#FFF9F6] font-semibold text-sm shadow-sm transition cursor-pointer';
+    if (btnLabel) btnLabel.innerHTML = '<span class="inline-flex items-center gap-2"><span class="w-2 h-2 rounded-full bg-white animate-pulse"></span><span>Stop &amp; Assess</span></span>';
     if (statusEl) {
       statusEl.textContent = '● Recording...';
       statusEl.className = 'text-[11px] font-bold px-3 py-1 rounded-full bg-[#FCEEED] text-[#D05D0A] border border-[#E7A366]';
@@ -1103,7 +1120,8 @@ async function generateEnglishPassage() {
 
   if (btn) {
     btn.disabled = true;
-    btn.textContent = '⏳ Generating passage...';
+    btn.innerHTML = '<i data-lucide="loader-2" class="w-3.5 h-3.5 inline mr-1 animate-spin"></i>Generating passage...';
+    if (window.lucide) lucide.createIcons({ root: btn });
   }
   try {
     const p = await _engApi('/api/english/generate-passage', {
@@ -1116,10 +1134,10 @@ async function generateEnglishPassage() {
       card.innerHTML = `
         <div class="flex flex-wrap items-center justify-between gap-2 border-b border-[#F2E4DC] pb-2">
           <h4 class="font-extrabold text-sm text-[#352116]">${_engEsc(p.title)}</h4>
-          <button type="button" data-speak-text="${_engEsc(p.passage)}" onclick="speakEnglishFromEl(this)" class="px-3 py-1 rounded-xl bg-[#EEF1ED] text-[#3E5247] border border-[#CFD5CE] text-xs font-bold cursor-pointer">🔊 Listen to Sample</button>
+          <button type="button" data-speak-text="${_engEsc(p.passage)}" onclick="speakEnglishFromEl(this)" class="inline-flex items-center gap-1.5 px-3 py-1 rounded-xl bg-[#EEF1ED] text-[#3E5247] border border-[#CFD5CE] text-xs font-semibold cursor-pointer"><i data-lucide="volume-2" class="w-3.5 h-3.5"></i><span>Listen</span></button>
         </div>
         <p class="text-sm sm:text-base text-[#352116] leading-relaxed font-medium select-text">${_engEsc(p.passage)}</p>
-        ${p.focus_tip ? `<p class="text-xs text-[#D05D0A] bg-[#FFF0E9] rounded-xl px-3 py-2 border border-[#E7A366]/60">💡 ${_engEsc(p.focus_tip)}</p>` : ''}
+        ${p.focus_tip ? `<p class="text-xs text-[#6F7C6B] bg-[#FFF0E9]/60 rounded-xl px-3 py-2 border-l-2 border-[#C25E3A]/60">${_engEsc(p.focus_tip)}</p>` : ''}
         ${kws.length ? `
           <div class="flex flex-wrap gap-1.5 pt-1">
             ${kws.map(k => `
@@ -1127,20 +1145,22 @@ async function generateEnglishPassage() {
                 class="inline-flex items-center gap-1 px-2.5 py-1 rounded-lg bg-[#FFF0E9] border border-[#BABDB2] text-[11px] text-[#352116] hover:bg-[#F2E4DC] cursor-pointer">
                 <strong>${_engEsc(k.word)}</strong>
                 ${k.ipa ? `<span class="font-mono text-[#6F7C6B]">${_engEsc(k.ipa)}</span>` : ''}
-                <span>🔊</span>
+                <i data-lucide="volume-2" class="w-3 h-3 text-[#3E5247]"></i>
               </button>
             `).join('')}
           </div>
         ` : ''}
       `;
       card.classList.remove('hidden');
+      if (window.lucide) lucide.createIcons({ root: card });
     }
   } catch (err) {
     _engToast(err.message, 'error');
   } finally {
     if (btn) {
       btn.disabled = false;
-      btn.textContent = '✨ Generate New Passage';
+      btn.innerHTML = '<i data-lucide="sparkles" class="w-3.5 h-3.5 inline mr-1"></i>Generate Passage';
+      if (window.lucide) lucide.createIcons({ root: btn });
     }
   }
 }
@@ -1276,22 +1296,22 @@ function renderEnglishAssessment(r) {
         <button type="button" onclick="saveAssessmentAsSession()" class="inline-flex items-center gap-1.5 px-3.5 py-1.5 rounded-xl bg-[#3E5247] hover:bg-[#2F4037] text-[#FFF9F6] text-xs font-semibold shadow-2xs cursor-pointer"><i data-lucide="bookmark-plus" class="w-3.5 h-3.5"></i><span>Save Session</span></button>
       </div>
 
-      <div class="grid grid-cols-2 sm:grid-cols-4 gap-2.5">
-        <div class="flex items-center justify-between bg-[#FFF0E9] rounded-xl px-3 py-2 border border-[#BABDB2]/60">
-          <span class="text-xs font-medium text-[#6F7C6B]">Pronunciation</span>
-          <span class="text-sm font-extrabold text-[#352116] tabular-nums">${Number(sc.pronunciation || 0).toFixed(1)}</span>
+      <div class="grid grid-cols-2 sm:grid-cols-4 divide-y sm:divide-y-0 sm:divide-x divide-[#BABDB2]/40 rounded-xl border border-[#BABDB2]/50 bg-[#FFF0E9]/35 overflow-hidden text-xs">
+        <div class="flex items-center justify-between gap-2 px-3 py-2">
+          <span class="font-medium text-[#6F7C6B]">Pronunciation</span>
+          <span class="text-sm font-semibold text-[#352116] tabular-nums">${Number(sc.pronunciation || 0).toFixed(1)}</span>
         </div>
-        <div class="flex items-center justify-between bg-[#FFF0E9] rounded-xl px-3 py-2 border border-[#BABDB2]/60">
-          <span class="text-xs font-medium text-[#6F7C6B]">Vocabulary</span>
-          <span class="text-sm font-extrabold text-[#352116] tabular-nums">${Number(sc.vocabulary || 0).toFixed(1)}</span>
+        <div class="flex items-center justify-between gap-2 px-3 py-2">
+          <span class="font-medium text-[#6F7C6B]">Vocabulary</span>
+          <span class="text-sm font-semibold text-[#352116] tabular-nums">${Number(sc.vocabulary || 0).toFixed(1)}</span>
         </div>
-        <div class="flex items-center justify-between bg-[#FFF0E9] rounded-xl px-3 py-2 border border-[#BABDB2]/60">
-          <span class="text-xs font-medium text-[#6F7C6B]">Grammar</span>
-          <span class="text-sm font-extrabold text-[#352116] tabular-nums">${Number(sc.grammar || 0).toFixed(1)}</span>
+        <div class="flex items-center justify-between gap-2 px-3 py-2">
+          <span class="font-medium text-[#6F7C6B]">Grammar</span>
+          <span class="text-sm font-semibold text-[#352116] tabular-nums">${Number(sc.grammar || 0).toFixed(1)}</span>
         </div>
-        <div class="flex items-center justify-between bg-[#FFF0E9] rounded-xl px-3 py-2 border border-[#BABDB2]/60">
-          <span class="text-xs font-medium text-[#6F7C6B]">Fluency</span>
-          <span class="text-sm font-extrabold text-[#352116] tabular-nums">${Number(sc.fluency || 0).toFixed(1)}</span>
+        <div class="flex items-center justify-between gap-2 px-3 py-2">
+          <span class="font-medium text-[#6F7C6B]">Fluency</span>
+          <span class="text-sm font-semibold text-[#352116] tabular-nums">${Number(sc.fluency || 0).toFixed(1)}</span>
         </div>
       </div>
 
@@ -1307,12 +1327,12 @@ function renderEnglishAssessment(r) {
       </div>
 
       ${r.follow_up_question ? `
-        <div class="bg-[#3E5247] text-[#FFF9F6] rounded-2xl px-4 py-2.5 flex flex-col sm:flex-row sm:items-center justify-between gap-2.5">
+        <div class="bg-[#EEF1ED]/70 border border-[#3E5247]/25 text-[#352116] rounded-2xl px-4 py-2.5 flex flex-col sm:flex-row sm:items-center justify-between gap-2.5">
           <div class="text-xs leading-snug">
-            <span class="font-bold uppercase tracking-wider text-white/75 mr-1.5">Follow-up:</span>
-            <span class="font-semibold">${_engEsc(r.follow_up_question)}</span>
+            <span class="font-semibold uppercase tracking-wider text-[#3E5247] mr-1.5">Follow-up:</span>
+            <span class="font-medium">${_engEsc(r.follow_up_question)}</span>
           </div>
-          <button type="button" onclick="replyToFollowUpQuestion()" class="inline-flex items-center gap-1.5 px-3.5 py-1.5 rounded-xl bg-[#D05D0A] hover:bg-[#B34E06] text-[#FFF9F6] text-xs font-semibold shrink-0 cursor-pointer"><i data-lucide="mic" class="w-3.5 h-3.5"></i><span>Reply Now</span></button>
+          <button type="button" onclick="replyToFollowUpQuestion()" class="inline-flex items-center gap-1.5 px-3.5 py-1.5 rounded-xl bg-[#FFF9F6] hover:bg-white border border-[#BABDB2]/70 text-[#352116] text-xs font-semibold shrink-0 cursor-pointer"><i data-lucide="mic" class="w-3.5 h-3.5 text-[#3E5247]"></i><span>Reply</span></button>
         </div>
       ` : ''}
 
@@ -1322,7 +1342,7 @@ function renderEnglishAssessment(r) {
           <div class="space-y-1">
             <div class="flex items-center justify-between">
               <span class="text-[11px] font-extrabold uppercase tracking-wider text-[#6F7C6B]">Transcript</span>
-              <button type="button" data-speak-text="${_engEsc(r.transcript)}" onclick="speakEnglishFromEl(this)" class="text-[11px] font-bold text-[#3E5247] hover:underline cursor-pointer">🔊 Play TTS</button>
+              <button type="button" data-speak-text="${_engEsc(r.transcript)}" onclick="speakEnglishFromEl(this)" class="inline-flex items-center gap-1 text-[11px] font-semibold text-[#3E5247] hover:underline cursor-pointer"><i data-lucide="volume-2" class="w-3 h-3"></i><span>Play TTS</span></button>
             </div>
             <p class="text-xs text-[#352116] leading-relaxed">${_engEsc(r.transcript)}</p>
           </div>
@@ -1333,7 +1353,7 @@ function renderEnglishAssessment(r) {
                 <div class="text-[11px] font-extrabold uppercase tracking-wider text-[#D05D0A]">Unclear Words</div>
                 <div class="flex items-center gap-1.5">
                   <button type="button" onclick="saveAllUnclearWordsToFlashcards()" class="px-2.5 py-1 rounded-lg bg-[#3E5247] hover:bg-[#2F4037] text-[#FFF9F6] text-[11px] font-bold cursor-pointer">+ Save All to Flashcards</button>
-                  <button type="button" onclick="switchEnglishSubTab('flashcards')" class="px-2.5 py-1 rounded-lg bg-[#FFF9F6] border border-[#BABDB2] hover:bg-[#F2E4DC] text-[#352116] text-[11px] font-bold cursor-pointer">🃏 Practice Flashcards</button>
+                  <button type="button" onclick="switchEnglishSubTab('flashcards')" class="inline-flex items-center gap-1 px-2.5 py-1 rounded-lg bg-[#FFF9F6] border border-[#BABDB2] hover:bg-[#F2E4DC] text-[#352116] text-[11px] font-semibold cursor-pointer"><i data-lucide="layers" class="w-3 h-3"></i><span>Practice Flashcards</span></button>
                 </div>
               </div>
               <div class="grid grid-cols-1 md:grid-cols-3 gap-2">
@@ -1381,14 +1401,14 @@ function renderEnglishAssessment(r) {
               <div class="bg-[#EEF1ED]/70 rounded-xl p-2.5 border border-[#CFD5CE] text-xs space-y-1">
                 <div class="flex items-center justify-between">
                   <span class="text-[11px] font-extrabold uppercase tracking-wider text-[#3E5247]">Native Vibe • Casual</span>
-                  <button type="button" data-speak-text="${_engEsc(nat.casual || '')}" onclick="speakEnglishFromEl(this)" class="text-[11px] font-bold text-[#3E5247] cursor-pointer">🔊 Listen</button>
+                  <button type="button" data-speak-text="${_engEsc(nat.casual || '')}" onclick="speakEnglishFromEl(this)" class="inline-flex items-center gap-1 text-[11px] font-semibold text-[#3E5247] cursor-pointer"><i data-lucide="volume-2" class="w-3 h-3"></i><span>Listen</span></button>
                 </div>
                 <p class="text-[#352116] leading-relaxed">${_engEsc(nat.casual || '')}</p>
               </div>
               <div class="bg-[#FFF9F6] rounded-xl p-2.5 border border-[#BABDB2] text-xs space-y-1">
                 <div class="flex items-center justify-between">
                   <span class="text-[11px] font-extrabold uppercase tracking-wider text-[#352116]">Native Vibe • Polite</span>
-                  <button type="button" data-speak-text="${_engEsc(nat.polite || '')}" onclick="speakEnglishFromEl(this)" class="text-[11px] font-bold text-[#3E5247] cursor-pointer">🔊 Listen</button>
+                  <button type="button" data-speak-text="${_engEsc(nat.polite || '')}" onclick="speakEnglishFromEl(this)" class="inline-flex items-center gap-1 text-[11px] font-semibold text-[#3E5247] cursor-pointer"><i data-lucide="volume-2" class="w-3 h-3"></i><span>Listen</span></button>
                 </div>
                 <p class="text-[#352116] leading-relaxed">${_engEsc(nat.polite || '')}</p>
               </div>
@@ -1550,27 +1570,38 @@ function _renderSm2Card() {
   `;
 }
 
-async function openEnglishSm2Review() {
-  const tb = document.getElementById('engSm2Toolbar');
-  if (!tb) return;
+async function _loadSm2IntoFlashcards() {
+  const fcContainer = document.getElementById('engFlashcardContainer');
+  const fcActions = document.getElementById('engFlashcardActions');
+  const counter = document.getElementById('engFcCounter');
+  if (!fcContainer) return;
   let host = document.getElementById('engSm2ReviewCard');
   if (!host) {
     host = document.createElement('div');
     host.id = 'engSm2ReviewCard';
-    host.className = 'mb-3 bg-[#FFF9F6] rounded-2xl border border-[#BABDB2] p-4 space-y-2 shadow-2xs';
-    tb.insertAdjacentElement('afterend', host);
+    host.className = 'bg-[#FFF9F6] rounded-2xl border border-[#BABDB2] p-5 space-y-3 shadow-2xs';
+    fcContainer.insertAdjacentElement('afterend', host);
   }
-  host.innerHTML = '<div class="text-xs text-[#6F7C6B]">Loading due flashcards...</div>';
+  fcContainer.classList.add('hidden');
+  if (fcActions) fcActions.classList.add('hidden');
+  host.classList.remove('hidden');
+  host.innerHTML = '<div class="text-xs text-[#6F7C6B] py-6 text-center">Loading due flashcards...</div>';
   try {
     const res = await fetch('/api/english/vocab/due');
     if (!res.ok) throw new Error(`HTTP ${res.status}`);
     const data = await res.json();
     _sm2Queue = Array.isArray(data.items || data.vocabulary) ? (data.items || data.vocabulary) : [];
     _sm2Idx = 0;
+    if (counter) counter.textContent = `${_sm2Queue.length ? 1 : 0} / ${_sm2Queue.length}`;
     _renderSm2Card();
   } catch (e) {
-    host.innerHTML = `<div class="text-xs text-[#C25E3A]">Could not load SM-2 due list: ${_engEsc(e.message)}</div>`;
+    host.innerHTML = `<div class="text-xs text-[#C25E3A] py-4 text-center">Could not load SM-2 due list: ${_engEsc(e.message)}</div>`;
   }
+}
+
+async function openEnglishSm2Review() {
+  switchEnglishSubTab('flashcards');
+  setEnglishFlashcardFilter('due');
 }
 
 async function submitSm2Review(vocabId, quality) {

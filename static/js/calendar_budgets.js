@@ -54,6 +54,9 @@ function renderMonthlyBudgets(items) {
     `;
   };
 
+  const colsTpl = 'minmax(116px, 148px) minmax(64px, 1fr) minmax(96px, max-content)';
+  grid.style.gridTemplateColumns = colsTpl;
+
   let html = '';
   if (activeItems.length) {
     html += activeItems.map(renderRow).join('');
@@ -67,7 +70,7 @@ function renderMonthlyBudgets(items) {
           <span>Unbudgeted categories</span>
           <span class="tabular-nums opacity-75">${unconfiguredItems.length} ›</span>
         </summary>
-        <div class="grid gap-y-0.5 gap-x-3 pt-1" style="grid-template-columns: minmax(116px, max-content) minmax(64px, 1fr) max-content;">
+        <div class="grid gap-y-0.5 gap-x-3 pt-1" style="grid-template-columns: ${colsTpl};">
           ${unconfiguredItems.map(renderRow).join('')}
         </div>
       </details>
@@ -228,6 +231,24 @@ function _initXCalAppleChrome() {
     ].map((v) => `<button type="button" data-xcal-view="${v.id}" onclick="setCalendarViewMode('${v.id}')" class="apple-seg-btn px-2 py-1 rounded-lg text-[11px] font-semibold whitespace-nowrap shrink-0 cursor-pointer">${v.label}</button>`).join('');
     topbar.insertBefore(seg, rightSlot);
 
+    // Compact mobile view switcher inside topbar so bottom dock is retired everywhere
+    if (!document.getElementById('xcalMobileViewSelect')) {
+      const mSel = document.createElement('select');
+      mSel.id = 'xcalMobileViewSelect';
+      mSel.setAttribute('aria-label', 'Calendar view mode');
+      mSel.className = 'md:hidden h-8 px-2.5 rounded-full bg-[#F2E4DC]/80 border border-[#BABDB2]/60 text-[11px] font-semibold text-[#352116] outline-none cursor-pointer shrink-0';
+      mSel.innerHTML = [
+        { id: 'month', label: 'Month' },
+        { id: 'week', label: 'Week' },
+        { id: 'three_day', label: '3 Day' },
+        { id: 'day', label: 'Day' },
+        { id: 'schedule', label: 'Schedule' },
+      ].map((v) => `<option value="${v.id}">${v.label}</option>`).join('');
+      mSel.value = calState.viewMode || 'month';
+      mSel.onchange = (ev) => setCalendarViewMode(ev.target.value);
+      rightSlot.insertBefore(mSel, rightSlot.firstChild);
+    }
+
     const addBtn = document.createElement('button');
     addBtn.type = 'button';
     addBtn.setAttribute('onclick', 'openCalendarEventModal(calState.selectedDate)');
@@ -235,6 +256,27 @@ function _initXCalAppleChrome() {
     addBtn.title = 'Create event (+)';
     addBtn.innerHTML = '<i data-lucide="plus" class="w-4 h-4"></i>';
     rightSlot.appendChild(addBtn);
+  }
+
+  // Upgrade Today cookie button to clear "Today" pill
+  const todayBtn = document.getElementById('xcalTodayCookieBtn');
+  const todayBadge = document.getElementById('xcalTodayCookieBadge');
+  if (todayBtn) {
+    todayBtn.className = 'h-8 px-2.5 rounded-full bg-[#F2E4DC]/80 hover:bg-[#F2E4DC] text-xs font-semibold text-[#352116] inline-flex items-center justify-center cursor-pointer transition shrink-0';
+  }
+  if (todayBadge) {
+    todayBadge.className = 'leading-none';
+    todayBadge.textContent = 'Today';
+  }
+
+  // Polish search clear button & results chrome
+  const searchClear = document.getElementById('xcalSearchClearBtn');
+  if (searchClear && searchClear.textContent.trim() === '✕') {
+    searchClear.innerHTML = '<i data-lucide="x" class="w-3.5 h-3.5"></i>';
+  }
+  const searchRes = document.getElementById('xcalSearchResults');
+  if (searchRes) {
+    searchRes.classList.add('material-chrome');
   }
 
   // Re-sync concise vs full month title when shell width changes (e.g. AI drawer open/close)
@@ -252,9 +294,9 @@ function _initXCalAppleChrome() {
     shell._xcalResizeObs.observe(shell);
   }
 
-  // Hide redundant floating bottom dock on desktop and clean grid bottom gap
+  // Retire floating bottom dock across all viewports (no mobile overlap)
   const dock = shell.querySelector('.xcal-bottom-dock');
-  if (dock) dock.classList.add('md:hidden');
+  if (dock) dock.classList.add('hidden');
   const grid = document.getElementById('unifiedCalendarGrid');
   if (grid) grid.style.marginBottom = '8px';
 }
@@ -414,10 +456,10 @@ function _renderXCalSearchResults() {
       return `
         <button type="button" onclick="jumpToSearchResult('${_calEsc(ev.id)}', '${_calEsc(ev.date)}', event)" class="w-full text-left px-2.5 py-2 rounded-xl hover:bg-[#F2E4DC]/70 flex items-center justify-between gap-2 cursor-pointer transition">
           <div class="min-w-0">
-            <div class="text-xs font-bold text-[#352116] truncate">${_calEsc(ev.title)}</div>
-            <div class="text-[10px] text-[#6F7C6B] truncate">${_calEsc(_calFormatPrettyDate(ev.date))} ${ev.time ? '• ' + _calEsc(ev.time) : ''}</div>
+            <div class="text-xs font-semibold text-[#352116] truncate">${_calEsc(ev.title)}</div>
+            <div class="text-[11px] text-[#6F7C6B] truncate tabular-nums">${_calEsc(_calFormatPrettyDate(ev.date))}${ev.time ? ' · ' + _calEsc(ev.time) : ''}</div>
           </div>
-          <span class="bui-cal-badge ${st.buiChip} shrink-0">${_calEsc(st.tag)}</span>
+          <span class="apple-badge-calm ${st.buiChip} shrink-0">${_calEsc(st.tag)}</span>
         </button>
       `;
     }).join('');
@@ -476,51 +518,56 @@ function openCalEventPopover(evId, anchorEl, mouseEvent) {
   const meetCode = isMeet ? (joinUrl.split('/').pop() || '').split('?')[0] : '';
 
   const meetRow = joinUrl ? `
-    <div class="bui-cal-subcard flex items-center justify-between gap-2">
+    <div class="py-2 flex items-center justify-between gap-2">
       <div class="flex items-center gap-2 min-w-0">
-        <span class="w-5 h-5 rounded-md bg-[#DBEAFE] text-[#1E40AF] inline-flex items-center justify-center text-[11px] font-bold shrink-0">▶</span>
+        <i data-lucide="video" class="w-3.5 h-3.5 text-[#3E5247] shrink-0"></i>
         <span class="text-xs font-semibold text-[#352116] truncate">${isMeet ? 'Google Meet' : 'Meeting link'}</span>
+        ${meetCode ? `<span class="text-[10px] font-mono text-[#6F7C6B] truncate">${_calEsc(meetCode)}</span>` : ''}
       </div>
-      <div class="flex items-center gap-1.5 shrink-0">
-        ${meetCode ? `<span class="bui-cal-badge font-mono text-[10px]">${_calEsc(meetCode)}</span>` : ''}
-        <a href="${_calEsc(joinUrl)}" target="_blank" rel="noopener noreferrer" class="px-2.5 py-1 rounded-md bg-[#2563EB] hover:bg-[#1D4ED8] text-white text-[11px] font-semibold shadow-2xs transition">Join</a>
-      </div>
+      <a href="${_calEsc(joinUrl)}" target="_blank" rel="noopener noreferrer" class="px-2.5 py-1 rounded-lg bg-[#3E5247] hover:bg-[#2F4037] text-[#FFF9F6] text-[11px] font-semibold transition shrink-0">Join</a>
     </div>
   ` : '';
 
   const gcalActions = ev.source === 'gcal' ? `
-    <div class="flex items-center justify-end gap-1.5 pt-0.5">
-      <button type="button" onclick="closeCalEventPopover(); openEditCalendarEvent('${_calEsc(ev.id)}')" class="bui-cal-badge hover:brightness-95 cursor-pointer px-2.5 py-1">Edit</button>
-      <button type="button" onclick="closeCalEventPopover(); deleteCalendarEvent('${_calEsc(ev.id)}')" class="bui-cal-badge text-[#C25E3A] hover:brightness-95 cursor-pointer px-2.5 py-1">Delete</button>
+    <div class="flex items-center justify-end gap-2 pt-2">
+      <button type="button" onclick="closeCalEventPopover(); openEditCalendarEvent('${_calEsc(ev.id)}')" class="px-2.5 py-1 rounded-lg bg-[#F2E4DC]/70 hover:bg-[#F2E4DC] text-[11px] font-semibold text-[#352116] cursor-pointer">Edit</button>
+      <button type="button" onclick="closeCalEventPopover(); deleteCalendarEvent('${_calEsc(ev.id)}')" class="px-2.5 py-1 rounded-lg bg-[#FCEEED] hover:opacity-90 text-[11px] font-semibold text-[#C25E3A] cursor-pointer">Delete</button>
     </div>
   ` : '';
 
+  pop.classList.add('material-chrome');
   pop.innerHTML = `
-    <div class="flex flex-col gap-2">
-      <div class="bui-cal-subcard">
-        <div class="text-sm font-bold text-[#352116] leading-snug break-words">${_calEsc(ev.title)}</div>
-        <div class="text-xs text-[#6F7C6B] mt-0.5">${_calEsc(_calFormatPrettyDate(ev.date))}</div>
+    <div class="divide-y divide-[#BABDB2]/35 text-xs">
+      <div class="pb-2.5 flex items-start justify-between gap-2">
+        <div class="min-w-0">
+          <div class="text-sm font-bold text-[#352116] leading-snug break-words">${_calEsc(ev.title)}</div>
+          <div class="text-[11px] text-[#6F7C6B] mt-0.5 tabular-nums">${_calEsc(_calFormatPrettyDate(ev.date))}</div>
+        </div>
+        <button type="button" onclick="closeCalEventPopover()" aria-label="Close" class="w-6 h-6 rounded-full flex items-center justify-center text-[#6F7C6B] hover:text-[#352116] hover:bg-[#F2E4DC]/70 cursor-pointer shrink-0">
+          <i data-lucide="x" class="w-3.5 h-3.5"></i>
+        </button>
       </div>
       ${meetRow}
-      <div class="bui-cal-subcard flex items-center justify-between gap-2">
-        <div class="flex items-center gap-2 min-w-0 text-xs font-medium text-[#352116]">
-          <span class="opacity-65">🕒</span>
-          <span class="truncate">${_calEsc(ev.time || 'All day')}</span>
+      <div class="py-2 flex items-center justify-between gap-2">
+        <div class="flex items-center gap-2 min-w-0 text-[#352116]">
+          <i data-lucide="clock" class="w-3.5 h-3.5 text-[#6F7C6B] shrink-0"></i>
+          <span class="truncate tabular-nums font-medium">${_calEsc(ev.time || 'All day')}</span>
         </div>
-        <span class="bui-cal-badge ${st.buiChip}">${_calEsc(st.tag)}</span>
+        <span class="apple-badge-calm ${st.buiChip} shrink-0">${_calEsc(st.tag)}</span>
       </div>
       ${ev.location ? `
-        <div class="bui-cal-subcard flex items-center gap-2 text-xs text-[#352116]">
-          <span class="opacity-70 shrink-0">📍</span>
+        <div class="py-2 flex items-center gap-2 text-[#352116]">
+          <i data-lucide="map-pin" class="w-3.5 h-3.5 text-[#6F7C6B] shrink-0"></i>
           <span class="truncate font-medium">${_calEsc(ev.location)}</span>
         </div>` : ''}
       ${ev.subtitle ? `
-        <div class="bui-cal-subcard text-xs text-[#6F7C6B] leading-relaxed break-words max-h-28 overflow-y-auto">${_calEsc(ev.subtitle)}</div>` : ''}
+        <div class="py-2 text-[#6F7C6B] leading-relaxed break-words max-h-28 overflow-y-auto">${_calEsc(ev.subtitle)}</div>` : ''}
       ${gcalActions}
     </div>
   `;
 
   pop.classList.remove('hidden');
+  if (window.lucide) window.lucide.createIcons({ root: pop });
 
   if (window.innerWidth >= 640 && rect) {
     const popRect = pop.getBoundingClientRect();
@@ -666,27 +713,29 @@ function openCalDayMorePopover(dateIso, anchorEl, mouseEvent) {
   const dayHolidays = (calState.holidays || []).filter(h => h.date === dateIso);
 
   const holHtml = dayHolidays.map(h => `
-    <div class="px-2.5 py-1.5 rounded-lg bg-[#007F73] text-white text-xs font-bold">${_calEsc(h.name)}</div>
+    <div class="px-2.5 py-1.5 rounded-lg bg-[#007F73]/12 text-[#00574F] dark:bg-[#639278]/20 dark:text-[#A7D7B8] text-xs font-semibold">${_calEsc(h.name)}</div>
   `).join('');
 
   const evsHtml = dayEvents.map(ev => {
     const st = _calBadgeStyle(ev.source);
-    const shortT = _calShortTime(ev.time);
+    const rawShortT = _calShortTime(ev.time);
+    const shortT = rawShortT === '00:00' ? '' : rawShortT;
     return `
       <button type="button" onclick="openCalEventPopover('${_calEsc(ev.id)}', this, event)" class="w-full text-left bui-cal-chip ${st.buiChip} py-1.5 px-2.5 cursor-pointer" title="${_calEsc(ev.title)}">
         <span class="truncate font-semibold">${_calEsc(ev.title)}</span>
-        ${shortT ? `<span class="bui-cal-chip-time">${_calEsc(shortT)}</span>` : ''}
+        ${shortT ? `<span class="bui-cal-chip-time tabular-nums">${_calEsc(shortT)}</span>` : ''}
       </button>
     `;
   }).join('');
 
+  pop.classList.add('material-chrome');
   pop.innerHTML = `
     <div class="flex flex-col gap-2">
-      <div class="flex items-center justify-between gap-2 pb-1 border-b border-[#BABDB2]/50">
-        <button type="button" onclick="openCalendarDayView('${dateIso}', event)" class="text-xs font-extrabold text-[#352116] hover:text-[#3E5247] cursor-pointer">${_calEsc(_calFormatPrettyDate(dateIso))}</button>
-        <div class="flex items-center gap-1">
-          <button type="button" onclick="closeCalEventPopover(); openCalendarEventModal('${dateIso}')" class="text-[11px] font-bold text-[#3E5247] hover:underline px-1.5 cursor-pointer">+ Add</button>
-          <button type="button" onclick="closeCalEventPopover()" class="text-xs text-[#6F7C6B] hover:text-[#352116] px-1 cursor-pointer">✕</button>
+      <div class="flex items-center justify-between gap-2 pb-1.5 border-b border-[#BABDB2]/40">
+        <button type="button" onclick="openCalendarDayView('${dateIso}', event)" class="text-xs font-bold text-[#352116] hover:text-[#3E5247] cursor-pointer tabular-nums">${_calEsc(_calFormatPrettyDate(dateIso))}</button>
+        <div class="flex items-center gap-1.5">
+          <button type="button" onclick="closeCalEventPopover(); openCalendarEventModal('${dateIso}')" class="text-[11px] font-semibold text-[#3E5247] hover:underline px-1.5 cursor-pointer">+ Add</button>
+          <button type="button" onclick="closeCalEventPopover()" aria-label="Close" class="w-6 h-6 rounded-full flex items-center justify-center text-[#6F7C6B] hover:text-[#352116] hover:bg-[#F2E4DC]/70 cursor-pointer"><i data-lucide="x" class="w-3.5 h-3.5"></i></button>
         </div>
       </div>
       <div class="flex flex-col gap-1.5 max-h-64 overflow-y-auto pr-0.5">
@@ -696,6 +745,7 @@ function openCalDayMorePopover(dateIso, anchorEl, mouseEvent) {
     </div>
   `;
   pop.classList.remove('hidden');
+  if (window.lucide) window.lucide.createIcons({ root: pop });
 
   const rect = anchorEl ? anchorEl.getBoundingClientRect() : null;
   if (window.innerWidth >= 640 && rect) {
@@ -835,8 +885,8 @@ function renderUnifiedCalendar() {
 
   const todayCookieEl = document.getElementById('xcalTodayCookieBadge');
   if (todayCookieEl) {
-    const todayDayNum = Number(String(calState.today || '').split('-')[2]) || new Date().getDate();
-    todayCookieEl.innerHTML = _xcalCookieSvg(todayDayNum);
+    todayCookieEl.className = 'leading-none';
+    todayCookieEl.textContent = 'Today';
   }
   _syncCalViewModeUI();
 
@@ -986,7 +1036,7 @@ function renderXCalMonthView(grid, year, month, byDate, holidaysByDate) {
     const hiddenCount = Math.max(0, dayEvents.length - visibleEvents.length);
 
     const holChip = isHoliday
-      ? `<div class="shrink-0 truncate px-1.5 py-[1.5px] rounded-[5px] bg-[#007F73] text-white text-[10px] font-bold leading-[14px]">${_calEsc(dayHolidays[0].name)}</div>`
+      ? `<div class="shrink-0 truncate px-1.5 py-[1.5px] rounded-[5px] bg-[#007F73]/12 text-[#00574F] dark:bg-[#639278]/20 dark:text-[#A7D7B8] text-[10px] font-semibold leading-[14px]">${_calEsc(dayHolidays[0].name)}</div>`
       : '';
 
     const chipsHtml = visibleEvents.map(ev => {
@@ -1117,12 +1167,8 @@ function renderXCalScheduleView(container, year, month, byDate, holidaysByDate) 
 
   container.innerHTML = `
     <div class="max-w-4xl mx-auto space-y-3 pb-3 px-1">
-      <div class="sticky top-0 z-20 -mx-1 px-2 py-2.5 flex items-center justify-between border-b border-[#BABDB2]/50 material-chrome" style="background-color: var(--soft-bg, #F4F3EF);">
-        <span class="text-base sm:text-lg font-semibold text-[#352116] tracking-tight">${_calEsc(monthLabel)}</span>
-        <div class="flex items-center gap-1">
-          <button type="button" onclick="changeCalendarMonth(-1)" class="w-7 h-7 rounded-full border border-[#BABDB2]/70 flex items-center justify-center text-[#352116] hover:bg-[#F2E4DC] cursor-pointer" title="Previous month">‹</button>
-          <button type="button" onclick="changeCalendarMonth(1)" class="w-7 h-7 rounded-full border border-[#BABDB2]/70 flex items-center justify-center text-[#352116] hover:bg-[#F2E4DC] cursor-pointer" title="Next month">›</button>
-        </div>
+      <div class="sticky top-0 z-20 -mx-1 px-2 py-2 flex items-center justify-between border-b border-[#BABDB2]/40 material-chrome" style="background-color: var(--soft-bg, #F4F3EF);">
+        <span class="text-sm sm:text-base font-semibold text-[#352116] tracking-tight">${_calEsc(monthLabel)}</span>
       </div>
       ${bodyHtml}
     </div>
@@ -1165,8 +1211,8 @@ function renderXCalTimeColumnsView(container, numDays, filteredEvents, holidaysB
   let headerCols = '<div></div>';
   days.forEach((day) => {
     const badgeHtml = day.isToday
-      ? `<span class="xcal-today-cookie mt-1">${_xcalCookieSvg(day.dayNum)}</span>`
-      : `<span class="w-7 h-7 mt-1 inline-flex items-center justify-center rounded-full text-sm font-extrabold ${day.iso === calState.selectedDate ? 'bg-[#3E5247]/15 text-[#3E5247]' : 'text-[#352116]'}">${day.dayNum}</span>`;
+      ? `<span class="mt-1">${_xcalCookieSvg(day.dayNum)}</span>`
+      : `<span class="w-7 h-7 mt-1 inline-flex items-center justify-center rounded-full text-sm font-semibold tabular-nums ${day.iso === calState.selectedDate ? 'bg-[#3E5247]/15 text-[#3E5247]' : 'text-[#352116]'}">${day.dayNum}</span>`;
     headerCols += `
       <button type="button" onclick="openCalendarDayView('${day.iso}', event)" class="flex flex-col items-center py-1.5 rounded-xl hover:bg-[#F2E4DC]/50 transition cursor-pointer">
         <span class="text-[10px] font-bold tracking-wider ${day.isToday ? 'text-[#3E5247]' : 'text-[#6F7C6B]'}">${day.wdShort}</span>
@@ -1188,7 +1234,7 @@ function renderXCalTimeColumnsView(container, numDays, filteredEvents, holidaysB
     days.forEach((day) => {
       const hols = holidaysByDate[day.iso] || [];
       const allDay = (byDate[day.iso] || []).filter(e => !_xcalParseTimeMinutes(e.time));
-      const holBadges = hols.map(h => `<div class="truncate px-1.5 py-0.5 rounded-[5px] bg-[#007F73] text-white text-[10px] font-bold">${_calEsc(h.name)}</div>`).join('');
+      const holBadges = hols.map(h => `<div class="truncate px-1.5 py-0.5 rounded-[5px] bg-[#007F73]/12 text-[#00574F] dark:bg-[#639278]/20 dark:text-[#A7D7B8] text-[10px] font-semibold">${_calEsc(h.name)}</div>`).join('');
       const evBadges = allDay.slice(0, 3).map((ev) => {
         const st = _calBadgeStyle(ev.source);
         return `<button type="button" data-xcal-ev-id="${_calEsc(ev.id)}" onclick="openCalEventPopover('${_calEsc(ev.id)}', this, event)" class="w-full text-left truncate px-1.5 py-0.5 rounded-[5px] bui-cal-chip ${st.buiChip}">${_calEsc(ev.title)}</button>`;
@@ -1234,14 +1280,14 @@ function renderXCalTimeColumnsView(container, numDays, filteredEvents, holidaysB
       const shortT = _calShortTime(ev.time);
       return `
         <button type="button" data-no-ripple="true" data-xcal-ev-id="${_calEsc(ev.id)}" onclick="openCalEventPopover('${_calEsc(ev.id)}', this, event)" class="xcal-timed-event ${st.buiChip}" style="top: ${topPx}px; height: ${heightPx}px; left: calc(${leftPct}% + 2px); width: calc(${widthPct}% - 4px); border-left-color: ${st.accent}; z-index: 15;" title="${_calEsc(ev.title)}">
-          <div class="text-[11px] font-bold leading-tight truncate">${_calEsc(ev.title)}</div>
-          ${heightPx >= 36 && shortT ? `<div class="text-[10px] opacity-80 truncate">${_calEsc(ev.time)}</div>` : ''}
+          <div class="text-[11px] font-semibold leading-tight truncate">${_calEsc(ev.title)}</div>
+          ${heightPx >= 36 && shortT ? `<div class="text-[10px] opacity-80 truncate tabular-nums">${_calEsc(ev.time)}</div>` : ''}
         </button>
       `;
     }).join('');
 
     const nowLineHtml = day.isToday
-      ? `<div class="xcal-now-line" style="top: ${nowTop}px;"><span class="w-2 h-2 rounded-full bg-[#EA4335] -ml-1"></span><span class="flex-1 h-[2px] bg-[#EA4335]"></span></div>`
+      ? `<div class="xcal-now-line" style="top: ${nowTop}px;"><span class="w-2 h-2 rounded-full -ml-1" style="background-color: var(--cat-coral, #C25E3A);"></span><span class="flex-1 h-[2px]" style="background-color: var(--cat-coral, #C25E3A);"></span></div>`
       : '';
 
     return `
@@ -1272,13 +1318,47 @@ function renderXCalTimeColumnsView(container, numDays, filteredEvents, holidaysB
   });
 }
 
+function _ensureCalEventAllDayToggle() {
+  const modal = document.getElementById('calendarEventModal');
+  const startEl = document.getElementById('calEvStart');
+  const endEl = document.getElementById('calEvEnd');
+  const timeWrap = startEl ? startEl.parentElement : null;
+  const endWrap = endEl ? endEl.parentElement : null;
+  if (!modal) return null;
+
+  let chk = document.getElementById('calEvAllDay');
+  if (!chk && timeWrap && timeWrap.parentElement) {
+    const row = document.createElement('label');
+    row.className = 'flex items-center justify-between py-1 text-xs font-semibold text-[#352116] cursor-pointer select-none';
+    row.innerHTML = '<span>All day</span><input type="checkbox" id="calEvAllDay" class="accent-[#3E5247] w-4 h-4 cursor-pointer">';
+    timeWrap.parentElement.insertAdjacentElement('beforebegin', row);
+    chk = document.getElementById('calEvAllDay');
+  }
+
+  const sync = () => {
+    const isAll = Boolean(chk && chk.checked);
+    if (timeWrap) timeWrap.classList.toggle('hidden', isAll);
+    if (endWrap) endWrap.classList.toggle('hidden', isAll);
+    if (startEl) startEl.required = !isAll;
+    if (endEl) endEl.required = !isAll;
+  };
+  if (chk && !chk.dataset.allDayBound) {
+    chk.dataset.allDayBound = '1';
+    chk.addEventListener('change', sync);
+  }
+  sync();
+  return chk;
+}
+
 function openCalendarEventModal(dateOverride, startHourOverride) {
   const modal = document.getElementById('calendarEventModal');
   if (!modal) return;
   const idEl = document.getElementById('calEvId');
   if (idEl) idEl.value = '';
   const tEl = document.getElementById('calEvModalTitle');
-  if (tEl) tEl.textContent = 'Add Google Calendar Event';
+  if (tEl) tEl.textContent = calState.googleConnected ? 'Add Google Calendar Event' : 'New Event';
+  const submitBtn = document.getElementById('calEvSubmitBtn');
+  if (submitBtn) submitBtn.textContent = calState.googleConnected ? 'Save to Google Calendar' : 'Save Event';
   document.getElementById('calEvTitle').value = '';
   document.getElementById('calEvDate').value = dateOverride || calState.selectedDate || calState.today;
   const hasHour = typeof startHourOverride === 'number' && !Number.isNaN(startHourOverride);
@@ -1288,6 +1368,11 @@ function openCalendarEventModal(dateOverride, startHourOverride) {
   document.getElementById('calEvEnd').value = `${String(eH).padStart(2, '0')}:00`;
   document.getElementById('calEvLocation').value = '';
   document.getElementById('calEvDesc').value = '';
+  const chk = _ensureCalEventAllDayToggle();
+  if (chk) {
+    chk.checked = false;
+    chk.dispatchEvent(new Event('change'));
+  }
   if (typeof window.openAppModal === 'function') window.openAppModal('calendarEventModal');
   else modal.classList.remove('hidden');
 }
@@ -1300,14 +1385,22 @@ function openEditCalendarEvent(eventId) {
   const idEl = document.getElementById('calEvId');
   if (idEl) idEl.value = ev.id;
   const tEl = document.getElementById('calEvModalTitle');
-  if (tEl) tEl.textContent = 'Edit Calendar Event';
+  if (tEl) tEl.textContent = 'Edit Event';
+  const submitBtn = document.getElementById('calEvSubmitBtn');
+  if (submitBtn) submitBtn.textContent = 'Save Changes';
   document.getElementById('calEvTitle').value = ev.title || '';
   document.getElementById('calEvDate').value = ev.date || calState.selectedDate;
   const parts = String(ev.time || '').split(' - ');
+  const isAllDay = !ev.time || /^all day$/i.test(String(ev.time).trim()) || (parts[0] === '00:00' && parts[1] === '23:59');
   document.getElementById('calEvStart').value = (parts[0] && parts[0].includes(':')) ? parts[0].slice(0, 5) : '09:00';
   document.getElementById('calEvEnd').value = (parts[1] && parts[1].includes(':')) ? parts[1].slice(0, 5) : '10:00';
   document.getElementById('calEvLocation').value = ev.location || '';
   document.getElementById('calEvDesc').value = ev.subtitle || '';
+  const chk = _ensureCalEventAllDayToggle();
+  if (chk) {
+    chk.checked = isAllDay;
+    chk.dispatchEvent(new Event('change'));
+  }
   if (typeof window.openAppModal === 'function') window.openAppModal('calendarEventModal');
   else modal.classList.remove('hidden');
 }
@@ -1322,11 +1415,13 @@ async function submitCalendarEvent(e) {
   const btn = document.getElementById('calEvSubmitBtn');
   if (btn) btn.disabled = true;
   const editId = document.getElementById('calEvId')?.value.trim() || '';
+  const isAllDay = Boolean(document.getElementById('calEvAllDay')?.checked);
   const payload = {
     title: document.getElementById('calEvTitle').value.trim(),
     date: document.getElementById('calEvDate').value,
-    start_time: document.getElementById('calEvStart').value,
-    end_time: document.getElementById('calEvEnd').value,
+    start_time: isAllDay ? '00:00' : document.getElementById('calEvStart').value,
+    end_time: isAllDay ? '23:59' : document.getElementById('calEvEnd').value,
+    all_day: isAllDay,
     location: document.getElementById('calEvLocation').value.trim(),
     description: document.getElementById('calEvDesc').value.trim(),
   };
@@ -1343,7 +1438,7 @@ async function submitCalendarEvent(e) {
     closeCalendarEventModal();
     calState.selectedDate = payload.date;
     await loadCalendarMonth(payload.date.slice(0, 7));
-    if (typeof showToast === 'function') showToast(editId ? 'Event updated!' : 'Event added to Google Calendar!', 'success');
+    if (typeof showToast === 'function') showToast(editId ? 'Event updated!' : 'Event saved!', 'success');
   } catch (err) {
     if (typeof showToast === 'function') showToast(err.message, 'error');
   } finally {
@@ -1400,6 +1495,8 @@ function _syncCalViewModeUI() {
       btn.classList.toggle('text-[#6F7C6B]', !active);
     }
   });
+  const mSel = document.getElementById('xcalMobileViewSelect');
+  if (mSel && mSel.value !== calState.viewMode) mSel.value = calState.viewMode;
 }
 
 function setCalendarViewMode(mode) {
@@ -1460,27 +1557,24 @@ async function loadDebts() {
     const data = await res.json();
     const s = data.summary || {};
     const fmt = (n) => `${Math.round(Number(n || 0)).toLocaleString('vi-VN')} ₫`;
+    const netDebt = Number(s.owed_to_me || 0) - Number(s.i_owe || 0);
+    const netPrefix = netDebt >= 0 ? '+' : '-';
     if (sumEl) {
-      sumEl.className = 'flex flex-wrap gap-2 text-[11px] font-semibold text-[#6F7C6B] tabular-nums';
-      sumEl.innerHTML = `
-        <span class="apple-badge-calm px-2 py-0.5 rounded-full bg-[#EEF1ED] text-[#3E5247]">Owed: ${fmt(s.owed_to_me)}</span>
-        <span class="apple-badge-calm px-2 py-0.5 rounded-full bg-[#FCEEED] text-[#C25E3A]">Owe: ${fmt(s.i_owe)}</span>
-        <span class="apple-badge-calm px-2 py-0.5 rounded-full bg-[#F2E4DC]/70 text-[#352116]">Open: ${s.open_count || 0}</span>
-      `;
+      sumEl.className = 'text-[11px] font-medium text-[#6F7C6B] tabular-nums';
+      sumEl.textContent = `Net ${netPrefix}${fmt(Math.abs(netDebt))} · Owed ${fmt(s.owed_to_me)} · Owe ${fmt(s.i_owe)} · ${s.open_count || 0} open`;
     }
     const items = data.items || [];
     if (!items.length) {
       listEl.innerHTML = '<div class="text-xs text-[#9BA59D] py-3 text-center sm:col-span-2">No debts recorded yet.</div>';
       return;
     }
-    listEl.className = 'apple-inset-group divide-y divide-[#BABDB2]/40 rounded-2xl border border-[#BABDB2]/60 bg-[#FFF0E9]/30 overflow-hidden';
-    listEl.innerHTML = items.map(d => {
+    const renderDebtRow = (d) => {
       const isOwedToMe = d.direction === 'owed_to_me';
       const settled = d.status === 'settled';
       const badgeCls = settled ? 'bg-[#F2E4DC] text-[#6F7C6B]' : (isOwedToMe ? 'bg-[#EEF1ED] text-[#3E5247]' : 'bg-[#FCEEED] text-[#C25E3A]');
       const dirTxt = isOwedToMe ? 'Owes you' : 'You owe';
       return `
-        <details class="apple-inset-row group px-3 py-2.5 ${settled ? 'opacity-60' : ''}">
+        <details class="apple-inset-row group px-3 py-2.5 ${settled ? 'opacity-65' : ''}">
           <summary class="flex items-center justify-between gap-2 cursor-pointer list-none select-none">
             <div class="flex items-center gap-2 min-w-0">
               <span class="text-xs font-semibold text-[#352116] truncate">${_calEsc(d.person)}</span>
@@ -1500,7 +1594,27 @@ async function loadDebts() {
           </div>
         </details>
       `;
-    }).join('');
+    };
+
+    const openItems = items.filter((d) => d.status !== 'settled');
+    const settledItems = items.filter((d) => d.status === 'settled');
+    listEl.className = 'apple-inset-group divide-y divide-[#BABDB2]/40 rounded-2xl border border-[#BABDB2]/60 bg-[#FFF0E9]/30 overflow-hidden';
+    listEl.innerHTML = [
+      openItems.length
+        ? openItems.map(renderDebtRow).join('')
+        : '<div class="text-xs text-[#6F7C6B] py-3 px-3 text-center">No open debts.</div>',
+      settledItems.length
+        ? `<details class="group">
+             <summary class="px-3 py-2 text-[11px] font-semibold text-[#6F7C6B] hover:text-[#352116] cursor-pointer list-none select-none flex items-center justify-between bg-[#F2E4DC]/30">
+               <span>Settled (${settledItems.length})</span>
+               <span class="group-open:rotate-90 transition-transform">›</span>
+             </summary>
+             <div class="divide-y divide-[#BABDB2]/35">
+               ${settledItems.map(renderDebtRow).join('')}
+             </div>
+           </details>`
+        : '',
+    ].join('');
   } catch (e) {
     console.warn('[Debts] Load error:', e);
     listEl.innerHTML = '<div class="text-xs text-[#D05D0A] py-2 sm:col-span-2 flex items-center justify-between gap-2"><span>Could not load debts.</span><button type="button" onclick="loadDebts()" class="px-2.5 py-1 rounded-lg bg-[#3E5247] text-[#FFF9F6] text-[11px] font-bold cursor-pointer">Retry</button></div>';

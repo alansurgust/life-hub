@@ -8,11 +8,17 @@
       .replace(/"/g, '&quot;');
   }
 
-  function badgeHtml(label, ok) {
-    const cls = ok
-      ? 'apple-badge-calm bg-[#EEF1ED] text-[#3E5247] border-[#CFD5CE]'
-      : 'apple-badge-calm bg-[#FCEEED] text-[#C25E3A] border-[#F2C6C2]';
-    return `<span class="inline-flex items-center px-2 py-0.5 rounded-full text-[10px] font-semibold border ${cls}">${escapeHtml(label)}</span>`;
+  function statusRowHtml(label, valueHtml) {
+    return `<div class="apple-inset-row flex items-center justify-between gap-2 px-3 py-2 text-[11px]">
+      <span class="text-[#6F7C6B]">${escapeHtml(label)}</span>
+      <span class="min-w-0 truncate">${valueHtml}</span>
+    </div>`;
+  }
+
+  function statusDotHtml(label, ok) {
+    const dotCls = ok ? 'bg-[#3E5247]' : 'bg-[#C25E3A]';
+    const textCls = ok ? 'text-[#352116]' : 'text-[#C25E3A]';
+    return `<span class="inline-flex items-center gap-1.5 font-semibold ${textCls}"><span class="w-1.5 h-1.5 rounded-full shrink-0 ${dotCls}"></span><span>${escapeHtml(label)}</span></span>`;
   }
 
   function pickFirst() {
@@ -82,13 +88,13 @@
         .slice(0, 8);
 
       const countsHtml = countEntries.length
-        ? `<details class="pt-2 mt-2 border-t border-[#BABDB2]/40 group">
+        ? `<details class="pt-2.5 mt-2.5 border-t border-[#BABDB2]/35 group">
              <summary class="text-[11px] font-semibold text-[#6F7C6B] hover:text-[#352116] cursor-pointer select-none flex items-center justify-between">
                <span>Database row counts</span>
                <span class="text-[10px] tabular-nums opacity-75">${countEntries.length} tables</span>
              </summary>
-             <div class="pt-2 flex flex-wrap gap-1.5 text-[10px] text-[#6F7C6B] tabular-nums">${countEntries
-               .map(([k, v]) => `<span class="px-2 py-0.5 rounded-lg bg-[#FFF9F6] border border-[#BABDB2]/50 font-mono">${escapeHtml(k)}: <b class="text-[#352116]">${Number(v).toLocaleString('en-US')}</b></span>`)
+             <div class="pt-2 grid grid-cols-2 gap-x-4 gap-y-1 text-[10px] text-[#6F7C6B] tabular-nums">${countEntries
+               .map(([k, v]) => `<div class="flex items-center justify-between gap-2 py-0.5 border-b border-[#BABDB2]/20"><span class="truncate font-mono">${escapeHtml(k)}</span><b class="text-[#352116] shrink-0">${Number(v).toLocaleString('en-US')}</b></div>`)
                .join('')}</div>
            </details>`
         : '';
@@ -132,31 +138,13 @@
       `;
 
       panel.innerHTML = `
-        <div class="apple-inset-group grid grid-cols-2 gap-1.5 text-[11px]">
-          <div class="apple-inset-row flex items-center justify-between gap-1 px-2.5 py-1.5 rounded-xl bg-[#FFF9F6] border border-[#BABDB2]/50">
-            <span class="text-[#6F7C6B]">Database</span>
-            ${badgeHtml(String(dbLabel), tursoOn || dbLabel === 'sqlite' || dbLabel === 'SQLite Local')}
-          </div>
-          <div class="apple-inset-row flex items-center justify-between gap-1 px-2.5 py-1.5 rounded-xl bg-[#FFF9F6] border border-[#BABDB2]/50">
-            <span class="text-[#6F7C6B]">OwnTracks</span>
-            ${badgeHtml(gpsText, gpsOk)}
-          </div>
-          <div class="apple-inset-row flex items-center justify-between gap-1 px-2.5 py-1.5 rounded-xl bg-[#FFF9F6] border border-[#BABDB2]/50">
-            <span class="text-[#6F7C6B]">Apple Health</span>
-            <span class="font-semibold text-[#352116] truncate tabular-nums">${escapeHtml(healthDate || 'Not synced')}</span>
-          </div>
-          <div class="apple-inset-row flex items-center justify-between gap-1 px-2.5 py-1.5 rounded-xl bg-[#FFF9F6] border border-[#BABDB2]/50">
-            <span class="text-[#6F7C6B]">SePay</span>
-            <span class="font-semibold text-[#352116] truncate tabular-nums">${escapeHtml(sepaySync || 'Not synced')}</span>
-          </div>
-          <div class="apple-inset-row flex items-center justify-between gap-1 px-2.5 py-1.5 rounded-xl bg-[#FFF9F6] border border-[#BABDB2]/50">
-            <span class="text-[#6F7C6B]">TomTom</span>
-            ${badgeHtml(tomtomOn ? 'Configured' : 'Fallback', tomtomOn)}
-          </div>
-          <div class="apple-inset-row flex items-center justify-between gap-1 px-2.5 py-1.5 rounded-xl bg-[#FFF9F6] border border-[#BABDB2]/50">
-            <span class="text-[#6F7C6B]">TG Secret</span>
-            ${badgeHtml(tgSecOn ? 'Protected' : 'Open', tgSecOn)}
-          </div>
+        <div class="apple-inset-group divide-y divide-[#BABDB2]/35 rounded-xl border border-[#BABDB2]/45 bg-[#FFF9F6]/60 overflow-hidden">
+          ${statusRowHtml('Database', statusDotHtml(String(dbLabel), tursoOn || dbLabel === 'sqlite' || dbLabel === 'SQLite Local'))}
+          ${statusRowHtml('OwnTracks', statusDotHtml(gpsText, gpsOk))}
+          ${statusRowHtml('Apple Health', `<span class="font-semibold text-[#352116] tabular-nums">${escapeHtml(healthDate || 'Not synced')}</span>`)}
+          ${statusRowHtml('SePay', `<span class="font-semibold text-[#352116] tabular-nums">${escapeHtml(sepaySync || 'Not synced')}</span>`)}
+          ${statusRowHtml('TomTom', statusDotHtml(tomtomOn ? 'Configured' : 'Fallback', tomtomOn))}
+          ${statusRowHtml('TG Secret', statusDotHtml(tgSecOn ? 'Protected' : 'Open', tgSecOn))}
         </div>
         ${alertsHtml}
         ${aiUsageHtml}
@@ -185,10 +173,14 @@
       }
       box.innerHTML = entries
         .map(([k, v]) => {
-          const desc = typeof v === 'object'
-            ? `local ${v.local ?? '?'} / cloud ${v.remote !== undefined && v.remote >= 0 ? v.remote : 'offline'} (Δ ${v.delta ?? 0})`
+          const isObj = v && typeof v === 'object';
+          const deltaNum = isObj ? Number(v.delta ?? 0) : 0;
+          const isZero = isObj && deltaNum === 0 && (v.remote === undefined || v.remote >= 0);
+          const desc = isObj
+            ? `local ${v.local ?? '?'} / cloud ${v.remote !== undefined && v.remote >= 0 ? v.remote : 'offline'} (Δ ${deltaNum > 0 ? '+' + deltaNum : deltaNum})`
             : String(v);
-          return `<div class="flex items-center justify-between gap-2"><span class="font-mono font-semibold text-[#352116]">${escapeHtml(k)}</span><span>${escapeHtml(desc)}</span></div>`;
+          const rowCls = isZero ? 'opacity-50' : (isObj && deltaNum !== 0 ? 'text-[#C25E3A] font-semibold' : '');
+          return `<div class="flex items-center justify-between gap-2 py-0.5 ${rowCls}"><span class="font-mono font-semibold ${isZero ? 'text-[#6F7C6B]' : 'text-[#352116]'}">${escapeHtml(k)}</span><span>${escapeHtml(desc)}</span></div>`;
         })
         .join('');
     } catch (e) {
@@ -196,8 +188,12 @@
     }
   };
 
-  // Auto-load when Settings modal becomes visible
+  // Auto-load when Settings modal becomes visible & ensure English placeholder
   document.addEventListener('DOMContentLoaded', () => {
+    const panel = document.getElementById('systemHealthPanel');
+    if (panel && /Nhấn Refresh/i.test(panel.textContent || '')) {
+      panel.textContent = 'Click Refresh to check system status.';
+    }
     const modal = document.getElementById('settingsModal');
     if (!modal || typeof MutationObserver === 'undefined') return;
     let wasHidden = modal.classList.contains('hidden');

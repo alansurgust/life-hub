@@ -15,9 +15,25 @@ function _initHustSegmentedWorkspace() {
   if (!sec) return;
   if (!sec.dataset.hustCalmInit) {
     sec.dataset.hustCalmInit = '1';
+    // Strip leading emojis from headings cleanly (including nested flex headings)
     sec.querySelectorAll('h3, .text-xs.font-extrabold').forEach((el) => {
-      if (el.children.length === 0) el.textContent = _stripHustEmoji(el.textContent);
+      if (el.children.length === 0) {
+        el.textContent = _stripHustEmoji(el.textContent);
+      } else {
+        el.childNodes.forEach((n) => {
+          if (n.nodeType === 3 && n.nodeValue.trim()) {
+            n.nodeValue = _stripHustEmoji(n.nodeValue) + ' ';
+          }
+        });
+      }
     });
+
+    // Upgrade course filter buttons into a calm .apple-segmented bar
+    const firstFilter = sec.querySelector('[data-hust-filter]');
+    if (firstFilter && firstFilter.parentElement) {
+      firstFilter.parentElement.className = 'apple-segmented inline-flex flex-wrap items-center gap-1 p-1 rounded-xl bg-[#F2E4DC] border border-[#BABDB2]/70';
+      setHustCourseFilter(hustCourseFilter);
+    }
 
     // Replace ornate Uiverse SVG checkboxes with clean pill toggle chips
     sec.querySelectorAll('label.uiverse-cbx-wrap').forEach((lbl) => {
@@ -153,9 +169,17 @@ function renderHustAcademic() {
   const tgt = hustData.target_analysis || {};
   const sems = hustData.semesters || [];
 
-  // Program subtitle
+  // Program subtitle & dynamic semester labels
+  const curSem = prof.current_semester || '20261';
   const progEl = document.getElementById('hustProgramBadge');
-  if (progEl) progEl.textContent = `${prof.program_name || 'Kỹ thuật Cơ điện tử 2025'} • Kỳ ${prof.current_semester || '20261'}`;
+  if (progEl) progEl.textContent = `${prof.program_name || 'Kỹ thuật Cơ điện tử 2025'} • Kỳ ${curSem}`;
+  const studySec = document.getElementById('section-study');
+  if (studySec) {
+    studySec.querySelectorAll('h3').forEach((h) => {
+      if (/\(20\d{3}\)/.test(h.textContent)) h.textContent = h.textContent.replace(/\(20\d{3}\)/, `(${curSem})`);
+      if (/kỳ\s+20\d{3}/i.test(h.textContent)) h.textContent = h.textContent.replace(/kỳ\s+20\d{3}/i, `kỳ ${curSem}`);
+    });
+  }
 
   // Student Profile Banner
   const stuCard = document.getElementById('hustStudentCard');
@@ -437,8 +461,8 @@ function setHustCourseFilter(filterVal) {
   document.querySelectorAll('[data-hust-filter]').forEach(btn => {
     const active = btn.getAttribute('data-hust-filter') === filterVal;
     btn.className = active
-      ? 'px-3 py-1.5 rounded-xl text-xs font-bold bg-[#352116] text-[#FFF9F6] cursor-pointer'
-      : 'px-3 py-1.5 rounded-xl text-xs font-bold bg-[#F2E4DC] text-[#352116] hover:opacity-80 cursor-pointer';
+      ? 'apple-seg-btn is-active px-3 py-1 rounded-lg text-xs font-semibold bg-[#FFF9F6] text-[#352116] shadow-2xs cursor-pointer'
+      : 'apple-seg-btn px-3 py-1 rounded-lg text-xs font-medium text-[#6F7C6B] hover:text-[#352116] cursor-pointer';
   });
   renderHustCoursesTable();
   renderHustModulesTable();
@@ -458,6 +482,13 @@ const HUST_COURSE_WEIGHTS = {
 };
 
 function getHustCourseWeight(c) {
+  if (c && c.qt_weight !== null && c.qt_weight !== undefined && c.qt_weight !== '') {
+    const qt = Math.max(0, Math.min(100, Number(c.qt_weight)));
+    const ck = (c.ck_weight !== null && c.ck_weight !== undefined && c.ck_weight !== '')
+      ? Math.max(0, Math.min(100, Number(c.ck_weight)))
+      : (100 - qt);
+    if (Number.isFinite(qt) && Number.isFinite(ck)) return `${qt}/${ck}`;
+  }
   if (c && c.weight_ratio) return String(c.weight_ratio);
   const code = String((c && c.code) || '').trim().toUpperCase();
   if (HUST_COURSE_WEIGHTS[code]) return HUST_COURSE_WEIGHTS[code];
@@ -471,6 +502,35 @@ function getHustCourseWeight(c) {
   if (code.startsWith('ME') || code.startsWith('EE')) return '30/70';
   return '30/70';
 }
+
+function _parseQtWeight(c) {
+  if (c && c.qt_weight !== null && c.qt_weight !== undefined && c.qt_weight !== '') {
+    const n = Number(c.qt_weight);
+    if (Number.isFinite(n)) return Math.max(0, Math.min(100, Math.round(n)));
+  }
+  const ratio = getHustCourseWeight(c);
+  const m = String(ratio).match(/^(\d+)\s*\//);
+  return m ? Math.max(0, Math.min(100, parseInt(m[1], 10))) : 30;
+}
+
+function _syncHustWeightUi(qtVal) {
+  const qt = Math.max(0, Math.min(100, parseInt(qtVal, 10) || 0));
+  const ck = 100 - qt;
+  const readout = document.getElementById('hustWeightRatioReadout');
+  if (readout) readout.textContent = `${qt}/${ck}`;
+  document.querySelectorAll('[data-hust-weight-preset]').forEach((btn) => {
+    const active = Number(btn.getAttribute('data-hust-weight-preset')) === qt;
+    btn.className = active
+      ? 'px-2 py-0.5 rounded-lg text-[10px] font-semibold bg-[#3E5247] text-white cursor-pointer'
+      : 'px-2 py-0.5 rounded-lg text-[10px] font-semibold bg-[#F2E4DC] text-[#352116] hover:bg-[#E5D5CC] cursor-pointer';
+  });
+}
+
+window.setHustWeightPreset = function (qtPct) {
+  const inp = document.getElementById('hustEditQtWeight');
+  if (inp) inp.value = String(qtPct);
+  _syncHustWeightUi(qtPct);
+};
 
 function renderHustCourseRowHtml(c) {
   const statusBadge = (s) => {
@@ -611,7 +671,7 @@ function renderHustModulesTable() {
     const isCollapsed = !q && hustCollapsedBlocks.has(modKey);
     htmlParts.push(`
       <tr onclick="toggleHustBlock('${escHust(modKey)}')" class="bg-[#EEF1ED] border-y border-[#BABDB2]/70 cursor-pointer hover:bg-[#E2E8E0] transition select-none">
-        <td colspan="9" class="py-2 px-2.5 text-xs font-bold text-[#3E5247]">
+        <td colspan="10" class="py-2 px-2.5 text-xs font-bold text-[#3E5247]">
           <div class="flex items-center justify-between gap-2">
             <span class="flex items-center gap-1.5">
               <span class="inline-block text-[11px] transition-transform ${isCollapsed ? '' : 'rotate-90'}">›</span>
@@ -625,7 +685,7 @@ function renderHustModulesTable() {
     if (!isCollapsed) htmlParts.push(items.map(renderHustCourseRowHtml).join(''));
   });
 
-  tbody.innerHTML = htmlParts.join('') || '<tr><td colspan="9" class="py-4 text-center text-xs text-[#6F7C6B]">Không có học phần mô đun nào khớp bộ lọc.</td></tr>';
+  tbody.innerHTML = htmlParts.join('') || '<tr><td colspan="10" class="py-4 text-center text-xs text-[#6F7C6B]">Không có học phần mô đun nào khớp bộ lọc.</td></tr>';
 }
 
 async function saveHustProfile() {
@@ -678,7 +738,26 @@ function openEditHustCourse(courseId) {
   document.getElementById('hustEditStatus').value = c.status || 'planned';
   document.getElementById('hustEditSemester').value = c.semester || '';
   const qtWEl = document.getElementById('hustEditQtWeight');
-  if (qtWEl) qtWEl.value = c.qt_weight !== null && c.qt_weight !== undefined ? c.qt_weight : 30;
+  const qtDefault = _parseQtWeight(c);
+  if (qtWEl) {
+    qtWEl.value = qtDefault;
+    if (!document.getElementById('hustWeightPresetBar') && qtWEl.parentElement) {
+      const bar = document.createElement('div');
+      bar.id = 'hustWeightPresetBar';
+      bar.className = 'flex items-center justify-between gap-2 mt-1.5';
+      bar.innerHTML = `
+        <span class="text-[11px] text-[#6F7C6B] tabular-nums">Hệ số QT/CK: <b id="hustWeightRatioReadout" class="text-[#3E5247]">${qtDefault}/${100 - qtDefault}</b></span>
+        <div class="flex items-center gap-1">
+          <button type="button" data-hust-weight-preset="30" onclick="setHustWeightPreset(30)" class="px-2 py-0.5 rounded-lg text-[10px] font-semibold bg-[#F2E4DC] text-[#352116] cursor-pointer">30/70</button>
+          <button type="button" data-hust-weight-preset="40" onclick="setHustWeightPreset(40)" class="px-2 py-0.5 rounded-lg text-[10px] font-semibold bg-[#F2E4DC] text-[#352116] cursor-pointer">40/60</button>
+          <button type="button" data-hust-weight-preset="50" onclick="setHustWeightPreset(50)" class="px-2 py-0.5 rounded-lg text-[10px] font-semibold bg-[#F2E4DC] text-[#352116] cursor-pointer">50/50</button>
+        </div>
+      `;
+      qtWEl.parentElement.appendChild(bar);
+      qtWEl.addEventListener('input', () => _syncHustWeightUi(qtWEl.value));
+    }
+    _syncHustWeightUi(qtDefault);
+  }
   document.getElementById('hustEditQt').value = c.qt_score !== null && c.qt_score !== undefined ? c.qt_score : '';
   document.getElementById('hustEditExam').value = c.exam_score !== null && c.exam_score !== undefined ? c.exam_score : '';
   document.getElementById('hustEditLetter').value = c.letter_grade || '';

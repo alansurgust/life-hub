@@ -1,3 +1,31 @@
+# THÔNG TIN PHIÊN BẢN 3.1.0 (Life Hub OS)
+**Mã phiên bản (SemVer):** `v3.1.0`  
+**Cấp độ thay đổi:** `MINOR` — Tinh giản & Hoàn thiện Giao diện Apple Minimalism 50 hạng mục (`#1`–`#50`) trên nền v3.0.0  
+**Thời gian tạo:** 2026-12-20 10:20:00  
+**Tiêu đề:** Life Hub OS v3.1.0: Chuẩn hóa CSS Tokens & Dark Contrast, Shell/Overview/AI Drawer tinh gọn, Finance/Calendar/Health/Routes/HUST/SpeakUp/Journal Minimalism & Print Stylesheet
+
+---
+
+## 🎨 Chi tiết 50 hạng mục nâng cấp Minimalism (`v3.1.0` — `#1`–`#50`)
+
+### 1. CSS Design System, Tokens, Typography & Print (`#1`–`#10`) — `static/css/style.css`, `static/index.html`
+- **Dọn dẹp CSS & Tokens (`#1`–`#4`):** Xóa các selector chết pre-v2.106.0 (`.sidebar-wave-svg`, `.bui-cal-tray`, `.bui-cal-cell*`, `.card-vintage`, `--vintage-*`, `.ripple-wave`), thay `vintage` Tailwind config bằng token ngữ nghĩa (`canvas`, `surface`, `muted`, `ink`, `ink-muted`, `sage`, `hairline`), đồng bộ `warm-dark` + `dark` ngay `<head>` boot script, nâng Dark `--soft-text-subtle: #8A928C` đạt tương phản WCAG và route `.bui-contrib-tooltip`/`.sc-toast-*-dot` qua biến ngữ nghĩa.
+- **Typography, Controls, Motion & Print (`#5`–`#10`):** Đặt sàn chữ `--text-micro: 11px` (nâng toàn bộ `text-[8px]`/`text-[9px]`/`text-[10px]` -> `text-[11px]`), loại bỏ Google Fonts CDN preload để khởi động offline hoàn toàn, làm dịu heatmap 53 tuần `.bui-contrib-grid` bằng `color-mix()` + vòng focus inset, chuẩn hóa `--control-h: 32px` & viền hairline `0.5px`, hạ `.custom-dropdown-menu` `z-index` xuống `1080`, gom đường cong chuyển động về `cubic-bezier(0.32, 0.72, 0, 1)`, hoàn thiện `prefers-reduced-motion` (`transform: none`) và thêm `@media print`.
+
+### 2. Shell, Overview Bento, Offline Sync, Spotlight & AI Drawer (`#11`–`#20`) — `static/index.html`, `shadcn_ui.js`, `overview_bootstrap.js`, `ai_chat_drawer.js`, `offline_sync.js`, `realtime_sync.js`, `sw.js`
+- **Shell, Overview & Offline PWA (`#11`–`#17`):** Đồng nhất 4 card Overview & `#dashQuickTodoTitle` về `.apple-card`/`border-black/[0.06]`, bỏ filler caption dư thừa trên Pulse tiles, ẩn `#dashHeroQuote` trên màn hẹp, xóa `#sidebarDashBadge`/`#sidebarTodosBadge`, chuyển `#offlineQueueBadge` thành nút bấm kích hoạt `flushOfflineQueue()`, địa phương hóa `#swUpdateBanner` (`Update ready` / `Reload`) kèm `applySwUpdate()` (`SKIP_WAITING`), và sửa `clearOverviewSkeletons(ok)` fallback về `'—'` khi lỗi fetch.
+- **Mobile Sheet, Modals, Spotlight & AI Drawer (`#16`–`#20`):** Bổ sung highlight `aria-[selected=true]` + hiệu ứng đóng/mở mượt cho `#mobileMoreNavSheet`, thay emoji `🌙` bằng Lucide `moon`, đồng bộ input `#pinLockOverlay`/`#calendarEventModal`/`#hustCourseModal`, rút gọn Spotlight `.sc-cmd-footer` (ẩn trên mobile) và chỉ hiện Quick Actions + tab gần đây khi chưa gõ tìm kiếm; thay `🗣️` trong AI Drawer bằng Lucide `mic`, chuyển chọn Persona trong `#aiMemoryPanel` sang `.apple-segmented` và thu gọn `#aiTokenBudgetInput` sau nút `"Edit limit"` (`#aiTokenBudgetEditBtn`).
+
+### 3. Finance, Budgets, Debts, Subscriptions & XCalendar (`#21`–`#30`) — `static/js/app.js`, `static/js/calendar_budgets.js`, `static/js/life_hub.js`
+- **Finance, Debts & Subscriptions (`#21`–`#27`):** Ẩn `#financeAccountsGoalsHost` khi trống, gom Export CSV/Report cạnh `+ Add Tx`, bỏ chữ lặp `Savings rate` & subtitle `"Tap to inspect"`, giới hạn `#categoryLegendList` top 5 kèm `"Show all"`, thêm `.skeleton-shimmer` cho Cashflow, nâng cấp `#txInspectorModal` với `.apple-inset-row` & thumbnail biên lai, thêm 3-way `.apple-segmented` `#transTypeSegBar` + `#transNote`, gom nhóm nút Subscriptions + `<details>` lịch sử gia hạn + menu `•••`, và gộp các khoản nợ đã tất toán vào `"Settled (N)"` + căn thẳng cột lưới Budgets.
+- **XCalendar (`#28`–`#30`):** Chuẩn hóa nút `#xcalTodayCookieBtn` (`Today`), bỏ mũi tên `‹ ›` trùng trên Schedule sticky header, làm phẳng `#calEventPopover` với icon Lucide, đưa chuyển chế độ xem mobile lên `.xcal-topbar` và ẩn `.xcal-bottom-dock`, làm dịu chip ngày lễ & `.xcal-now-line`, thêm `.material-chrome` cho `#xcalSearchResults` và nút gạt `#calEvAllDay` trong `#calendarEventModal`.
+
+### 4. Planner, Health, Routes, HUST, SpeakUp, Journal & System Health (`#31`–`#50`) — `health_sync.js`, `location_tracker.js`, `life_hub.js`, `hust_academic.js`, `english_tracker.js`, `system_health.js`
+- **Planner, Health & Routes (`#31`–`#39`):** Xóa bộ đếm `_focusTimerState` trùng lặp để dùng chung `lifeState.pomo*`, ẩn badge subtask khi = 0, bỏ `#plannerHabitsKpis` thừa & emoji ưu tiên; chuyển `D/W/M/Y/Schedule` vào ngăn mở rộng `[data-health-detail]`, chỉ hiện `[id^="healthDoc"]` & `#healthV3Host` khi có dữ liệu/bất thường, thu gọn Quick Log sau nút `+ Log` và làm phẳng `Workout Calendar`; bỏ `normalizeRoutesHeadings()` FOUC patch, chuyển nhãn Routes sang tiếng Anh trực tiếp và làm phẳng `#commuteStatsRow`.
+- **HUST, SpeakUp, Journal & System Health (`#41`–`#50`):** Ưu tiên `qt_weight`/`ck_weight` kèm `#hustWeightPresetBar` (`30/70`, `40/60`, `50/50`), sửa `colspan="10"` cho `#hustModulesTableBody`, bỏ SVG `.uiverse-cbx` & emoji thừa; thay toàn bộ emoji JS SpeakUp bằng Lucide, gộp ôn tập SM-2 vào tab `Flashcards` (`Due (SM-2)`), dịu hiệu ứng nút ghi âm & thanh điểm 4 cột; bỏ footer nút lưu cồng kềnh ở Journal để dùng auto-save + `#journalSaveStatus` & mood text thuần; làm phẳng 6 hàng `#systemHealthPanel` trong `.apple-inset-group` và làm mờ mục `Δ 0` khi preview backup.
+
+---
+
 # THÔNG TIN PHIÊN BẢN 3.0.0 (Life Hub OS)
 **Mã phiên bản (SemVer):** `v3.0.0`  
 **Cấp độ thay đổi:** `MAJOR` — Đại tu Hệ thống 50 hạng mục (#1–#50: Versioned Migrations, Circuit Breaker, Offline PWA, Modular Routers, SM-2, Health Connect & CI/E2E)  

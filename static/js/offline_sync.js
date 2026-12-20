@@ -42,9 +42,11 @@
     const badge = document.getElementById('offlineQueueBadge');
     if (badge) {
       if (cnt > 0) {
-        badge.textContent = `${cnt} pending`;
+        badge.textContent = _flushing ? 'Syncing…' : `${cnt} pending`;
+        badge.disabled = _flushing;
         badge.classList.remove('hidden');
       } else {
+        badge.disabled = false;
         badge.classList.add('hidden');
       }
     }
@@ -76,6 +78,7 @@
   async function flushOfflineQueue() {
     if (_flushing || (typeof navigator !== 'undefined' && navigator.onLine === false)) return 0;
     _flushing = true;
+    await _syncOfflineBadge();
     let flushed = 0;
     try {
       const db = await _openDb();
@@ -121,6 +124,7 @@
       // Ignore IndexedDB unavailable
     } finally {
       _flushing = false;
+      await _syncOfflineBadge();
     }
     return flushed;
   }
@@ -151,9 +155,43 @@
 
   function _showSwUpdateBanner() {
     const banner = document.getElementById('swUpdateBanner');
-    if (banner) {
-      banner.classList.remove('hidden');
-    }
+    if (!banner) return;
+    banner.classList.remove('hidden');
+    requestAnimationFrame(() => {
+      banner.classList.remove('opacity-0', 'translate-y-2');
+      banner.classList.add('opacity-100', 'translate-y-0');
+    });
+  }
+
+  function _hideSwUpdateBanner() {
+    const banner = document.getElementById('swUpdateBanner');
+    if (!banner) return;
+    banner.classList.add('opacity-0', 'translate-y-2');
+    banner.classList.remove('opacity-100', 'translate-y-0');
+    setTimeout(() => {
+      if (banner.classList.contains('opacity-0')) banner.classList.add('hidden');
+    }, 200);
+  }
+
+  async function applySwUpdate() {
+    let reloaded = false;
+    const doReload = () => {
+      if (reloaded) return;
+      reloaded = true;
+      window.location.reload();
+    };
+    try {
+      if (typeof navigator !== 'undefined' && 'serviceWorker' in navigator) {
+        const reg = await navigator.serviceWorker.getRegistration();
+        if (reg && reg.waiting) {
+          navigator.serviceWorker.addEventListener('controllerchange', doReload, { once: true });
+          reg.waiting.postMessage({ type: 'SKIP_WAITING' });
+          setTimeout(doReload, 600);
+          return;
+        }
+      }
+    } catch (_) {}
+    doReload();
   }
 
   function _initSwLifecycle() {
@@ -163,6 +201,21 @@
         _showSwUpdateBanner();
       }
     });
+    navigator.serviceWorker.getRegistration().then((reg) => {
+      if (!reg) return;
+      if (reg.waiting && navigator.serviceWorker.controller) {
+        _showSwUpdateBanner();
+      }
+      reg.addEventListener('updatefound', () => {
+        const worker = reg.installing;
+        if (!worker) return;
+        worker.addEventListener('statechange', () => {
+          if (worker.state === 'installed' && navigator.serviceWorker.controller) {
+            _showSwUpdateBanner();
+          }
+        });
+      });
+    }).catch(() => {});
   }
 
   window.enqueueOfflineRequest = enqueueOfflineRequest;
@@ -170,6 +223,8 @@
   window.getOfflineQueueCount = getOfflineQueueCount;
   window.offlineAwareFetch = offlineAwareFetch;
   window.showSwUpdateBanner = _showSwUpdateBanner;
+  window.hideSwUpdateBanner = _hideSwUpdateBanner;
+  window.applySwUpdate = applySwUpdate;
 
   if (typeof window !== 'undefined') {
     window.addEventListener('online', () => {

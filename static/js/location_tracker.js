@@ -80,28 +80,6 @@
     return `<div class="py-5 text-center text-xs text-[#9BA59D]">${escapeHtml(text)}</div>`;
   }
 
-  function normalizeRoutesHeadings() {
-    const sec = document.getElementById('section-routes');
-    if (!sec || sec.dataset.routesCalmInit === '1') return;
-    sec.dataset.routesCalmInit = '1';
-    const headingMap = {
-      'Hôm nay': 'Today',
-      'Tháng này': 'This Month',
-      'Điểm dừng': 'Stops',
-      'Lộ trình': 'Route Map',
-      'Xóa': 'Clear Day',
-      '14 ngày gần nhất': 'Last 14 Days',
-      'Địa điểm lưu': 'Saved Places',
-      'Thời gian (7 ngày)': 'Time by Place (7d)',
-      'Xe buýt & Đi bộ': 'Bus & Walk Commute',
-    };
-    sec.querySelectorAll('h3, span, button').forEach((el) => {
-      if (el.children.length > 0) return;
-      const t = el.textContent.trim();
-      if (headingMap[t]) el.textContent = headingMap[t];
-    });
-  }
-
   async function renderRouteMap(data) {
     const container = document.getElementById('routesMapContainer');
     if (!container) return;
@@ -139,7 +117,7 @@
             if (!Number.isFinite(hLat) || !Number.isFinite(hLon)) return;
             const cnt = Number(h.count || 0);
             const avgVel = Number(h.vel_kmh ?? h.avg_vel_kmh ?? 0).toFixed(1);
-            const road = escapeHtml(h.road_name || 'Chưa rõ tên đường');
+            const road = escapeHtml(h.road_name || 'Unknown road');
             const radius = Math.min(18, Math.max(8, 6 + cnt * 2));
             L.circleMarker([hLat, hLon], {
               radius,
@@ -306,7 +284,6 @@
   }
 
   window.loadRoutesDay = async function (dateStr) {
-    normalizeRoutesHeadings();
     const input = document.getElementById('routesDateInput');
     const targetDate = (dateStr || (input && input.value) || currentRouteDate || getTodayIsoVN()).slice(0, 10);
     currentRouteDate = targetDate;
@@ -466,17 +443,26 @@
   function renderSavedPlaces(places) {
     const el = document.getElementById('routesSavedPlacesList');
     if (!el) return;
-    const headerBar = `
-      <div class="flex items-center justify-between gap-2 pb-2">
-        <span class="text-[11px] font-semibold text-[#6F7C6B]">Saved anchors (${places.length})</span>
-        <button type="button" id="routesExportOtrcBtn" onclick="window.downloadOwntracksConfig && window.downloadOwntracksConfig()" class="px-2.5 py-1 rounded-lg bg-[#F4F3EF] hover:bg-[#EAE8E2] text-[#352116] text-[10px] font-semibold cursor-pointer">Export .otrc</button>
-      </div>
-    `;
+    // Place Export .otrc cleanly beside the "Saved Places" card heading
+    const headingEl = el.previousElementSibling;
+    if (headingEl && !document.getElementById('routesExportOtrcBtn')) {
+      const headerWrap = document.createElement('div');
+      headerWrap.className = 'flex items-center justify-between gap-2';
+      headingEl.parentElement.insertBefore(headerWrap, headingEl);
+      headerWrap.appendChild(headingEl);
+      const exportBtn = document.createElement('button');
+      exportBtn.type = 'button';
+      exportBtn.id = 'routesExportOtrcBtn';
+      exportBtn.setAttribute('onclick', 'window.downloadOwntracksConfig && window.downloadOwntracksConfig()');
+      exportBtn.className = 'text-[11px] font-semibold text-[#6F7C6B] hover:text-[#352116] hover:underline cursor-pointer shrink-0';
+      exportBtn.textContent = 'Export .otrc';
+      headerWrap.appendChild(exportBtn);
+    }
     if (!places.length) {
-      el.innerHTML = headerBar + renderRoutesEmpty('No saved places yet.');
+      el.innerHTML = renderRoutesEmpty('No saved places yet.');
       return;
     }
-    el.innerHTML = `${headerBar}<div class="apple-inset-group divide-y divide-[#BABDB2]/40">${places
+    el.innerHTML = `<div class="apple-inset-group divide-y divide-[#BABDB2]/40">${places
       .map((p) => `
         <details class="apple-inset-row group py-2 px-1">
           <summary class="flex items-center justify-between gap-2 cursor-pointer list-none select-none">
@@ -538,11 +524,11 @@
 
   window.editSavedPlaceRadius = async function (name, lat, lon, curRad) {
     const formRes = await window.openFormModal({
-      title: `Bán kính địa điểm — ${name}`,
-      subtitle: 'Nhập bán kính mới (30 – 5000 mét).',
-      submitText: 'Cập nhật',
+      title: `Place Radius — ${name}`,
+      subtitle: 'Enter a new radius (30 – 5000 meters).',
+      submitText: 'Update',
       fields: [
-        { name: 'radius', label: 'Bán kính (m)', type: 'number', inputmode: 'numeric', min: 30, max: 5000, value: String(curRad || 150), required: true }
+        { name: 'radius', label: 'Radius (m)', type: 'number', inputmode: 'numeric', min: 30, max: 5000, value: String(curRad || 150), required: true }
       ]
     });
     if (!formRes) return;
@@ -566,10 +552,10 @@
 
   window.deleteSavedPlace = async function (id, name) {
     const ok = await window.openConfirmDialog({
-      title: 'Xóa địa điểm',
-      message: `Xóa địa điểm "${name}"?`,
-      confirmText: 'Xóa',
-      cancelText: 'Hủy',
+      title: 'Delete Place',
+      message: `Delete saved place "${name}"?`,
+      confirmText: 'Delete',
+      cancelText: 'Cancel',
       danger: true
     });
     if (!ok) return;
@@ -601,7 +587,7 @@
     try {
       await navigator.clipboard.writeText(inp.value);
       if (btn) {
-        btn.textContent = 'Đã copy!';
+        btn.textContent = 'Copied!';
         setTimeout(() => { btn.textContent = 'Copy URL'; }, 1800);
       }
     } catch (_) {
@@ -611,29 +597,29 @@
   };
 
   window.resolveStopAddress = async function (btn, lat, lon) {
-    if (btn) btn.textContent = 'Đang tra...';
+    if (btn) btn.textContent = 'Looking up...';
     try {
       const res = await fetch(`/api/location/reverse?lat=${encodeURIComponent(lat)}&lon=${encodeURIComponent(lon)}`);
       if (!res.ok) return;
       const data = await res.json();
       const addr = data.address || `${lat.toFixed(4)}, ${lon.toFixed(4)}`;
       if (btn && btn.parentElement && btn.parentElement.previousElementSibling) {
-        const titleEl = btn.parentElement.previousElementSibling.querySelector('.font-bold');
+        const titleEl = btn.parentElement.previousElementSibling.querySelector('.font-semibold, .font-bold');
         if (titleEl) titleEl.textContent = addr;
         btn.remove();
       }
     } catch (e) {
-      if (btn) btn.textContent = 'Tra địa chỉ';
+      if (btn) btn.textContent = 'Look up';
     }
   };
 
   window.savePlacePrompt = async function (lat, lon) {
     const formRes = await window.openFormModal({
-      title: 'Đặt tên địa điểm',
-      submitText: 'Lưu địa điểm',
+      title: 'Save Place',
+      submitText: 'Save',
       fields: [
-        { name: 'name', label: 'Tên địa điểm', placeholder: 'vd: Nhà, Quán cafe, Phòng gym', required: true },
-        { name: 'radius', label: 'Bán kính nhận diện (m)', type: 'number', inputmode: 'numeric', min: 30, max: 5000, value: '150' }
+        { name: 'name', label: 'Place name', placeholder: 'e.g. Home, Cafe, Gym', required: true },
+        { name: 'radius', label: 'Detection radius (m)', type: 'number', inputmode: 'numeric', min: 30, max: 5000, value: '150' }
       ]
     });
     if (!formRes || !formRes.name.trim()) return;
@@ -655,10 +641,10 @@
   window.deleteRoutesDay = async function () {
     const d = currentRouteDate || getTodayIsoVN();
     const ok = await window.openConfirmDialog({
-      title: 'Xóa dữ liệu GPS',
-      message: `Xóa toàn bộ điểm GPS của ngày ${d}?`,
-      confirmText: 'Xóa',
-      cancelText: 'Hủy',
+      title: 'Clear GPS Data',
+      message: `Delete all GPS points for ${d}?`,
+      confirmText: 'Clear',
+      cancelText: 'Cancel',
       danger: true
     });
     if (!ok) return;
@@ -704,13 +690,14 @@
       const h2home = st.hust_to_home || {};
       const avgWalkM = h2home.avg_walk_m || h2h.avg_walk_m || 0;
       const avgWalkMin = h2home.avg_walk_min || h2h.avg_walk_min || 0;
+      statsEl.className = 'grid grid-cols-2 sm:grid-cols-4 rounded-xl bg-[#F4F3EF] divide-y sm:divide-y-0 sm:divide-x divide-[#BABDB2]/40 text-xs overflow-hidden';
       statsEl.innerHTML = [
         { k: 'Trips', v: `${st.total_completed || 0}` },
         { k: 'Avg Home → HUST', v: h2h.count ? `${h2h.avg_total_min}m` : '--' },
         { k: 'Avg HUST → Home', v: h2home.count ? `${h2home.avg_total_min}m` : '--' },
         { k: 'Avg Walk', v: avgWalkM ? `${avgWalkM}m (${avgWalkMin}m)` : '--' },
       ]
-        .map((c) => `<div class="p-2.5 rounded-xl bg-[#F2E4DC]/40 border border-[#BABDB2]/50"><div class="text-[11px] text-[#6F7C6B]">${c.k}</div><div class="text-sm font-bold text-[#352116] tabular-nums">${escapeHtml(c.v)}</div></div>`)
+        .map((c) => `<div class="px-3 py-2.5"><div class="text-[11px] text-[#6F7C6B]">${c.k}</div><div class="text-sm font-bold text-[#352116] tabular-nums mt-0.5">${escapeHtml(c.v)}</div></div>`)
         .join('');
 
       const items = Array.isArray(hi.items) ? hi.items : [];
@@ -736,7 +723,6 @@
   };
 
   window.initRoutesTab = function () {
-    normalizeRoutesHeadings();
     if (!currentRouteDate) currentRouteDate = getTodayIsoVN();
     if (!routesInitialized) {
       routesInitialized = true;

@@ -187,7 +187,7 @@ function initRealtimeSync() {
     realtimeWs = new WebSocket(wsUrl);
 
     realtimeWs.onopen = () => {
-      console.log('⚡ [Realtime Sync] Connected to:', wsUrl);
+      console.debug('[Realtime Sync] Connected to:', wsUrl);
       wsReconnectDelay = 1500;
       updateSyncStatusUI('synced');
     };
@@ -198,7 +198,7 @@ function initRealtimeSync() {
         if (msg.event === 'data_changed') {
           if (msg.changes_count !== undefined && msg.changes_count === 0) return;
           if (!_shouldReloadForSyncMsg(msg)) return;
-          console.log('⚡ [Realtime Sync] Event received:', msg);
+          console.debug('[Realtime Sync] Event received:', msg);
           const isLocal = isLocalEnvironment();
           if (isLocal) {
             if (msg.source === 'import_sync' || msg.source === 'gist_restore') return;
@@ -245,7 +245,7 @@ async function pullFromCloudSilently() {
       if (badge && data.last_synced) badge.textContent = `Synced: ${data.last_synced}`;
       if (data.changes_count > 0) {
         _scheduleDebouncedTabReload();
-        console.log('⚡ [Realtime Sync] Desktop pulled new changes from cloud:', data.changes_count);
+        console.debug('[Realtime Sync] Desktop pulled new changes from cloud:', data.changes_count);
       }
     }
   } catch (err) {
