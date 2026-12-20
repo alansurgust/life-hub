@@ -873,7 +873,11 @@
       console.error('generateDoctorReview error:', e);
       if (typeof showToast === 'function') showToast('Could not generate doctor review', 'error');
     } finally {
-      if (btn) { btn.disabled = false; btn.textContent = 'Generate Review'; }
+      if (btn) {
+        btn.disabled = false;
+        btn.innerHTML = '<i data-lucide="stethoscope" class="w-4 h-4"></i><span>AI Review</span>';
+        if (window.lucide) lucide.createIcons({ root: btn });
+      }
     }
   };
 
@@ -1127,7 +1131,7 @@
     if (menuEl && selEl) {
       menuEl.innerHTML = Array.from(selEl.options || []).map((o) => {
         const active = o.value === selEl.value;
-        return `<button type="button" onclick="selectHealthDropdownDate('${o.value}')" class="w-full text-left px-2.5 py-1.5 rounded-xl font-bold transition cursor-pointer ${active ? 'bg-[#3E5247] text-[#FFF9F6]' : 'text-[#352116] hover:bg-[#F2E4DC]'}">${escapeHtmlStr(o.textContent)}</button>`;
+        return `<button type="button" onclick="selectHealthDropdownDate('${escapeHtmlStr(o.value)}')" class="w-full text-left px-2.5 py-1.5 rounded-xl font-bold transition cursor-pointer ${active ? 'bg-[#3E5247] text-[#FFF9F6]' : 'text-[#352116] dark:text-[#F4F3EF] hover:bg-[#F2E4DC] dark:hover:bg-white/10'}">${escapeHtmlStr(o.textContent)}</button>`;
       }).join('');
     }
   }
@@ -1240,13 +1244,13 @@
           ? `<span class="inline-flex items-center px-2 py-0.5 rounded-full text-[11px] font-bold bg-[#EEF1ED] text-[#3E5247]">${scVal}</span>`
           : '<span class="text-[#9BA59D]">--</span>';
         return `
-          <tr class="hover:bg-[#F2E4DC]/50 cursor-pointer transition-colors" onclick="const sel=document.getElementById('dashHealthDateSelect'); if(sel){sel.value='${h.date}'; renderSelectedHealthDay();}">
-            <td class="py-2.5 pr-3 font-semibold text-[#111312] whitespace-nowrap">${h.date || '--'}</td>
+          <tr class="hover:bg-[#F2E4DC]/50 dark:hover:bg-white/5 cursor-pointer transition-colors" onclick="const sel=document.getElementById('dashHealthDateSelect'); if(sel){sel.value='${escapeHtmlStr(h.date)}'; renderSelectedHealthDay();}">
+            <td class="py-2.5 pr-3 font-semibold text-[#111312] dark:text-[#F4F3EF] whitespace-nowrap">${escapeHtmlStr(h.date || '--')}</td>
             <td class="py-2.5 pr-3">${scHtml}</td>
-            <td class="py-2.5 pr-3 text-[#352116]">${s}</td>
-            <td class="py-2.5 pr-3 text-[#352116]" title="${win}">${sl}</td>
-            <td class="py-2.5 pr-3 text-[#352116]" title="${hrRange}">${hrTxt}</td>
-            <td class="py-2.5 text-right text-[#6F7C6B]">${calTxt}</td>
+            <td class="py-2.5 pr-3 text-[#352116] dark:text-[#E7E5E0]">${s}</td>
+            <td class="py-2.5 pr-3 text-[#352116] dark:text-[#E7E5E0]" title="${escapeHtmlStr(win)}">${sl}</td>
+            <td class="py-2.5 pr-3 text-[#352116] dark:text-[#E7E5E0]" title="${escapeHtmlStr(hrRange)}">${hrTxt}</td>
+            <td class="py-2.5 text-right text-[#6F7C6B] dark:text-[#A3ACA2]">${calTxt}</td>
           </tr>
         `;
       })
@@ -1258,14 +1262,14 @@
     renderHealthHistoryTable();
   };
 
-  window.loadHealthSummary = async function () {
+  window.loadHealthSummary = async function (forceSeriesReload = false) {
     const stepsEl = document.getElementById('dashHealthSteps');
     if (!stepsEl) return;
 
     const selEl = document.getElementById('dashHealthDateSelect');
     const retryHost = document.getElementById('healthErrorRetryBanner');
     if (retryHost) retryHost.remove();
-    const kpiIds = ['dashHealthSteps', 'dashHealthSleep', 'dashHealthHr', 'dashHealthCalories'];
+    const kpiIds = ['dashHealthSteps', 'dashHealthSleep', 'dashHealthHr', 'dashHealthKcal'];
     if (!_healthHistory.length) {
       kpiIds.forEach((id) => {
         const el = document.getElementById(id);
@@ -1283,8 +1287,10 @@
 
       _healthHistory = Array.isArray(data.history) ? data.history : [];
       _allDaysLite = Array.isArray(data.all_days_lite) ? data.all_days_lite : _healthHistory;
-      _allDaysSeriesLoaded = false;
-      _allDaysSeriesPromise = null;
+      if (forceSeriesReload) {
+        _allDaysSeriesLoaded = false;
+        _allDaysSeriesPromise = null;
+      }
       _analytics = data.analytics || null;
       _todayDate = data.today_date || '';
       _caloriesGoal = Number(data.calories_goal || 700);
@@ -1514,13 +1520,13 @@
       const isSelected = _workoutsSelectedDate === dateKey;
       const isToday = todayKey === dateKey;
 
-      let cellClass = 'bg-[#F4F3EF] border-transparent text-[#111312] hover:bg-[#EAE8E2] font-semibold';
+      let cellClass = 'bg-[#F4F3EF] dark:bg-white/5 border-transparent text-[#111312] dark:text-[#E7E5E0] hover:bg-[#EAE8E2] dark:hover:bg-white/10 font-semibold';
       if (count >= 2) {
         cellClass = 'bg-[#2E7A80] border-[#246267] text-white font-extrabold hover:opacity-95';
       } else if (count === 1) {
         cellClass = 'bg-[#526F5D] border-[#425B4C] text-white font-bold hover:opacity-95';
       } else if (isToday) {
-        cellClass = 'bg-[#D8EBE4] border-[#526F5D] text-[#111312] font-extrabold';
+        cellClass = 'bg-[#D8EBE4] dark:bg-[#2A4239] border-[#526F5D] text-[#111312] dark:text-[#E7E5E0] font-extrabold';
       }
 
       if (isSelected) {
@@ -1572,8 +1578,8 @@
       const icon = sportIconName(w.sport_type);
       const cls = active
         ? 'bg-[#3E5247] text-[#FFF9F6] border-[#3E5247] shadow-xs'
-        : 'bg-[#FFF9F6] text-[#352116] border-[#BABDB2]/70 hover:bg-[#FFF0E9]';
-      const subCls = active ? 'text-[#DCE5DF]' : 'text-[#6F7C6B]';
+        : 'bg-[#FFF9F6] dark:bg-white/5 text-[#352116] dark:text-[#F4F3EF] border-[#BABDB2]/70 dark:border-white/10 hover:bg-[#FFF0E9] dark:hover:bg-white/10';
+      const subCls = active ? 'text-[#DCE5DF]' : 'text-[#6F7C6B] dark:text-[#A3ACA2]';
       const subParts = [w.start_time || '--', w.duration_label || '0m'];
       if (Number(w.distance_km || 0) > 0) subParts.push(`${Number(w.distance_km).toFixed(2)} km`);
       if (Number(w.calories || 0) > 0) subParts.push(`${Math.round(Number(w.calories))} kcal`);
@@ -1747,6 +1753,46 @@
     if (hr.length) renderWorkoutAreaChart('workoutChartHr', labels, hr, wt ? wt.catRose : '#9B536D', wt && wt.isDark ? 'rgba(201,126,153,0.16)' : 'rgba(155,83,109,0.12)', 'bpm');
   }
 
+  let _pendingWorkoutStreams = null;
+  let _pendingWorkoutMap = null;
+
+  function _mountPendingWorkoutStreams() {
+    if (_workoutDetailTab !== 'streams') return;
+    if (_pendingWorkoutStreams && _pendingWorkoutStreams.sid === String(_workoutsSelectedId || '')) {
+      const { data, sid } = _pendingWorkoutStreams;
+      _pendingWorkoutStreams = null;
+      renderWorkoutStreamsCharts(data, sid);
+    }
+    if (_pendingWorkoutMap && _pendingWorkoutMap.sid === String(_workoutsSelectedId || '')) {
+      const { sid, pts, startLl } = _pendingWorkoutMap;
+      _pendingWorkoutMap = null;
+      ensureWorkoutLeaflet().then((L) => {
+        if (String(_workoutsSelectedId || '') !== sid || _workoutDetailTab !== 'streams') return;
+        const mapEl = document.getElementById('healthWorkoutRouteMap');
+        if (!mapEl || !L) return;
+        if (_workoutLeafletMap) {
+          try { _workoutLeafletMap.remove(); } catch (_) {}
+          _workoutLeafletMap = null;
+        }
+        const center = pts.length ? pts[0] : [Number(startLl[0]), Number(startLl[1])];
+        const map = L.map(mapEl, { zoomControl: true, attributionControl: false }).setView(center, 15);
+        _workoutLeafletMap = map;
+        L.tileLayer('https://{s}.tile.openstreetmap.org/{z}/{x}/{y}.png', { maxZoom: 19 }).addTo(map);
+        if (pts.length > 1) {
+          const line = L.polyline(pts, { color: '#526F5D', weight: 4, opacity: 0.92 }).addTo(map);
+          L.circleMarker(pts[0], { radius: 5, color: '#2D6A4F', fillColor: '#2D6A4F', fillOpacity: 1 }).addTo(map);
+          L.circleMarker(pts[pts.length - 1], { radius: 5, color: '#C25E3A', fillColor: '#C25E3A', fillOpacity: 1 }).addTo(map);
+          map.fitBounds(line.getBounds(), { padding: [18, 18] });
+        } else if (startLl) {
+          L.circleMarker([Number(startLl[0]), Number(startLl[1])], { radius: 6, color: '#526F5D', fillColor: '#526F5D', fillOpacity: 1 }).addTo(map);
+        }
+        setTimeout(() => { try { map.invalidateSize(); } catch (_) {} }, 120);
+      }).catch((err) => {
+        console.debug('Workout Leaflet map skipped:', err);
+      });
+    }
+  }
+
   window.setWorkoutDetailTab = function (tab) {
     _workoutDetailTab = ['overview', 'splits', 'streams'].includes(tab) ? tab : 'overview';
     const panel = document.getElementById('healthWorkoutDetailPanel');
@@ -1755,7 +1801,9 @@
       const active = btn.getAttribute('data-workout-tab') === _workoutDetailTab;
       btn.classList.toggle('is-active', active);
       btn.classList.toggle('bg-[#FFF9F6]', active);
+      btn.classList.toggle('dark:bg-white/10', active);
       btn.classList.toggle('text-[#352116]', active);
+      btn.classList.toggle('dark:text-[#F4F3EF]', active);
       btn.classList.toggle('shadow-2xs', active);
       btn.classList.toggle('text-[#6F7C6B]', !active);
     });
@@ -1763,6 +1811,7 @@
       pane.classList.toggle('hidden', pane.getAttribute('data-workout-pane') !== _workoutDetailTab);
     });
     if (_workoutDetailTab === 'streams') {
+      _mountPendingWorkoutStreams();
       _workoutCharts.forEach((ch) => { try { ch.resize(); } catch (_) {} });
       if (_workoutLeafletMap) setTimeout(() => { try { _workoutLeafletMap.invalidateSize(); } catch (_) {} }, 60);
     }
@@ -1795,10 +1844,10 @@
     const hasMap = Boolean(mfTrack.length >= 2 || poly || startLl);
 
     const metricCard = (lbl, val, sub) => `
-      <div class="rounded-xl border border-[#BABDB2]/50 bg-[#FFF0E9]/30 p-3">
-        <div class="text-[10px] font-semibold text-[#6F7C6B]">${escapeHtmlStr(lbl)}</div>
-        <div class="text-base font-semibold text-[#352116] tabular-nums mt-0.5">${escapeHtmlStr(val)}</div>
-        ${sub ? `<div class="text-[10px] text-[#6F7C6B] mt-0.5 tabular-nums">${escapeHtmlStr(sub)}</div>` : ''}
+      <div class="rounded-xl border border-[#BABDB2]/50 dark:border-white/10 bg-[#FFF0E9]/30 dark:bg-white/5 p-3">
+        <div class="text-[10px] font-semibold text-[#6F7C6B] dark:text-[#A3ACA2]">${escapeHtmlStr(lbl)}</div>
+        <div class="text-base font-semibold text-[#352116] dark:text-[#F4F3EF] tabular-nums mt-0.5">${escapeHtmlStr(val)}</div>
+        ${sub ? `<div class="text-[10px] text-[#6F7C6B] dark:text-[#A3ACA2] mt-0.5 tabular-nums">${escapeHtmlStr(sub)}</div>` : ''}
       </div>
     `;
 
@@ -1962,16 +2011,21 @@
     window.setWorkoutDetailTab(_workoutDetailTab);
     if (window.lucide) lucide.createIcons({ root: panel });
 
+    _pendingWorkoutStreams = null;
+    _pendingWorkoutMap = null;
+
     if (isStravaStreamEligible) {
       if (_workoutStreamsCache[sid]) {
-        renderWorkoutStreamsCharts(_workoutStreamsCache[sid], sid);
+        if (_workoutDetailTab === 'streams') renderWorkoutStreamsCharts(_workoutStreamsCache[sid], sid);
+        else _pendingWorkoutStreams = { sid, data: _workoutStreamsCache[sid] };
       } else {
         fetch(`/api/health/workouts/${encodeURIComponent(sid)}/streams`)
           .then((r) => (r.ok ? r.json() : null))
           .then((st) => {
-            if (st) {
+            if (st && String(_workoutsSelectedId || '') === sid) {
               _workoutStreamsCache[sid] = st;
-              renderWorkoutStreamsCharts(st, sid);
+              if (_workoutDetailTab === 'streams') renderWorkoutStreamsCharts(st, sid);
+              else _pendingWorkoutStreams = { sid, data: st };
             }
           })
           .catch(() => {});
@@ -1980,25 +2034,8 @@
 
     if (hasMap) {
       const pts = mfTrack.length >= 2 ? mfTrack : (poly ? decodeGooglePolyline(poly) : []);
-      ensureWorkoutLeaflet().then((L) => {
-        const mapEl = document.getElementById('healthWorkoutRouteMap');
-        if (!mapEl || !L) return;
-        const center = pts.length ? pts[0] : [Number(startLl[0]), Number(startLl[1])];
-        const map = L.map(mapEl, { zoomControl: true, attributionControl: false }).setView(center, 15);
-        _workoutLeafletMap = map;
-        L.tileLayer('https://{s}.tile.openstreetmap.org/{z}/{x}/{y}.png', { maxZoom: 19 }).addTo(map);
-        if (pts.length > 1) {
-          const line = L.polyline(pts, { color: '#526F5D', weight: 4, opacity: 0.92 }).addTo(map);
-          L.circleMarker(pts[0], { radius: 5, color: '#2D6A4F', fillColor: '#2D6A4F', fillOpacity: 1 }).addTo(map);
-          L.circleMarker(pts[pts.length - 1], { radius: 5, color: '#C25E3A', fillColor: '#C25E3A', fillOpacity: 1 }).addTo(map);
-          map.fitBounds(line.getBounds(), { padding: [18, 18] });
-        } else if (startLl) {
-          L.circleMarker([Number(startLl[0]), Number(startLl[1])], { radius: 6, color: '#526F5D', fillColor: '#526F5D', fillOpacity: 1 }).addTo(map);
-        }
-        setTimeout(() => { try { map.invalidateSize(); } catch (_) {} }, 120);
-      }).catch((err) => {
-        console.debug('Workout Leaflet map skipped:', err);
-      });
+      _pendingWorkoutMap = { sid, pts, startLl };
+      if (_workoutDetailTab === 'streams') _mountPendingWorkoutStreams();
     }
   }
 
@@ -2134,25 +2171,25 @@
       toggleBtn.type = 'button';
       toggleBtn.id = 'healthQuickLogToggleBtn';
       toggleBtn.setAttribute('onclick', 'window.toggleHealthQuickLog()');
-      toggleBtn.className = 'text-xs sm:text-sm font-semibold px-3 py-2 rounded-xl border border-[#BABDB2]/80 bg-[#FFF9F6] text-[#352116] hover:bg-[#F2E4DC]/60 transition cursor-pointer inline-flex items-center gap-1';
+      toggleBtn.className = 'text-xs sm:text-sm font-semibold px-3 py-2 rounded-xl border border-[#BABDB2]/80 dark:border-white/15 bg-[#FFF9F6] dark:bg-white/5 text-[#352116] dark:text-[#F4F3EF] hover:bg-[#F2E4DC]/60 dark:hover:bg-white/10 transition cursor-pointer inline-flex items-center gap-1';
       toggleBtn.textContent = '+ Log';
       docBtn.parentElement.insertBefore(toggleBtn, docBtn);
     }
 
-    // Mount collapsible Quick Log popover directly under the top header row
+    // Mount collapsible Quick Log popover directly under the full top header row
     const topCard = docBtn ? docBtn.closest('.bg-\\[\\#FFF9F6\\]') : sec.firstElementChild;
     if (topCard && !document.getElementById('healthQuickLogPopover')) {
       const pop = document.createElement('form');
       pop.id = 'healthQuickLogPopover';
-      pop.className = 'hidden flex flex-wrap items-center justify-end gap-2 pt-3 border-t border-[#BABDB2]/40 text-xs';
+      pop.className = 'hidden flex flex-wrap items-center justify-end gap-2 pt-3 border-t border-[#BABDB2]/40 dark:border-white/10 text-xs';
       pop.setAttribute('onsubmit', 'window.submitHealthQuickLog(event)');
       pop.innerHTML = `
-        <input type="number" id="healthQuickWaterInput" min="0" step="50" placeholder="Water (ml)" class="w-28 bg-[#F4F3EF] border border-[#BABDB2]/70 rounded-xl px-2.5 py-1.5 text-xs text-[#352116] tabular-nums outline-none focus:border-[#3E5247]">
-        <input type="number" id="healthQuickWeightInput" min="20" max="300" step="0.1" placeholder="Weight (kg)" class="w-28 bg-[#F4F3EF] border border-[#BABDB2]/70 rounded-xl px-2.5 py-1.5 text-xs text-[#352116] tabular-nums outline-none focus:border-[#3E5247]">
+        <input type="number" id="healthQuickWaterInput" min="0" step="50" placeholder="Water (ml)" class="w-28 bg-[#F4F3EF] dark:bg-white/5 border border-[#BABDB2]/70 dark:border-white/15 rounded-xl px-2.5 py-1.5 text-xs text-[#352116] dark:text-[#F4F3EF] tabular-nums outline-none focus:border-[#3E5247]">
+        <input type="number" id="healthQuickWeightInput" min="20" max="300" step="0.1" placeholder="Weight (kg)" class="w-28 bg-[#F4F3EF] dark:bg-white/5 border border-[#BABDB2]/70 dark:border-white/15 rounded-xl px-2.5 py-1.5 text-xs text-[#352116] dark:text-[#F4F3EF] tabular-nums outline-none focus:border-[#3E5247]">
         <button type="submit" id="healthQuickLogBtn" class="px-3.5 py-1.5 rounded-xl bg-[#3E5247] text-white text-xs font-semibold hover:bg-[#2F4037] cursor-pointer">Save</button>
       `;
-      const headerRow = docBtn ? docBtn.closest('.flex.flex-wrap') : null;
-      if (headerRow && headerRow.parentElement) {
+      const headerRow = topCard.firstElementChild;
+      if (headerRow) {
         headerRow.insertAdjacentElement('afterend', pop);
       } else {
         topCard.appendChild(pop);
@@ -2184,7 +2221,7 @@
         }
         host.classList.remove('hidden');
         host.innerHTML = anomalies
-          .map((a) => `<span class="px-2.5 py-1 rounded-full bg-[#FCEEED] text-[#C25E3A] border border-[#F2C6C2] text-[11px] font-semibold">${escapeHtml(typeof a === 'string' ? a : (a.message || a.title || 'Health alert'))}</span>`)
+          .map((a) => `<span class="px-2.5 py-1 rounded-full bg-[#FCEEED] dark:bg-[#3A2220] text-[#C25E3A] dark:text-[#F09A7B] border border-[#F2C6C2] dark:border-[#C25E3A]/30 text-[11px] font-semibold">${escapeHtmlStr(typeof a === 'string' ? a : (a.message || a.title || 'Health alert'))}</span>`)
           .join('');
       } else if (host) {
         host.innerHTML = '';
@@ -2207,11 +2244,11 @@
         if (!prFooter) {
           prFooter = document.createElement('div');
           prFooter.id = 'healthWorkoutsPrFooter';
-          prFooter.className = 'pt-3 border-t border-[#BABDB2]/40 flex flex-wrap items-center gap-2 text-[11px] tabular-nums';
+          prFooter.className = 'pt-3 border-t border-[#BABDB2]/40 dark:border-white/10 flex flex-wrap items-center gap-2 text-[11px] tabular-nums';
           workoutsCard.appendChild(prFooter);
         }
         prFooter.classList.remove('hidden');
-        prFooter.innerHTML = `<span class="font-semibold text-[#6F7C6B]">Personal Records</span>${prPills.map((p) => `<span class="px-2 py-0.5 rounded-full bg-[#EEF1ED] text-[#3E5247] font-medium">${escapeHtml(p)}</span>`).join('')}`;
+        prFooter.innerHTML = `<span class="font-semibold text-[#6F7C6B] dark:text-[#A3ACA2]">Personal Records</span>${prPills.map((p) => `<span class="px-2 py-0.5 rounded-full bg-[#EEF1ED] dark:bg-white/10 text-[#3E5247] dark:text-[#D5E1DA] font-medium">${escapeHtmlStr(p)}</span>`).join('')}`;
       } else if (prFooter) {
         prFooter.classList.add('hidden');
       }

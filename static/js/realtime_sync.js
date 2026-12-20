@@ -121,6 +121,7 @@ let _wsVisibilityBound = false;
 function _scheduleWsReconnect() {
   if (wsReconnectTimeout) clearTimeout(wsReconnectTimeout);
   if (typeof document !== 'undefined' && document.hidden) return;
+  if (typeof navigator !== 'undefined' && navigator.onLine === false) return;
   wsReconnectTimeout = setTimeout(initRealtimeSync, wsReconnectDelay);
   wsReconnectDelay = Math.min(wsReconnectDelay * 1.5, 10000);
 }

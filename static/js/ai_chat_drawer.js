@@ -413,13 +413,13 @@
       const metaRow = document.createElement('div');
       metaRow.className = 'flex items-center gap-1.5 flex-wrap';
       const badge = document.createElement('span');
-      badge.className = 'inline-flex items-center gap-1 text-[10px] font-semibold px-2 py-0.5 rounded-full bg-[#EEF1ED] text-[#3E5247] dark:bg-white/[0.08] dark:text-[#D8EBE4]';
+      badge.className = 'inline-flex items-center gap-1 text-[11px] font-semibold px-2 py-0.5 rounded-full bg-[#EEF1ED] text-[#3E5247] dark:bg-white/[0.08] dark:text-[#D8EBE4]';
       badge.textContent = 'Đã cập nhật';
       metaRow.appendChild(badge);
       if (canUndo) {
         const undoBtn = document.createElement('button');
         undoBtn.type = 'button';
-        undoBtn.className = 'inline-flex items-center gap-1 text-[10px] font-semibold px-2 py-0.5 rounded-full bg-black/[0.05] dark:bg-white/[0.08] text-[#6E726E] hover:text-[#352116] transition cursor-pointer';
+        undoBtn.className = 'inline-flex items-center gap-1 text-[11px] font-semibold px-2 py-0.5 rounded-full bg-black/[0.05] dark:bg-white/[0.08] text-[#6E726E] hover:text-[#352116] dark:hover:text-[#F4F5F3] transition cursor-pointer';
         undoBtn.textContent = 'Hoàn tác';
         undoBtn.onclick = async () => {
           undoBtn.disabled = true;
@@ -691,6 +691,9 @@
     _drawerOpen = nextOpen;
 
     drawer.classList.toggle('is-open', nextOpen);
+    drawer.setAttribute('aria-hidden', nextOpen ? 'false' : 'true');
+    if ('inert' in drawer) drawer.inert = !nextOpen;
+    else drawer.toggleAttribute('inert', !nextOpen);
     document.body.classList.toggle('ai-drawer-open', nextOpen);
     if (btn) btn.classList.toggle('ai-toggle-active', nextOpen);
 
@@ -1834,9 +1837,19 @@
         }
       });
     }
+    const initDrawer = document.getElementById('aiChatDrawer');
+    if (initDrawer && !initDrawer.classList.contains('is-open')) {
+      initDrawer.setAttribute('aria-hidden', 'true');
+      if ('inert' in initDrawer) initDrawer.inert = true;
+      else initDrawer.setAttribute('inert', '');
+    }
     _startDueReminderPolling();
     document.addEventListener('keydown', (e) => {
       if (e.key === 'Escape' && _drawerOpen) {
+        const hasModalAbove = Boolean(
+          document.querySelector('[role="dialog"][aria-modal="true"]:not(.hidden), .modal-backdrop-dimmed:not(.hidden)')
+        );
+        if (hasModalAbove) return;
         if (_memoryPanelOpen) window.toggleAiMemoryPanel(false);
         else window.toggleAiChatDrawer(false);
       }

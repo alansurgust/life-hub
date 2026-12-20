@@ -1948,7 +1948,7 @@ function renderTodoList() {
                 <span class="${isOverdue ? 'text-[#C25E3A] font-semibold' : ''}">${dateTxt}${isOverdue ? ' (Overdue)' : ''}</span>
                 ${Number(t.subtask_count || (Array.isArray(t.subtasks) ? t.subtasks.length : 0)) > 0
                   ? `<span class="text-[#BABDB2]">·</span><button type="button" onclick="toggleTodoSubtasks(${t.id})" class="font-medium text-[#6F7C6B] hover:text-[#3E5247] hover:underline cursor-pointer tabular-nums">${Number(t.subtask_count || t.subtasks.length)} subtasks</button>`
-                  : `<button type="button" onclick="toggleTodoSubtasks(${t.id})" class="opacity-0 group-hover:opacity-100 focus:opacity-100 transition-opacity text-[#6F7C6B] hover:text-[#3E5247] cursor-pointer">+ subtask</button>`}
+                  : `<button type="button" onclick="toggleTodoSubtasks(${t.id})" class="opacity-70 sm:opacity-0 sm:group-hover:opacity-100 focus:opacity-100 transition-opacity text-[#6F7C6B] hover:text-[#3E5247] cursor-pointer">+ subtask</button>`}
               </div>
               <div id="todoSubtasks_${t.id}" class="hidden mt-2 pt-2 border-t border-[#BABDB2]/40 space-y-1.5 text-xs"></div>
             </div>
@@ -2846,12 +2846,15 @@ async function deleteHabit(id) {
 // SECTION 4: DAILY JOURNAL & MOOD (AppFlowy)
 // =========================================================================
 
+function _localDateIso(d) {
+  return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`;
+}
+
 function stepJournalDate(delta) {
   const parts = lifeState.currentJournalDate.split('-');
-  const d = new Date(parseInt(parts[0]), parseInt(parts[1]) - 1, parseInt(parts[2]));
+  const d = new Date(parseInt(parts[0], 10), parseInt(parts[1], 10) - 1, parseInt(parts[2], 10));
   d.setDate(d.getDate() + delta);
-  const nextDateStr = d.toISOString().split('T')[0];
-  loadJournal(nextDateStr);
+  loadJournal(_localDateIso(d));
 }
 
 function jumpJournalToday() {
@@ -2925,7 +2928,7 @@ function _initJournalCalmUI() {
 
 async function loadJournal(date) {
   _initJournalCalmUI();
-  lifeState.currentJournalDate = date || new Date().toISOString().split('T')[0];
+  lifeState.currentJournalDate = date || _localDateIso(new Date());
   const dateInput = document.getElementById('journalDateInput');
   if (dateInput) dateInput.value = lifeState.currentJournalDate;
 
@@ -3147,7 +3150,7 @@ function setPomoMode(mode) {
   }
 
   const modeDurations = {
-    focus: 25 * 60,
+    focus: (Number(lifeState.pomoDurationMin) || 25) * 60,
     short: 5 * 60,
     long: 15 * 60
   };
@@ -3174,7 +3177,7 @@ function startPomoForTodo(id, title) {
   lifeState.pomoActiveTodo = { id, title };
   setPomoMode('focus');
   togglePomodoro();
-  showToast(`🎯 Focus started: "${title}"`, 'info');
+  showToast(`Focus started: "${title}"`, 'info');
 }
 
 function clearActivePomoTask() {
@@ -3197,7 +3200,7 @@ function togglePomodoro() {
 function resetPomodoro() {
   clearInterval(lifeState.pomoTimerId);
   lifeState.pomoIsRunning = false;
-  const modeDurations = { focus: 25 * 60, short: 5 * 60, long: 15 * 60 };
+  const modeDurations = { focus: (Number(lifeState.pomoDurationMin) || 25) * 60, short: 5 * 60, long: 15 * 60 };
   lifeState.pomoTimeLeft = modeDurations[lifeState.pomoMode] || 25 * 60;
   updatePomoUI();
 }
@@ -3218,20 +3221,20 @@ async function tickPomodoro() {
       if (lifeState.pomoActiveTodo) {
         try {
           await fetch(`/api/todos/${lifeState.pomoActiveTodo.id}/pomodoro-done`, { method: 'POST' });
-          showToast(`🎉 Completed 1 Pomodoro session for: "${lifeState.pomoActiveTodo.title}"! Take a 5-minute break!`, 'success');
+          showToast(`Completed 1 Pomodoro session for: "${lifeState.pomoActiveTodo.title}"! Take a 5-minute break.`, 'success');
           loadTodos();
           loadTodoStats();
           loadDashboard();
         } catch (e) {
-          showToast('🎉 Completed 25-minute Pomodoro session! Take a 5-minute break!', 'success');
+          showToast(`Completed ${Number(lifeState.pomoDurationMin) || 25}-minute Pomodoro session! Take a 5-minute break.`, 'success');
         }
       } else {
-        showToast('🎉 Completed 25-minute Pomodoro session! Take a 5-minute break!', 'success');
+        showToast(`Completed ${Number(lifeState.pomoDurationMin) || 25}-minute Pomodoro session! Take a 5-minute break.`, 'success');
       }
 
       setPomoMode('short');
     } else {
-      showToast('⏰ Break time is over! Ready for the next focus session?', 'info');
+      showToast('Break time is over! Ready for the next focus session?', 'info');
       setPomoMode('focus');
     }
 
@@ -3939,7 +3942,7 @@ function renderSubscriptions() {
 
         <div class="flex items-center justify-end gap-1.5 pt-2 border-t border-[#BABDB2]/35 relative">
           <button type="button" onclick="openRenewSubscriptionModal(${s.id})" class="px-3 py-1.5 rounded-lg bg-[#EEF1ED] hover:bg-[#3E5247] hover:text-[#FFF9F6] text-[#3E5247] text-[11px] font-semibold transition cursor-pointer" title="Renew for next cycle">Renew</button>
-          <details class="relative">
+          <details data-sub-menu class="relative" ontoggle="if(this.open){document.querySelectorAll('details[data-sub-menu]').forEach(d=>{if(d!==this)d.removeAttribute('open');});}">
             <summary class="list-none px-2.5 py-1.5 rounded-lg bg-[#F4F3EF] hover:bg-[#E8E6DF] text-[#352116] text-[11px] font-semibold cursor-pointer select-none" aria-label="More actions">•••</summary>
             <div class="absolute right-0 bottom-full mb-1 z-20 min-w-[100px] rounded-xl bg-[#FFF9F6] border border-[#BABDB2]/70 shadow-lg p-1 flex flex-col text-[11px]">
               <button type="button" onclick="this.closest('details')?.removeAttribute('open'); openSubscriptionModal(${s.id})" class="text-left px-2.5 py-1.5 rounded-lg hover:bg-[#F4F3EF] text-[#352116] font-semibold cursor-pointer">Edit</button>
@@ -4136,7 +4139,7 @@ window.detectRecurringSubscriptions = async function () {
         ${items.slice(0, 6).map((c) => `
           <div class="flex items-center justify-between gap-2 px-2.5 py-1.5 rounded-xl bg-[#F4F3EF]">
             <div class="min-w-0 truncate"><strong class="text-[#352116]">${escapeHtml(c.name || c.description || 'Recurring')}</strong> <span class="text-[#6F7C6B] tabular-nums">· ${formatVND(c.amount || 0)} (${c.occurrences || c.count || 2}x)</span></div>
-            <button type="button" onclick="quickAddDetectedSub('${escapeHtml(c.name || c.description || '')}', ${Number(c.amount || 0)})" class="px-2.5 py-1 rounded-lg bg-[#3E5247] text-white text-[11px] font-semibold shrink-0 cursor-pointer">+ Add</button>
+            <button type="button" data-sub-name="${escapeHtml(c.name || c.description || '')}" data-sub-amount="${Number(c.amount || 0)}" onclick="quickAddDetectedSub(this.getAttribute('data-sub-name'), Number(this.getAttribute('data-sub-amount')))" class="px-2.5 py-1 rounded-lg bg-[#3E5247] text-white text-[11px] font-semibold shrink-0 cursor-pointer">+ Add</button>
           </div>
         `).join('')}
       </div>
@@ -4148,7 +4151,9 @@ window.detectRecurringSubscriptions = async function () {
 
 window.quickAddDetectedSub = async function (name, amount) {
   const today = getLocalTodayIso();
-  const nextMonth = new Date(Date.now() + 30 * 86400000).toISOString().slice(0, 10);
+  const nm = new Date();
+  nm.setDate(nm.getDate() + 30);
+  const nextMonth = _localDateIso(nm);
   try {
     const res = await fetch('/api/subscriptions', {
       method: 'POST',
@@ -4247,10 +4252,17 @@ function setPlannerFocusPreset(mins) {
     lifeState.pomoIsRunning = false;
   }
   lifeState.pomoMode = 'focus';
-  lifeState.pomoTimeLeft = mins * 60;
+  lifeState.pomoDurationMin = Number(mins) || 25;
+  lifeState.pomoTimeLeft = lifeState.pomoDurationMin * 60;
   if (typeof updatePomoUI === 'function') updatePomoUI();
   _syncFocusMiniTimerUi();
 }
+
+document.addEventListener('click', (ev) => {
+  if (!ev.target.closest('details[data-sub-menu]')) {
+    document.querySelectorAll('details[data-sub-menu][open]').forEach((d) => d.removeAttribute('open'));
+  }
+});
 
 function togglePlannerFocusTimer() {
   if (typeof togglePomodoro === 'function') togglePomodoro();

@@ -431,18 +431,36 @@ def compute_day_route_summary(conn, date_iso: str, snapped: bool = False) -> Dic
     summary["segments"] = segments
     summary["raw_point_count"] = len(raw_points)
     if snapped and len(points) >= 2:
-        # Optional lightweight OSRM road-snapping cache hook (bounded to 100 pts)
-        cache_key = (date_iso, len(points), int(points[-1]["tst"]))
+        # Optional lightweight OSRM road-snapping cache hook (deduped, bounded to 80 pts)
+        dedup_pts: List[Dict[str, Any]] = []
+        for p in points:
+            lat_f, lon_f = float(p["lat"]), float(p["lon"])
+            if not dedup_pts:
+                dedup_pts.append(p)
+                continue
+            prev = dedup_pts[-1]
+            # ~15m threshold (0.00014 deg ~ 15m) to avoid OSRM HTTP 400 on duplicate/stationary points
+            if abs(lat_f - float(prev["lat"])) >= 0.00014 or abs(lon_f - float(prev["lon"])) >= 0.00014:
+                dedup_pts.append(p)
+        if len(dedup_pts) > 80:
+            step = max(1, len(dedup_pts) // 80)
+            sampled_pts = dedup_pts[::step]
+            if sampled_pts[-1] is not dedup_pts[-1]:
+                sampled_pts.append(dedup_pts[-1])
+            dedup_pts = sampled_pts[:80]
+
+        cache_key = (date_iso, len(dedup_pts), int(points[-1]["tst"]))
         snap_cached = cache_get(f"osrm_snap:{cache_key}")
         if isinstance(snap_cached, list):
             summary["snapped_polyline"] = snap_cached
-        else:
-            coords = ";".join(f"{float(p['lon']):.5f},{float(p['lat']):.5f}" for p in points[:100])
+        elif len(dedup_pts) >= 2:
+            coords = ";".join(f"{float(p['lon']):.5f},{float(p['lat']):.5f}" for p in dedup_pts)
+            radiuses = ";".join("45" for _ in dedup_pts)
             snapped_coords: List[List[float]] = []
             try:
                 r = httpx.get(
                     f"https://router.project-osrm.org/match/v1/driving/{coords}",
-                    params={"overview": "simplified", "geometries": "geojson"},
+                    params={"overview": "simplified", "geometries": "geojson", "tidy": "true", "radiuses": radiuses},
                     timeout=3.5,
                 )
                 if r.status_code == 200:
@@ -456,6 +474,8 @@ def compute_day_route_summary(conn, date_iso: str, snapped: bool = False) -> Dic
             if snapped_coords:
                 cache_set(f"osrm_snap:{cache_key}", snapped_coords, ttl_sec=600.0)
             summary["snapped_polyline"] = snapped_coords
+        else:
+            summary["snapped_polyline"] = []
     return summary
 
 

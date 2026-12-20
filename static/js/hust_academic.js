@@ -141,9 +141,9 @@ function escHust(str) {
 }
 
 async function loadHustAcademic() {
-  const semList = document.getElementById('hustSemestersContainer') || document.getElementById('hustCoursesList');
+  const semList = document.getElementById('hustKpiGrid') || document.getElementById('hustCoursesTableBody');
   if (semList && !hustData) {
-    semList.innerHTML = '<div class="space-y-3"><div class="h-20 rounded-2xl skeleton"></div><div class="h-20 rounded-2xl skeleton"></div></div>';
+    semList.innerHTML = '<div class="col-span-full grid grid-cols-2 lg:grid-cols-4 gap-3"><div class="h-20 rounded-2xl skeleton skeleton-shimmer"></div><div class="h-20 rounded-2xl skeleton skeleton-shimmer"></div><div class="h-20 rounded-2xl skeleton skeleton-shimmer"></div><div class="h-20 rounded-2xl skeleton skeleton-shimmer"></div></div>';
   }
   try {
     const res = await fetch('/api/hust/summary');
@@ -777,7 +777,8 @@ async function submitEditHustCourse(e) {
   const qtRaw = document.getElementById('hustEditQt').value.trim();
   const examRaw = document.getElementById('hustEditExam').value.trim();
   const qtWEl = document.getElementById('hustEditQtWeight');
-  const qtW = qtWEl && qtWEl.value !== '' ? Math.max(0, Math.min(100, parseInt(qtWEl.value, 10) || 30)) : undefined;
+  const parsedQtW = qtWEl && qtWEl.value.trim() !== '' ? parseInt(qtWEl.value, 10) : NaN;
+  const qtW = Number.isNaN(parsedQtW) ? undefined : Math.max(0, Math.min(100, parsedQtW));
   const payload = {
     status: document.getElementById('hustEditStatus').value,
     semester: document.getElementById('hustEditSemester').value.trim(),

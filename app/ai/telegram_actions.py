@@ -803,9 +803,9 @@ def _execute_bot_actions(
                             cal_cols = {str(r[1]): str(r[2] or "").upper() for r in c.execute("PRAGMA table_info(calendar_events)").fetchall()}
                             is_int_pk = "INT" in cal_cols.get("id", "")
                             if is_int_pk:
-                                if "is_all_day" in cal_cols:
+                                if "all_day" in cal_cols:
                                     c.execute(
-                                        "INSERT INTO calendar_events (title, description, date, start_time, end_time, location, is_all_day) VALUES (?, ?, ?, ?, ?, ?, ?)",
+                                        "INSERT INTO calendar_events (title, description, date, start_time, end_time, location, all_day) VALUES (?, ?, ?, ?, ?, ?, ?)",
                                         (cal_title, cal_desc, date_str, start_time or "08:00", end_time or start_time or "09:30", location, 0 if start_time else 1),
                                     )
                                 else:

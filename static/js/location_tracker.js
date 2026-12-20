@@ -6,6 +6,8 @@
   let routeMap = null;
   let routeLayerGroup = null;
   let currentRouteDate = '';
+  let routeRenderToken = 0;
+  let osrmCooldownUntil = 0;
 
   function getTodayIsoVN() {
     if (typeof window.getLocalTodayIso === 'function') return window.getLocalTodayIso();
@@ -30,7 +32,25 @@
         };
         document.head.appendChild(link);
       }
+      if (document.getElementById('leaflet-js')) {
+        const wait = setInterval(() => {
+          if (window.L) {
+            clearInterval(wait);
+            leafletLoaded = true;
+            resolve(window.L);
+          }
+        }, 50);
+        setTimeout(() => {
+          clearInterval(wait);
+          if (!window.L) {
+            leafletLoadingPromise = null;
+            reject(new Error('Leaflet load timeout'));
+          }
+        }, 8000);
+        return;
+      }
       const script = document.createElement('script');
+      script.id = 'leaflet-js';
       script.src = '/static/vendor/leaflet/leaflet.js';
       script.onload = () => {
         leafletLoaded = true;
@@ -83,9 +103,11 @@
   async function renderRouteMap(data) {
     const container = document.getElementById('routesMapContainer');
     if (!container) return;
+    const myToken = ++routeRenderToken;
 
     try {
       const L = await ensureLeaflet();
+      if (myToken !== routeRenderToken) return;
       if (!routeMap) {
         routeMap = L.map(container).setView([21.0045, 105.8431], 13);
         L.tileLayer('https://{s}.tile.openstreetmap.org/{z}/{x}/{y}.png', {
@@ -106,6 +128,7 @@
       // Traffic jam/heavy hotspots overlay
       try {
         const hsRes = await fetch('/api/commute/jams');
+        if (myToken !== routeRenderToken) return;
         if (hsRes.ok) {
           const hsData = await hsRes.json();
           const hotspots = Array.isArray(hsData.jams)
@@ -197,39 +220,52 @@
           const cacheKey = `${data.date || ''}:${drawRouteCoords.length}:${drawRouteCoords[0][0].toFixed(4)},${drawRouteCoords[0][1].toFixed(4)}:${drawRouteCoords[drawRouteCoords.length - 1][0].toFixed(4)},${drawRouteCoords[drawRouteCoords.length - 1][1].toFixed(4)}`;
           if (window._routeSnapCache[cacheKey]) {
             matchedCoords = window._routeSnapCache[cacheKey];
-          } else {
-            // Sample at most 60 clean waypoints for OSRM match/route API
-            const maxPts = 60;
-            const step = Math.max(1, Math.ceil(drawRouteCoords.length / maxPts));
-            const sampled = drawRouteCoords.filter((_, i) => i === 0 || i === drawRouteCoords.length - 1 || i % step === 0);
-            const coordStr = sampled.map(([la, lo]) => `${lo.toFixed(6)},${la.toFixed(6)}`).join(';');
-            const radiuses = sampled.map(() => '45').join(';');
-            const osrmUrl = `https://router.project-osrm.org/match/v1/driving/${coordStr}?geometries=geojson&overview=full&tidy=true&radiuses=${radiuses}`;
-            const ctrl = new AbortController();
-            const timer = setTimeout(() => ctrl.abort(), 3500);
-            try {
-              const mRes = await fetch(osrmUrl, { signal: ctrl.signal });
-              if (mRes.ok) {
-                const mJson = await mRes.json();
-                if (mJson.code === 'Ok' && Array.isArray(mJson.matchings) && mJson.matchings.length) {
-                  const snapped = [];
-                  mJson.matchings.forEach((mg) => {
-                    const coords = mg?.geometry?.coordinates || [];
-                    coords.forEach(([lo, la]) => snapped.push([la, lo]));
-                  });
-                  if (snapped.length >= 2) {
-                    matchedCoords = snapped;
-                    window._routeSnapCache[cacheKey] = snapped;
-                  }
-                }
+          } else if (Date.now() >= osrmCooldownUntil) {
+            // Deduplicate consecutive near-identical coords (< 15m) and cap at 50 waypoints
+            const deduped = [];
+            for (const c of drawRouteCoords) {
+              if (!deduped.length || _haversineMeters(deduped[deduped.length - 1], c) >= 15) {
+                deduped.push(c);
               }
-            } finally {
-              clearTimeout(timer);
+            }
+            if (deduped.length >= 2) {
+              const maxPts = 50;
+              const step = Math.max(1, Math.ceil(deduped.length / maxPts));
+              const sampled = deduped.filter((_, i) => i === 0 || i === deduped.length - 1 || i % step === 0);
+              const coordStr = sampled.map(([la, lo]) => `${lo.toFixed(6)},${la.toFixed(6)}`).join(';');
+              const radiuses = sampled.map(() => '45').join(';');
+              const osrmUrl = `https://router.project-osrm.org/match/v1/driving/${coordStr}?geometries=geojson&overview=full&tidy=true&radiuses=${radiuses}`;
+              const ctrl = new AbortController();
+              const timer = setTimeout(() => ctrl.abort(), 3500);
+              try {
+                const mRes = await fetch(osrmUrl, { signal: ctrl.signal });
+                if (myToken !== routeRenderToken) return;
+                if (mRes.ok) {
+                  const mJson = await mRes.json();
+                  if (mJson.code === 'Ok' && Array.isArray(mJson.matchings) && mJson.matchings.length) {
+                    const snapped = [];
+                    mJson.matchings.forEach((mg) => {
+                      const coords = mg?.geometry?.coordinates || [];
+                      coords.forEach(([lo, la]) => snapped.push([la, lo]));
+                    });
+                    if (snapped.length >= 2) {
+                      matchedCoords = snapped;
+                      window._routeSnapCache[cacheKey] = snapped;
+                    }
+                  }
+                } else if (mRes.status === 400 || mRes.status === 429 || mRes.status >= 500) {
+                  osrmCooldownUntil = Date.now() + 60000;
+                }
+              } finally {
+                clearTimeout(timer);
+              }
             }
           }
         } catch (_) {
-          // Graceful fallback to clustered polyline when offline/rate-limited
+          // Graceful fallback to clustered polyline with 60s cooldown
+          osrmCooldownUntil = Date.now() + 60000;
         }
+        if (myToken !== routeRenderToken) return;
 
         const polyCoords = (matchedCoords && matchedCoords.length >= 2) ? matchedCoords : drawRouteCoords;
         L.polyline(polyCoords, {
@@ -365,7 +401,10 @@
     if (listEl) listEl.innerHTML = renderRoutesSkeletons(4, 'h-7');
     try {
       const res = await fetch('/api/location/stats?days=14');
-      if (!res.ok) return;
+      if (!res.ok) {
+        if (listEl) listEl.innerHTML = renderRoutesEmpty('Could not load 14-day history.');
+        return;
+      }
       const data = await res.json();
 
       const mEl = document.getElementById('routesKpiMonthKm');
@@ -387,12 +426,12 @@
           .map((d) => {
             const pct = Math.min(100, Math.round((Number(d.km || 0) / maxKm) * 100));
             return `
-              <button type="button" data-route-date="${escapeHtml(d.date)}" onclick="loadRoutesDay(this.getAttribute('data-route-date'))" class="w-full text-left flex items-center gap-3 p-1.5 rounded-lg hover:bg-[#F2E4DC]/50 transition cursor-pointer tabular-nums">
-                <span class="w-16 font-mono text-[11px] font-semibold text-[#352116] shrink-0">${escapeHtml(String(d.date || '').slice(5))}</span>
-                <div class="flex-1 h-1.5 rounded-full bg-[#F2E4DC] overflow-hidden">
-                  <div class="h-full rounded-full bg-[#3E5247]" style="width:${pct}%"></div>
+              <button type="button" data-route-date="${escapeHtml(d.date)}" onclick="loadRoutesDay(this.getAttribute('data-route-date'))" class="w-full text-left flex items-center gap-3 p-1.5 rounded-lg hover:bg-[#F2E4DC]/50 dark:hover:bg-white/5 transition cursor-pointer tabular-nums">
+                <span class="w-16 font-mono text-[11px] font-semibold text-[#352116] dark:text-[#F4F3EF] shrink-0">${escapeHtml(String(d.date || '').slice(5))}</span>
+                <div class="flex-1 h-1.5 rounded-full bg-[#F2E4DC] dark:bg-white/10 overflow-hidden">
+                  <div class="h-full rounded-full bg-[#3E5247] dark:bg-[#7A9A86]" style="width:${pct}%"></div>
                 </div>
-                <span class="w-16 text-right font-semibold text-[11px] text-[#3E5247] shrink-0">${Number(d.km || 0).toFixed(1)} km</span>
+                <span class="w-16 text-right font-semibold text-[11px] text-[#3E5247] dark:text-[#B8CCC0] shrink-0">${Number(d.km || 0).toFixed(1)} km</span>
               </button>
             `;
           })
@@ -400,6 +439,7 @@
       }
     } catch (e) {
       console.error('loadRoutesStats error:', e);
+      if (listEl) listEl.innerHTML = renderRoutesEmpty('Could not load 14-day history.');
     }
   };
 
@@ -408,13 +448,17 @@
     if (savedEl) savedEl.innerHTML = renderRoutesSkeletons(3, 'h-10');
     try {
       const res = await fetch('/api/location/setup');
-      if (!res.ok) return;
+      if (!res.ok) {
+        if (savedEl) savedEl.innerHTML = renderRoutesEmpty('Could not load saved places.');
+        return;
+      }
       const data = await res.json();
       const inp = document.getElementById('routesWebhookUrlInput');
       if (inp && data.webhook_url) inp.value = data.webhook_url;
       renderSavedPlaces(data.places || []);
     } catch (e) {
       console.error('loadRoutesSetup error:', e);
+      if (savedEl) savedEl.innerHTML = renderRoutesEmpty('Could not load saved places.');
     }
   };
 
@@ -470,7 +514,7 @@
               <div class="font-semibold text-[#352116] truncate">${escapeHtml(p.name)}</div>
             </div>
             <div class="flex items-center gap-2 shrink-0 text-[11px] text-[#6F7C6B] tabular-nums">
-              <span class="apple-badge-calm px-2 py-0.5 rounded-full bg-[#F2E4DC]/60">${p.radius_m || 150} m</span>
+              <span class="apple-badge-calm px-2 py-0.5 rounded-full bg-[#F2E4DC]/60 dark:bg-white/10 dark:text-[#D5E1DA]">${p.radius_m || 150} m</span>
               <span class="text-[10px] opacity-70 group-open:rotate-90 transition-transform">›</span>
             </div>
           </summary>
@@ -492,7 +536,10 @@
     el.innerHTML = renderRoutesSkeletons(4, 'h-7');
     try {
       const res = await fetch('/api/location/place-time?days=7');
-      if (!res.ok) return;
+      if (!res.ok) {
+        el.innerHTML = renderRoutesEmpty('Could not load place-time breakdown.');
+        return;
+      }
       const data = await res.json();
       const items = data.breakdown || [];
       if (!items.length) {
@@ -507,11 +554,11 @@
           return `
             <div class="space-y-1">
               <div class="flex items-center justify-between text-xs gap-2">
-                <span class="font-semibold text-[#352116] truncate">${escapeHtml(it.place_name)}</span>
-                <span class="font-semibold text-[#3E5247] shrink-0 tabular-nums">${formatDurationShort(it.minutes)}</span>
+                <span class="font-semibold text-[#352116] dark:text-[#F4F3EF] truncate">${escapeHtml(it.place_name)}</span>
+                <span class="font-semibold text-[#3E5247] dark:text-[#B8CCC0] shrink-0 tabular-nums">${formatDurationShort(it.minutes)}</span>
               </div>
-              <div class="w-full h-1.5 rounded-full bg-[#F2E4DC] overflow-hidden">
-                <div class="h-full rounded-full bg-[#3E5247]" style="width:${pct}%"></div>
+              <div class="w-full h-1.5 rounded-full bg-[#F2E4DC] dark:bg-white/10 overflow-hidden">
+                <div class="h-full rounded-full bg-[#3E5247] dark:bg-[#7A9A86]" style="width:${pct}%"></div>
               </div>
             </div>
           `;
@@ -519,6 +566,7 @@
         .join('');
     } catch (e) {
       console.error('loadRoutesPlaceTime error:', e);
+      el.innerHTML = renderRoutesEmpty('Could not load place-time breakdown.');
     }
   };
 
@@ -600,7 +648,10 @@
     if (btn) btn.textContent = 'Looking up...';
     try {
       const res = await fetch(`/api/location/reverse?lat=${encodeURIComponent(lat)}&lon=${encodeURIComponent(lon)}`);
-      if (!res.ok) return;
+      if (!res.ok) {
+        if (btn) btn.textContent = 'Look up';
+        return;
+      }
       const data = await res.json();
       const addr = data.address || `${lat.toFixed(4)}, ${lon.toFixed(4)}`;
       if (btn && btn.parentElement && btn.parentElement.previousElementSibling) {
@@ -680,45 +731,49 @@
       if (act.active_session) {
         const s = act.active_session;
         const stLabel = s.status === 'on_bus' ? 'On Bus' : 'Walking to destination';
-        bannerEl.innerHTML = `<div class="p-2.5 rounded-xl bg-[#FCF0E3] border border-[#E7A366]/60 text-[#352116] font-semibold tabular-nums">${escapeHtml(stLabel)} (${escapeHtml(eta.direction_label || s.direction)}) · ~${escapeHtml(eta.total_eta_min)}m left (ETA ${escapeHtml(eta.eta_clock)})</div>`;
+        const etaMinTxt = eta.total_eta_min != null ? `~${escapeHtml(eta.total_eta_min)}m left` : 'ETA updating';
+        const etaClkTxt = eta.eta_clock ? ` (ETA ${escapeHtml(eta.eta_clock)})` : '';
+        bannerEl.innerHTML = `<div class="p-2.5 rounded-xl bg-[#FCF0E3] dark:bg-[#3A2C1D] border border-[#E7A366]/60 dark:border-[#E7A366]/35 text-[#352116] dark:text-[#F4E6D6] font-semibold tabular-nums">${escapeHtml(stLabel)} (${escapeHtml(eta.direction_label || s.direction)}) · ${etaMinTxt}${etaClkTxt}</div>`;
       } else {
         const modeTxt = st.tomtom_configured ? 'TomTom Live + GPS' : 'OSRM + Live GPS speed';
-        bannerEl.innerHTML = `<div class="text-xs text-[#6F7C6B]">Routing mode: <span class="font-semibold text-[#352116]">${modeTxt}</span> · Idle</div>`;
+        bannerEl.innerHTML = `<div class="text-xs text-[#6F7C6B] dark:text-[#A3ACA2]">Routing mode: <span class="font-semibold text-[#352116] dark:text-[#F4F3EF]">${modeTxt}</span> · Idle</div>`;
       }
 
       const h2h = st.home_to_hust || {};
       const h2home = st.hust_to_home || {};
       const avgWalkM = h2home.avg_walk_m || h2h.avg_walk_m || 0;
       const avgWalkMin = h2home.avg_walk_min || h2h.avg_walk_min || 0;
-      statsEl.className = 'grid grid-cols-2 sm:grid-cols-4 rounded-xl bg-[#F4F3EF] divide-y sm:divide-y-0 sm:divide-x divide-[#BABDB2]/40 text-xs overflow-hidden';
+      statsEl.className = 'grid grid-cols-2 sm:grid-cols-4 rounded-xl bg-[#F4F3EF] dark:bg-white/5 divide-y sm:divide-y-0 sm:divide-x divide-[#BABDB2]/40 dark:divide-white/10 text-xs overflow-hidden';
       statsEl.innerHTML = [
         { k: 'Trips', v: `${st.total_completed || 0}` },
         { k: 'Avg Home → HUST', v: h2h.count ? `${h2h.avg_total_min}m` : '--' },
         { k: 'Avg HUST → Home', v: h2home.count ? `${h2home.avg_total_min}m` : '--' },
         { k: 'Avg Walk', v: avgWalkM ? `${avgWalkM}m (${avgWalkMin}m)` : '--' },
       ]
-        .map((c) => `<div class="px-3 py-2.5"><div class="text-[11px] text-[#6F7C6B]">${c.k}</div><div class="text-sm font-bold text-[#352116] tabular-nums mt-0.5">${escapeHtml(c.v)}</div></div>`)
+        .map((c) => `<div class="px-3 py-2.5"><div class="text-[11px] text-[#6F7C6B] dark:text-[#A3ACA2]">${c.k}</div><div class="text-sm font-bold text-[#352116] dark:text-[#F4F3EF] tabular-nums mt-0.5">${escapeHtml(c.v)}</div></div>`)
         .join('');
 
       const items = Array.isArray(hi.items) ? hi.items : [];
       if (!items.length) {
         histEl.innerHTML = renderRoutesEmpty('No bus trips recorded yet.');
       } else {
-        histEl.innerHTML = `<div class="apple-inset-group divide-y divide-[#BABDB2]/40">${items
+        histEl.innerHTML = `<div class="apple-inset-group divide-y divide-[#BABDB2]/40 dark:divide-white/10">${items
           .map((it) => {
             const fallbackDir = it.direction === 'home_to_hust' ? 'Home → HUST' : 'HUST → Home';
             const bp = String(it.board_place || '').trim();
             const ap = String(it.alight_place || it.arrive_place || '').trim();
             const routeLbl = (bp && ap) ? `${bp} → ${ap}` : fallbackDir;
-            const lineBadge = it.bus_line ? ` <span class="apple-badge-calm px-1.5 py-0.5 rounded bg-[#EEF1ED] text-[#3E5247] text-[10px] font-semibold">Bus ${escapeHtml(it.bus_line)}</span>` : '';
+            const lineBadge = it.bus_line ? ` <span class="apple-badge-calm px-1.5 py-0.5 rounded bg-[#EEF1ED] dark:bg-white/10 text-[#3E5247] dark:text-[#D5E1DA] text-[10px] font-semibold">Bus ${escapeHtml(it.bus_line)}</span>` : '';
             const jamTxt = Number(it.jam_minutes || 0) > 0 ? ` · Delay ${Math.round(it.jam_minutes)}m` : '';
             const walkTxt = Number(it.walk_distance_m || 0) > 0 ? ` · Walk ${Math.round(it.walk_distance_m)}m (${Math.round(it.walk_duration_min || 0)}m)` : '';
-            return `<div class="apple-inset-row flex flex-wrap items-center justify-between gap-2 py-2 px-1 tabular-nums"><div><span class="font-semibold text-[#352116]">${escapeHtml(it.date)} ${escapeHtml(it.board_time)}</span> · ${escapeHtml(routeLbl)}${lineBadge}</div><div class="text-[11px] text-[#6F7C6B]">Bus ${Math.round(it.bus_duration_min || 0)}m${escapeHtml(jamTxt)}${escapeHtml(walkTxt)} · <span class="font-semibold text-[#352116]">${escapeHtml(it.status)}</span></div></div>`;
+            return `<div class="apple-inset-row flex flex-wrap items-center justify-between gap-2 py-2 px-1 tabular-nums"><div><span class="font-semibold text-[#352116] dark:text-[#F4F3EF]">${escapeHtml(it.date)} ${escapeHtml(it.board_time)}</span> · ${escapeHtml(routeLbl)}${lineBadge}</div><div class="text-[11px] text-[#6F7C6B] dark:text-[#A3ACA2]">Bus ${Math.round(it.bus_duration_min || 0)}m${escapeHtml(jamTxt)}${escapeHtml(walkTxt)} · <span class="font-semibold text-[#352116] dark:text-[#F4F3EF]">${escapeHtml(it.status)}</span></div></div>`;
           })
           .join('')}</div>`;
       }
     } catch (e) {
       console.error('loadCommuteSummary error:', e);
+      bannerEl.innerHTML = '<div class="text-xs text-[#6F7C6B] dark:text-[#A3ACA2]">Commute status unavailable.</div>';
+      histEl.innerHTML = renderRoutesEmpty('Could not load commute history.');
     }
   };
 

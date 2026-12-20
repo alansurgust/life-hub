@@ -162,7 +162,7 @@
     box.classList.remove('hidden');
     box.textContent = 'Checking local vs cloud backup...';
     try {
-      const res = await fetch('/api/backup/preview-diff');
+      const res = await fetch('/api/backup/preview-diff?include_remote=true');
       if (!res.ok) throw new Error(`HTTP ${res.status}`);
       const d = await res.json();
       const diffs = d.diffs || d.local_counts || d.tables || d.diff || d.changes || {};
@@ -171,7 +171,11 @@
         box.textContent = d.summary || 'In sync — no pending differences.';
         return;
       }
-      box.innerHTML = entries
+      const changedCount = entries.filter(([, v]) => v && typeof v === 'object' && Number(v.delta ?? 0) !== 0).length;
+      const summaryLine = changedCount > 0
+        ? `<div class="pb-1 mb-1 border-b border-[#BABDB2]/35 font-semibold text-[#C25E3A]">${changedCount} table${changedCount === 1 ? '' : 's'} out of sync</div>`
+        : `<div class="pb-1 mb-1 border-b border-[#BABDB2]/35 font-semibold text-[#3E5247]">All ${entries.length} tables in sync</div>`;
+      box.innerHTML = summaryLine + entries
         .map(([k, v]) => {
           const isObj = v && typeof v === 'object';
           const deltaNum = isObj ? Number(v.delta ?? 0) : 0;

@@ -751,6 +751,13 @@ function renderEnglishFlashcards() {
     return;
   }
 
+  if (engState.fcFilter === 'due') {
+    if (actions) actions.classList.add('hidden');
+    container.classList.add('hidden');
+    return;
+  }
+  container.classList.remove('hidden');
+  document.getElementById('engSm2ReviewCard')?.classList.add('hidden');
   if (actions) actions.classList.remove('hidden');
   if (engState.fcIndex >= engState.fcOrder.length) engState.fcIndex = 0;
   const card = vocabMap.get(engState.fcOrder[engState.fcIndex]);
@@ -1536,36 +1543,44 @@ async function saveAllUnclearWordsToFlashcards() {
 let _sm2Queue = [];
 let _sm2Idx = 0;
 
+function closeSm2ReviewCard() {
+  document.getElementById('engSm2ReviewCard')?.remove();
+  setEnglishFlashcardFilter('all');
+}
+
 function _renderSm2Card() {
   const host = document.getElementById('engSm2ReviewCard');
   if (!host) return;
+  const counter = document.getElementById('engFcCounter');
   if (!_sm2Queue.length || _sm2Idx >= _sm2Queue.length) {
+    if (counter) counter.textContent = `${_sm2Queue.length} / ${_sm2Queue.length}`;
     host.innerHTML = `
       <div class="flex items-center justify-between gap-2">
-        <span class="text-xs font-semibold text-[#3E5247]">All due SM-2 flashcards reviewed!</span>
-        <button type="button" onclick="document.getElementById('engSm2ReviewCard')?.remove()" class="text-xs font-semibold text-[#6F7C6B] hover:text-[#352116] cursor-pointer">Close</button>
+        <span class="text-xs font-semibold text-[#3E5247] dark:text-[#86B09A]">All due SM-2 flashcards reviewed!</span>
+        <button type="button" onclick="closeSm2ReviewCard()" class="text-xs font-semibold text-[#6F7C6B] hover:text-[#352116] dark:text-zinc-400 dark:hover:text-zinc-100 cursor-pointer">Close</button>
       </div>
     `;
     return;
   }
+  if (counter) counter.textContent = `${_sm2Idx + 1} / ${_sm2Queue.length}`;
   const card = _sm2Queue[_sm2Idx];
   const cardIdAttr = _engEsc(String(card.id || ''));
   host.innerHTML = `
     <div class="flex items-center justify-between gap-2">
-      <span class="text-[11px] font-semibold text-[#6F7C6B] tabular-nums">Card ${_sm2Idx + 1} / ${_sm2Queue.length}</span>
-      <button type="button" onclick="document.getElementById('engSm2ReviewCard')?.remove()" class="text-xs font-semibold text-[#6F7C6B] hover:text-[#352116] cursor-pointer">Close</button>
+      <span class="text-[11px] font-semibold text-[#6F7C6B] dark:text-zinc-400 tabular-nums">Card ${_sm2Idx + 1} / ${_sm2Queue.length}</span>
+      <button type="button" onclick="closeSm2ReviewCard()" class="text-xs font-semibold text-[#6F7C6B] hover:text-[#352116] dark:text-zinc-400 dark:hover:text-zinc-100 cursor-pointer">Close</button>
     </div>
     <div class="py-2 text-center space-y-1">
-      <div class="text-lg font-bold text-[#352116]">${_engEsc(card.word || '')}</div>
-      ${card.phonetic ? `<div class="text-xs font-mono text-[#6F7C6B]">${_engEsc(card.phonetic)}</div>` : ''}
-      <div id="engSm2Meaning" class="hidden text-xs text-[#3E5247] pt-1">${_engEsc(card.meaning || '')}${card.example ? ` — <i class="opacity-80">${_engEsc(card.example)}</i>` : ''}</div>
-      <button type="button" onclick="document.getElementById('engSm2Meaning')?.classList.remove('hidden')" class="mt-1 px-2.5 py-1 rounded-lg bg-[#F4F3EF] text-[#352116] text-[11px] font-semibold cursor-pointer">Show Meaning</button>
+      <div class="text-lg font-bold text-[#352116] dark:text-zinc-100">${_engEsc(card.word || '')}</div>
+      ${card.phonetic ? `<div class="text-xs font-mono text-[#6F7C6B] dark:text-zinc-400">${_engEsc(card.phonetic)}</div>` : ''}
+      <div id="engSm2Meaning" class="hidden text-xs text-[#3E5247] dark:text-[#98C2AC] pt-1">${_engEsc(card.meaning || '')}${card.example ? ` — <i class="opacity-80">${_engEsc(card.example)}</i>` : ''}</div>
+      <button type="button" onclick="document.getElementById('engSm2Meaning')?.classList.remove('hidden')" class="mt-1 px-2.5 py-1 rounded-lg bg-[#F4F3EF] dark:bg-zinc-800 text-[#352116] dark:text-zinc-100 text-[11px] font-semibold cursor-pointer">Show Meaning</button>
     </div>
     <div class="grid grid-cols-4 gap-1.5 pt-1">
-      <button type="button" data-sm2-id="${cardIdAttr}" onclick="submitSm2Review(this.getAttribute('data-sm2-id'), 1)" class="py-1.5 rounded-xl bg-[#FCEEED] text-[#C25E3A] text-xs font-semibold cursor-pointer">Again</button>
-      <button type="button" data-sm2-id="${cardIdAttr}" onclick="submitSm2Review(this.getAttribute('data-sm2-id'), 2)" class="py-1.5 rounded-xl bg-[#FCF5E6] text-[#9E5B13] text-xs font-semibold cursor-pointer">Hard</button>
-      <button type="button" data-sm2-id="${cardIdAttr}" onclick="submitSm2Review(this.getAttribute('data-sm2-id'), 4)" class="py-1.5 rounded-xl bg-[#EEF1ED] text-[#3E5247] text-xs font-semibold cursor-pointer">Good</button>
-      <button type="button" data-sm2-id="${cardIdAttr}" onclick="submitSm2Review(this.getAttribute('data-sm2-id'), 5)" class="py-1.5 rounded-xl bg-[#3E5247] text-white text-xs font-semibold cursor-pointer">Easy</button>
+      <button type="button" data-sm2-id="${cardIdAttr}" onclick="submitSm2Review(this.getAttribute('data-sm2-id'), 1)" class="py-1.5 rounded-xl bg-[#FCEEED] dark:bg-[#C25E3A]/20 text-[#C25E3A] dark:text-[#F09A7A] text-xs font-semibold cursor-pointer">Again</button>
+      <button type="button" data-sm2-id="${cardIdAttr}" onclick="submitSm2Review(this.getAttribute('data-sm2-id'), 2)" class="py-1.5 rounded-xl bg-[#FCF5E6] dark:bg-[#B07D35]/20 text-[#9E5B13] dark:text-[#E7C27D] text-xs font-semibold cursor-pointer">Hard</button>
+      <button type="button" data-sm2-id="${cardIdAttr}" onclick="submitSm2Review(this.getAttribute('data-sm2-id'), 4)" class="py-1.5 rounded-xl bg-[#EEF1ED] dark:bg-[#526F5D]/25 text-[#3E5247] dark:text-[#9EC7B1] text-xs font-semibold cursor-pointer">Good</button>
+      <button type="button" data-sm2-id="${cardIdAttr}" onclick="submitSm2Review(this.getAttribute('data-sm2-id'), 5)" class="py-1.5 rounded-xl bg-[#3E5247] dark:bg-[#526F5D] text-white text-xs font-semibold cursor-pointer">Easy</button>
     </div>
   `;
 }
@@ -1613,6 +1628,12 @@ async function submitSm2Review(vocabId, quality) {
     });
     if (!res.ok) throw new Error(`HTTP ${res.status}`);
     _sm2Idx += 1;
+    const dueBtn = document.getElementById('engSm2ReviewBtn');
+    const remaining = Math.max(0, _sm2Queue.length - _sm2Idx);
+    if (dueBtn) {
+      dueBtn.innerHTML = `<i data-lucide="layers" class="w-3.5 h-3.5"></i><span>${remaining > 0 ? `Review due (${remaining})` : 'Review due (SM-2)'}</span>`;
+      if (window.lucide) lucide.createIcons({ root: dueBtn });
+    }
     _renderSm2Card();
   } catch (e) {
     _engToast(`Review failed: ${e.message}`, 'error');

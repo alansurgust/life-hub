@@ -877,7 +877,7 @@ html, body {
     display: none !important;
   }
   #mainScrollArea {
-    padding-bottom: calc(6.2rem + env(safe-area-inset-bottom, 0px)) !important;
+    padding-bottom: calc(4.75rem + env(safe-area-inset-bottom, 0px)) !important;
   }
   input[type="text"],
   input[type="number"],
@@ -890,9 +890,6 @@ html, body {
   textarea {
     font-size: 16px !important;
   }
-}
-
-@media (max-width: 639px) {
   .app-top-header h1,
   .app-top-header #pageTitle {
     flex: 1 1 auto;
@@ -2178,7 +2175,14 @@ html.dark .ai-static-eye-pupil {
   transform: translateX(0) scale(1);
 }
 
-@media (min-width: 768px) {
+@media (min-width: 768px) and (max-width: 1023px) {
+  .ai-chat-drawer {
+    left: auto;
+    width: min(380px, calc(100vw - 96px));
+  }
+}
+
+@media (min-width: 1024px) {
   .ai-chat-drawer {
     position: relative;
     top: auto;
@@ -2509,7 +2513,7 @@ select {
 }
 
 .custom-dropdown-menu::-webkit-scrollbar {
-  width: 5px;
+  width: 4px;
 }
 
 .custom-dropdown-menu::-webkit-scrollbar-track {

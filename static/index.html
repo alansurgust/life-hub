@@ -47,7 +47,7 @@
     }
   </script>
   <script src="/static/vendor/lucide.min.js"></script>
-  <link rel="stylesheet" href="/static/css/style.css?v=3.1.1">
+  <link rel="stylesheet" href="/static/css/style.css?v=3.1.2">
   <style>
     /* Video-Matched Dark Mode base & Zero-Flash PIN Prelock */
     html.warm-dark body { background-color: #0F1110 !important; color: #F4F5F3 !important; }
@@ -170,7 +170,7 @@
             </button>
 
             <!-- Global Command Palette Trigger (Spotlight Cmd+K) -->
-            <button type="button" id="offlineQueueBadge" onclick="if (typeof flushOfflineQueue === 'function') flushOfflineQueue()" title="Sync queued offline changes" class="hidden text-[11px] font-semibold px-2.5 py-1 rounded-full bg-[#FCF5E6] text-[#9E5B13] border border-[#E7C68E] tabular-nums shrink-0 cursor-pointer hover:brightness-95 transition"></button>
+            <button type="button" id="offlineQueueBadge" onclick="if (typeof flushOfflineQueue === 'function') flushOfflineQueue()" title="Sync queued offline changes" class="hidden text-[11px] font-semibold px-2.5 py-1 rounded-full bg-[#FCF5E6] dark:bg-[#B07D35]/20 text-[#9E5B13] dark:text-[#F3C88B] border border-[#E7C68E] dark:border-[#B07D35]/35 tabular-nums shrink-0 cursor-pointer hover:brightness-95 transition"></button>
             <button type="button" id="headerCmdTrigger" onclick="openCommandPalette()" class="sc-cmd-trigger px-2 sm:px-2.5" title="Spotlight Search (Cmd+K / Ctrl+K)" aria-label="Search">
               <i data-lucide="search" class="w-3.5 h-3.5 shrink-0"></i>
               <span class="hidden lg:inline">Quick jump...</span>
@@ -1721,10 +1721,10 @@
             <div class="flex items-center justify-between px-1">
               <span id="calSidebarMiniTitle" class="text-xs font-extrabold text-[#352116]">December 2026</span>
               <div class="flex items-center gap-1">
-                <button type="button" onclick="changeCalendarMonth(-1)" class="w-7 h-7 rounded-full flex items-center justify-center text-[#6F7C6B] hover:bg-[#EAE8E2] hover:text-[#352116] cursor-pointer" title="Previous month">
+                <button type="button" onclick="changeCalendarMonth(-1)" class="w-7 h-7 rounded-full flex items-center justify-center text-[#6F7C6B] dark:text-[#9CA39E] hover:bg-[#EAE8E2] dark:hover:bg-white/[0.1] hover:text-[#352116] dark:hover:text-[#F4F5F3] cursor-pointer" title="Previous month">
                   <i data-lucide="chevron-left" class="w-4 h-4"></i>
                 </button>
-                <button type="button" onclick="changeCalendarMonth(1)" class="w-7 h-7 rounded-full flex items-center justify-center text-[#6F7C6B] hover:bg-[#EAE8E2] hover:text-[#352116] cursor-pointer" title="Next month">
+                <button type="button" onclick="changeCalendarMonth(1)" class="w-7 h-7 rounded-full flex items-center justify-center text-[#6F7C6B] dark:text-[#9CA39E] hover:bg-[#EAE8E2] dark:hover:bg-white/[0.1] hover:text-[#352116] dark:hover:text-[#F4F5F3] cursor-pointer" title="Next month">
                   <i data-lucide="chevron-right" class="w-4 h-4"></i>
                 </button>
               </div>
@@ -2056,7 +2056,7 @@
   </div>
 
   <!-- ================= RIGHT-SIDE AI ASSISTANT DRAWER ================= -->
-  <aside id="aiChatDrawer" class="ai-chat-drawer material-chrome" aria-label="AI Assistant">
+  <aside id="aiChatDrawer" class="ai-chat-drawer material-chrome" aria-label="AI Assistant" aria-hidden="true" inert>
     <div class="shrink-0 flex items-center justify-between gap-2 px-4 py-3 border-b border-black/[0.06] dark:border-white/[0.08]">
       <div class="flex items-center gap-2.5 min-w-0">
         <div class="w-9 h-9 rounded-xl border border-black/[0.08] dark:border-white/[0.1] bg-[#FFFFFF] flex items-center justify-center shrink-0 overflow-hidden ai-static-eye-cube" aria-hidden="true">
@@ -2158,7 +2158,7 @@
             </div>
 
             <details class="pt-1">
-              <summary class="text-[11px] font-semibold text-[#6E726E] cursor-pointer select-none hover:text-[#111312]">Webhook Endpoint Details</summary>
+              <summary class="text-[11px] font-semibold text-[#6E726E] cursor-pointer select-none hover:text-[#111312] dark:hover:text-[#F4F5F3]">Webhook Endpoint Details</summary>
               <div class="flex items-center gap-1.5 mt-2">
                 <input type="text" id="sepayWebhookUrlDisplay" readonly value="https://surgust.io.vn/api/webhook/sepay" class="flex-1 bg-[#FFF9F6] border border-black/[0.08] rounded-xl px-2.5 py-1.5 text-[11px] font-mono text-[#526F5D] outline-none select-all">
                 <button type="button" onclick="copySepayWebhookUrl()" class="px-2.5 py-1.5 rounded-xl bg-[#3E5247] text-white text-[11px] font-semibold hover:bg-[#2F4037] transition cursor-pointer shrink-0">Copy</button>
@@ -2288,7 +2288,7 @@
       </div>
 
       <div class="flex items-center justify-end gap-2 pt-3 border-t border-black/[0.06] dark:border-white/[0.08] shrink-0">
-        <button type="button" onclick="closeSettingsModal()" class="px-4 py-2 text-xs font-semibold rounded-xl bg-black/[0.05] dark:bg-white/[0.08] text-[#6E726E] hover:text-[#111312] transition cursor-pointer">
+        <button type="button" onclick="closeSettingsModal()" class="px-4 py-2 text-xs font-semibold rounded-xl bg-black/[0.05] dark:bg-white/[0.08] text-[#6E726E] hover:text-[#111312] dark:hover:text-[#F4F5F3] transition cursor-pointer">
           Close
         </button>
         <button type="button" onclick="saveSettings()" class="px-5 py-2 text-xs font-semibold rounded-xl bg-[#3E5247] text-white hover:bg-[#2F4037] transition cursor-pointer">
@@ -2919,22 +2919,22 @@
   <div id="toastContainer" role="status" aria-live="polite" class="fixed top-4 left-1/2 -translate-x-1/2 z-[1200] flex flex-col items-center gap-2 pointer-events-none w-[calc(100vw-2rem)] max-w-sm"></div>
 
   <!-- Application Logic -->
-  <script src="/static/js/offline_sync.js?v=3.1.1"></script>
-  <script src="/static/js/context_meter.js?v=3.1.1"></script>
-  <script src="/static/js/bencho_otp.js?v=3.1.1"></script>
-  <script src="/static/js/app.js?v=3.1.1"></script>
-  <script src="/static/js/shadcn_ui.js?v=3.1.1"></script>
-  <script src="/static/js/life_hub.js?v=3.1.1"></script>
-  <script src="/static/js/realtime_sync.js?v=3.1.1"></script>
-  <script src="/static/js/calendar_budgets.js?v=3.1.1"></script>
-  <script src="/static/js/hust_academic.js?v=3.1.1"></script>
-  <script src="/static/js/location_tracker.js?v=3.1.1"></script>
-  <script src="/static/js/exam_countdown.js?v=3.1.1"></script>
-  <script src="/static/js/health_sync.js?v=3.1.1"></script>
-  <script src="/static/js/english_tracker.js?v=3.1.1"></script>
-  <script src="/static/js/system_health.js?v=3.1.1"></script>
-  <script src="/static/js/overview_bootstrap.js?v=3.1.1"></script>
-  <script src="/static/js/ai_chat_drawer.js?v=3.1.1"></script>
+  <script src="/static/js/offline_sync.js?v=3.1.2"></script>
+  <script src="/static/js/context_meter.js?v=3.1.2"></script>
+  <script src="/static/js/bencho_otp.js?v=3.1.2"></script>
+  <script src="/static/js/app.js?v=3.1.2"></script>
+  <script src="/static/js/shadcn_ui.js?v=3.1.2"></script>
+  <script src="/static/js/life_hub.js?v=3.1.2"></script>
+  <script src="/static/js/realtime_sync.js?v=3.1.2"></script>
+  <script src="/static/js/calendar_budgets.js?v=3.1.2"></script>
+  <script src="/static/js/hust_academic.js?v=3.1.2"></script>
+  <script src="/static/js/location_tracker.js?v=3.1.2"></script>
+  <script src="/static/js/exam_countdown.js?v=3.1.2"></script>
+  <script src="/static/js/health_sync.js?v=3.1.2"></script>
+  <script src="/static/js/english_tracker.js?v=3.1.2"></script>
+  <script src="/static/js/system_health.js?v=3.1.2"></script>
+  <script src="/static/js/overview_bootstrap.js?v=3.1.2"></script>
+  <script src="/static/js/ai_chat_drawer.js?v=3.1.2"></script>
   <script>
     if ('serviceWorker' in navigator) {
       window.addEventListener('load', () => {

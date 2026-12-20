@@ -1,17 +1,17 @@
-const SW_VERSION = 'lifehub-v3.1.1';
+const SW_VERSION = 'lifehub-v3.1.2';
 const VENDOR_CACHE = `lifehub-vendor-${SW_VERSION}`;
 const SHELL_CACHE = `lifehub-shell-${SW_VERSION}`;
 const VENDOR_PREFIX = '/static/vendor/';
 const SHELL_ASSETS = [
   '/',
-  '/static/css/style.css?v=3.1.1',
-  '/static/js/offline_sync.js?v=3.1.1',
+  '/static/css/style.css?v=3.1.2',
+  '/static/js/offline_sync.js?v=3.1.2',
   '/static/manifest.json',
 ];
 
 self.addEventListener('install', (event) => {
   event.waitUntil(
-    caches.open(SHELL_CACHE).then((cache) => cache.addAll(SHELL_ASSETS).catch(() => {})).then(() => self.skipWaiting())
+    caches.open(SHELL_CACHE).then((cache) => cache.addAll(SHELL_ASSETS).catch(() => {}))
   );
 });
 
