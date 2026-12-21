@@ -47,7 +47,7 @@
     }
   </script>
   <script src="/static/vendor/lucide.min.js"></script>
-  <link rel="stylesheet" href="/static/css/style.css?v=3.3.0">
+  <link rel="stylesheet" href="/static/css/style.css?v=3.3.1">
   <style>
     /* Video-Matched Dark Mode base & Zero-Flash PIN Prelock */
     html.warm-dark body { background-color: #0F1110 !important; color: #F4F5F3 !important; }
@@ -88,9 +88,19 @@
   <!-- ================= APP WRAPPER WITH LEFT SIDEBAR ================= -->
   <div class="flex h-screen h-[100dvh] overflow-hidden bg-[#ECEAE4] dark:bg-[#0F1110]">
 
-    <!-- ================= LEFT NAVIGATION SIDEBAR (Apple Frosted Capsule Dock) ================= -->
+    <!-- ================= LEFT NAVIGATION SIDEBAR (Static Curved-Notch Soft Capsule Dock) ================= -->
     <aside id="appSidebar" class="soft-capsule-rail shrink-0 select-none z-50 hidden md:flex items-center relative">
-      <div id="sidebarCapsuleInner" class="sidebar-dock-stack material-chrome relative z-10 flex flex-col items-center rounded-[24px] py-2.5 px-1.5 border border-black/[0.06] dark:border-white/[0.08] shadow-sm">
+      <!-- Dynamic SVG Canvas for Concave Capsule Notch -->
+      <svg id="sidebarWaveSvg" class="sidebar-wave-svg pointer-events-none" aria-hidden="true">
+        <defs>
+          <filter id="capsuleSoftShadow" x="-30%" y="-10%" width="180%" height="120%">
+            <feDropShadow dx="0" dy="4" stdDeviation="6" flood-color="#000000" flood-opacity="0.07" />
+          </filter>
+        </defs>
+        <path id="sidebarCapsulePath" class="sidebar-capsule-svg-fill" filter="url(#capsuleSoftShadow)" />
+      </svg>
+
+      <div id="sidebarCapsuleInner" class="sidebar-dock-stack relative z-10 flex flex-col items-center">
         <nav class="sidebar-nav-list flex flex-col items-center relative select-none" aria-label="Primary rail">
           <div id="sidebarNavPill" class="hidden" aria-hidden="true"></div>
           <button onclick="switchLifeTab('dashboard')" id="navTabDashboard" title="Overview" data-tooltip="Overview" aria-label="Overview" class="sidebar-dock-btn sidebar-tab-active tap-spring">
@@ -2899,22 +2909,22 @@
   <div id="toastContainer" role="status" aria-live="polite" class="fixed top-4 left-1/2 -translate-x-1/2 z-[1200] flex flex-col items-center gap-2 pointer-events-none w-[calc(100vw-2rem)] max-w-sm"></div>
 
   <!-- Application Logic -->
-  <script src="/static/js/offline_sync.js?v=3.3.0"></script>
-  <script src="/static/js/context_meter.js?v=3.3.0"></script>
-  <script src="/static/js/bencho_otp.js?v=3.3.0"></script>
-  <script src="/static/js/app.js?v=3.3.0"></script>
-  <script src="/static/js/shadcn_ui.js?v=3.3.0"></script>
-  <script src="/static/js/life_hub.js?v=3.3.0"></script>
-  <script src="/static/js/realtime_sync.js?v=3.3.0"></script>
-  <script src="/static/js/calendar_budgets.js?v=3.3.0"></script>
-  <script src="/static/js/hust_academic.js?v=3.3.0"></script>
-  <script src="/static/js/location_tracker.js?v=3.3.0"></script>
-  <script src="/static/js/exam_countdown.js?v=3.3.0"></script>
-  <script src="/static/js/health_sync.js?v=3.3.0"></script>
-  <script src="/static/js/english_tracker.js?v=3.3.0"></script>
-  <script src="/static/js/system_health.js?v=3.3.0"></script>
-  <script src="/static/js/overview_bootstrap.js?v=3.3.0"></script>
-  <script src="/static/js/ai_chat_drawer.js?v=3.3.0"></script>
+  <script src="/static/js/offline_sync.js?v=3.3.1"></script>
+  <script src="/static/js/context_meter.js?v=3.3.1"></script>
+  <script src="/static/js/bencho_otp.js?v=3.3.1"></script>
+  <script src="/static/js/app.js?v=3.3.1"></script>
+  <script src="/static/js/shadcn_ui.js?v=3.3.1"></script>
+  <script src="/static/js/life_hub.js?v=3.3.1"></script>
+  <script src="/static/js/realtime_sync.js?v=3.3.1"></script>
+  <script src="/static/js/calendar_budgets.js?v=3.3.1"></script>
+  <script src="/static/js/hust_academic.js?v=3.3.1"></script>
+  <script src="/static/js/location_tracker.js?v=3.3.1"></script>
+  <script src="/static/js/exam_countdown.js?v=3.3.1"></script>
+  <script src="/static/js/health_sync.js?v=3.3.1"></script>
+  <script src="/static/js/english_tracker.js?v=3.3.1"></script>
+  <script src="/static/js/system_health.js?v=3.3.1"></script>
+  <script src="/static/js/overview_bootstrap.js?v=3.3.1"></script>
+  <script src="/static/js/ai_chat_drawer.js?v=3.3.1"></script>
   <script>
     if ('serviceWorker' in navigator) {
       window.addEventListener('load', () => {

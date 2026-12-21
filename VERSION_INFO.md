@@ -1,3 +1,9 @@
+## v3.3.1 (2026-12-21)
+- **Restored Classic Concave-Notch Sidebar Wave (`#sidebarWaveSvg`):**
+  - Restored `<svg id="sidebarWaveSvg">` and `#sidebarCapsulePath` (`capsuleSoftShadow`) in `static/index.html`, removed the rectangular frosted box around `#sidebarCapsuleInner` so the liquid curved notch connects cleanly to the popped-out circular active button.
+  - Restored `.sidebar-wave-svg`, `.sidebar-capsule-svg-fill`, `.sidebar-rail-line-stroke`, and the white-on-white floating pop-out `.sidebar-dock-btn.sidebar-tab-active` (`translate3d(31px, 0, 0) scale(1.06)`, dark parity `#2B302D`) in `static/css/style.css`.
+  - Updated `test_ui_apple_minimalist_v21060.py` and `test_ui_minimalism_v310.py` to match the restored wave contract.
+
 ## v3.3.0 (Video Feedback Wave 2 — Unified Calendar & Smooth Sliding Pills — 2026-12-21)
 - **Unified `Tasks · Habits · Calendar` Section:**
   - Hidden the standalone Planner (`#navTabTodos`, `#mobileNav_todos`) navigation item so `Calendar` serves as the single unified entry while preserving `#todos` / `#habits` / `#calendar` hash routing and deep-links (`static/index.html`, `static/js/life_hub.js`).

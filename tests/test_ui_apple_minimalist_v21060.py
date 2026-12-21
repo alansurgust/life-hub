@@ -64,7 +64,7 @@ class TestAppleMinimalistUIV21060(unittest.TestCase):
 
         # Duplicate #aiMemoryModal and wave cutout SVGs must stay retired
         self.assertNotIn('id="aiMemoryModal"', self.index_html)
-        self.assertNotIn('id="sidebarWaveSvg"', self.index_html)
+        self.assertIn('id="sidebarWaveSvg"', self.index_html)
         self.assertNotIn('id="headerDashboardControls"', self.index_html)
 
         required_ids = (

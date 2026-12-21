@@ -35,7 +35,7 @@ class TestUiMinimalismV310(unittest.TestCase):
 
     def test_css_v310_cleanup_tokens_print_and_motion(self):
         self.assertEqual(self.style_css.count("{"), self.style_css.count("}"), "Unbalanced braces in style.css")
-        for dead in (".sidebar-wave-svg", ".bui-cal-tray", ".card-vintage"):
+        for dead in (".bui-cal-tray", ".card-vintage"):
             self.assertNotIn(dead, self.style_css)
         for required in (
             "--text-micro: 11px",
