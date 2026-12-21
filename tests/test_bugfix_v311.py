@@ -59,7 +59,7 @@ class TestBugfixV311(unittest.TestCase):
         cls.sys_health_py = Path(_ROOT_DIR, "app", "routers", "system_health.py").read_text(encoding="utf-8")
 
     def test_version_v311_cache_bust_and_sw(self):
-        self.assertRegex(self.version, r"^3\.1\.\d+$")
+        self.assertRegex(self.version, r"^3\.\d+\.\d+$")
         self.assertIn(f"SW_VERSION = 'lifehub-v{self.version}'", self.sw_js)
         self.assertIn(f"/static/css/style.css?v={self.version}", self.index_html)
         scripts = re.findall(r'<script\s+src="(/static/js/[^"]+)"', self.index_html)
@@ -106,7 +106,8 @@ class TestBugfixV311(unittest.TestCase):
         self.assertIsNotNone(refund_fn)
         self.assertIn("method: 'PUT'", refund_fn.group(0))
         self.assertIn("refreshDashboard()", refund_fn.group(0))
-        self.assertIn("data:image\\/", self.app_js)
+        self.assertIn("txInspectorDescInput", self.app_js)
+        self.assertIn("/description", self.app_js)
 
     def test_backend_router_contracts_v311(self):
         # 1) health.py deduplicated & post_manual_health returns dict + invalidates cache

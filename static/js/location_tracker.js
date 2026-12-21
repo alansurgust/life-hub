@@ -80,6 +80,12 @@
       .replace(/'/g, '&#39;');
   }
 
+  function formatPlaceDisplayName(name) {
+    const raw = String(name || '').trim();
+    if (/^home$/i.test(raw)) return 'Home (Hà Nội)';
+    return raw;
+  }
+
   function formatDurationShort(totalMin) {
     const total = Math.max(0, Math.round(Number(totalMin) || 0));
     const days = Math.floor(total / 1440);
@@ -287,7 +293,7 @@
         fillColor: '#16A34A',
         fillOpacity: 1,
       })
-        .bindPopup(`<b>Start (${escapeHtml(first.time)})</b><br>${escapeHtml(first.place_name || `${first.lat.toFixed(4)}, ${first.lon.toFixed(4)}`)}`)
+        .bindPopup(`<b>Start (${escapeHtml(first.time)})</b><br>${escapeHtml(first.place_name ? formatPlaceDisplayName(first.place_name) : `${first.lat.toFixed(4)}, ${first.lon.toFixed(4)}`)}`)
         .addTo(routeLayerGroup);
 
       L.circleMarker([last.lat, last.lon], {
@@ -297,7 +303,7 @@
         fillColor: '#DC2626',
         fillOpacity: 1,
       })
-        .bindPopup(`<b>Last point (${escapeHtml(last.time)})</b><br>${escapeHtml(last.place_name || `${last.lat.toFixed(4)}, ${last.lon.toFixed(4)}`)}`)
+        .bindPopup(`<b>Last point (${escapeHtml(last.time)})</b><br>${escapeHtml(last.place_name ? formatPlaceDisplayName(last.place_name) : `${last.lat.toFixed(4)}, ${last.lon.toFixed(4)}`)}`)
         .addTo(routeLayerGroup);
 
       stops.forEach((st) => {
@@ -308,7 +314,7 @@
           fillColor: '#F59E0B',
           fillOpacity: 0.9,
         })
-          .bindPopup(`<b>${escapeHtml(st.place_name)}</b><br>${escapeHtml(st.start_time)} – ${escapeHtml(st.end_time)} (${formatDurationShort(st.duration_min)})`)
+          .bindPopup(`<b>${escapeHtml(formatPlaceDisplayName(st.place_name))}</b><br>${escapeHtml(st.start_time)} – ${escapeHtml(st.end_time)} (${formatDurationShort(st.duration_min)})`)
           .addTo(routeLayerGroup);
       });
 
@@ -368,7 +374,7 @@
               return `
                 <div class="apple-inset-row flex items-center justify-between gap-2 py-2.5 px-2">
                   <div class="min-w-0">
-                    <div class="font-semibold text-[#352116] truncate">${escapeHtml(st.place_name)}</div>
+                    <div class="font-semibold text-[#352116] dark:text-[#F4F3EF] truncate">${escapeHtml(formatPlaceDisplayName(st.place_name))}</div>
                     <div class="text-[11px] text-[#6F7C6B] tabular-nums">${escapeHtml(st.start_time)} – ${escapeHtml(st.end_time)} · ${formatDurationShort(st.duration_min)}</div>
                   </div>
                   <div class="flex items-center gap-2.5 shrink-0">${btnLookup}${btnSave}</div>
@@ -512,7 +518,7 @@
         <details class="apple-inset-row group py-2 px-1">
           <summary class="flex items-center justify-between gap-2 cursor-pointer list-none select-none">
             <div class="min-w-0">
-              <div class="font-semibold text-[#352116] dark:text-[#F4F3EF] truncate">${escapeHtml(p.name)}</div>
+              <div class="font-semibold text-[#352116] dark:text-[#F4F3EF] truncate">${escapeHtml(formatPlaceDisplayName(p.name))}</div>
             </div>
             <div class="flex items-center gap-2 shrink-0 text-[11px] text-[#6F7C6B] tabular-nums">
               <span class="apple-badge-calm px-2 py-0.5 rounded-full bg-[#F2E4DC]/60 dark:bg-white/10 dark:text-[#D5E1DA]">${p.radius_m || 150} m</span>
@@ -555,7 +561,7 @@
           return `
             <div class="space-y-1">
               <div class="flex items-center justify-between text-xs gap-2">
-                <span class="font-semibold text-[#352116] dark:text-[#F4F3EF] truncate">${escapeHtml(it.place_name)}</span>
+                <span class="font-semibold text-[#352116] dark:text-[#F4F3EF] truncate">${escapeHtml(formatPlaceDisplayName(it.place_name))}</span>
                 <span class="font-semibold text-[#3E5247] dark:text-[#B8CCC0] shrink-0 tabular-nums">${formatDurationShort(it.minutes)}</span>
               </div>
               <div class="w-full h-1.5 rounded-full bg-[#F2E4DC] dark:bg-white/10 overflow-hidden">
@@ -761,8 +767,8 @@
         histEl.innerHTML = `<div class="apple-inset-group divide-y divide-[#BABDB2]/40 dark:divide-white/10">${items
           .map((it) => {
             const fallbackDir = it.direction === 'home_to_hust' ? 'Home → HUST' : 'HUST → Home';
-            const bp = String(it.board_place || '').trim();
-            const ap = String(it.alight_place || it.arrive_place || '').trim();
+            const bp = formatPlaceDisplayName(it.board_place);
+            const ap = formatPlaceDisplayName(it.alight_place || it.arrive_place);
             const routeLbl = (bp && ap) ? `${bp} → ${ap}` : fallbackDir;
             const lineBadge = it.bus_line ? ` <span class="apple-badge-calm px-1.5 py-0.5 rounded bg-[#EEF1ED] dark:bg-white/10 text-[#3E5247] dark:text-[#D5E1DA] text-[10px] font-semibold">Bus ${escapeHtml(it.bus_line)}</span>` : '';
             const jamTxt = Number(it.jam_minutes || 0) > 0 ? ` · Delay ${Math.round(it.jam_minutes)}m` : '';

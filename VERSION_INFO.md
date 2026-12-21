@@ -1,3 +1,14 @@
+## v3.2.0 (Video Feedback Wave 1 — 2026-12-21)
+- **Sidebar & Navigation Polish:**
+  - Restored the classic compact circular `#appSidebar` (`74px` rail, `38x38px` circle `.sidebar-dock-btn`) with smooth rightward floating pop-out (`translate3d(26px, 0, 0) scale(1.08)`) across Light and Dark modes and clean `14px` tab-switch spacing (`static/css/style.css`).
+  - Removed `#headerCmdTrigger` (`Quick jump... Ctrl K`) from the top header while retaining the `Ctrl/Cmd+K` keyboard shortcut (`static/index.html`, `static/js/app.js`).
+- **Finance Workspace Streamlining & Live Editing:**
+  - Removed `#financeAccountsGoalsHost`, `#financeExportMenuWrap`, and `#txResetFiltersBtn`, moved `+ Add Tx` directly onto the filter bar, added a 520ms ease-out VND KPI count-up animation (`_animateFinanceKpiValue`), and added `AbortController` + `_txSeq` date-filter race protection in `loadTransactions()` (`static/index.html`, `static/js/app.js`).
+  - Replaced the inspector receipt attach/preview row with inline editable `#txInspectorDescInput` backed by `PATCH /api/transactions/{tx_id}/description` (`static/js/app.js`, `app/main.py`).
+- **Health, Location & Persistent Auth:**
+  - Restored default-expanded Health cards (`_healthExpandedCards`), fixed `Week` period switching / double-render in `static/js/health_sync.js`, and formatted saved `Home` location label as `Home (Hà Nội)` in `static/js/location_tracker.js`.
+  - Enabled persistent 365-day PIN session cookies (`PIN_COOKIE_MAX_AGE_SEC`, DB-persisted `app_session_secret`, `samesite="lax"`, `expires` + `max_age`), hardened Health sleep fragment-shrink guard + `SA`/`CH` parsing in `app/routers/health.py`, and hardened OwnTracks batch list parsing + sparse-day filtering in `app/routers/location.py`.
+
 ## v3.1.4 (2026-12-21)
 - **Memory Optimization (Render 512 MB OOM Fix):**
   - Streamed SHA-256 hashing table-by-table in `app/cloud_persistence.py` and encoded Gist PATCH payload once as UTF-8 `bytes` (`content=body_bytes`) with explicit cleanup + `gc.collect()` to eliminate 4–5x duplicate in-RAM copies during backups/restores.

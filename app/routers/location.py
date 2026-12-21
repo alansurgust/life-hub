@@ -359,22 +359,25 @@ def _compute_day_from_points(
 
 
 def _filter_and_classify_points(points: List[Dict[str, Any]]) -> Tuple[List[Dict[str, Any]], List[Dict[str, Any]]]:
-    """Filter GPS outliers (>120 km/h jump or acc > 100m), collapse tight stationary drift, and classify segment modes."""
+    """Filter GPS outliers (>180 km/h jump or high inaccuracy), collapse tight stationary drift, and classify segment modes."""
     if not points:
         return [], []
+    # Preserve sparse days (e.g. <= 5 points) up to 250m accuracy so coarse fixes aren't wiped out completely
+    max_acc_m = 250 if len(points) <= 5 else 100
     cleaned: List[Dict[str, Any]] = []
-    for pt in points:
+    last_idx = len(points) - 1
+    for idx, pt in enumerate(points):
         acc = int(pt.get("acc") or 0)
-        if acc > 100:
+        if acc > max_acc_m:
             continue
         if cleaned:
             prev = cleaned[-1]
             dt = max(0, int(pt["tst"]) - int(prev["tst"]))
             d = _haversine_m(float(prev["lat"]), float(prev["lon"]), float(pt["lat"]), float(pt["lon"]))
-            if dt > 0 and (d / dt) * 3.6 > 120.0:
+            if dt > 0 and (d / dt) * 3.6 > 180.0:
                 continue
-            # Collapse stationary points (<10m within <120s with same place)
-            if d < 10.0 and dt < 120 and str(pt.get("place_name") or "") == str(prev.get("place_name") or ""):
+            # Collapse intermediate stationary drift (<10m within <120s with same place), keeping the day's final point
+            if idx != last_idx and d < 10.0 and dt < 120 and str(pt.get("place_name") or "") == str(prev.get("place_name") or ""):
                 continue
         cleaned.append(pt)
 
@@ -495,6 +498,46 @@ def _run_commute_hook_sync(point_dict: Dict[str, Any], dt_vn: datetime.datetime)
         conn.close()
 
 
+def _parse_owntracks_location_item(item: Any, request: Request) -> Optional[Dict[str, Any]]:
+    if not isinstance(item, dict) or item.get("_type") != "location":
+        return None
+    try:
+        lat = float(item["lat"])
+        lon = float(item["lon"])
+        if not (math.isfinite(lat) and math.isfinite(lon) and -90.0 <= lat <= 90.0 and -180.0 <= lon <= 180.0):
+            return None
+        if abs(lat) < 1e-6 and abs(lon) < 1e-6:
+            return None
+        raw_tst = item.get("tst")
+        if raw_tst is not None:
+            tst = int(float(raw_tst))
+            if tst > 10_000_000_000:
+                tst //= 1000
+            if tst < 946684800 or tst > 4102444800:
+                tst = int(datetime.datetime.now(datetime.timezone.utc).timestamp())
+        else:
+            tst = int(datetime.datetime.now(datetime.timezone.utc).timestamp())
+    except Exception:
+        return None
+
+    dt_vn = datetime.datetime.fromtimestamp(tst, tz=datetime.timezone.utc).astimezone(VN_TZ)
+    return {
+        "tst": tst,
+        "dt_vn": dt_vn,
+        "date": dt_vn.strftime("%Y-%m-%d"),
+        "time": dt_vn.strftime("%H:%M"),
+        "lat": lat,
+        "lon": lon,
+        "acc": int(item.get("acc") or 0),
+        "alt": int(item.get("alt") or 0),
+        "vel": int(item.get("vel") or 0),
+        "batt": int(item.get("batt") if item.get("batt") is not None else -1),
+        "tid": str(item.get("tid") or "")[:16],
+        "device": str(item.get("device") or request.headers.get("X-Limit-D") or "")[:64],
+        "trigger": str(item.get("t") or "")[:16],
+    }
+
+
 @router.post("/api/webhook/location")
 async def owntracks_webhook(request: Request):
     if not await asyncio.to_thread(_verify_owntracks_request, request):
@@ -505,62 +548,52 @@ async def owntracks_webhook(request: Request):
     except Exception:
         return []
 
-    if not isinstance(payload, dict) or payload.get("_type") != "location":
+    raw_items = payload if isinstance(payload, list) else ([payload] if isinstance(payload, dict) else [])
+    parsed_pts = [p for p in (_parse_owntracks_location_item(it, request) for it in raw_items) if p is not None]
+    if not parsed_pts:
         return []
 
-    try:
-        lat = float(payload["lat"])
-        lon = float(payload["lon"])
-        if not (math.isfinite(lat) and math.isfinite(lon) and -90.0 <= lat <= 90.0 and -180.0 <= lon <= 180.0):
-            return []
-        raw_tst = payload.get("tst")
-        if raw_tst is not None:
-            tst = int(float(raw_tst))
-            if tst > 10_000_000_000:
-                tst //= 1000
-            if tst < 946684800 or tst > 4102444800:
-                tst = int(datetime.datetime.now(datetime.timezone.utc).timestamp())
-        else:
-            tst = int(datetime.datetime.now(datetime.timezone.utc).timestamp())
-    except Exception:
-        return []
-
-    dt_vn = datetime.datetime.fromtimestamp(tst, tz=datetime.timezone.utc).astimezone(VN_TZ)
-    date_iso = dt_vn.strftime("%Y-%m-%d")
-    time_str = dt_vn.strftime("%H:%M")
-
-    acc = int(payload.get("acc") or 0)
-    alt = int(payload.get("alt") or 0)
-    vel = int(payload.get("vel") or 0)
-    batt = int(payload.get("batt") if payload.get("batt") is not None else -1)
-    tid = str(payload.get("tid") or "")[:16]
-    device = str(payload.get("device") or request.headers.get("X-Limit-D") or "")[:64]
-    trigger = str(payload.get("t") or "")[:16]
-
-    def _persist_location_point() -> None:
+    def _persist_location_points() -> None:
         conn = get_db_connection()
         try:
             places = _ensure_default_places(conn)
-            place_name = _match_saved_place(lat, lon, places)
-            conn.execute(
-                """
-                INSERT OR IGNORE INTO location_points (
-                    tst, date, time, lat, lon, acc, alt, vel, batt, tid, device, trigger, place_name
-                ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
-                """,
-                (tst, date_iso, time_str, lat, lon, acc, alt, vel, batt, tid, device, trigger, place_name),
-            )
+            for p in parsed_pts:
+                place_name = _match_saved_place(p["lat"], p["lon"], places)
+                conn.execute(
+                    """
+                    INSERT OR IGNORE INTO location_points (
+                        tst, date, time, lat, lon, acc, alt, vel, batt, tid, device, trigger, place_name
+                    ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+                    """,
+                    (
+                        p["tst"], p["date"], p["time"], p["lat"], p["lon"],
+                        p["acc"], p["alt"], p["vel"], p["batt"], p["tid"],
+                        p["device"], p["trigger"], place_name,
+                    ),
+                )
             conn.commit()
         finally:
             conn.close()
 
-    await asyncio.to_thread(_persist_location_point)
+    await asyncio.to_thread(_persist_location_points)
+
+    latest = max(parsed_pts, key=lambda p: p["tst"])
+    date_iso = latest["date"]
+    dt_vn = latest["dt_vn"]
 
     commute_res: Dict[str, Any] = {}
     try:
         commute_res = await asyncio.to_thread(
             _run_commute_hook_sync,
-            {"tst": tst, "date": date_iso, "time": time_str, "lat": lat, "lon": lon, "acc": acc, "vel": vel},
+            {
+                "tst": latest["tst"],
+                "date": date_iso,
+                "time": latest["time"],
+                "lat": latest["lat"],
+                "lon": latest["lon"],
+                "acc": latest["acc"],
+                "vel": latest["vel"],
+            },
             dt_vn,
         )
     except Exception as ce:

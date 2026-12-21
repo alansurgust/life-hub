@@ -698,7 +698,7 @@
     }
   }
 
-  const _healthExpandedCards = { steps: false, sleep: false, hr: false, calories: false };
+  const _healthExpandedCards = { steps: true, sleep: true, hr: true, calories: true };
   let _workoutDetailTab = 'overview';
 
   function _initHealthCalmTiles() {
@@ -713,18 +713,24 @@
       if (!card || card.dataset.healthCalmInit === '1') return;
       card.dataset.healthCalmInit = '1';
 
-      // Style period buttons as .apple-segmented and remember container to move inside drawer
+      // Style period buttons as .apple-segmented and sync initial active class cleanly
       let periodSegEl = null;
       if (cfg.periodWrap) {
         const firstBtn = card.querySelector(cfg.periodWrap);
         if (firstBtn && firstBtn.parentElement) {
           periodSegEl = firstBtn.parentElement;
           periodSegEl.classList.add('apple-segmented');
-          periodSegEl.querySelectorAll('button').forEach((b) => b.classList.add('apple-seg-btn'));
+          const activePeriod = _periods[cfg.key] || 'week';
+          periodSegEl.querySelectorAll('button').forEach((b) => {
+            const isAct = b.getAttribute('data-period') === activePeriod;
+            b.className = isAct
+              ? `health-pbtn-${cfg.key} apple-seg-btn is-active px-2.5 py-1 rounded-lg bg-[#FFF9F6] dark:bg-white/10 text-[#352116] dark:text-[#F4F3EF] shadow-2xs cursor-pointer`
+              : `health-pbtn-${cfg.key} apple-seg-btn px-2.5 py-1 rounded-lg text-[#6F7C6B] dark:text-[#A3ACA2] hover:text-[#352116] dark:hover:text-[#F4F3EF] cursor-pointer`;
+          });
         }
       }
 
-      // Wrap period selector + chart + period stepper + totals inside a collapsible detail container
+      // Wrap period selector + chart + period stepper + totals inside a collapsible detail container (open by default)
       const detailNodes = new Set();
       card.querySelectorAll(cfg.bodySelector).forEach((el) => {
         let block = el;
@@ -732,9 +738,10 @@
         if (block && block.parentElement === card) detailNodes.add(block);
       });
       if (detailNodes.size) {
+        const isOpen = _healthExpandedCards[cfg.key] !== false;
         const detailWrap = document.createElement('div');
         detailWrap.setAttribute('data-health-detail', cfg.key);
-        detailWrap.className = 'space-y-2.5 hidden';
+        detailWrap.className = isOpen ? 'space-y-2.5' : 'space-y-2.5 hidden';
         const ordered = Array.from(card.children).filter((ch) => detailNodes.has(ch));
         if (ordered.length) {
           card.insertBefore(detailWrap, ordered[0]);
@@ -757,15 +764,16 @@
         }
       }
 
-      // Add subtle "Charts ›" toggle chip in card header
+      // Add subtle toggle chip in card header
       const header = card.firstElementChild;
       if (header) {
+        const isOpen = _healthExpandedCards[cfg.key] !== false;
         const btn = document.createElement('button');
         btn.type = 'button';
         btn.setAttribute('data-health-toggle', cfg.key);
         btn.setAttribute('onclick', `toggleHealthCardDetail('${cfg.key}')`);
-        btn.className = 'apple-badge-calm px-2.5 py-1 rounded-full text-[11px] font-semibold bg-[#F2E4DC]/70 text-[#352116] hover:bg-[#F2E4DC] transition cursor-pointer shrink-0';
-        btn.textContent = 'Charts ›';
+        btn.className = 'apple-badge-calm px-2.5 py-1 rounded-full text-[11px] font-semibold bg-[#F2E4DC]/70 dark:bg-white/10 text-[#352116] dark:text-[#E7E5E0] hover:bg-[#F2E4DC] dark:hover:bg-white/15 transition cursor-pointer shrink-0';
+        btn.textContent = isOpen ? 'Hide' : 'Charts ›';
         header.appendChild(btn);
       }
     });
@@ -795,11 +803,15 @@
     document.querySelectorAll(`.health-pbtn-${metric}`).forEach((btn) => {
       const isAct = btn.getAttribute('data-period') === period;
       btn.className = isAct
-        ? `health-pbtn-${metric} apple-seg-btn is-active px-2.5 py-1 rounded-lg bg-[#FFF9F6] text-[#352116] shadow-2xs cursor-pointer`
-        : `health-pbtn-${metric} apple-seg-btn px-2.5 py-1 rounded-lg text-[#6F7C6B] hover:text-[#352116] cursor-pointer`;
+        ? `health-pbtn-${metric} apple-seg-btn is-active px-2.5 py-1 rounded-lg bg-[#FFF9F6] dark:bg-white/10 text-[#352116] dark:text-[#F4F3EF] shadow-2xs cursor-pointer`
+        : `health-pbtn-${metric} apple-seg-btn px-2.5 py-1 rounded-lg text-[#6F7C6B] dark:text-[#A3ACA2] hover:text-[#352116] dark:hover:text-[#F4F3EF] cursor-pointer`;
     });
-    window.toggleHealthCardDetail(metric, true);
-    renderPeriodChart(metric);
+    const detail = document.querySelector(`[data-health-detail="${metric}"]`);
+    if (detail && detail.classList.contains('hidden')) {
+      window.toggleHealthCardDetail(metric, true);
+    } else {
+      renderPeriodChart(metric);
+    }
   };
 
   window.shiftHealthPeriod = function (metric, delta) {

@@ -71,7 +71,6 @@ class TestAppleMinimalistUIV21060(unittest.TestCase):
             "appSidebar",
             "liveSyncStatus",
             "syncPulseDot",
-            "headerCmdTrigger",
             "aiChatToggleBtn",
             "aiChatDrawer",
             "aiChatStatusLabel",

@@ -47,7 +47,7 @@
     }
   </script>
   <script src="/static/vendor/lucide.min.js"></script>
-  <link rel="stylesheet" href="/static/css/style.css?v=3.1.4">
+  <link rel="stylesheet" href="/static/css/style.css?v=3.2.0">
   <style>
     /* Video-Matched Dark Mode base & Zero-Flash PIN Prelock */
     html.warm-dark body { background-color: #0F1110 !important; color: #F4F5F3 !important; }
@@ -169,13 +169,8 @@
               <i id="liveSyncCloudIcon" data-lucide="cloud" class="w-3.5 h-3.5 text-[#6E726E] hidden md:inline-block"></i>
             </button>
 
-            <!-- Global Command Palette Trigger (Spotlight Cmd+K) -->
+            <!-- Sync Status & Offline Queue Badge -->
             <button type="button" id="offlineQueueBadge" onclick="if (typeof flushOfflineQueue === 'function') flushOfflineQueue()" title="Sync queued offline changes" class="hidden text-[11px] font-semibold px-2.5 py-1 rounded-full bg-[#FCF5E6] dark:bg-[#B07D35]/20 text-[#9E5B13] dark:text-[#F3C88B] border border-[#E7C68E] dark:border-[#B07D35]/35 tabular-nums shrink-0 cursor-pointer hover:brightness-95 transition"></button>
-            <button type="button" id="headerCmdTrigger" onclick="openCommandPalette()" class="sc-cmd-trigger px-2 sm:px-2.5" title="Spotlight Search (Cmd+K / Ctrl+K)" aria-label="Search">
-              <i data-lucide="search" class="w-3.5 h-3.5 shrink-0"></i>
-              <span class="hidden lg:inline">Quick jump...</span>
-              <span id="headerCmdKbd" class="sc-kbd hidden sm:inline-flex">Ctrl K</span>
-            </button>
 
             <!-- 1. Finance Tab Controls -->
             <div id="headerFinanceControls" class="hidden flex items-center gap-1.5 relative">
@@ -725,14 +720,6 @@
               <span id="selectedDateBadge" class="hidden">Whole month</span>
               <span id="tableCountBadge" class="hidden">0 items</span>
             </div>
-
-            <div class="flex items-center gap-1.5">
-              <!-- Add manual transaction -->
-              <button onclick="openAddTransactionModal()" class="soft-cta-btn inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-semibold rounded-xl bg-[#526F5D] text-white hover:bg-[#425B4C] transition shadow-2xs cursor-pointer">
-                <i data-lucide="plus" class="w-3.5 h-3.5"></i>
-                <span>Add Tx</span>
-              </button>
-            </div>
           </div>
 
           <!-- Filter Controls (shadcn DataTable Toolbar) -->
@@ -762,9 +749,10 @@
               <option value="all">All categories</option>
             </select>
 
-            <!-- Reset Filters -->
-            <button type="button" id="txResetFiltersBtn" onclick="resetTransactionFilters()" class="hidden px-2.5 py-1.5 text-xs font-semibold rounded-xl border border-[#BABDB2] text-[#6F7C6B] hover:text-[#352116] hover:bg-[#F2E4DC]/70 cursor-pointer transition">
-              Reset ✕
+            <!-- Add manual transaction -->
+            <button type="button" onclick="openAddTransactionModal()" class="soft-cta-btn inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-semibold rounded-xl bg-[#526F5D] text-white hover:bg-[#425B4C] transition shadow-2xs cursor-pointer shrink-0 ml-auto">
+              <i data-lucide="plus" class="w-3.5 h-3.5"></i>
+              <span>Add Tx</span>
             </button>
           </div>
         </div>
@@ -2919,22 +2907,22 @@
   <div id="toastContainer" role="status" aria-live="polite" class="fixed top-4 left-1/2 -translate-x-1/2 z-[1200] flex flex-col items-center gap-2 pointer-events-none w-[calc(100vw-2rem)] max-w-sm"></div>
 
   <!-- Application Logic -->
-  <script src="/static/js/offline_sync.js?v=3.1.4"></script>
-  <script src="/static/js/context_meter.js?v=3.1.4"></script>
-  <script src="/static/js/bencho_otp.js?v=3.1.4"></script>
-  <script src="/static/js/app.js?v=3.1.4"></script>
-  <script src="/static/js/shadcn_ui.js?v=3.1.4"></script>
-  <script src="/static/js/life_hub.js?v=3.1.4"></script>
-  <script src="/static/js/realtime_sync.js?v=3.1.4"></script>
-  <script src="/static/js/calendar_budgets.js?v=3.1.4"></script>
-  <script src="/static/js/hust_academic.js?v=3.1.4"></script>
-  <script src="/static/js/location_tracker.js?v=3.1.4"></script>
-  <script src="/static/js/exam_countdown.js?v=3.1.4"></script>
-  <script src="/static/js/health_sync.js?v=3.1.4"></script>
-  <script src="/static/js/english_tracker.js?v=3.1.4"></script>
-  <script src="/static/js/system_health.js?v=3.1.4"></script>
-  <script src="/static/js/overview_bootstrap.js?v=3.1.4"></script>
-  <script src="/static/js/ai_chat_drawer.js?v=3.1.4"></script>
+  <script src="/static/js/offline_sync.js?v=3.2.0"></script>
+  <script src="/static/js/context_meter.js?v=3.2.0"></script>
+  <script src="/static/js/bencho_otp.js?v=3.2.0"></script>
+  <script src="/static/js/app.js?v=3.2.0"></script>
+  <script src="/static/js/shadcn_ui.js?v=3.2.0"></script>
+  <script src="/static/js/life_hub.js?v=3.2.0"></script>
+  <script src="/static/js/realtime_sync.js?v=3.2.0"></script>
+  <script src="/static/js/calendar_budgets.js?v=3.2.0"></script>
+  <script src="/static/js/hust_academic.js?v=3.2.0"></script>
+  <script src="/static/js/location_tracker.js?v=3.2.0"></script>
+  <script src="/static/js/exam_countdown.js?v=3.2.0"></script>
+  <script src="/static/js/health_sync.js?v=3.2.0"></script>
+  <script src="/static/js/english_tracker.js?v=3.2.0"></script>
+  <script src="/static/js/system_health.js?v=3.2.0"></script>
+  <script src="/static/js/overview_bootstrap.js?v=3.2.0"></script>
+  <script src="/static/js/ai_chat_drawer.js?v=3.2.0"></script>
   <script>
     if ('serviceWorker' in navigator) {
       window.addEventListener('load', () => {

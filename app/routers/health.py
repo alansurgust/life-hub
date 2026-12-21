@@ -628,20 +628,41 @@ def _parse_hhmm(val: Any) -> str:
     s = str(val).strip()
     if not s:
         return ""
-    # Match HH:MM (optional :SS) with optional AM/PM
-    m = re.search(r"\b(\d{1,2}):(\d{2})(?::\d{2})?\s*(AM|PM|am|pm)?\b", s)
+    # Match HH:MM (optional :SS) with optional AM/PM or Vietnamese SA/CH
+    m = re.search(r"\b(\d{1,2}):(\d{2})(?::\d{2})?\s*(AM|PM|am|pm|SA|CH|sa|ch)?\b", s)
     if not m:
         return ""
     hour = int(m.group(1))
     minute = int(m.group(2))
     ampm = (m.group(3) or "").upper()
-    if ampm == "PM" and hour < 12:
+    if ampm in ("PM", "CH") and hour < 12:
         hour += 12
-    elif ampm == "AM" and hour == 12:
+    elif ampm in ("AM", "SA") and hour == 12:
         hour = 0
     if hour < 0 or hour > 23 or minute < 0 or minute > 59:
         return ""
     return f"{hour:02d}:{minute:02d}"
+
+
+def _parse_hhmm_extremum(val: Any, pick: str = "first") -> str:
+    """Parse single or newline-delimited HH:MM timestamps, picking the night's true bed or wake bound."""
+    if val is None:
+        return ""
+    s = str(val).strip()
+    if not s:
+        return ""
+    lines = [ln.strip() for ln in re.split(r"[\r\n,;]+", s) if ln.strip()]
+    parsed = [p for p in (_parse_hhmm(ln) for ln in lines) if p]
+    if not parsed:
+        return _parse_hhmm(s)
+    if len(parsed) == 1 or pick == "first":
+        return parsed[0]
+    if pick == "earliest_sleep":
+        # Anchor evening bedtimes (>= 18:00) ahead of post-midnight times so 23:10 beats 04:54
+        return min(parsed, key=lambda t: (0 if int(t[:2]) >= 18 else 1, t))
+    if pick == "latest_wake":
+        return max(parsed)
+    return parsed[0]
 
 
 def _format_sleep_vn(minutes: int) -> str:
@@ -1353,8 +1374,14 @@ def upsert_health_metrics(conn, payload: Dict[str, Any]) -> Tuple[Dict[str, Any]
         if sleep_hrs_in is not None:
             sleep_min_in = int(round(sleep_hrs_in * 60.0))
 
-    bed_in = _parse_hhmm(payload.get("bed_time"))
-    wake_in = _parse_hhmm(payload.get("wake_time"))
+    bed_in = _parse_hhmm_extremum(
+        payload.get("bed_time") if payload.get("bed_time") is not None else payload.get("sleep_start"),
+        pick="earliest_sleep",
+    )
+    wake_in = _parse_hhmm_extremum(
+        payload.get("wake_time") if payload.get("wake_time") is not None else payload.get("sleep_end"),
+        pick="latest_wake",
+    )
 
     rhr_in = _parse_int(payload.get("resting_hr") if payload.get("resting_hr") is not None else payload.get("heart_rate"))
     ahr_in = _parse_int(payload.get("avg_hr"))
@@ -1395,7 +1422,8 @@ def upsert_health_metrics(conn, payload: Dict[str, Any]) -> Tuple[Dict[str, Any]
         cal_pts_in = _decode_hourly_metric_series(calories_series_str)
 
     stages_in = _parse_sleep_stages(payload)
-    if any(int(stages_in.get(k) or 0) > 0 for k in ("deep", "light", "rem", "awake")) or bool(stages_in.get("segments")):
+    has_incoming_stages = any(int(stages_in.get(k) or 0) > 0 for k in ("deep", "light", "rem", "awake")) or bool(stages_in.get("segments"))
+    if has_incoming_stages:
         sleep_stages_str = json.dumps(stages_in, ensure_ascii=False)
     else:
         sleep_stages_str = str(existing.get("sleep_stages") or "")
@@ -1420,12 +1448,49 @@ def upsert_health_metrics(conn, payload: Dict[str, Any]) -> Tuple[Dict[str, Any]
             return round(max(0.0, new_val), 2)
         return round(max(0.0, old_f), 2)
 
+    existing_sleep = int(existing.get("sleep_minutes") or 0)
+    existing_stages_obj = _decode_sleep_stages(existing.get("sleep_stages"))
+    existing_has_segments = bool(existing_stages_obj.get("segments"))
+    stages_sleep_total = sum(int(stages_in.get(k) or 0) for k in ("deep", "light", "rem")) if has_incoming_stages else 0
+    window_sleep_in = _calc_sleep_minutes_from_window(bed_in, wake_in) if (bed_in and wake_in) else 0
+    effective_sleep_in = (
+        sleep_min_in if (sleep_min_in is not None and sleep_min_in > 0)
+        else (stages_sleep_total if stages_sleep_total > 0 else window_sleep_in)
+    )
+    is_manual_override = source_in.lower() == "manual"
+    is_higher_rank = bool(existing_source) and (inc_rank > old_rank)
+    is_fragment_shrink = (
+        existing_sleep > 0
+        and effective_sleep_in > 0
+        and effective_sleep_in < existing_sleep
+        and not is_manual_override
+        and not is_higher_rank
+        and not (has_incoming_stages and bool(stages_in.get("segments")) and not existing_has_segments)
+    )
+
+    if existing_sleep == 0:
+        merged_sleep = max(0, effective_sleep_in)
+        merged_bed = bed_in or str(existing.get("bed_time") or "")
+        merged_wake = wake_in or str(existing.get("wake_time") or "")
+    elif is_fragment_shrink:
+        # Preserve longer already-recorded night sleep when a partial segment/nap webhook arrives
+        merged_sleep = existing_sleep
+        merged_bed = str(existing.get("bed_time") or "") or bed_in
+        merged_wake = str(existing.get("wake_time") or "") or wake_in
+    else:
+        merged_sleep = _merge_int(effective_sleep_in if effective_sleep_in > 0 else None, existing_sleep)
+        allow_window_update = (effective_sleep_in > 0 and prefer_incoming) or (
+            not str(existing.get("bed_time") or "") and not str(existing.get("wake_time") or "")
+        )
+        merged_bed = (bed_in if allow_window_update and bed_in else str(existing.get("bed_time") or "") or bed_in)
+        merged_wake = (wake_in if allow_window_update and wake_in else str(existing.get("wake_time") or "") or wake_in)
+
     merged: Dict[str, Any] = {
         "date": date_iso,
         "steps": _merge_int(steps_in, existing.get("steps")),
-        "sleep_minutes": _merge_int(sleep_min_in, existing.get("sleep_minutes")),
-        "bed_time": bed_in or str(existing.get("bed_time") or ""),
-        "wake_time": wake_in or str(existing.get("wake_time") or ""),
+        "sleep_minutes": merged_sleep,
+        "bed_time": merged_bed,
+        "wake_time": merged_wake,
         "resting_hr": _merge_int(rhr_in, existing.get("resting_hr")),
         "avg_hr": _merge_int(ahr_in, existing.get("avg_hr")),
         "active_calories": _merge_float(cal_in, existing.get("active_calories")),

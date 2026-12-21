@@ -308,7 +308,8 @@ def _get_configured_pin() -> Tuple[str, str]:
             conn.close()
 
 
-_PIN_SESSION_TTL_SEC = 30 * 86400
+PIN_COOKIE_MAX_AGE_SEC = 365 * 86400
+_PIN_SESSION_TTL_SEC = PIN_COOKIE_MAX_AGE_SEC
 _RUNTIME_SESSION_SECRET_CACHE: Optional[str] = None
 _RUNTIME_SESSION_SECRET_LOCK = threading.Lock()
 
@@ -323,19 +324,51 @@ def _get_or_create_db_session_secret() -> str:
         conn = get_db_connection()
         try:
             row = conn.execute("SELECT value FROM settings WHERE key = 'app_session_secret'").fetchone()
-            val = str(row[0] or "").strip() if row else ""
+            val = str(_row_get(row, "value", "") or "").strip() if row else ""
             if not val:
-                val = secrets.token_hex(32)
+                candidate = secrets.token_hex(32)
                 conn.execute(
                     "INSERT INTO settings (key, value) VALUES ('app_session_secret', ?) "
-                    "ON CONFLICT(key) DO UPDATE SET value = excluded.value",
-                    (val,),
+                    "ON CONFLICT(key) DO NOTHING",
+                    (candidate,),
                 )
                 conn.commit()
+                # Re-read so concurrent worker startups converge on the same persisted secret
+                row_after = conn.execute("SELECT value FROM settings WHERE key = 'app_session_secret'").fetchone()
+                val = str(_row_get(row_after, "value", "") or "").strip() if row_after else candidate
+                if not val:
+                    val = candidate
             _RUNTIME_SESSION_SECRET_CACHE = val
             return val
         finally:
             conn.close()
+
+
+def _is_https_request(request: Optional[Request]) -> bool:
+    if request is not None:
+        xfp = (request.headers.get("x-forwarded-proto") or "").split(",")[0].strip().lower()
+        if xfp:
+            return xfp == "https"
+        if getattr(request.url, "scheme", "") == "https":
+            return True
+        host = (request.url.hostname or "").lower()
+        if host in ("localhost", "127.0.0.1", "::1") or getattr(request.url, "scheme", "") == "http":
+            return False
+    return is_cloud_instance()
+
+
+def _set_auth_cookie(resp: JSONResponse, pin: str, request: Optional[Request] = None) -> None:
+    expires_at = datetime.datetime.now(datetime.timezone.utc) + datetime.timedelta(seconds=PIN_COOKIE_MAX_AGE_SEC)
+    resp.set_cookie(
+        key=PIN_COOKIE_NAME,
+        value=_make_pin_token(pin),
+        max_age=PIN_COOKIE_MAX_AGE_SEC,
+        expires=expires_at,
+        httponly=True,
+        samesite="lax",
+        secure=_is_https_request(request),
+        path="/",
+    )
 
 
 def _get_session_secret(pin: str) -> bytes:
@@ -556,26 +589,18 @@ def auth_login(payload: PinLoginRequest, request: Request):
         raise HTTPException(status_code=401, detail="Incorrect PIN")
     _clear_pin_failures(client_ip)
     resp = JSONResponse({"status": "ok", "authenticated": True})
-    resp.set_cookie(
-        key=PIN_COOKIE_NAME,
-        value=_make_pin_token(pin),
-        max_age=30 * 86400,
-        httponly=True,
-        samesite="lax",
-        secure=is_cloud_instance(),
-        path="/"
-    )
+    _set_auth_cookie(resp, pin, request=request)
     return resp
 
 @app.post("/api/auth/logout")
-def auth_logout():
+def auth_logout(request: Request):
     resp = JSONResponse({"status": "ok", "authenticated": False})
     resp.delete_cookie(
         key=PIN_COOKIE_NAME,
         path="/",
         httponly=True,
         samesite="lax",
-        secure=is_cloud_instance(),
+        secure=_is_https_request(request),
     )
     return resp
 
@@ -1807,6 +1832,33 @@ def update_transaction_note(trans_id: int, payload: TransactionNoteUpdate):
         conn.close()
     sync_manager.broadcast({"event": "data_changed", "tab": "finance", "action": "update", "id": trans_id, "timestamp": datetime.datetime.now().isoformat()})
     return {"status": "success", "id": trans_id, "note": clean_note}
+
+
+class TransactionDescriptionUpdate(BaseModel):
+    description: str
+
+
+@app.patch("/api/transactions/{tx_id}/description")
+def update_transaction_description(tx_id: int, payload: TransactionDescriptionUpdate):
+    """Update a transaction's description text and notify connected clients."""
+    clean_desc = str(payload.description or "").strip()[:500]
+    if not clean_desc:
+        raise HTTPException(status_code=400, detail="Description cannot be empty")
+    conn = get_db_connection()
+    try:
+        c = conn.cursor()
+        c.execute("SELECT id FROM transactions WHERE id = ?", (tx_id,))
+        if not c.fetchone():
+            raise HTTPException(status_code=404, detail="Transaction not found")
+        c.execute(
+            "UPDATE transactions SET description = ?, updated_at = CURRENT_TIMESTAMP WHERE id = ?",
+            (clean_desc, tx_id),
+        )
+        conn.commit()
+    finally:
+        conn.close()
+    sync_manager.broadcast({"event": "data_changed", "tab": "finance", "action": "update", "id": tx_id, "timestamp": datetime.datetime.now().isoformat()})
+    return {"status": "ok", "id": tx_id, "description": clean_desc}
 
 @app.put("/api/transactions/{trans_id}/category")
 def update_transaction_category(trans_id: int, payload: CategoryUpdate):
@@ -4352,7 +4404,7 @@ def get_settings():
     return masked
 
 @app.post("/api/settings")
-def update_settings(payload: SettingsUpdate):
+def update_settings(payload: SettingsUpdate, request: Request):
     conn = get_db_connection()
     updates = payload.dict(exclude_unset=True)
     secret_fields = {"gemini_api_key", "openai_api_key", "sepay_api_token", "sepay_webhook_api_key", "app_pin"}
@@ -4375,15 +4427,7 @@ def update_settings(payload: SettingsUpdate):
     if new_pin:
         stored_pin, _ = _get_configured_pin()
         resp = JSONResponse({"status": "success"})
-        resp.set_cookie(
-            key=PIN_COOKIE_NAME,
-            value=_make_pin_token(stored_pin),
-            max_age=30 * 86400,
-            httponly=True,
-            samesite="lax",
-            secure=is_cloud_instance(),
-            path="/"
-        )
+        _set_auth_cookie(resp, stored_pin, request=request)
         return resp
     return {"status": "success"}
 

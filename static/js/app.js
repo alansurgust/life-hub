@@ -71,6 +71,8 @@ let charts = {
 };
 const _chartControllers = { weekly: null, monthly: null, pie: null };
 const _chartSeq = { weekly: 0, monthly: 0, pie: 0 };
+let _txController = null;
+let _txSeq = 0;
 
 // Shared Chart.js Theme Tokens for Soft UI Light & Studio Dark Mode
 window.getChartThemeTokens = function () {
@@ -714,6 +716,17 @@ document.addEventListener('DOMContentLoaded', async () => {
 
   window.__appPinLocked = false;
   window.__appPinUnlocked = false;
+  const finSecEl = document.getElementById('section-finance');
+  if (finSecEl && typeof MutationObserver !== 'undefined' && !finSecEl.dataset.kpiAnimObs) {
+    finSecEl.dataset.kpiAnimObs = '1';
+    const obs = new MutationObserver(() => {
+      if (!finSecEl.classList.contains('hidden') && state.financeKpiAnimPending && state.lastOverviewKpis) {
+        state.financeKpiAnimPending = false;
+        _applyFinanceKpiNumbers(state.lastOverviewKpis, true);
+      }
+    });
+    obs.observe(finSecEl, { attributes: true, attributeFilter: ['class'] });
+  }
   const unlocked = await checkPinAuth();
   if (unlocked) {
     window.__appPinUnlocked = true;
@@ -802,16 +815,10 @@ async function checkPinAuth() {
     }
     document.documentElement.classList.remove('pin-prelocked');
     window.__appPinLocked = false;
-    if (typeof window.loadFinanceAccountsAndGoals === 'function') {
-      window.loadFinanceAccountsAndGoals();
-    }
     return true;
   } catch (e) {
     document.documentElement.classList.remove('pin-prelocked');
     window.__appPinLocked = false;
-    if (typeof window.loadFinanceAccountsAndGoals === 'function') {
-      window.loadFinanceAccountsAndGoals();
-    }
     return true;
   }
 }
@@ -1080,6 +1087,7 @@ function stepMonth(dir) {
 }
 
 function onMonthChange() {
+  state.selectedDate = null;
   updateMonthDropdownUI();
   refreshDashboard();
 }
@@ -1210,6 +1218,57 @@ async function loadCategories() {
 
 // ----------------- OVERVIEW STATS -----------------
 
+function _animateFinanceKpiValue(el, targetValue, duration = 520) {
+  if (!el) return;
+  const target = Number(targetValue) || 0;
+  if (el._kpiRafId) {
+    cancelAnimationFrame(el._kpiRafId);
+    el._kpiRafId = null;
+  }
+  const reduced = typeof window.matchMedia === 'function' && window.matchMedia('(prefers-reduced-motion: reduce)').matches;
+  if (reduced || duration <= 0 || Math.abs(target) < 1) {
+    el.textContent = formatCurrency(target);
+    return;
+  }
+  const startTime = performance.now();
+  el.textContent = formatCurrency(0);
+  const step = (now) => {
+    const progress = Math.min(1, (now - startTime) / duration);
+    const eased = 1 - Math.pow(1 - progress, 3);
+    el.textContent = formatCurrency(target * eased);
+    if (progress < 1) {
+      el._kpiRafId = requestAnimationFrame(step);
+    } else {
+      el._kpiRafId = null;
+      el.textContent = formatCurrency(target);
+    }
+  };
+  el._kpiRafId = requestAnimationFrame(step);
+}
+
+function _applyFinanceKpiNumbers(data, animateNow) {
+  const expEl = document.getElementById('cardTotalExpense');
+  if (expEl) {
+    expEl.className = 'text-2xl sm:text-3xl font-semibold text-[#352116] tabular-nums tracking-tight whitespace-nowrap leading-tight';
+    if (animateNow) _animateFinanceKpiValue(expEl, data.total_expense, 520);
+    else expEl.textContent = formatCurrency(data.total_expense);
+  }
+  const incEl = document.getElementById('cardTotalIncome');
+  if (incEl) {
+    incEl.className = 'text-2xl sm:text-3xl font-semibold text-[#352116] tabular-nums tracking-tight whitespace-nowrap leading-tight';
+    if (animateNow) _animateFinanceKpiValue(incEl, data.total_income, 520);
+    else incEl.textContent = formatCurrency(data.total_income);
+  }
+  const netElem = document.getElementById('cardNetBalance');
+  if (netElem) {
+    netElem.className = data.net_balance >= 0
+      ? 'text-2xl sm:text-3xl font-semibold text-[#352116] tabular-nums tracking-tight whitespace-nowrap leading-tight'
+      : 'text-2xl sm:text-3xl font-semibold text-[#C25E3A] tabular-nums tracking-tight whitespace-nowrap leading-tight';
+    if (animateNow) _animateFinanceKpiValue(netElem, data.net_balance, 520);
+    else netElem.textContent = formatCurrency(data.net_balance);
+  }
+}
+
 async function loadOverview() {
   try {
     const monthParam = (state.selectedMonth && state.selectedMonth !== 'all') 
@@ -1280,13 +1339,17 @@ async function loadOverview() {
     };
   window.state = state;
 
-    // Update KPI Card Numbers with Animate-UI Rolling Numbers (calm font-semibold weight)
-    const expEl = document.getElementById('cardTotalExpense');
-    if (expEl) {
-      expEl.className = 'text-2xl sm:text-3xl font-semibold text-[#352116] tabular-nums tracking-tight whitespace-nowrap leading-tight';
-      if (typeof animateNumberValue === 'function') animateNumberValue(expEl, data.total_expense, 650, v => formatCurrency(v));
-      else expEl.textContent = formatCurrency(data.total_expense);
-    }
+    // Update KPI Card Numbers with smooth 0 -> value count-up animation
+    state.lastOverviewKpis = {
+      total_expense: Number(data.total_expense) || 0,
+      total_income: Number(data.total_income) || 0,
+      net_balance: Number(data.net_balance) || 0,
+    };
+    const finSec = document.getElementById('section-finance');
+    const isFinVisible = Boolean(finSec && !finSec.classList.contains('hidden'));
+    state.financeKpiAnimPending = !isFinVisible;
+    _applyFinanceKpiNumbers(state.lastOverviewKpis, isFinVisible);
+
     const hasExpMom = data.expense_mom_pct !== null && data.expense_mom_pct !== undefined;
     const forecastEl = document.getElementById('cardExpenseForecast');
     if (forecastEl) {
@@ -1297,12 +1360,6 @@ async function loadOverview() {
     }
     renderBuiDeltaPill(document.getElementById('cardExpenseDeltaPill'), data.expense_mom_pct, { invertGood: true, fallbackText: '—' });
 
-    const incEl = document.getElementById('cardTotalIncome');
-    if (incEl) {
-      incEl.className = 'text-2xl sm:text-3xl font-semibold text-[#352116] tabular-nums tracking-tight whitespace-nowrap leading-tight';
-      if (typeof animateNumberValue === 'function') animateNumberValue(incEl, data.total_income, 650, v => formatCurrency(v));
-      else incEl.textContent = formatCurrency(data.total_income);
-    }
     const hasIncMom = data.income_mom_pct !== null && data.income_mom_pct !== undefined;
     const incCaptionEl = document.getElementById('cardIncomeCount');
     if (incCaptionEl) {
@@ -1312,15 +1369,6 @@ async function loadOverview() {
         : (state.selectedMonth === 'all' ? 'All-time inflow' : `${data.total_transactions || 0} txns`);
     }
     renderBuiDeltaPill(document.getElementById('cardIncomeDeltaPill'), data.income_mom_pct, { invertGood: false, fallbackText: '—' });
-
-    const netElem = document.getElementById('cardNetBalance');
-    if (netElem) {
-      if (typeof animateNumberValue === 'function') animateNumberValue(netElem, data.net_balance, 650, v => formatCurrency(v));
-      else netElem.textContent = formatCurrency(data.net_balance);
-      netElem.className = data.net_balance >= 0
-        ? 'text-2xl sm:text-3xl font-semibold text-[#352116] tabular-nums tracking-tight whitespace-nowrap leading-tight'
-        : 'text-2xl sm:text-3xl font-semibold text-[#C25E3A] tabular-nums tracking-tight whitespace-nowrap leading-tight';
-    }
 
     const rate = Math.max(-999, Math.min(100, Math.round(data.savings_rate || 0)));
     const balCaptionEl = document.getElementById('cardBalanceCaption');
@@ -1357,9 +1405,8 @@ async function loadOverview() {
       }
     }
 
-    if (typeof window.loadFinanceAccountsAndGoals === 'function') {
-      window.loadFinanceAccountsAndGoals();
-    }
+    document.getElementById('financeAccountsGoalsHost')?.remove();
+    document.getElementById('financeExportMenuWrap')?.remove();
     return true;
   } catch (err) {
     console.error('Failed to load overview', err);
@@ -1915,9 +1962,15 @@ async function loadTransactions() {
   _syncTxSortIndicators();
   _syncTxToolbarState();
 
+  if (_txController) _txController.abort();
+  const ctrl = new AbortController();
+  _txController = ctrl;
+  const seq = ++_txSeq;
+
   try {
-    const res = await window.apiFetch(url);
+    const res = await window.apiFetch(url, { signal: ctrl.signal });
     const data = await res.json();
+    if (seq !== _txSeq) return;
     const items = data.items || data.transactions || [];
     state.lastItems = items;
 
@@ -2027,6 +2080,7 @@ async function loadTransactions() {
     updatePaginationControls();
 
   } catch (err) {
+    if (err && err.name === 'AbortError') return;
     console.error('Failed to load transactions', err);
     if (tbody) {
       tbody.innerHTML = '<tr><td colspan="5" class="py-6 text-center text-xs text-[#D05D0A]">Could not load transactions. <button type="button" onclick="loadTransactions()" class="ml-2 px-2.5 py-1 rounded-lg bg-[#3E5247] text-[#FFF9F6] font-bold cursor-pointer">Retry</button></td></tr>';
@@ -2069,28 +2123,6 @@ function closeTransactionInspector() {
   if (modal) modal.remove();
 }
 
-function _openReceiptPreviewWindow(receiptUrl) {
-  if (!receiptUrl) return;
-  const s = String(receiptUrl);
-  if (!s.startsWith('data:')) {
-    window.open(s, '_blank', 'noopener,noreferrer');
-    return;
-  }
-  const match = s.match(/^data:([^;]+);base64,(.+)$/i);
-  if (!match) return;
-  try {
-    const mime = match[1];
-    const bin = atob(match[2]);
-    const bytes = new Uint8Array(bin.length);
-    for (let i = 0; i < bin.length; i++) bytes[i] = bin.charCodeAt(i);
-    const blobUrl = URL.createObjectURL(new Blob([bytes], { type: mime }));
-    window.open(blobUrl, '_blank', 'noopener,noreferrer');
-    setTimeout(() => URL.revokeObjectURL(blobUrl), 60000);
-  } catch (_) {
-    showToast('Unable to open receipt preview', 'error');
-  }
-}
-
 function openTransactionInspector(transId) {
   const t = (state.lastItems || []).find((x) => Number(x.id) === Number(transId));
   if (!t) return;
@@ -2103,19 +2135,7 @@ function openTransactionInspector(transId) {
   const cats = (state.categories || []).filter((c) => c.name !== 'Uncategorized' && c.name !== 'Chưa phân loại');
   const catOptions = cats.map((c) => `<option value="${escapeHtml(c.name)}" ${c.name === t.category ? 'selected' : ''}>${escapeHtml(displayCategoryName(c.name))}</option>`).join('');
   const canRefund = t.type === 'income' || t.category === 'Refund / Excluded';
-
-  const receiptStr = String(t.receipt_url || '');
-  const hasReceipt = Boolean(receiptStr || t.has_receipt);
-  const _buildReceiptPreviewHtml = (url) => {
-    const s = String(url || '');
-    const isImg = Boolean(s && (/^data:image\//i.test(s) || /\.(png|jpe?g|webp|gif)(\?|$)/i.test(s)));
-    if (!s) return hasReceipt ? '<span class="text-[11px] text-[#6F7C6B]">Loading receipt...</span>' : '<span></span>';
-    return `<div class="flex items-center gap-3 min-w-0">
-         ${isImg ? `<button type="button" data-tx-receipt-open="1" class="shrink-0 cursor-pointer"><img src="${escapeHtml(s)}" alt="Receipt thumbnail" class="w-11 h-11 rounded-xl object-cover border border-[#BABDB2]/50 dark:border-white/[0.12]"></button>` : ''}
-         <button type="button" data-tx-receipt-open="1" class="text-xs font-semibold text-[#3E5247] dark:text-[#A7D7B8] hover:underline truncate cursor-pointer">View Receipt ↗</button>
-       </div>`;
-  };
-  const receiptPreviewHtml = _buildReceiptPreviewHtml(receiptStr);
+  const origDesc = String(t.description || t.raw_description || '');
 
   const overlay = document.createElement('div');
   overlay.id = 'txInspectorModal';
@@ -2129,7 +2149,7 @@ function openTransactionInspector(transId) {
       <div class="flex items-start justify-between gap-3 border-b border-[#BABDB2]/40 dark:border-white/[0.08] pb-3">
         <div class="min-w-0">
           <div class="text-[11px] font-semibold text-[#6F7C6B] tabular-nums">${formatDate(t.date)}${t.created_at ? ' · ' + escapeHtml(String(t.created_at).slice(11, 16)) : ''}</div>
-          <h3 class="text-base font-bold text-[#352116] dark:text-[#F4F5F3] break-words mt-0.5">${escapeHtml(t.description || t.raw_description || 'Transaction')}</h3>
+          <h3 class="text-base font-bold text-[#352116] dark:text-[#F4F5F3] break-words mt-0.5">${escapeHtml(origDesc || 'Transaction')}</h3>
         </div>
         <button type="button" onclick="closeTransactionInspector()" class="w-7 h-7 rounded-full bg-[#F2E4DC] dark:bg-white/[0.08] text-[#352116] dark:text-[#F4F5F3] flex items-center justify-center hover:opacity-80 cursor-pointer shrink-0">
           <i data-lucide="x" class="w-4 h-4"></i>
@@ -2137,6 +2157,10 @@ function openTransactionInspector(transId) {
       </div>
       <div class="text-2xl font-semibold tabular-nums tracking-tight ${amtCls}">${sign}${formatMoney(t.amount)} ₫</div>
       <div class="apple-inset-group rounded-2xl border border-[#BABDB2]/50 bg-[#FFF0E9]/30 overflow-hidden text-xs">
+        <div class="apple-inset-row flex-col !items-stretch gap-1 px-3 py-2.5">
+          <label for="txInspectorDescInput" class="block font-semibold text-[#6F7C6B]">Description</label>
+          <input id="txInspectorDescInput" type="text" value="${escapeHtml(origDesc)}" placeholder="Transaction name..." class="w-full bg-transparent text-xs font-semibold text-[#352116] dark:text-[#F4F5F3] outline-none placeholder-[#9BA59D]">
+        </div>
         <div class="apple-inset-row px-3 py-2.5 flex items-center justify-between gap-3">
           <label for="txInspectorCatSelect" class="font-semibold text-[#6F7C6B] shrink-0">Category</label>
           <select id="txInspectorCatSelect" class="bg-transparent text-right text-xs font-semibold text-[#352116] dark:text-[#F4F5F3] outline-none cursor-pointer max-w-[65%]">
@@ -2146,13 +2170,6 @@ function openTransactionInspector(transId) {
         <div class="apple-inset-row flex-col !items-stretch gap-1 px-3 py-2.5">
           <label for="txInspectorNoteInput" class="block font-semibold text-[#6F7C6B]">Note</label>
           <input id="txInspectorNoteInput" type="text" value="${escapeHtml(t.note || '')}" placeholder="Add a note..." class="w-full bg-transparent text-xs text-[#352116] dark:text-[#F4F5F3] outline-none placeholder-[#9BA59D]">
-        </div>
-        <div class="apple-inset-row px-3 py-2.5 flex items-center justify-between gap-2">
-          <div id="txInspectorReceiptPreview" class="min-w-0">${receiptPreviewHtml}</div>
-          <label class="px-2.5 py-1 rounded-lg bg-[#F4F3EF] dark:bg-white/[0.08] hover:bg-[#EAE8E2] dark:hover:bg-white/[0.14] text-[#352116] dark:text-[#F4F5F3] text-[11px] font-semibold cursor-pointer shrink-0">
-            <span>${hasReceipt ? 'Replace Receipt' : 'Attach Receipt'}</span>
-            <input id="txInspectorReceiptInput" type="file" accept="image/*,.pdf" class="hidden">
-          </label>
         </div>
       </div>
       <div class="flex flex-wrap items-center justify-between gap-2 pt-2 border-t border-[#BABDB2]/40 dark:border-white/[0.08]">
@@ -2167,60 +2184,29 @@ function openTransactionInspector(transId) {
   document.body.appendChild(overlay);
   if (window.lucide) lucide.createIcons({ root: overlay });
 
-  const bindReceiptOpen = (url) => {
-    overlay.querySelectorAll('[data-tx-receipt-open="1"]').forEach((btn) => {
-      btn.addEventListener('click', () => _openReceiptPreviewWindow(url));
-    });
-  };
-  if (receiptStr) {
-    bindReceiptOpen(receiptStr);
-  } else if (t.has_receipt) {
-    fetch(`/api/transactions/${t.id}/receipt`)
-      .then((r) => (r.ok ? r.json() : null))
-      .then((data) => {
-        const loadedUrl = data && data.receipt_url ? String(data.receipt_url) : '';
-        const host = document.getElementById('txInspectorReceiptPreview');
-        if (!host || !overlay.isConnected) return;
-        if (loadedUrl) {
-          host.innerHTML = _buildReceiptPreviewHtml(loadedUrl);
-          bindReceiptOpen(loadedUrl);
-        } else {
-          host.innerHTML = '';
-        }
-      })
-      .catch(() => {
-        const host = document.getElementById('txInspectorReceiptPreview');
-        if (host) host.innerHTML = '';
-      });
-  }
-
-  const receiptInput = document.getElementById('txInspectorReceiptInput');
-  if (receiptInput) {
-    receiptInput.onchange = async () => {
-      const f = receiptInput.files && receiptInput.files[0];
-      if (!f) return;
-      const fd = new FormData();
-      fd.append('file', f);
-      try {
-        const upRes = await fetch(`/api/transactions/${t.id}/receipt`, { method: 'POST', body: fd });
-        const upData = await upRes.json().catch(() => ({}));
-        if (!upRes.ok) throw new Error(upData.detail || `HTTP ${upRes.status}`);
-        showToast('Receipt attached', 'success');
-        closeTransactionInspector();
-        await loadTransactions();
-      } catch (err) {
-        showToast(err.message || 'Receipt upload failed', 'error');
-      }
-    };
-  }
-
   const saveBtn = document.getElementById('txInspectorSaveBtn');
   if (saveBtn) {
     saveBtn.onclick = async () => {
+      const nextDesc = (document.getElementById('txInspectorDescInput')?.value || '').trim();
       const nextCat = document.getElementById('txInspectorCatSelect')?.value;
       const nextNote = document.getElementById('txInspectorNoteInput')?.value || '';
+      if (!nextDesc) {
+        showToast('Description cannot be empty', 'error');
+        return;
+      }
       saveBtn.disabled = true;
       try {
+        if (nextDesc !== origDesc.trim()) {
+          const dr = await fetch(`/api/transactions/${t.id}/description`, {
+            method: 'PATCH',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify({ description: nextDesc })
+          });
+          if (!dr.ok) {
+            const dErr = await dr.json().catch(() => ({}));
+            throw new Error(dErr.detail || 'Failed to save description');
+          }
+        }
         if (nextNote.trim() !== String(t.note || '').trim()) {
           const nr = await fetch(`/api/transactions/${t.id}/note`, {
             method: 'PATCH',
@@ -2368,18 +2354,6 @@ function _syncTxToolbarState() {
   document.querySelectorAll('[data-tx-type-pill]').forEach((btn) => {
     btn.classList.toggle('is-active', btn.getAttribute('data-tx-type-pill') === (state.selectedType || 'all'));
   });
-  const resetBtn = document.getElementById('txResetFiltersBtn');
-  if (resetBtn) {
-    const hasFilter = Boolean(
-      (state.selectedType && state.selectedType !== 'all') ||
-      (state.selectedCategory && state.selectedCategory !== 'all') ||
-      (state.searchQuery && state.searchQuery.trim()) ||
-      state.selectedDate ||
-      state.sortBy !== 'date' ||
-      state.sortDir !== 'desc'
-    );
-    resetBtn.classList.toggle('hidden', !hasFilter);
-  }
 }
 
 let searchDebounce = null;
@@ -2812,98 +2786,7 @@ window.exportFinanceReport = function (fmt = 'csv') {
   window.open(`/api/finance/export-report?month=${encodeURIComponent(m)}&format=${format}`, '_blank', 'noopener');
 };
 
-function _ensureFinanceExportControls() {
-  const addBtn = document.querySelector('#tableViewContainer button[onclick*="openAddTransactionModal"]');
-  if (!addBtn || !addBtn.parentElement || document.getElementById('financeExportMenuWrap')) return;
-  const wrap = document.createElement('div');
-  wrap.id = 'financeExportMenuWrap';
-  wrap.className = 'relative inline-flex items-center';
-  wrap.innerHTML = `
-    <button type="button" id="financeExportTriggerBtn" class="inline-flex items-center gap-1 px-2.5 py-1.5 text-xs font-semibold rounded-xl bg-[#F4F3EF] dark:bg-white/[0.08] hover:bg-[#EAE8E2] dark:hover:bg-white/[0.14] text-[#352116] dark:text-[#F4F5F3] border border-[#BABDB2]/50 dark:border-white/[0.1] transition cursor-pointer" title="Export finance report">
-      <i data-lucide="download" class="w-3.5 h-3.5"></i>
-      <span class="hidden sm:inline">Export</span>
-    </button>
-    <div id="financeExportDropdown" class="hidden absolute right-0 top-full mt-1.5 w-36 material-chrome rounded-xl border border-[#BABDB2]/70 dark:border-white/[0.12] shadow-lg p-1 z-40 text-xs">
-      <button type="button" id="financeExportCsvBtn" onclick="document.getElementById('financeExportDropdown')?.classList.add('hidden'); exportFinanceReport('csv')" class="w-full text-left px-2.5 py-1.5 rounded-lg hover:bg-[#F2E4DC]/70 dark:hover:bg-white/[0.08] font-semibold text-[#352116] dark:text-[#F4F5F3] cursor-pointer">Export CSV</button>
-      <button type="button" id="financeExportHtmlBtn" onclick="document.getElementById('financeExportDropdown')?.classList.add('hidden'); exportFinanceReport('html')" class="w-full text-left px-2.5 py-1.5 rounded-lg hover:bg-[#F2E4DC]/70 dark:hover:bg-white/[0.08] font-semibold text-[#352116] dark:text-[#F4F5F3] cursor-pointer">Print Report</button>
-    </div>
-  `;
-  addBtn.parentElement.insertBefore(wrap, addBtn);
-  const trigger = document.getElementById('financeExportTriggerBtn');
-  const menu = document.getElementById('financeExportDropdown');
-  if (trigger && menu) {
-    trigger.onclick = (ev) => {
-      ev.stopPropagation();
-      menu.classList.toggle('hidden');
-    };
-    if (!window._finExportDocBound) {
-      window._finExportDocBound = true;
-      document.addEventListener('pointerdown', (ev) => {
-        const w = document.getElementById('financeExportMenuWrap');
-        const m = document.getElementById('financeExportDropdown');
-        if (m && w && !w.contains(ev.target)) m.classList.add('hidden');
-      });
-    }
-  }
-  if (window.lucide) lucide.createIcons({ root: wrap });
-}
-
-window.loadFinanceAccountsAndGoals = async function () {
-  _ensureFinanceExportControls();
-  const kpiWrap = document.getElementById('financeBalanceKpiWrap');
-  if (!kpiWrap || !kpiWrap.parentElement) return;
-
-  let host = document.getElementById('financeAccountsGoalsHost');
-  if (!host) {
-    host = document.createElement('div');
-    host.id = 'financeAccountsGoalsHost';
-    host.className = 'hidden flex flex-wrap items-center gap-2 bg-[#FFF9F6] rounded-2xl border border-[#BABDB2]/70 px-4 py-2.5 text-xs';
-    kpiWrap.insertAdjacentElement('afterend', host);
-  }
-
-  try {
-    const [accRes, goalRes] = await Promise.allSettled([
-      fetch('/api/accounts'),
-      fetch('/api/savings-goals'),
-    ]);
-    const accData = (accRes.status === 'fulfilled' && accRes.value.ok) ? await accRes.value.json().catch(() => ({})) : {};
-    const goalData = (goalRes.status === 'fulfilled' && goalRes.value.ok) ? await goalRes.value.json().catch(() => ({})) : {};
-    const accounts = Array.isArray(accData.accounts || accData.items) ? (accData.accounts || accData.items) : [];
-    const goals = Array.isArray(goalData.goals || goalData.items) ? (goalData.goals || goalData.items) : [];
-
-    if (!accounts.length && !goals.length) {
-      host.classList.add('hidden');
-      host.innerHTML = '';
-      return;
-    }
-
-    const accHtml = accounts.slice(0, 4).map((a) => `
-      <span class="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-xl bg-[#F4F3EF] dark:bg-white/[0.08] border border-[#BABDB2]/40 dark:border-white/[0.1] font-semibold text-[#352116] dark:text-[#F4F5F3] tabular-nums">
-        <span>${escapeHtml(a.name || 'Account')}</span>
-        <span class="text-[#526F5D] dark:text-[#86B89A]">${formatCurrency(a.balance || 0)}</span>
-      </span>
-    `).join('');
-
-    const goalsHtml = goals.slice(0, 3).map((g) => {
-      const cur = Number(g.current_amount || 0);
-      const tgt = Math.max(1, Number(g.target_amount || 1));
-      const pct = Math.min(100, Math.round((cur / tgt) * 100));
-      return `
-        <span class="inline-flex items-center gap-2 px-2.5 py-1 rounded-xl bg-[#EEF1ED] dark:bg-[#526F5D]/20 text-[#3E5247] dark:text-[#D8EBE4] font-semibold tabular-nums">
-          <span>${escapeHtml(g.title || g.name || 'Goal')}</span>
-          <span class="w-10 h-1 rounded-full bg-[#3E5247]/20 dark:bg-white/20 overflow-hidden"><span class="block h-full bg-[#3E5247] dark:bg-[#86B89A]" style="width:${pct}%"></span></span>
-          <span>${pct}%</span>
-        </span>
-      `;
-    }).join('');
-
-    host.classList.remove('hidden');
-    host.innerHTML = `
-      <span class="text-[11px] font-semibold uppercase tracking-wider text-[#6F7C6B] mr-1">Wallets</span>
-      ${accHtml}
-      ${goalsHtml}
-    `;
-  } catch (_) {
-    // Keep silent if backend is initializing
-  }
+window.loadFinanceAccountsAndGoals = function () {
+  document.getElementById('financeAccountsGoalsHost')?.remove();
+  document.getElementById('financeExportMenuWrap')?.remove();
 };

@@ -27,7 +27,7 @@ class TestBugfixV312(unittest.TestCase):
         cls.tg_actions_py = Path(_ROOT_DIR, "app", "ai", "telegram_actions.py").read_text(encoding="utf-8")
 
     def test_version_and_cache_bust_v312(self):
-        self.assertRegex(self.version, r"^3\.1\.\d+$")
+        self.assertRegex(self.version, r"^3\.\d+\.\d+$")
         self.assertIn(f"SW_VERSION = 'lifehub-v{self.version}'", self.sw_js)
         self.assertIn(f"/static/css/style.css?v={self.version}", self.index_html)
         scripts = re.findall(r'<script\s+src="(/static/js/[^"]+)"', self.index_html)
