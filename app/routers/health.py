@@ -31,7 +31,7 @@ _ORIG_GET_DB_CONNECTION = get_db_connection
 _HEALTH_SUMMARY_CACHE: OrderedDict = OrderedDict()
 _HEALTH_SUMMARY_LOCK = threading.Lock()
 _HEALTH_SUMMARY_TTL_SEC = 60.0
-_HEALTH_SUMMARY_MAX_KEYS = 32
+_HEALTH_SUMMARY_MAX_KEYS = 6
 
 
 def invalidate_health_summary_cache() -> None:

@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import gc
 import hashlib
 import os
 import json
@@ -123,12 +124,22 @@ def _get_github_headers(token: str) -> dict:
         "User-Agent": "LifeHubApp/1.0"
     }
 
-def _http_request_with_retry(method: str, url: str, headers: dict, json_payload: Optional[dict] = None, timeout: float = 20.0, max_retries: int = 2):
+def _http_request_with_retry(
+    method: str,
+    url: str,
+    headers: dict,
+    json_payload: Optional[dict] = None,
+    raw_content: Optional[bytes] = None,
+    timeout: float = 20.0,
+    max_retries: int = 2,
+):
     last_exc: Optional[Exception] = None
     for attempt in range(max_retries + 1):
         try:
             if method == "GET":
                 res = _GIST_HTTP_CLIENT.get(url, headers=headers, timeout=timeout, follow_redirects=True)
+            elif raw_content is not None:
+                res = _GIST_HTTP_CLIENT.patch(url, headers=headers, content=raw_content, timeout=timeout)
             else:
                 res = _GIST_HTTP_CLIENT.patch(url, headers=headers, json=json_payload, timeout=timeout)
         except (httpx.TimeoutException, httpx.ConnectError, httpx.RemoteProtocolError, httpx.ReadError) as exc:
@@ -179,6 +190,8 @@ def load_data_from_gist() -> Optional[dict]:
                         return None
                 if content_str:
                     data = json.loads(content_str)
+                    del content_str, file_obj, files, gist_data
+                    gc.collect()
                     logger.info("[Gist-Storage] Successfully loaded latest state from GitHub Gist!")
                     return data
         elif res is not None:
@@ -191,12 +204,20 @@ _gist_write_lock = threading.Lock()
 
 
 def _compute_payload_hash(data_dict: dict) -> str:
-    if isinstance(data_dict, dict) and "timestamp" in data_dict:
-        stable = {k: v for k, v in data_dict.items() if k != "timestamp"}
-    else:
-        stable = data_dict
-    raw = json.dumps(stable, ensure_ascii=False, sort_keys=True, separators=(",", ":"))
-    return hashlib.sha256(raw.encode("utf-8")).hexdigest()
+    """Stream SHA-256 over top-level keys without duplicating the full payload dict in RAM."""
+    h = hashlib.sha256()
+    if not isinstance(data_dict, dict):
+        h.update(json.dumps(data_dict, ensure_ascii=False, sort_keys=True, separators=(",", ":")).encode("utf-8"))
+        return h.hexdigest()
+    for key in sorted(data_dict.keys()):
+        if key == "timestamp":
+            continue
+        h.update(key.encode("utf-8"))
+        h.update(b":")
+        val = data_dict[key]
+        h.update(json.dumps(val, ensure_ascii=False, sort_keys=True, separators=(",", ":")).encode("utf-8"))
+        h.update(b";")
+    return h.hexdigest()
 
 
 def save_data_to_gist_sync(data_dict: dict, _from_timer_gen: Optional[int] = None, force: bool = False) -> bool:
@@ -247,14 +268,16 @@ def save_data_to_gist_sync(data_dict: dict, _from_timer_gen: Optional[int] = Non
             url = f"https://api.github.com/gists/{gist_id}"
             headers = _get_github_headers(token)
             headers["Content-Type"] = "application/json"
-            payload = {
-                "files": {
-                    "life_hub_data.json": {
-                        "content": json.dumps(data_dict, ensure_ascii=False, separators=(",", ":"))
-                    }
-                }
-            }
-            res = _http_request_with_retry("PATCH", url, headers=headers, json_payload=payload, timeout=25.0)
+            content_json = json.dumps(data_dict, ensure_ascii=False, separators=(",", ":"))
+            body_bytes = json.dumps(
+                {"files": {"life_hub_data.json": {"content": content_json}}},
+                ensure_ascii=False,
+                separators=(",", ":"),
+            ).encode("utf-8")
+            del content_json
+            res = _http_request_with_retry("PATCH", url, headers=headers, raw_content=body_bytes, timeout=25.0)
+            del body_bytes
+            gc.collect()
             if res is not None and res.status_code == 200:
                 _last_gist_save_ok = True
                 _last_gist_error = ""

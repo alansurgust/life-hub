@@ -952,7 +952,7 @@ async def _on_startup_tasks():
                                 snap = snapshot_holder.get("data") or await asyncio.to_thread(export_sync_data)
                                 await asyncio.to_thread(save_data_to_gist_sync, snap)
 
-                        batch_jobs = [
+                        light_jobs = [
                             _run_worker_job("sub_reminders", check_and_send_subscription_reminders(), timeout_sec=30.0),
                             _run_worker_job("daily_briefings", check_and_send_daily_briefings(), timeout_sec=45.0),
                             _run_worker_job("birthday_reminders", check_and_send_birthday_reminders(), timeout_sec=30.0),
@@ -962,27 +962,30 @@ async def _on_startup_tasks():
                             _run_worker_job("weekly_digest", check_and_send_weekly_digest(), timeout_sec=45.0),
                             _run_worker_job("debt_reminders", check_and_send_debt_reminders(), timeout_sec=25.0),
                             _run_worker_job("midday_journal", check_and_run_midday_journal(), timeout_sec=60.0),
-                            _run_worker_job("nightly_backup", _nightly_backup_job(), timeout_sec=90.0),
                         ]
 
-                        if tick > 0 and tick % 288 == 0:
-                            from app.maintenance import prune_old_records
-                            batch_jobs.append(_run_worker_job("db_retention_prune", asyncio.to_thread(prune_old_records), timeout_sec=60.0))
-
                         if tick % 3 == 1:
-                            batch_jobs.append(_run_worker_job("important_gmail", check_and_send_important_gmail(dry_run=False), timeout_sec=45.0))
+                            light_jobs.append(_run_worker_job("important_gmail", check_and_send_important_gmail(dry_run=False), timeout_sec=45.0))
 
+                        try:
+                            from app.ai import telegram_briefings as _tg_briefings
+                            _periodic_review_fn = getattr(_tg_briefings, "check_and_send_periodic_ai_review", None)
+                            if callable(_periodic_review_fn):
+                                light_jobs.append(_run_worker_job("periodic_ai_review", _periodic_review_fn(), timeout_sec=60.0))
+                        except Exception:
+                            pass
+
+                        await asyncio.gather(*light_jobs, return_exceptions=True)
+
+                        # Run heavy memory-intensive jobs sequentially to stay well under Render 512 MB limit
                         if os.environ.get("GWORKSPACE_WEBHOOK_URL", "").strip():
-                            async def _cal_sync_and_remind():
-                                if tick % 12 == 2:
-                                    from app.routers.calendar import sync_google_calendar_to_turso
-                                    await _run_worker_job("calendar_full_sync", sync_google_calendar_to_turso(), timeout_sec=60.0)
-                                else:
-                                    from app.routers.calendar import sync_google_calendar_upcoming
-                                    await _run_worker_job("calendar_upcoming_sync", sync_google_calendar_upcoming(3), timeout_sec=45.0)
-                                await _run_worker_job("calendar_reminders", check_and_send_calendar_reminders(), timeout_sec=30.0)
-
-                            batch_jobs.append(_cal_sync_and_remind())
+                            if tick % 12 == 2:
+                                from app.routers.calendar import sync_google_calendar_to_turso
+                                await _run_worker_job("calendar_full_sync", sync_google_calendar_to_turso(), timeout_sec=60.0)
+                            else:
+                                from app.routers.calendar import sync_google_calendar_upcoming
+                                await _run_worker_job("calendar_upcoming_sync", sync_google_calendar_upcoming(3), timeout_sec=45.0)
+                            await _run_worker_job("calendar_reminders", check_and_send_calendar_reminders(), timeout_sec=30.0)
 
                         if tick % 6 == 3:
                             async def _strava_job():
@@ -990,17 +993,15 @@ async def _on_startup_tasks():
                                 if is_strava_configured():
                                     await asyncio.to_thread(sync_strava_workouts, per_page=20)
 
-                            batch_jobs.append(_run_worker_job("strava_sync", _strava_job(), timeout_sec=45.0))
+                            await _run_worker_job("strava_sync", _strava_job(), timeout_sec=45.0)
 
-                        try:
-                            from app.ai import telegram_briefings as _tg_briefings
-                            _periodic_review_fn = getattr(_tg_briefings, "check_and_send_periodic_ai_review", None)
-                            if callable(_periodic_review_fn):
-                                batch_jobs.append(_run_worker_job("periodic_ai_review", _periodic_review_fn(), timeout_sec=60.0))
-                        except Exception:
-                            pass
+                        if tick > 0 and tick % 288 == 0:
+                            from app.maintenance import prune_old_records
+                            await _run_worker_job("db_retention_prune", asyncio.to_thread(prune_old_records), timeout_sec=60.0)
 
-                        await asyncio.gather(*batch_jobs, return_exceptions=True)
+                        await _run_worker_job("nightly_backup", _nightly_backup_job(), timeout_sec=90.0)
+                        import gc as _gc_worker
+                        _gc_worker.collect()
 
                         tick += 1
                         await asyncio.sleep(300)
@@ -1671,7 +1672,7 @@ def get_transactions(
                 t.id, t.statement_id, t.date, t.month, t.week, t.type,
                 t.amount, t.category, t.description, t.raw_description,
                 COALESCE(t.note, '') as note,
-                COALESCE(t.receipt_url, '') as receipt_url,
+                CASE WHEN COALESCE(t.receipt_url, '') != '' THEN 1 ELSE 0 END as has_receipt,
                 t.ref_no, t.balance, t.ai_confidence, t.is_manual_category,
                 t.created_at,
                 COALESCE(c.color, '#6F7C6B') as color,

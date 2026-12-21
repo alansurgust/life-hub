@@ -2105,13 +2105,17 @@ function openTransactionInspector(transId) {
   const canRefund = t.type === 'income' || t.category === 'Refund / Excluded';
 
   const receiptStr = String(t.receipt_url || '');
-  const hasImageReceipt = Boolean(receiptStr && (/^data:image\//i.test(receiptStr) || /\.(png|jpe?g|webp|gif)(\?|$)/i.test(receiptStr)));
-  const receiptPreviewHtml = receiptStr
-    ? `<div class="flex items-center gap-3 min-w-0">
-         ${hasImageReceipt ? `<button type="button" data-tx-receipt-open="1" class="shrink-0 cursor-pointer"><img src="${escapeHtml(receiptStr)}" alt="Receipt thumbnail" class="w-11 h-11 rounded-xl object-cover border border-[#BABDB2]/50 dark:border-white/[0.12]"></button>` : ''}
+  const hasReceipt = Boolean(receiptStr || t.has_receipt);
+  const _buildReceiptPreviewHtml = (url) => {
+    const s = String(url || '');
+    const isImg = Boolean(s && (/^data:image\//i.test(s) || /\.(png|jpe?g|webp|gif)(\?|$)/i.test(s)));
+    if (!s) return hasReceipt ? '<span class="text-[11px] text-[#6F7C6B]">Loading receipt...</span>' : '<span></span>';
+    return `<div class="flex items-center gap-3 min-w-0">
+         ${isImg ? `<button type="button" data-tx-receipt-open="1" class="shrink-0 cursor-pointer"><img src="${escapeHtml(s)}" alt="Receipt thumbnail" class="w-11 h-11 rounded-xl object-cover border border-[#BABDB2]/50 dark:border-white/[0.12]"></button>` : ''}
          <button type="button" data-tx-receipt-open="1" class="text-xs font-semibold text-[#3E5247] dark:text-[#A7D7B8] hover:underline truncate cursor-pointer">View Receipt ↗</button>
-       </div>`
-    : '<span></span>';
+       </div>`;
+  };
+  const receiptPreviewHtml = _buildReceiptPreviewHtml(receiptStr);
 
   const overlay = document.createElement('div');
   overlay.id = 'txInspectorModal';
@@ -2144,9 +2148,9 @@ function openTransactionInspector(transId) {
           <input id="txInspectorNoteInput" type="text" value="${escapeHtml(t.note || '')}" placeholder="Add a note..." class="w-full bg-transparent text-xs text-[#352116] dark:text-[#F4F5F3] outline-none placeholder-[#9BA59D]">
         </div>
         <div class="apple-inset-row px-3 py-2.5 flex items-center justify-between gap-2">
-          ${receiptPreviewHtml}
+          <div id="txInspectorReceiptPreview" class="min-w-0">${receiptPreviewHtml}</div>
           <label class="px-2.5 py-1 rounded-lg bg-[#F4F3EF] dark:bg-white/[0.08] hover:bg-[#EAE8E2] dark:hover:bg-white/[0.14] text-[#352116] dark:text-[#F4F5F3] text-[11px] font-semibold cursor-pointer shrink-0">
-            <span>${receiptStr ? 'Replace Receipt' : 'Attach Receipt'}</span>
+            <span>${hasReceipt ? 'Replace Receipt' : 'Attach Receipt'}</span>
             <input id="txInspectorReceiptInput" type="file" accept="image/*,.pdf" class="hidden">
           </label>
         </div>
@@ -2163,9 +2167,32 @@ function openTransactionInspector(transId) {
   document.body.appendChild(overlay);
   if (window.lucide) lucide.createIcons({ root: overlay });
 
-  overlay.querySelectorAll('[data-tx-receipt-open="1"]').forEach((btn) => {
-    btn.addEventListener('click', () => _openReceiptPreviewWindow(receiptStr));
-  });
+  const bindReceiptOpen = (url) => {
+    overlay.querySelectorAll('[data-tx-receipt-open="1"]').forEach((btn) => {
+      btn.addEventListener('click', () => _openReceiptPreviewWindow(url));
+    });
+  };
+  if (receiptStr) {
+    bindReceiptOpen(receiptStr);
+  } else if (t.has_receipt) {
+    fetch(`/api/transactions/${t.id}/receipt`)
+      .then((r) => (r.ok ? r.json() : null))
+      .then((data) => {
+        const loadedUrl = data && data.receipt_url ? String(data.receipt_url) : '';
+        const host = document.getElementById('txInspectorReceiptPreview');
+        if (!host || !overlay.isConnected) return;
+        if (loadedUrl) {
+          host.innerHTML = _buildReceiptPreviewHtml(loadedUrl);
+          bindReceiptOpen(loadedUrl);
+        } else {
+          host.innerHTML = '';
+        }
+      })
+      .catch(() => {
+        const host = document.getElementById('txInspectorReceiptPreview');
+        if (host) host.innerHTML = '';
+      });
+  }
 
   const receiptInput = document.getElementById('txInspectorReceiptInput');
   if (receiptInput) {

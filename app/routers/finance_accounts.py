@@ -546,6 +546,25 @@ async def upload_transaction_receipt(tx_id: int, file: UploadFile = File(...)):
     return await asyncio.to_thread(_save_receipt)
 
 
+@router.get("/api/transactions/{tx_id}/receipt")
+async def get_transaction_receipt(tx_id: int):
+    """Fetch receipt data URI lazily so GET /api/transactions stays lightweight."""
+    def _load_receipt() -> Dict[str, Any]:
+        conn = _open_conn()
+        try:
+            row = conn.execute(
+                "SELECT COALESCE(receipt_url, '') AS receipt_url FROM transactions WHERE id = ?",
+                (tx_id,),
+            ).fetchone()
+            if not row:
+                raise HTTPException(status_code=404, detail="Transaction not found")
+            return {"tx_id": tx_id, "receipt_url": str(row["receipt_url"] or "")}
+        finally:
+            conn.close()
+
+    return await asyncio.to_thread(_load_receipt)
+
+
 # ---------------------------------------------------------------------------
 # #21 FX Rates (VND/USD/EUR cached fallback)
 # ---------------------------------------------------------------------------

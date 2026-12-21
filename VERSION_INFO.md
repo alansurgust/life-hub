@@ -1,3 +1,10 @@
+## v3.1.4 (2026-12-21)
+- **Memory Optimization (Render 512 MB OOM Fix):**
+  - Streamed SHA-256 hashing table-by-table in `app/cloud_persistence.py` and encoded Gist PATCH payload once as UTF-8 `bytes` (`content=body_bytes`) with explicit cleanup + `gc.collect()` to eliminate 4–5x duplicate in-RAM copies during backups/restores.
+  - Lowered `_HEALTH_SUMMARY_MAX_KEYS` from `32` to `6` in `app/routers/health.py` to cap multi-year intraday series cache growth.
+  - Made `GET /api/transactions` return `has_receipt` boolean flag instead of full base64 receipt images, added lazy `GET /api/transactions/{tx_id}/receipt`, and updated `openTransactionInspector()` in `static/js/app.js` to fetch receipts on demand.
+  - Ran heavy background jobs (`calendar_full_sync`, `strava_sync`, `db_retention_prune`, `nightly_backup`) sequentially with `gc.collect()` in `app/main.py` `_reminder_worker()` to reduce peak RAM.
+
 ## v3.1.3 (10 Targeted Bug Fixes & Windows Test Stability — 2026-12-20)
 - **Finance & Overview JS (`static/js/app.js`):**
   1. Sửa phụ đề KPI Tài chính luôn rơi về `"vs prev month"` (dùng `forecast_expense` / `total_transactions` / `All-time spend`) và hiển thị `#cardSavingsDeltaPill` dạng `tabular-nums` thuần khi `balance_mom_pct` null thay vì mũi tên MoM giả.
