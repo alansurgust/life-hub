@@ -47,7 +47,7 @@
     }
   </script>
   <script src="/static/vendor/lucide.min.js"></script>
-  <link rel="stylesheet" href="/static/css/style.css?v=3.2.0">
+  <link rel="stylesheet" href="/static/css/style.css?v=3.3.0">
   <style>
     /* Video-Matched Dark Mode base & Zero-Flash PIN Prelock */
     html.warm-dark body { background-color: #0F1110 !important; color: #F4F5F3 !important; }
@@ -111,7 +111,7 @@
             <i data-lucide="calendar-days" class="w-[18px] h-[18px]"></i>
           </button>
 
-          <button onclick="switchLifeTab('todos')" id="navTabTodos" title="Planner" data-tooltip="Planner" aria-label="Planner" class="sidebar-dock-btn sidebar-tab-idle tap-spring">
+          <button onclick="switchLifeTab('todos')" id="navTabTodos" title="Planner" data-tooltip="Planner" aria-label="Planner" aria-hidden="true" tabindex="-1" class="hidden sidebar-dock-btn sidebar-tab-idle tap-spring">
             <i data-lucide="check-square" class="w-[18px] h-[18px]"></i>
           </button>
 
@@ -812,152 +812,8 @@
 
     </section>
 
-    <!-- ================= SECTION 2: PLANNER (Tasks & Habits) ================= -->
-    <section id="section-todos" class="space-y-6 hidden">
-      <!-- Compact Tasks | Habits Switcher Bar -->
-      <div class="flex items-center justify-between gap-3 flex-wrap">
-        <div class="inline-grid grid-cols-2 gap-1 p-1 bg-[#F2E4DC] rounded-2xl border border-[#BABDB2]/80">
-          <button onclick="switchPlannerSubTab('todos')" id="subtabBtnTodos" class="flex items-center justify-center gap-1.5 px-4 py-1.5 rounded-xl text-xs font-bold transition cursor-pointer bg-[#FFF9F6] text-[#3E5247] shadow-2xs border border-[#BABDB2]/80">
-            <i data-lucide="check-square" class="w-3.5 h-3.5 text-[#6F7C6B]"></i>
-            <span>Tasks</span>
-          </button>
-          <button onclick="switchPlannerSubTab('habits')" id="subtabBtnHabits" class="flex items-center justify-center gap-1.5 px-4 py-1.5 rounded-xl text-xs font-medium transition cursor-pointer text-[#6F7C6B] hover:text-[#352116]">
-            <i data-lucide="flame" class="w-3.5 h-3.5"></i>
-            <span>Habits</span>
-          </button>
-        </div>
-      </div>
-
-      <!-- Top KPI Row -->
-      <div>
-        <!-- 4 Cards (Tasks Mode KPIs: Completion, Urgent, 7-Day Done, Categories) -->
-        <div id="plannerTodosKpis" class="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-4 sm:gap-5">
-          <!-- Today Completion -->
-          <div class="bg-[#FFF9F6] p-5 sm:p-6 rounded-2xl border border-[#BABDB2] shadow-2xs card-hover flex flex-col justify-between">
-            <div class="flex items-center justify-between mb-3">
-              <span class="text-xs font-bold text-[#6F7C6B] uppercase tracking-wider">Completion</span>
-              <div class="w-10 h-10 rounded-full pastel-mint flex items-center justify-center">
-                <i data-lucide="check-circle-2" class="w-5 h-5"></i>
-              </div>
-            </div>
-            <div class="text-2xl sm:text-[28px] font-extrabold text-[#352116] tabular-nums tracking-tight my-1" id="todoKpiTodayRate">0%</div>
-            <div class="mt-3 space-y-1.5">
-              <div class="flex items-center justify-between text-xs text-[#6F7C6B] font-semibold">
-                <span id="todoKpiTodayCount">0 / 0 today</span>
-              </div>
-              <div class="w-full bg-[#F2E4DC] rounded-full h-1.5 overflow-hidden">
-                <div id="todoKpiProgressBar" class="bg-[#526F5D] h-1.5 rounded-full transition-all duration-500" style="width: 0%"></div>
-              </div>
-            </div>
-          </div>
-
-          <!-- Urgent Tasks -->
-          <div class="bg-[#FFF9F6] p-5 sm:p-6 rounded-2xl border border-[#BABDB2] shadow-2xs card-hover flex flex-col justify-between">
-            <div class="flex items-center justify-between mb-3">
-              <span class="text-xs font-bold text-[#6F7C6B] uppercase tracking-wider">Urgent</span>
-              <div class="w-10 h-10 rounded-full pastel-coral flex items-center justify-center">
-                <i data-lucide="alert-circle" class="w-5 h-5"></i>
-              </div>
-            </div>
-            <div class="text-2xl sm:text-[28px] font-extrabold text-[#C25E3A] tabular-nums tracking-tight my-1" id="todoKpiUrgentCount">0</div>
-          </div>
-
-          <!-- Week Completed Velocity -->
-          <div class="bg-[#FFF9F6] p-5 sm:p-6 rounded-2xl border border-[#BABDB2] shadow-2xs card-hover flex flex-col justify-between">
-            <div class="flex items-center justify-between mb-3">
-              <span class="text-xs font-bold text-[#6F7C6B] uppercase tracking-wider">7-Day Done</span>
-              <div class="w-10 h-10 rounded-full pastel-amber flex items-center justify-center">
-                <i data-lucide="trending-up" class="w-5 h-5"></i>
-              </div>
-            </div>
-            <div class="text-2xl sm:text-[28px] font-extrabold text-[#352116] tabular-nums tracking-tight my-1" id="todoKpiWeekDone">0</div>
-          </div>
-
-          <!-- Categories Context Meter (4th KPI slot) -->
-          <div class="bg-[#FFF9F6] p-4 sm:p-5 rounded-2xl border border-[#BABDB2] shadow-2xs card-hover flex flex-col justify-between">
-            <div class="flex items-center justify-between gap-2 mb-1">
-              <span class="text-xs font-bold text-[#6F7C6B] uppercase tracking-wider">Categories</span>
-              <button type="button" id="todoCtxModeBtn" class="ctx-act shrink-0 text-[11px]">Field</button>
-            </div>
-            <div id="todoCategoryMeter" class="ctx-meter flex-1 flex flex-col justify-center"></div>
-          </div>
-        </div>
-      </div>
-
-      <!-- SUB-VIEW 1: TODOS (Tasks) -->
-      <div id="plannerTodosView" class="space-y-6">
-
-      <!-- Tracking Charts Section (Chart.js) -->
-      <div class="bg-[#FFF9F6] p-5 rounded-2xl border border-[#BABDB2] shadow-2xs flex flex-col justify-between">
-        <div class="flex items-center justify-between mb-2 flex-wrap gap-2">
-          <div class="flex items-center gap-2">
-            <h3 class="font-semibold text-base text-[#111312] dark:text-[#F4F5F3] tracking-tight">Progress</h3>
-            <span class="text-[11px] font-semibold text-[#6E726E] bg-[#F4F3EF] dark:bg-white/[0.06] px-2 py-0.5 rounded-lg border border-black/[0.06] dark:border-white/[0.08]">7 days</span>
-          </div>
-        </div>
-        <div class="relative h-64 mt-2">
-          <canvas id="todoVelocityChart"></canvas>
-        </div>
-      </div>
-
-      <!-- Quick Add & Task Board Area -->
-      <div class="bg-[#FFF9F6] rounded-3xl border border-[#BABDB2] p-5 sm:p-6 shadow-xs space-y-5">
-        <!-- Quick Add Input Bar -->
-        <div class="flex flex-col sm:flex-row items-stretch sm:items-center gap-2 bg-[#FFF0E9] p-2 rounded-2xl border border-[#BABDB2]">
-          <div class="flex items-center gap-2 flex-1 px-3">
-            <i data-lucide="plus" class="w-4 h-4 text-[#6F7C6B] shrink-0"></i>
-            <input type="text" id="todoQuickTitle" onkeydown="quickAddTodo(event)" placeholder="Add a new task... (type title and press Enter)" class="w-full bg-transparent border-none text-xs font-semibold text-[#352116] outline-none placeholder-[#9BA59D]">
-          </div>
-          <div class="flex items-center gap-2 shrink-0 flex-wrap">
-            <select id="todoQuickPriority" class="bg-[#FFF9F6] border border-[#BABDB2] rounded-xl px-2.5 py-1.5 text-xs font-semibold text-[#352116] outline-none cursor-pointer">
-              <option value="urgent">Urgent</option>
-              <option value="high">High</option>
-              <option value="normal" selected>Normal</option>
-              <option value="low">Low</option>
-            </select>
-            <select id="todoQuickCategory" class="bg-[#FFF9F6] border border-[#BABDB2] rounded-xl px-2.5 py-1.5 text-xs font-semibold text-[#352116] outline-none cursor-pointer">
-              <option value="Công việc">Work</option>
-              <option value="Học tập">Study</option>
-              <option value="Tài chính">Finance</option>
-              <option value="Sức khỏe">Health</option>
-              <option value="Cá nhân">Personal</option>
-            </select>
-            <input type="date" id="todoQuickDate" class="bg-[#FFF9F6] border border-[#BABDB2] rounded-xl px-2.5 py-1.5 text-xs font-semibold text-[#352116] outline-none cursor-pointer">
-          </div>
-        </div>
-
-        <!-- Filter Pills & View Switcher -->
-        <div class="flex flex-col sm:flex-row sm:items-center justify-between gap-3 pt-1 border-b border-[#BABDB2]/50 pb-4">
-          <div class="flex items-center gap-1.5 flex-wrap">
-            <button onclick="setTodoFilter('all')" id="todoFilterBtn_all" class="px-3 py-1 text-xs font-bold rounded-xl bg-[#3E5247] text-[#FFF9F6] shadow-2xs cursor-pointer">All</button>
-            <button onclick="setTodoFilter('today')" id="todoFilterBtn_today" class="px-3 py-1 text-xs font-semibold rounded-xl bg-[#FFF9F6] text-[#6F7C6B] hover:text-[#352116] border border-[#BABDB2] cursor-pointer">Today</button>
-            <button onclick="setTodoFilter('week')" id="todoFilterBtn_week" class="px-3 py-1 text-xs font-semibold rounded-xl bg-[#FFF9F6] text-[#6F7C6B] hover:text-[#352116] border border-[#BABDB2] cursor-pointer">This Week</button>
-            <button onclick="setTodoFilter('urgent')" id="todoFilterBtn_urgent" class="px-3 py-1 text-xs font-semibold rounded-xl bg-[#FFF9F6] text-[#6F7C6B] hover:text-[#352116] border border-[#BABDB2] cursor-pointer">Urgent</button>
-            <button onclick="setTodoFilter('completed')" id="todoFilterBtn_completed" class="px-3 py-1 text-xs font-semibold rounded-xl bg-[#FFF9F6] text-[#6F7C6B] hover:text-[#352116] border border-[#BABDB2] cursor-pointer">Completed</button>
-          </div>
-
-        </div>
-
-        <!-- List View Container (2-column grid) -->
-        <div id="todoListItems" class="grid grid-cols-1 md:grid-cols-2 gap-3">
-          <!-- Populated via life_hub.js -->
-        </div>
-      </div>
-      </div>
-
-      <!-- SUB-VIEW 2: HABITS -->
-      <div id="plannerHabitsView" class="space-y-6 hidden">
-
-      <!-- BoardUI Contributions Card: Daily Habit Completions Heat Grid -->
-      <div id="habitContribCardMount" class="w-full"></div>
-      <div id="habitContribTooltip" class="bui-contrib-tooltip hidden" role="tooltip"></div>
-
-      <!-- Habit Cards Container -->
-      <div id="habitListContainer" class="grid grid-cols-1 lg:grid-cols-2 gap-4">
-        <!-- Rendered via life_hub.js -->
-      </div>
-      </div>
-    </section>
+    <!-- ================= SECTION 2: PLANNER (Legacy Anchor; views mounted inside unified Calendar) ================= -->
+    <section id="section-todos" class="space-y-6 hidden" aria-hidden="true"></section>
 
     <!-- ================= SECTION 2B: ROUTES (OwnTracks GPS) ================= -->
     <section id="section-routes" class="space-y-5 hidden">
@@ -1663,107 +1519,243 @@
       <div id="subscriptionsGrid" class="grid grid-cols-1 md:grid-cols-2 gap-4"></div>
     </section>
 
-    <!-- ================= SECTION 3C: UNIFIED LIFE CALENDAR (XCALENDAR M3 EXPRESSIVE) ================= -->
+    <!-- ================= SECTION 3C: UNIFIED LIFE CALENDAR + TASKS + HABITS ================= -->
     <section id="section-calendar" class="hidden">
+      <!-- Un-boxed Unified Section Switcher (Tasks · Habits · Calendar) -->
+      <div id="unifiedCalModeBar" class="apple-segmented unified-cal-mode-bar shrink-0" role="tablist" aria-label="Calendar and Planner sections">
+        <button type="button" role="tab" id="ucalTabBtn_tasks" data-ucal-tab="tasks" onclick="switchUnifiedCalSection('tasks')" aria-selected="false" class="apple-seg-btn inline-flex items-center gap-1.5 cursor-pointer">
+          <i data-lucide="check-square" class="w-3.5 h-3.5"></i>
+          <span>Tasks</span>
+        </button>
+        <button type="button" role="tab" id="ucalTabBtn_habits" data-ucal-tab="habits" onclick="switchUnifiedCalSection('habits')" aria-selected="false" class="apple-seg-btn inline-flex items-center gap-1.5 cursor-pointer">
+          <i data-lucide="flame" class="w-3.5 h-3.5"></i>
+          <span>Habits</span>
+        </button>
+        <button type="button" role="tab" id="ucalTabBtn_calendar" data-ucal-tab="calendar" onclick="switchUnifiedCalSection('calendar')" aria-selected="true" class="apple-seg-btn is-active inline-flex items-center gap-1.5 cursor-pointer">
+          <i data-lucide="calendar-days" class="w-3.5 h-3.5"></i>
+          <span>Calendar</span>
+        </button>
+      </div>
+
+      <!-- SUB-VIEW: GOOGLE CALENDAR SPLIT SHELL -->
       <div id="xcalShell" class="xcal-shell">
-        <!-- XCalendar TopAppBar -->
-        <header class="xcal-topbar shrink-0 px-4 sm:px-5 py-3 flex items-center justify-between gap-3">
-          <div class="flex items-center gap-1.5 sm:gap-2 min-w-0">
-            <button type="button" onclick="changeCalendarStep(-1)" class="w-8 h-8 rounded-full flex items-center justify-center text-[#6F7C6B] hover:text-[#352116] hover:bg-[#F2E4DC]/70 cursor-pointer transition shrink-0" title="Previous">
-              <i data-lucide="chevron-left" class="w-4 h-4"></i>
-            </button>
-            <button type="button" onclick="toggleXCalMonthDrawer()" id="xcalMonthDropdownTrigger" class="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-full hover:bg-[#F2E4DC]/70 cursor-pointer transition min-w-0" title="Toggle mini calendar">
-              <h3 id="calMonthTitle" class="text-lg sm:text-[22px] font-extrabold text-[#352116] tracking-tight whitespace-nowrap truncate">December 2026</h3>
-              <i data-lucide="chevron-down" id="xcalMonthDrawerChevron" class="w-4 h-4 text-[#6F7C6B] transition-transform duration-200 shrink-0"></i>
-            </button>
-            <button type="button" onclick="changeCalendarStep(1)" class="w-8 h-8 rounded-full flex items-center justify-center text-[#6F7C6B] hover:text-[#352116] hover:bg-[#F2E4DC]/70 cursor-pointer transition shrink-0" title="Next">
-              <i data-lucide="chevron-right" class="w-4 h-4"></i>
-            </button>
-            <span id="calCountsSummary" class="hidden md:inline-flex items-center px-2.5 py-0.5 rounded-full bg-[#F2E4DC] text-[#6F7C6B] text-[11px] font-bold whitespace-nowrap ml-1">0 items</span>
-          </div>
-
-          <div class="flex items-center gap-2 shrink-0 relative">
-            <!-- Inline Search -->
-            <div id="xcalSearchWrap" class="relative flex items-center">
-              <div id="xcalSearchFieldWrap" class="hidden flex items-center gap-1.5 bg-[#F2E4DC]/80 border border-[#BABDB2] rounded-full px-3 h-9 w-[180px] sm:w-[240px]">
-                <i data-lucide="search" class="w-3.5 h-3.5 text-[#6F7C6B] shrink-0"></i>
-                <input type="text" id="xcalSearchInput" oninput="setXCalSearchQuery(this.value)" placeholder="Search events..." class="w-full bg-transparent text-xs font-semibold text-[#352116] focus:outline-none">
-                <button type="button" onclick="clearXCalSearch()" id="xcalSearchClearBtn" aria-label="Clear search" class="hidden text-[#6E726E] hover:text-[#111312] dark:hover:text-[#F4F5F3] cursor-pointer px-0.5"><i data-lucide="x" class="w-3.5 h-3.5"></i></button>
-              </div>
-              <button type="button" id="xcalSearchToggleBtn" onclick="toggleXCalSearch()" class="w-9 h-9 rounded-full flex items-center justify-center text-[#6F7C6B] hover:text-[#352116] hover:bg-[#F2E4DC]/70 cursor-pointer transition" title="Search calendar (/)">
-                <i data-lucide="search" class="w-4 h-4"></i>
-              </button>
-              <div id="xcalSearchResults" class="bui-cal-dropdown hidden right-0 w-[290px] sm:w-[330px] max-h-72 overflow-y-auto space-y-1"></div>
-            </div>
-
-            <!-- Expressive 9-Sided Cookie Today Badge -->
-            <button type="button" onclick="goCalendarToday()" id="xcalTodayCookieBtn" class="w-9 h-9 rounded-full flex items-center justify-center hover:scale-105 active:scale-95 cursor-pointer transition" title="Jump to Today (T)">
-              <span id="xcalTodayCookieBadge" class="xcal-today-cookie"><span>17</span></span>
-            </button>
-          </div>
-        </header>
-
-        <!-- Collapsible Inline Mini-Month Picker Drawer (XCalendar style) -->
-        <div id="xcalMonthDrawer" class="xcal-month-drawer hidden shrink-0 px-4 sm:px-6 py-3">
-          <div class="max-w-sm mx-auto space-y-2">
-            <div class="flex items-center justify-between px-1">
-              <span id="calSidebarMiniTitle" class="text-xs font-extrabold text-[#352116]">December 2026</span>
-              <div class="flex items-center gap-1">
-                <button type="button" onclick="changeCalendarMonth(-1)" class="w-7 h-7 rounded-full flex items-center justify-center text-[#6F7C6B] dark:text-[#9CA39E] hover:bg-[#EAE8E2] dark:hover:bg-white/[0.1] hover:text-[#352116] dark:hover:text-[#F4F5F3] cursor-pointer" title="Previous month">
-                  <i data-lucide="chevron-left" class="w-4 h-4"></i>
+        <!-- Fixed Left Mini-Calendar & Source Filters -->
+        <aside id="xcalFixedSidebar" aria-label="Calendar sidebar">
+          <div class="space-y-2.5">
+            <div class="flex items-center justify-between gap-1 px-0.5">
+              <span id="xcalFixedMiniTitle" class="text-xs font-extrabold text-[#352116] dark:text-[#F4F5F3] tracking-tight truncate">December 2026</span>
+              <div class="flex items-center gap-0.5 shrink-0">
+                <button type="button" onclick="changeCalendarMonth(-1)" class="w-7 h-7 rounded-lg flex items-center justify-center text-[#6F7C6B] dark:text-[#9CA39E] hover:bg-[#EAE8E2] dark:hover:bg-white/[0.1] hover:text-[#352116] dark:hover:text-[#F4F5F3] transition cursor-pointer" title="Previous month" aria-label="Previous month">
+                  <i data-lucide="chevron-left" class="w-3.5 h-3.5"></i>
                 </button>
-                <button type="button" onclick="changeCalendarMonth(1)" class="w-7 h-7 rounded-full flex items-center justify-center text-[#6F7C6B] dark:text-[#9CA39E] hover:bg-[#EAE8E2] dark:hover:bg-white/[0.1] hover:text-[#352116] dark:hover:text-[#F4F5F3] cursor-pointer" title="Next month">
-                  <i data-lucide="chevron-right" class="w-4 h-4"></i>
+                <button type="button" onclick="changeCalendarMonth(1)" class="w-7 h-7 rounded-lg flex items-center justify-center text-[#6F7C6B] dark:text-[#9CA39E] hover:bg-[#EAE8E2] dark:hover:bg-white/[0.1] hover:text-[#352116] dark:hover:text-[#F4F5F3] transition cursor-pointer" title="Next month" aria-label="Next month">
+                  <i data-lucide="chevron-right" class="w-3.5 h-3.5"></i>
                 </button>
               </div>
             </div>
-            <div class="grid grid-cols-7 gap-1 text-center text-[11px] font-semibold text-[#6E726E]">
+            <div class="grid grid-cols-7 gap-0.5 text-center text-[11px] font-bold uppercase tracking-wider text-[#6E726E]">
               <span>Mo</span><span>Tu</span><span>We</span><span>Th</span><span>Fr</span><span>Sa</span><span>Su</span>
             </div>
-            <div id="calSidebarMiniGrid" class="grid grid-cols-7 gap-1 text-center"></div>
+            <div id="xcalFixedMiniGrid"></div>
+          </div>
+
+          <div class="mt-4 pt-3 border-t border-[#BABDB2]/40 dark:border-white/[0.08] space-y-1.5">
+            <div class="text-[11px] font-bold uppercase tracking-wider text-[#6E726E] px-1">Calendars</div>
+            <div id="xcalFixedSourceFilters"></div>
+          </div>
+        </aside>
+
+        <!-- Right Main Calendar Pane -->
+        <div id="xcalMainPane">
+          <!-- XCalendar TopAppBar -->
+          <header class="xcal-topbar shrink-0 px-4 sm:px-5 py-3 flex items-center justify-between gap-2.5 flex-wrap">
+            <div class="flex items-center gap-1.5 sm:gap-2 min-w-0">
+              <button type="button" onclick="goCalendarToday()" id="xcalTodayCookieBtn" class="h-8 px-3 rounded-xl bg-[#F2E4DC]/80 dark:bg-white/[0.08] hover:bg-[#F2E4DC] dark:hover:bg-white/[0.14] text-xs font-semibold text-[#352116] dark:text-[#F4F5F3] inline-flex items-center justify-center cursor-pointer transition shrink-0" title="Jump to Today (T)">
+                <span id="xcalTodayCookieBadge" class="leading-none">Today</span>
+              </button>
+              <button type="button" onclick="changeCalendarStep(-1)" class="w-8 h-8 rounded-full flex items-center justify-center text-[#6F7C6B] hover:text-[#352116] hover:bg-[#F2E4DC]/70 cursor-pointer transition shrink-0" title="Previous" aria-label="Previous">
+                <i data-lucide="chevron-left" class="w-4 h-4"></i>
+              </button>
+              <button type="button" onclick="changeCalendarStep(1)" class="w-8 h-8 rounded-full flex items-center justify-center text-[#6F7C6B] hover:text-[#352116] hover:bg-[#F2E4DC]/70 cursor-pointer transition shrink-0" title="Next" aria-label="Next">
+                <i data-lucide="chevron-right" class="w-4 h-4"></i>
+              </button>
+              <h3 id="calMonthTitle" class="text-base sm:text-xl font-extrabold text-[#352116] dark:text-[#F4F5F3] tracking-tight whitespace-nowrap truncate ml-1">December 2026</h3>
+            </div>
+
+            <div class="flex items-center gap-2 shrink-0 flex-wrap justify-end max-w-full relative">
+              <!-- 5-View Segmented Bar: Day · Week · Month · Year · Schedule -->
+              <div id="xcalTopSegmentedNav" role="tablist" aria-label="Calendar view modes" class="apple-segmented hidden md:inline-flex items-center gap-0.5 p-1 rounded-xl bg-[#F2E4DC] dark:bg-white/[0.06] border border-[#BABDB2]/70 dark:border-white/[0.1] max-w-full overflow-x-auto shrink-0">
+                <button type="button" role="tab" data-xcal-view="day" onclick="setCalendarViewMode('day')" class="apple-seg-btn px-2.5 py-1 rounded-lg text-[11px] font-semibold whitespace-nowrap shrink-0 cursor-pointer" title="Day (D)">Day</button>
+                <button type="button" role="tab" data-xcal-view="week" onclick="setCalendarViewMode('week')" class="apple-seg-btn px-2.5 py-1 rounded-lg text-[11px] font-semibold whitespace-nowrap shrink-0 cursor-pointer" title="Week (W)">Week</button>
+                <button type="button" role="tab" data-xcal-view="month" onclick="setCalendarViewMode('month')" class="apple-seg-btn is-active px-2.5 py-1 rounded-lg text-[11px] font-semibold whitespace-nowrap shrink-0 cursor-pointer" title="Month (M)">Month</button>
+                <button type="button" role="tab" data-xcal-view="year" onclick="setCalendarViewMode('year')" class="apple-seg-btn px-2.5 py-1 rounded-lg text-[11px] font-semibold whitespace-nowrap shrink-0 cursor-pointer" title="Year (Y)">Year</button>
+                <button type="button" role="tab" data-xcal-view="schedule" onclick="setCalendarViewMode('schedule')" class="apple-seg-btn px-2.5 py-1 rounded-lg text-[11px] font-semibold whitespace-nowrap shrink-0 cursor-pointer" title="Schedule (S)">Schedule</button>
+              </div>
+
+              <!-- Mobile Compact View Select -->
+              <select id="xcalMobileViewSelect" onchange="setCalendarViewMode(this.value)" aria-label="Calendar view mode" class="md:hidden h-8 px-2.5 rounded-full bg-[#F2E4DC]/80 dark:bg-white/[0.08] border border-[#BABDB2]/60 dark:border-white/[0.12] text-[11px] font-semibold text-[#352116] dark:text-[#F4F5F3] outline-none cursor-pointer shrink-0">
+                <option value="day">Day</option>
+                <option value="week">Week</option>
+                <option value="month" selected>Month</option>
+                <option value="year">Year</option>
+                <option value="schedule">Schedule</option>
+              </select>
+
+              <!-- Inline Search -->
+              <div id="xcalSearchWrap" class="relative flex items-center max-w-full">
+                <div id="xcalSearchFieldWrap" class="hidden flex items-center gap-1.5 bg-[#F2E4DC]/80 border border-[#BABDB2] rounded-full px-3 h-9 w-[140px] sm:w-[240px] max-w-[52vw]">
+                  <i data-lucide="search" class="w-3.5 h-3.5 text-[#6F7C6B] shrink-0"></i>
+                  <input type="text" id="xcalSearchInput" oninput="setXCalSearchQuery(this.value)" placeholder="Search events..." class="w-full bg-transparent text-xs font-semibold text-[#352116] focus:outline-none">
+                  <button type="button" onclick="clearXCalSearch()" id="xcalSearchClearBtn" aria-label="Clear search" class="hidden text-[#6E726E] hover:text-[#111312] dark:hover:text-[#F4F5F3] cursor-pointer px-0.5"><i data-lucide="x" class="w-3.5 h-3.5"></i></button>
+                </div>
+                <button type="button" id="xcalSearchToggleBtn" onclick="toggleXCalSearch()" class="w-9 h-9 rounded-full flex items-center justify-center text-[#6F7C6B] hover:text-[#352116] hover:bg-[#F2E4DC]/70 cursor-pointer transition" title="Search calendar (/)">
+                  <i data-lucide="search" class="w-4 h-4"></i>
+                </button>
+                <div id="xcalSearchResults" class="bui-cal-dropdown hidden right-0 w-[290px] sm:w-[330px] max-h-72 overflow-y-auto space-y-1"></div>
+              </div>
+
+              <!-- Create Event Button -->
+              <button type="button" id="xcalCreateEventBtn" onclick="openCalendarEventModal(calState.selectedDate)" class="w-8 h-8 rounded-full inline-flex items-center justify-center bg-[#3E5247] text-[#FFF9F6] hover:bg-[#2F4037] transition cursor-pointer shrink-0" title="Create event (+)" aria-label="Create event">
+                <i data-lucide="plus" class="w-4 h-4"></i>
+              </button>
+            </div>
+          </header>
+
+          <!-- Main Calendar View Grids (Day / Week / Month / Year / Schedule) -->
+          <div class="xcal-grid-surface flex-1 min-h-0 flex flex-col overflow-hidden p-2.5 sm:p-3">
+            <div id="calMonthHeaderRow" class="shrink-0 grid grid-cols-7 gap-1 text-center text-[11px] font-bold uppercase tracking-wider text-[#6F7C6B] pb-1.5">
+              <div>Mon</div><div>Tue</div><div>Wed</div><div>Thu</div><div>Fri</div><div>Sat</div><div>Sun</div>
+            </div>
+            <div id="unifiedCalendarGrid" class="calendar-locked-scroll xcal-month-grid flex-1 min-h-0 overflow-y-auto" style="grid-auto-rows: minmax(92px, 1fr);"></div>
+            <div id="unifiedCalendarDayGrid" class="calendar-locked-scroll hidden flex-1 min-h-0 overflow-auto xcal-scroll-pad"></div>
+            <div id="unifiedCalendarWeekGrid" class="calendar-locked-scroll hidden flex-1 min-h-0 overflow-auto xcal-scroll-pad"></div>
+            <div id="unifiedCalendarYearGrid" class="calendar-locked-scroll hidden flex-1 min-h-0 overflow-y-auto xcal-scroll-pad"></div>
+            <div id="unifiedCalendarScheduleGrid" class="calendar-locked-scroll hidden flex-1 min-h-0 overflow-y-auto xcal-scroll-pad"></div>
+          </div>
+        </div>
+      </div>
+
+      <!-- SUB-VIEW: TODOS (Tasks) -->
+      <div id="plannerTodosView" class="space-y-6 hidden">
+        <!-- 4 Cards (Tasks Mode KPIs: Completion, Urgent, 7-Day Done, Categories) -->
+        <div id="plannerTodosKpis" class="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-4 sm:gap-5">
+          <!-- Today Completion -->
+          <div class="bg-[#FFF9F6] p-5 sm:p-6 rounded-2xl border border-[#BABDB2] shadow-2xs card-hover flex flex-col justify-between">
+            <div class="flex items-center justify-between mb-3">
+              <span class="text-xs font-bold text-[#6F7C6B] uppercase tracking-wider">Completion</span>
+              <div class="w-10 h-10 rounded-full pastel-mint flex items-center justify-center">
+                <i data-lucide="check-circle-2" class="w-5 h-5"></i>
+              </div>
+            </div>
+            <div class="text-2xl sm:text-[28px] font-extrabold text-[#352116] tabular-nums tracking-tight my-1" id="todoKpiTodayRate">0%</div>
+            <div class="mt-3 space-y-1.5">
+              <div class="flex items-center justify-between text-xs text-[#6F7C6B] font-semibold">
+                <span id="todoKpiTodayCount">0 / 0 today</span>
+              </div>
+              <div class="w-full bg-[#F2E4DC] rounded-full h-1.5 overflow-hidden">
+                <div id="todoKpiProgressBar" class="bg-[#526F5D] h-1.5 rounded-full transition-all duration-500" style="width: 0%"></div>
+              </div>
+            </div>
+          </div>
+
+          <!-- Urgent Tasks -->
+          <div class="bg-[#FFF9F6] p-5 sm:p-6 rounded-2xl border border-[#BABDB2] shadow-2xs card-hover flex flex-col justify-between">
+            <div class="flex items-center justify-between mb-3">
+              <span class="text-xs font-bold text-[#6F7C6B] uppercase tracking-wider">Urgent</span>
+              <div class="w-10 h-10 rounded-full pastel-coral flex items-center justify-center">
+                <i data-lucide="alert-circle" class="w-5 h-5"></i>
+              </div>
+            </div>
+            <div class="text-2xl sm:text-[28px] font-extrabold text-[#C25E3A] tabular-nums tracking-tight my-1" id="todoKpiUrgentCount">0</div>
+          </div>
+
+          <!-- Week Completed Velocity -->
+          <div class="bg-[#FFF9F6] p-5 sm:p-6 rounded-2xl border border-[#BABDB2] shadow-2xs card-hover flex flex-col justify-between">
+            <div class="flex items-center justify-between mb-3">
+              <span class="text-xs font-bold text-[#6F7C6B] uppercase tracking-wider">7-Day Done</span>
+              <div class="w-10 h-10 rounded-full pastel-amber flex items-center justify-center">
+                <i data-lucide="trending-up" class="w-5 h-5"></i>
+              </div>
+            </div>
+            <div class="text-2xl sm:text-[28px] font-extrabold text-[#352116] tabular-nums tracking-tight my-1" id="todoKpiWeekDone">0</div>
+          </div>
+
+          <!-- Categories Context Meter (4th KPI slot) -->
+          <div class="bg-[#FFF9F6] p-4 sm:p-5 rounded-2xl border border-[#BABDB2] shadow-2xs card-hover flex flex-col justify-between">
+            <div class="flex items-center justify-between gap-2 mb-1">
+              <span class="text-xs font-bold text-[#6F7C6B] uppercase tracking-wider">Categories</span>
+              <button type="button" id="todoCtxModeBtn" class="ctx-act shrink-0 text-[11px]">Field</button>
+            </div>
+            <div id="todoCategoryMeter" class="ctx-meter flex-1 flex flex-col justify-center"></div>
           </div>
         </div>
 
-        <!-- Main Expressive Calendar Canvas -->
-        <div class="xcal-grid-surface flex-1 min-h-0 flex flex-col overflow-hidden p-2.5 sm:p-3">
-          <div id="calMonthHeaderRow" class="shrink-0 grid grid-cols-7 gap-1 text-center text-[11px] font-bold uppercase tracking-wider text-[#6F7C6B] pb-1.5">
-            <div>Mon</div><div>Tue</div><div>Wed</div><div>Thu</div><div>Fri</div><div>Sat</div><div>Sun</div>
+        <!-- Tracking Charts Section (Chart.js) -->
+        <div class="bg-[#FFF9F6] p-5 rounded-2xl border border-[#BABDB2] shadow-2xs flex flex-col justify-between">
+          <div class="flex items-center justify-between mb-2 flex-wrap gap-2">
+            <div class="flex items-center gap-2">
+              <h3 class="font-semibold text-base text-[#111312] dark:text-[#F4F5F3] tracking-tight">Progress</h3>
+              <span class="text-[11px] font-semibold text-[#6E726E] bg-[#F4F3EF] dark:bg-white/[0.06] px-2 py-0.5 rounded-lg border border-black/[0.06] dark:border-white/[0.08]">7 days</span>
+            </div>
           </div>
-          <div id="unifiedCalendarGrid" class="calendar-locked-scroll xcal-month-grid flex-1 min-h-0 overflow-y-auto" style="grid-auto-rows: minmax(92px, 1fr); margin-bottom: 64px;"></div>
-          <div id="unifiedCalendarScheduleGrid" class="calendar-locked-scroll hidden flex-1 min-h-0 overflow-y-auto xcal-scroll-pad"></div>
-          <div id="unifiedCalendarDayGrid" class="calendar-locked-scroll hidden flex-1 min-h-0 overflow-auto xcal-scroll-pad"></div>
-          <div id="unifiedCalendarThreeDayGrid" class="calendar-locked-scroll hidden flex-1 min-h-0 overflow-auto xcal-scroll-pad"></div>
-          <div id="unifiedCalendarWeekGrid" class="calendar-locked-scroll hidden flex-1 min-h-0 overflow-auto xcal-scroll-pad"></div>
+          <div class="relative h-64 mt-2">
+            <canvas id="todoVelocityChart"></canvas>
+          </div>
         </div>
 
-        <!-- Floating Bottom Pill Navigation Bar + Detached Circular + FAB -->
-        <div class="xcal-bottom-dock">
-          <nav class="xcal-bottom-nav" aria-label="Calendar view modes">
-            <button type="button" data-xcal-view="schedule" onclick="setCalendarViewMode('schedule')" class="xcal-nav-btn" title="Schedule (S)">
-              <i data-lucide="calendar-range" class="w-4 h-4"></i>
-              <span>Schedule</span>
-            </button>
-            <button type="button" data-xcal-view="day" onclick="setCalendarViewMode('day')" class="xcal-nav-btn" title="Day (D)">
-              <i data-lucide="square" class="w-4 h-4"></i>
-              <span>Day</span>
-            </button>
-            <button type="button" data-xcal-view="three_day" onclick="setCalendarViewMode('three_day')" class="xcal-nav-btn" title="3 Day (3)">
-              <i data-lucide="columns-3" class="w-4 h-4"></i>
-              <span>3 Day</span>
-            </button>
-            <button type="button" data-xcal-view="week" onclick="setCalendarViewMode('week')" class="xcal-nav-btn" title="Week (W)">
-              <i data-lucide="columns-4" class="w-4 h-4"></i>
-              <span>Week</span>
-            </button>
-            <button type="button" data-xcal-view="month" onclick="setCalendarViewMode('month')" class="xcal-nav-btn is-active" title="Month (M)">
-              <i data-lucide="calendar-days" class="w-4 h-4"></i>
-              <span>Month</span>
-            </button>
-          </nav>
+        <!-- Quick Add & Task Board Area -->
+        <div class="bg-[#FFF9F6] rounded-3xl border border-[#BABDB2] p-5 sm:p-6 shadow-xs space-y-5">
+          <!-- Quick Add Input Bar -->
+          <div class="flex flex-col sm:flex-row items-stretch sm:items-center gap-2 bg-[#FFF0E9] p-2 rounded-2xl border border-[#BABDB2]">
+            <div class="flex items-center gap-2 flex-1 px-3">
+              <i data-lucide="plus" class="w-4 h-4 text-[#6F7C6B] shrink-0"></i>
+              <input type="text" id="todoQuickTitle" onkeydown="quickAddTodo(event)" placeholder="Add a new task... (type title and press Enter)" class="w-full bg-transparent border-none text-xs font-semibold text-[#352116] outline-none placeholder-[#9BA59D]">
+            </div>
+            <div class="flex items-center gap-2 shrink-0 flex-wrap">
+              <select id="todoQuickPriority" class="bg-[#FFF9F6] border border-[#BABDB2] rounded-xl px-2.5 py-1.5 text-xs font-semibold text-[#352116] outline-none cursor-pointer">
+                <option value="urgent">Urgent</option>
+                <option value="high">High</option>
+                <option value="normal" selected>Normal</option>
+                <option value="low">Low</option>
+              </select>
+              <select id="todoQuickCategory" class="bg-[#FFF9F6] border border-[#BABDB2] rounded-xl px-2.5 py-1.5 text-xs font-semibold text-[#352116] outline-none cursor-pointer">
+                <option value="Công việc">Work</option>
+                <option value="Học tập">Study</option>
+                <option value="Tài chính">Finance</option>
+                <option value="Sức khỏe">Health</option>
+                <option value="Cá nhân">Personal</option>
+              </select>
+              <input type="date" id="todoQuickDate" class="bg-[#FFF9F6] border border-[#BABDB2] rounded-xl px-2.5 py-1.5 text-xs font-semibold text-[#352116] outline-none cursor-pointer">
+            </div>
+          </div>
 
-          <button type="button" onclick="openCalendarEventModal(calState.selectedDate)" class="xcal-fab" title="Create event (+)">
-            <i data-lucide="plus" class="w-6 h-6 stroke-[2.2]"></i>
-          </button>
+          <!-- Filter Pills & View Switcher -->
+          <div class="flex flex-col sm:flex-row sm:items-center justify-between gap-3 pt-1 border-b border-[#BABDB2]/50 pb-4">
+            <div class="flex items-center gap-1.5 flex-wrap">
+              <button onclick="setTodoFilter('all')" id="todoFilterBtn_all" class="px-3 py-1 text-xs font-bold rounded-xl bg-[#3E5247] text-[#FFF9F6] shadow-2xs cursor-pointer">All</button>
+              <button onclick="setTodoFilter('today')" id="todoFilterBtn_today" class="px-3 py-1 text-xs font-semibold rounded-xl bg-[#FFF9F6] text-[#6F7C6B] hover:text-[#352116] border border-[#BABDB2] cursor-pointer">Today</button>
+              <button onclick="setTodoFilter('week')" id="todoFilterBtn_week" class="px-3 py-1 text-xs font-semibold rounded-xl bg-[#FFF9F6] text-[#6F7C6B] hover:text-[#352116] border border-[#BABDB2] cursor-pointer">This Week</button>
+              <button onclick="setTodoFilter('urgent')" id="todoFilterBtn_urgent" class="px-3 py-1 text-xs font-semibold rounded-xl bg-[#FFF9F6] text-[#6F7C6B] hover:text-[#352116] border border-[#BABDB2] cursor-pointer">Urgent</button>
+              <button onclick="setTodoFilter('completed')" id="todoFilterBtn_completed" class="px-3 py-1 text-xs font-semibold rounded-xl bg-[#FFF9F6] text-[#6F7C6B] hover:text-[#352116] border border-[#BABDB2] cursor-pointer">Completed</button>
+            </div>
+          </div>
+
+          <!-- List View Container (2-column grid) -->
+          <div id="todoListItems" class="grid grid-cols-1 md:grid-cols-2 gap-3">
+            <!-- Populated via life_hub.js -->
+          </div>
+        </div>
+      </div>
+
+      <!-- SUB-VIEW: HABITS -->
+      <div id="plannerHabitsView" class="space-y-6 hidden">
+        <!-- BoardUI Contributions Card: Daily Habit Completions Heat Grid -->
+        <div id="habitContribCardMount" class="w-full"></div>
+        <div id="habitContribTooltip" class="bui-contrib-tooltip hidden" role="tooltip"></div>
+
+        <!-- Habit Cards Container -->
+        <div id="habitListContainer" class="grid grid-cols-1 lg:grid-cols-2 gap-4">
+          <!-- Rendered via life_hub.js -->
         </div>
       </div>
     </section>
@@ -2733,7 +2725,7 @@
   </div>
 
   <nav id="mobileBottomNav" role="tablist" aria-label="Main navigation" class="mobile-flat-nav mobile-bottom-dock material-chrome md:hidden fixed bottom-0 inset-x-0 z-40 select-none border-t border-black/[0.08] dark:border-white/[0.1] pb-[env(safe-area-inset-bottom)]">
-    <div class="grid grid-cols-5 items-center px-2 pt-1.5 pb-1">
+    <div class="grid grid-cols-4 items-center px-2 pt-1.5 pb-1">
       <button type="button" role="tab" onclick="switchLifeTab('dashboard')" data-tab="dashboard" id="mobileNav_dashboard" aria-selected="true" aria-label="Overview" class="mobile-flat-nav__item">
         <i data-lucide="layout-dashboard" class="w-4 h-4"></i>
         <span>Overview</span>
@@ -2742,7 +2734,7 @@
         <i data-lucide="wallet" class="w-4 h-4"></i>
         <span>Finance</span>
       </button>
-      <button type="button" role="tab" onclick="switchLifeTab('todos')" data-tab="todos" id="mobileNav_todos" aria-selected="false" aria-label="Planner" class="mobile-flat-nav__item">
+      <button type="button" role="tab" onclick="switchLifeTab('todos')" data-tab="todos" id="mobileNav_todos" aria-selected="false" aria-hidden="true" tabindex="-1" aria-label="Planner" class="hidden mobile-flat-nav__item">
         <i data-lucide="check-square" class="w-4 h-4"></i>
         <span>Planner</span>
       </button>
@@ -2907,22 +2899,22 @@
   <div id="toastContainer" role="status" aria-live="polite" class="fixed top-4 left-1/2 -translate-x-1/2 z-[1200] flex flex-col items-center gap-2 pointer-events-none w-[calc(100vw-2rem)] max-w-sm"></div>
 
   <!-- Application Logic -->
-  <script src="/static/js/offline_sync.js?v=3.2.0"></script>
-  <script src="/static/js/context_meter.js?v=3.2.0"></script>
-  <script src="/static/js/bencho_otp.js?v=3.2.0"></script>
-  <script src="/static/js/app.js?v=3.2.0"></script>
-  <script src="/static/js/shadcn_ui.js?v=3.2.0"></script>
-  <script src="/static/js/life_hub.js?v=3.2.0"></script>
-  <script src="/static/js/realtime_sync.js?v=3.2.0"></script>
-  <script src="/static/js/calendar_budgets.js?v=3.2.0"></script>
-  <script src="/static/js/hust_academic.js?v=3.2.0"></script>
-  <script src="/static/js/location_tracker.js?v=3.2.0"></script>
-  <script src="/static/js/exam_countdown.js?v=3.2.0"></script>
-  <script src="/static/js/health_sync.js?v=3.2.0"></script>
-  <script src="/static/js/english_tracker.js?v=3.2.0"></script>
-  <script src="/static/js/system_health.js?v=3.2.0"></script>
-  <script src="/static/js/overview_bootstrap.js?v=3.2.0"></script>
-  <script src="/static/js/ai_chat_drawer.js?v=3.2.0"></script>
+  <script src="/static/js/offline_sync.js?v=3.3.0"></script>
+  <script src="/static/js/context_meter.js?v=3.3.0"></script>
+  <script src="/static/js/bencho_otp.js?v=3.3.0"></script>
+  <script src="/static/js/app.js?v=3.3.0"></script>
+  <script src="/static/js/shadcn_ui.js?v=3.3.0"></script>
+  <script src="/static/js/life_hub.js?v=3.3.0"></script>
+  <script src="/static/js/realtime_sync.js?v=3.3.0"></script>
+  <script src="/static/js/calendar_budgets.js?v=3.3.0"></script>
+  <script src="/static/js/hust_academic.js?v=3.3.0"></script>
+  <script src="/static/js/location_tracker.js?v=3.3.0"></script>
+  <script src="/static/js/exam_countdown.js?v=3.3.0"></script>
+  <script src="/static/js/health_sync.js?v=3.3.0"></script>
+  <script src="/static/js/english_tracker.js?v=3.3.0"></script>
+  <script src="/static/js/system_health.js?v=3.3.0"></script>
+  <script src="/static/js/overview_bootstrap.js?v=3.3.0"></script>
+  <script src="/static/js/ai_chat_drawer.js?v=3.3.0"></script>
   <script>
     if ('serviceWorker' in navigator) {
       window.addEventListener('load', () => {

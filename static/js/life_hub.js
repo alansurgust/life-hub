@@ -393,8 +393,9 @@ function getCategoryBadgeHtml(catName) {
 }
 
 let lifeState = {
-  currentTab: 'dashboard', // dashboard, finance, todos, journal
-  plannerSubTab: 'todos', // todos or habits inside Kế hoạch tab
+  currentTab: 'dashboard', // dashboard, finance, calendar, journal
+  plannerSubTab: 'todos', // todos or habits
+  unifiedCalSection: 'calendar', // calendar, tasks, habits
   notebookSubTab: 'journal',
   dashboardData: null,
   todos: [],
@@ -796,7 +797,136 @@ function _initPlannerCalmUI() {
   }
 }
 
+function switchUnifiedCalSection(sectionName) {
+  const valid = ['calendar', 'tasks', 'habits'];
+  const norm = sectionName === 'todos' ? 'tasks' : sectionName;
+  const target = valid.includes(norm) ? norm : 'calendar';
+  lifeState.unifiedCalSection = target;
+  if (target === 'tasks' || target === 'habits') {
+    lifeState.plannerSubTab = target === 'habits' ? 'habits' : 'todos';
+    _initPlannerCalmUI();
+  }
+
+  document.querySelectorAll('[data-ucal-tab]').forEach((btn) => {
+    const active = btn.getAttribute('data-ucal-tab') === target;
+    btn.classList.toggle('is-active', active);
+    btn.setAttribute('aria-selected', active ? 'true' : 'false');
+  });
+
+  const calSec = document.getElementById('section-calendar');
+  const xcalShell = document.getElementById('xcalShell');
+  const tView = document.getElementById('plannerTodosView');
+  const hView = document.getElementById('plannerHabitsView');
+
+  // If Tasks/Habits nodes are still outside #section-calendar, mount them cleanly inside
+  if (calSec && calSec.querySelector('.unified-cal-mode-bar')) {
+    if (tView && !calSec.contains(tView)) calSec.appendChild(tView);
+    if (hView && !calSec.contains(hView)) calSec.appendChild(hView);
+  }
+
+  const hdrCal = document.getElementById('headerCalendarControls');
+  const hdrTodos = document.getElementById('headerTodosControls');
+  const btnNewTodo = document.getElementById('headerBtnNewTodo');
+  const btnClearTodos = document.getElementById('headerBtnClearTodos');
+  const btnNewHabit = document.getElementById('headerBtnNewHabit');
+  const habitMonthCtrl = document.getElementById('headerHabitMonthControls');
+  const sa = document.getElementById('mainScrollArea');
+
+  const isCal = target === 'calendar';
+  document.body.classList.toggle('calendar-locked-view', lifeState.currentTab === 'calendar' && isCal);
+  if (sa) {
+    sa.scrollTop = 0;
+    sa.classList.toggle('md:overflow-y-hidden', lifeState.currentTab === 'calendar' && isCal);
+    sa.classList.toggle('lg:overflow-y-hidden', lifeState.currentTab === 'calendar' && isCal);
+  }
+
+  if (xcalShell) {
+    xcalShell.classList.toggle('hidden', !isCal);
+    if (isCal) {
+      xcalShell.classList.remove('ucal-pane-enter');
+      void xcalShell.offsetWidth;
+      xcalShell.classList.add('ucal-pane-enter');
+    }
+  }
+  if (tView) {
+    tView.classList.toggle('hidden', target !== 'tasks');
+    if (target === 'tasks') {
+      tView.classList.remove('ucal-pane-enter');
+      void tView.offsetWidth;
+      tView.classList.add('ucal-pane-enter');
+    }
+  }
+  if (hView) {
+    hView.classList.toggle('hidden', target !== 'habits');
+    if (target === 'habits') {
+      hView.classList.remove('ucal-pane-enter');
+      void hView.offsetWidth;
+      hView.classList.add('ucal-pane-enter');
+    }
+  }
+
+  if (hdrCal) hdrCal.classList.toggle('hidden', !isCal);
+  if (hdrTodos) {
+    hdrTodos.classList.toggle('hidden', isCal);
+    if (!isCal) hdrTodos.classList.add('flex');
+  }
+
+  if (target === 'tasks') {
+    if (btnNewTodo) {
+      btnNewTodo.classList.remove('hidden');
+      btnNewTodo.classList.add('md:inline-flex');
+    }
+    if (btnClearTodos) btnClearTodos.classList.remove('hidden');
+    if (btnNewHabit) {
+      btnNewHabit.classList.remove('md:inline-flex');
+      btnNewHabit.classList.add('hidden');
+    }
+    if (habitMonthCtrl) {
+      habitMonthCtrl.classList.remove('flex');
+      habitMonthCtrl.classList.add('hidden');
+    }
+    if (!lifeState.todos || lifeState.todos.length === 0) renderTodoSkeletons();
+    loadTodos();
+    loadTodoStats();
+  } else if (target === 'habits') {
+    if (btnNewTodo) {
+      btnNewTodo.classList.remove('md:inline-flex');
+      btnNewTodo.classList.add('hidden');
+    }
+    if (btnClearTodos) btnClearTodos.classList.add('hidden');
+    if (btnNewHabit) {
+      btnNewHabit.classList.remove('hidden');
+      btnNewHabit.classList.add('md:inline-flex');
+    }
+    if (habitMonthCtrl) {
+      habitMonthCtrl.classList.remove('hidden');
+      habitMonthCtrl.classList.add('flex');
+    }
+    if (!lifeState.habits || lifeState.habits.length === 0) renderHabitSkeletons();
+    loadHabits();
+  } else {
+    if (typeof closeCalPopovers === 'function') closeCalPopovers();
+    if (typeof loadCalendarMonth === 'function') loadCalendarMonth();
+  }
+
+  if (typeof window.syncAllSlidingSegmentedIndicators === 'function') {
+    window.syncAllSlidingSegmentedIndicators();
+  }
+  if (window.lucide) lucide.createIcons({ root: calSec || document.body });
+}
+window.switchUnifiedCalSection = switchUnifiedCalSection;
+
 function switchPlannerSubTab(sub) {
+  if (document.querySelector('.unified-cal-mode-bar') || document.querySelector('[data-ucal-tab]')) {
+    const mapped = sub === 'habits' ? 'habits' : 'tasks';
+    if (lifeState.currentTab !== 'calendar') {
+      lifeState.unifiedCalSection = mapped;
+      switchLifeTab('calendar');
+      return;
+    }
+    switchUnifiedCalSection(mapped);
+    return;
+  }
   _initPlannerCalmUI();
   const target = sub === 'habits' ? 'habits' : 'todos';
   lifeState.plannerSubTab = target;
@@ -816,8 +946,8 @@ function switchPlannerSubTab(sub) {
     if (hView) hView.classList.add('hidden');
     if (tKpis) tKpis.classList.remove('hidden');
     if (hKpis) hKpis.classList.add('hidden');
-    if (tBtn) tBtn.className = 'apple-seg-btn is-active flex items-center justify-center gap-1.5 px-3.5 py-1.5 rounded-lg text-xs font-semibold transition cursor-pointer bg-[#FFF9F6] text-[#352116] shadow-2xs';
-    if (hBtn) hBtn.className = 'apple-seg-btn flex items-center justify-center gap-1.5 px-3.5 py-1.5 rounded-lg text-xs font-medium transition cursor-pointer text-[#6F7C6B] hover:text-[#352116]';
+    if (tBtn) tBtn.className = 'apple-seg-btn is-active flex items-center justify-center gap-1.5 px-3.5 py-1.5 rounded-lg text-xs font-semibold transition cursor-pointer';
+    if (hBtn) hBtn.className = 'apple-seg-btn flex items-center justify-center gap-1.5 px-3.5 py-1.5 rounded-lg text-xs font-medium transition cursor-pointer';
     if (btnNewTodo) {
       btnNewTodo.classList.remove('hidden');
       btnNewTodo.classList.add('md:inline-flex');
@@ -839,8 +969,8 @@ function switchPlannerSubTab(sub) {
     if (hView) hView.classList.remove('hidden');
     if (tKpis) tKpis.classList.add('hidden');
     if (hKpis) hKpis.classList.add('hidden');
-    if (hBtn) hBtn.className = 'apple-seg-btn is-active flex items-center justify-center gap-1.5 px-3.5 py-1.5 rounded-lg text-xs font-semibold transition cursor-pointer bg-[#FFF9F6] text-[#352116] shadow-2xs';
-    if (tBtn) tBtn.className = 'apple-seg-btn flex items-center justify-center gap-1.5 px-3.5 py-1.5 rounded-lg text-xs font-medium transition cursor-pointer text-[#6F7C6B] hover:text-[#352116]';
+    if (hBtn) hBtn.className = 'apple-seg-btn is-active flex items-center justify-center gap-1.5 px-3.5 py-1.5 rounded-lg text-xs font-semibold transition cursor-pointer';
+    if (tBtn) tBtn.className = 'apple-seg-btn flex items-center justify-center gap-1.5 px-3.5 py-1.5 rounded-lg text-xs font-medium transition cursor-pointer';
     if (btnNewTodo) {
       btnNewTodo.classList.remove('md:inline-flex');
       btnNewTodo.classList.add('hidden');
@@ -861,19 +991,32 @@ function switchPlannerSubTab(sub) {
 }
 
 function switchLifeTab(tabName) {
-  if (tabName === 'habits') {
+  const hasUnifiedCal = Boolean(document.querySelector('.unified-cal-mode-bar') || document.querySelector('[data-ucal-tab]'));
+  if (hasUnifiedCal) {
+    if (tabName === 'todos') {
+      lifeState.plannerSubTab = 'todos';
+      lifeState.unifiedCalSection = 'tasks';
+      tabName = 'calendar';
+    } else if (tabName === 'habits') {
+      lifeState.plannerSubTab = 'habits';
+      lifeState.unifiedCalSection = 'habits';
+      tabName = 'calendar';
+    }
+  } else if (tabName === 'habits') {
     lifeState.plannerSubTab = 'habits';
     tabName = 'todos';
-  } else if (tabName === 'notebook' || tabName === 'notes') {
+  }
+  if (tabName === 'notebook' || tabName === 'notes') {
     tabName = 'journal';
   }
 
   const prevTab = lifeState.currentTab;
+  const activeUnifiedSection = lifeState.unifiedCalSection || 'calendar';
 
   // Reset scroll to top immediately on container and window
   const scrollArea = document.getElementById('mainScrollArea');
   if (scrollArea) scrollArea.scrollTop = 0;
-  document.body.classList.toggle('calendar-locked-view', tabName === 'calendar');
+  document.body.classList.toggle('calendar-locked-view', tabName === 'calendar' && activeUnifiedSection === 'calendar');
   window.scrollTo(0, 0);
   document.documentElement.scrollTop = 0;
   document.body.scrollTop = 0;
@@ -886,7 +1029,8 @@ function switchLifeTab(tabName) {
     } else if (tabName === 'health') {
       if (typeof window.loadHealthSummary === 'function') window.loadHealthSummary();
     } else if (tabName === 'calendar') {
-      loadCalendarMonth();
+      if (hasUnifiedCal) switchUnifiedCalSection(lifeState.unifiedCalSection || 'calendar');
+      else loadCalendarMonth();
     } else if (tabName === 'journal') {
       loadJournal(lifeState.currentJournalDate);
       loadJournalHistory();
@@ -979,7 +1123,8 @@ function switchLifeTab(tabName) {
   } else if (tabName === 'subscriptions') {
     loadSubscriptions();
   } else if (tabName === 'calendar') {
-    loadCalendarMonth();
+    if (hasUnifiedCal) switchUnifiedCalSection(lifeState.unifiedCalSection || 'calendar');
+    else loadCalendarMonth();
   } else if (tabName === 'todos') {
     switchPlannerSubTab(lifeState.plannerSubTab || 'todos');
   } else if (tabName === 'routes') {
@@ -1046,13 +1191,10 @@ function switchLifeTab(tabName) {
     const sa = document.getElementById('mainScrollArea');
     if (sa) {
       sa.scrollTop = 0;
-      if (tabName === 'calendar') {
-        document.body.classList.add('calendar-locked-view');
-        sa.classList.add('md:overflow-y-hidden', 'lg:overflow-y-hidden');
-      } else {
-        document.body.classList.remove('calendar-locked-view');
-        sa.classList.remove('md:overflow-y-hidden', 'lg:overflow-y-hidden');
-      }
+      const lockCal = tabName === 'calendar' && (lifeState.unifiedCalSection || 'calendar') === 'calendar';
+      document.body.classList.toggle('calendar-locked-view', lockCal);
+      sa.classList.toggle('md:overflow-y-hidden', lockCal);
+      sa.classList.toggle('lg:overflow-y-hidden', lockCal);
     }
     window.scrollTo(0, 0);
 
@@ -3345,7 +3487,7 @@ function _bootLifeHubProtected() {
   // Handle direct tab deep-linking via hash or query param
   const urlParams = new URLSearchParams(window.location.search);
   const initialTab = urlParams.get('tab') || window.location.hash.replace('#', '');
-  if (initialTab && ['dashboard', 'finance', 'todos', 'english', 'habits', 'journal', 'notes', 'notebook'].includes(initialTab)) {
+  if (initialTab && ['dashboard', 'finance', 'subscriptions', 'calendar', 'todos', 'routes', 'health', 'study', 'english', 'habits', 'journal', 'notes', 'notebook'].includes(initialTab)) {
     setTimeout(() => { switchLifeTab(initialTab); }, 50);
   }
 
@@ -3803,8 +3945,8 @@ function setSubFilter(f) {
     const btn = document.getElementById(`subFilter_${key}`);
     if (btn) {
       btn.className = key === f
-        ? 'apple-seg-btn is-active px-3 py-1 rounded-lg text-xs font-semibold bg-[#FFF9F6] text-[#352116] shadow-2xs cursor-pointer'
-        : 'apple-seg-btn px-3 py-1 rounded-lg text-xs font-medium text-[#6F7C6B] hover:text-[#352116] cursor-pointer';
+        ? 'apple-seg-btn is-active px-3 py-1 rounded-lg text-xs font-semibold cursor-pointer'
+        : 'apple-seg-btn px-3 py-1 rounded-lg text-xs font-medium cursor-pointer';
     }
   });
   renderSubscriptions();

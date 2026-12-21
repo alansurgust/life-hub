@@ -1099,6 +1099,13 @@ html.dark .mobile-flat-nav__item[aria-selected="true"] {
     height: 100% !important;
     overflow: hidden !important;
   }
+  body.calendar-locked-view #section-calendar > #plannerTodosView:not(.hidden),
+  body.calendar-locked-view #section-calendar > #plannerHabitsView:not(.hidden) {
+    flex: 1 1 0% !important;
+    min-height: 0 !important;
+    overflow-y: auto !important;
+    padding-bottom: 1.5rem;
+  }
 }
 
 .calendar-locked-panel {
@@ -1478,16 +1485,27 @@ html.dark .xcal-hour-cell:hover {
   z-index: 32 !important;
 }
 
-.xcal-time-sticky-hdr {
+.xcal-time-sticky-hdr,
+.xcal-allday-sticky {
   position: sticky;
   top: 0;
   z-index: 35;
   background-color: #EFECE6;
+  border-bottom: 1px solid var(--soft-border);
+  box-shadow: 0 2px 8px rgba(17, 19, 18, 0.04);
+}
+
+.xcal-allday-sticky {
+  z-index: 12;
 }
 
 html.warm-dark .xcal-time-sticky-hdr,
-html.dark .xcal-time-sticky-hdr {
+html.dark .xcal-time-sticky-hdr,
+html.warm-dark .xcal-allday-sticky,
+html.dark .xcal-allday-sticky {
   background-color: #121416;
+  border-bottom-color: rgba(255, 255, 255, 0.08);
+  box-shadow: 0 2px 10px rgba(0, 0, 0, 0.28);
 }
 
 .xcal-now-line {
@@ -1656,6 +1674,223 @@ html.dark .xcal-fab {
     width: 46px;
     height: 46px;
   }
+}
+
+/* Google Calendar Split Layout (Fixed Left Mini-Calendar >= 1024px) */
+#xcalShell:has(> #xcalFixedSidebar) {
+  flex-direction: column;
+}
+
+#xcalFixedSidebar {
+  width: 100%;
+  max-width: 100%;
+  flex-shrink: 0;
+  padding: 12px 14px;
+  border-bottom: 1px solid var(--soft-border);
+  background-color: var(--soft-surface);
+  overflow-x: hidden;
+}
+
+html.warm-dark #xcalFixedSidebar,
+html.dark #xcalFixedSidebar {
+  background-color: #16181A;
+  border-bottom-color: rgba(255, 255, 255, 0.08);
+}
+
+#xcalMainPane {
+  flex: 1 1 0%;
+  min-width: 0;
+  min-height: 0;
+  display: flex;
+  flex-direction: column;
+  overflow: hidden;
+}
+
+@media (min-width: 1024px) {
+  #xcalShell:has(> #xcalFixedSidebar) {
+    flex-direction: row;
+    align-items: stretch;
+  }
+  #xcalFixedSidebar {
+    display: flex !important;
+    flex-direction: column;
+    width: 240px;
+    min-width: 240px;
+    max-width: 240px;
+    flex: 0 0 240px;
+    padding: 16px 14px;
+    border-bottom: none;
+    border-right: 1px solid var(--soft-border);
+    overflow-y: auto;
+    overscroll-behavior: contain;
+  }
+  html.warm-dark #xcalFixedSidebar,
+  html.dark #xcalFixedSidebar {
+    border-right-color: rgba(255, 255, 255, 0.08);
+  }
+}
+
+/* Fixed Mini-Calendar Grid (Rounded-Square 8px Day Tiles + Circular Source Dots) */
+#xcalFixedMiniGrid {
+  display: grid;
+  grid-template-columns: repeat(7, minmax(0, 1fr));
+  gap: 2px;
+}
+
+#xcalFixedMiniGrid button,
+.xcal-mini-day {
+  width: 100%;
+  aspect-ratio: 1 / 1;
+  border-radius: 8px !important;
+  display: inline-flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  position: relative;
+  font-size: 11px;
+  font-weight: 500;
+  line-height: 1;
+  font-variant-numeric: tabular-nums;
+  color: var(--soft-text);
+  transition: background-color 140ms ease, color 140ms ease, transform 120ms cubic-bezier(0.32, 0.72, 0, 1), box-shadow 140ms ease;
+}
+
+#xcalFixedMiniGrid button:hover,
+.xcal-mini-day:hover {
+  background-color: var(--soft-surface-subtle);
+}
+
+#xcalFixedMiniGrid button.is-muted,
+.xcal-mini-day.is-muted {
+  color: var(--soft-text-subtle);
+  opacity: 0.65;
+}
+
+#xcalFixedMiniGrid button.is-today,
+.xcal-mini-day.is-today {
+  background-color: rgba(62, 82, 71, 0.14);
+  color: var(--soft-cta);
+  font-weight: 700;
+  border-radius: 8px !important;
+}
+
+#xcalFixedMiniGrid button.is-selected,
+.xcal-mini-day.is-selected {
+  background-color: var(--soft-cta);
+  color: #FFFFFF !important;
+  font-weight: 700;
+  border-radius: 8px !important;
+  box-shadow: 0 2px 6px rgba(62, 82, 71, 0.25);
+}
+
+html.warm-dark #xcalFixedMiniGrid button.is-today,
+html.dark #xcalFixedMiniGrid button.is-today,
+html.warm-dark .xcal-mini-day.is-today,
+html.dark .xcal-mini-day.is-today {
+  background-color: rgba(111, 207, 151, 0.16);
+  color: var(--cat-mint);
+}
+
+html.warm-dark #xcalFixedMiniGrid button.is-selected,
+html.dark #xcalFixedMiniGrid button.is-selected,
+html.warm-dark .xcal-mini-day.is-selected,
+html.dark .xcal-mini-day.is-selected {
+  background-color: var(--cat-mint);
+  color: #0D1410 !important;
+  box-shadow: 0 2px 8px rgba(0, 0, 0, 0.42);
+}
+
+.xcal-mini-dot,
+.xcal-source-dot,
+#xcalFixedMiniGrid [data-dot],
+#xcalFixedSourceFilters .xcal-source-dot {
+  width: 6px;
+  height: 6px;
+  border-radius: 9999px;
+  flex-shrink: 0;
+}
+
+#xcalFixedMiniGrid .xcal-mini-dot {
+  width: 4px;
+  height: 4px;
+  margin-top: 2px;
+}
+
+#xcalFixedSourceFilters {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+}
+
+.xcal-source-filter-row,
+#xcalFixedSourceFilters label,
+#xcalFixedSourceFilters button {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  width: 100%;
+  padding: 5px 8px;
+  border-radius: 8px;
+  font-size: 12px;
+  font-weight: 500;
+  color: var(--soft-text-muted);
+  cursor: pointer;
+  transition: background-color 140ms ease, color 140ms ease;
+}
+
+.xcal-source-filter-row:hover,
+#xcalFixedSourceFilters label:hover,
+#xcalFixedSourceFilters button:hover {
+  background-color: var(--soft-surface-subtle);
+  color: var(--soft-text);
+}
+
+/* Google Calendar Year Grid */
+.xcal-year-grid {
+  display: grid;
+  grid-template-columns: repeat(1, minmax(0, 1fr));
+  gap: 14px;
+}
+
+@media (min-width: 640px) {
+  .xcal-year-grid {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+}
+
+@media (min-width: 1024px) {
+  .xcal-year-grid {
+    grid-template-columns: repeat(3, minmax(0, 1fr));
+  }
+}
+
+@media (min-width: 1280px) {
+  .xcal-year-grid {
+    grid-template-columns: repeat(4, minmax(0, 1fr));
+  }
+}
+
+/* Smooth Calendar View & Unified Sub-Tab Transitions */
+@keyframes xcalViewEnter {
+  0% {
+    opacity: 0;
+    transform: translateY(6px);
+  }
+  100% {
+    opacity: 1;
+    transform: none;
+  }
+}
+
+#unifiedCalendarGrid:not(.hidden),
+#unifiedCalendarDayGrid:not(.hidden),
+#unifiedCalendarWeekGrid:not(.hidden),
+#unifiedCalendarYearGrid:not(.hidden),
+#unifiedCalendarScheduleGrid:not(.hidden),
+#xcalShell:not(.hidden),
+#section-calendar > #plannerTodosView:not(.hidden),
+#section-calendar > #plannerHabitsView:not(.hidden) {
+  animation: xcalViewEnter 0.22s cubic-bezier(0.32, 0.72, 0, 1) both;
 }
 
 /* ==========================================================================
@@ -3046,7 +3281,15 @@ html.dark .otp {
   .ctx-dot-pop,
   .ctx-bar *,
   .ctx-grid,
-  .otp-digit {
+  .otp-digit,
+  #xcalShell,
+  #unifiedCalendarGrid,
+  #unifiedCalendarDayGrid,
+  #unifiedCalendarWeekGrid,
+  #unifiedCalendarYearGrid,
+  #unifiedCalendarScheduleGrid,
+  #section-calendar > #plannerTodosView,
+  #section-calendar > #plannerHabitsView {
     animation: none !important;
   }
   .modal-content-animate,
@@ -3491,6 +3734,7 @@ html.dark .bencho-sb-stub {
    APPLE-MINIMALIST SHARED PRIMITIVES (Segmented, Inset Lists & Calm Badges)
    ========================================================================== */
 .apple-segmented {
+  position: relative;
   display: inline-flex;
   align-items: center;
   gap: 2px;
@@ -3507,7 +3751,28 @@ html.dark .bencho-sb-stub {
   display: none;
 }
 
+.apple-seg-indicator {
+  position: absolute;
+  top: 0;
+  left: 0;
+  z-index: 0;
+  border-radius: 9px;
+  background-color: var(--soft-surface);
+  box-shadow: 0 1px 3px rgba(17, 19, 18, 0.08), 0 0 0 0.5px var(--soft-border);
+  transition: transform 0.28s cubic-bezier(0.32, 0.72, 0, 1), width 0.28s cubic-bezier(0.32, 0.72, 0, 1), opacity 0.16s ease;
+  pointer-events: none;
+  will-change: transform, width;
+}
+
+html.warm-dark .apple-seg-indicator,
+html.dark .apple-seg-indicator {
+  background-color: var(--soft-surface-muted);
+  box-shadow: 0 1px 3px rgba(0, 0, 0, 0.34), 0 0 0 0.5px var(--soft-border-strong);
+}
+
 .apple-seg-btn {
+  position: relative;
+  z-index: 1;
   display: inline-flex;
   align-items: center;
   justify-content: center;
@@ -3543,6 +3808,69 @@ html.warm-dark .apple-seg-btn.is-active,
 html.dark .apple-seg-btn.is-active {
   background-color: var(--soft-surface-muted);
   box-shadow: 0 1px 3px rgba(0, 0, 0, 0.32), 0 0 0 0.5px var(--soft-border-strong);
+}
+
+/* Unified Calendar Un-Boxed Top Mode Switcher (Tasks / Habits / Calendar) */
+.apple-segmented.unified-cal-mode-bar,
+.unified-cal-mode-bar {
+  position: relative;
+  display: inline-flex;
+  align-items: center;
+  align-self: flex-start;
+  gap: 6px;
+  padding: 0;
+  margin-bottom: 10px;
+  background-color: transparent !important;
+  border: none !important;
+  box-shadow: none !important;
+  border-radius: 9999px;
+}
+
+.unified-cal-mode-bar .apple-seg-indicator {
+  top: 0;
+  left: 0;
+  border-radius: 9999px;
+  background-color: var(--soft-surface);
+  border: 0.5px solid var(--soft-border-strong);
+  box-shadow: var(--soft-shadow-xs);
+}
+
+html.warm-dark .unified-cal-mode-bar .apple-seg-indicator,
+html.dark .unified-cal-mode-bar .apple-seg-indicator {
+  background-color: #222624;
+  border-color: rgba(244, 245, 243, 0.14);
+  box-shadow: 0 2px 8px rgba(0, 0, 0, 0.36);
+}
+
+.unified-cal-mode-bar .apple-seg-btn {
+  border-radius: 9999px;
+  padding: 6px 14px;
+  font-size: 13px;
+  font-weight: 600;
+}
+
+.unified-cal-mode-bar .apple-seg-btn.is-active {
+  background-color: var(--soft-surface);
+  box-shadow: var(--soft-shadow-xs), 0 0 0 0.5px var(--soft-border-strong);
+}
+
+html.warm-dark .unified-cal-mode-bar .apple-seg-btn.is-active,
+html.dark .unified-cal-mode-bar .apple-seg-btn.is-active {
+  background-color: #222624;
+  box-shadow: 0 2px 8px rgba(0, 0, 0, 0.36), 0 0 0 0.5px rgba(244, 245, 243, 0.14);
+}
+
+.apple-segmented:has(> .apple-seg-indicator) .apple-seg-btn.is-active,
+.apple-segmented.has-seg-indicator .apple-seg-btn.is-active,
+.apple-segmented.has-sliding-indicator .apple-seg-btn.is-active,
+html.warm-dark .apple-segmented:has(> .apple-seg-indicator) .apple-seg-btn.is-active,
+html.dark .apple-segmented:has(> .apple-seg-indicator) .apple-seg-btn.is-active,
+html.warm-dark .apple-segmented.has-seg-indicator .apple-seg-btn.is-active,
+html.dark .apple-segmented.has-seg-indicator .apple-seg-btn.is-active,
+html.warm-dark .apple-segmented.has-sliding-indicator .apple-seg-btn.is-active,
+html.dark .apple-segmented.has-sliding-indicator .apple-seg-btn.is-active {
+  background-color: transparent !important;
+  box-shadow: none !important;
 }
 
 .apple-inset-group {

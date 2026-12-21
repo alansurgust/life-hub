@@ -1,3 +1,13 @@
+## v3.3.0 (Video Feedback Wave 2 — Unified Calendar & Smooth Sliding Pills — 2026-12-21)
+- **Unified `Tasks · Habits · Calendar` Section:**
+  - Hidden the standalone Planner (`#navTabTodos`, `#mobileNav_todos`) navigation item so `Calendar` serves as the single unified entry while preserving `#todos` / `#habits` / `#calendar` hash routing and deep-links (`static/index.html`, `static/js/life_hub.js`).
+  - Added an un-boxed `.apple-segmented.unified-cal-mode-bar` (`#unifiedCalModeBar`) top switcher (`Tasks · Habits · Calendar`) and `switchUnifiedCalSection()` smoothly toggling `#plannerTodosView`, `#plannerHabitsView`, and `#xcalShell` (`static/index.html`, `static/js/life_hub.js`, `static/css/style.css`).
+- **Google Calendar Split Layout & 5 Views (`Day · Week · Month · Year · Schedule`):**
+  - Added permanent desktop left mini-calendar & source filter pane (`#xcalFixedSidebar` with `#xcalFixedMiniGrid`, rounded-square `8px` active/today tiles, circular source dots, and `#xcalFixedSourceFilters`) beside `#xcalMainPane` (`static/index.html`, `static/css/style.css`, `static/js/calendar_budgets.js`).
+  - Removed `4-Day` / `3 Day` (`three_day`) view options and the `#calCountsSummary` (`0 items` / `113 items`) toolbar badge; added `renderXCalYearView()` 12-month overview (`#unifiedCalendarYearGrid`), Google Calendar-style `renderXCalScheduleView()`, pinned sticky all-day strip (`.xcal-allday-sticky`, `.xcal-time-sticky-hdr`), and smooth `0.22s` view transitions (`static/js/calendar_budgets.js`, `static/css/style.css`).
+- **Global Sliding Segmented Pill Indicator:**
+  - Added `syncAllSlidingSegmentedIndicators()` (`MutationObserver` + `ResizeObserver` + theme/resize listeners) and `.apple-seg-indicator` styles across Light and Dark modes so all `.apple-segmented` controls glide smoothly behind the active tab (`static/js/shadcn_ui.js`, `static/css/style.css`).
+
 ## v3.2.0 (Video Feedback Wave 1 — 2026-12-21)
 - **Sidebar & Navigation Polish:**
   - Restored the classic compact circular `#appSidebar` (`74px` rail, `38x38px` circle `.sidebar-dock-btn`) with smooth rightward floating pop-out (`translate3d(26px, 0, 0) scale(1.08)`) across Light and Dark modes and clean `14px` tab-switch spacing (`static/css/style.css`).

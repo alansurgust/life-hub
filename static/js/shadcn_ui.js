@@ -627,6 +627,81 @@
     moreBtn.setAttribute('aria-selected', MORE_TABS.has(cur) ? 'true' : 'false');
   }
 
+  function _syncSegmentedIndicator(container) {
+    if (!container || container.nodeType !== 1) return;
+    if (container.offsetWidth === 0 || container.getClientRects().length === 0) return;
+
+    let indicator = container.querySelector(':scope > .apple-seg-indicator');
+    if (!indicator) {
+      indicator = document.createElement('span');
+      indicator.className = 'apple-seg-indicator';
+      indicator.setAttribute('aria-hidden', 'true');
+      container.prepend(indicator);
+    }
+
+    const activeBtn = container.querySelector('.apple-seg-btn.is-active')
+      || container.querySelector('.apple-seg-btn[aria-selected="true"]')
+      || container.querySelector('.apple-seg-btn[aria-pressed="true"]');
+
+    if (!activeBtn || activeBtn.offsetWidth === 0) {
+      indicator.style.opacity = '0';
+      container.classList.remove('has-sliding-indicator');
+      return;
+    }
+
+    container.querySelectorAll(':scope > .apple-seg-btn').forEach((btn) => {
+      if (btn.classList.contains('bg-[#FFF9F6]') || btn.classList.contains('shadow-2xs')) {
+        btn.classList.remove('bg-[#FFF9F6]', 'shadow-2xs');
+      }
+    });
+    container.classList.add('has-sliding-indicator');
+    indicator.style.opacity = '1';
+    indicator.style.width = `${activeBtn.offsetWidth}px`;
+    indicator.style.height = `${activeBtn.offsetHeight}px`;
+    indicator.style.transform = `translate3d(${activeBtn.offsetLeft}px, ${activeBtn.offsetTop}px, 0)`;
+  }
+
+  let _segSyncRaf = 0;
+  window.syncAllSlidingSegmentedIndicators = function () {
+    if (_segSyncRaf) cancelAnimationFrame(_segSyncRaf);
+    _segSyncRaf = requestAnimationFrame(() => {
+      _segSyncRaf = 0;
+      document.querySelectorAll('.apple-segmented').forEach(_syncSegmentedIndicator);
+    });
+  };
+
+  function _initSegmentedObservers() {
+    if (window._lhSegObserversBound) return;
+    window._lhSegObserversBound = true;
+
+    const mo = new MutationObserver((mutations) => {
+      for (let i = 0; i < mutations.length; i++) {
+        const m = mutations[i];
+        if (m.target && m.target.classList && m.target.classList.contains('apple-seg-indicator')) continue;
+        if (m.type === 'childList') {
+          const addedOnlyIndicator = Array.from(m.addedNodes || []).every((n) => n.nodeType === 1 && n.classList && n.classList.contains('apple-seg-indicator'));
+          if (addedOnlyIndicator && !(m.removedNodes && m.removedNodes.length)) continue;
+        }
+        window.syncAllSlidingSegmentedIndicators();
+        break;
+      }
+    });
+    mo.observe(document.body, {
+      attributes: true,
+      attributeFilter: ['class', 'aria-selected', 'aria-pressed'],
+      childList: true,
+      subtree: true,
+    });
+
+    if (typeof ResizeObserver !== 'undefined') {
+      const ro = new ResizeObserver(() => window.syncAllSlidingSegmentedIndicators());
+      ro.observe(document.body);
+    }
+    window.addEventListener('resize', () => window.syncAllSlidingSegmentedIndicators());
+    window.addEventListener('lh:themechange', () => window.syncAllSlidingSegmentedIndicators());
+    window.syncAllSlidingSegmentedIndicators();
+  }
+
   window.switchSettingsTab = function (segKey) {
     const key = String(segKey || 'bank');
     document.querySelectorAll('#settingsSegmentedBar .apple-seg-btn').forEach((btn) => {
@@ -637,6 +712,7 @@
     document.querySelectorAll('#settingsModal [data-settings-pane]').forEach((pane) => {
       pane.classList.toggle('hidden', pane.getAttribute('data-settings-pane') !== key);
     });
+    window.syncAllSlidingSegmentedIndicators();
   };
 
   function _syncPlatformShortcutHint() {
@@ -716,6 +792,7 @@
     applyShadcnChartDefaults();
     _syncPlatformShortcutHint();
     _handleShortcutUrlParams();
+    _initSegmentedObservers();
     if (window.isReducedMotionPreferred()) {
       document.documentElement.classList.add('reduced-motion');
     }
@@ -725,6 +802,7 @@
         const res = origSwitch.apply(this, arguments);
         window.closeMobileMoreSheet();
         _syncMobileMoreButtonHighlight();
+        window.syncAllSlidingSegmentedIndicators();
         return res;
       };
       wrapped.__lhMoreWrapped = true;
@@ -736,6 +814,7 @@
       const wrappedOpenTx = function () {
         const res = origOpenTx.apply(this, arguments);
         window.syncManualTransTypeUI();
+        window.syncAllSlidingSegmentedIndicators();
         return res;
       };
       wrappedOpenTx.__lhTransSegWrapped = true;
