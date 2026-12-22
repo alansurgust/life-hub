@@ -1,3 +1,7 @@
+## v3.5.1 (AI Debt Direction & Amount Lookup Fix — 2026-12-22)
+- Clarified Vietnamese loan direction rules in `app/ai/telegram_bot.py` (`cho <ai> vay` / `nợ mình` → `owed_to_me`; `mình vay` / `mình nợ` → `i_owe`), stopped passing full sentences into transaction `search`, and instructed the assistant to re-answer typo corrections (`thấy*`) instead of replying `Done!`.
+- Enhanced `query_transactions_tool()` in `app/ai/ai_tools.py` to match VND amounts and shorthand (`300k`, `300.000`, `1.2tr`) directly inside `search`.
+
 ## v3.5.0 (Video Feedback Polish — 2026-12-22)
 - **Finance Breakdown & Cashflow Polish (`static/js/app.js`, `static/css/style.css`):**
   - Fixed `Breakdown` hover headline truncation (`"2. M"`) via `_formatBreakdownMoney()` and `_stabilizeCategoryMeterRoll()`, keeping `.ctx-num` crisp and unbroken during hover transitions.

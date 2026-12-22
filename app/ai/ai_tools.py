@@ -106,8 +106,31 @@ def query_transactions_tool(
         if en_t and t_hhmm > en_t:
             continue
         if q_clean:
-            hay = f"{r.get('description', '')} {r.get('note', '')} {r.get('category', '')}".lower()
-            if q_clean not in hay:
+            amt_num = float(r.get("amount") or 0)
+            amt_int_s = str(int(round(amt_num)))
+            hay = f"{r.get('description', '')} {r.get('note', '')} {r.get('category', '')} {amt_int_s} {int(round(amt_num)):,}".lower()
+            matched = q_clean in hay
+            if not matched:
+                # Match VND shorthand inside search string (e.g. "300k", "300.000", "thầy giao dịch 300k")
+                import re as _re_amt
+                m_amt = _re_amt.search(r"(\d+(?:[.,]\d+)?)\s*(k|nghìn|nghin|tr|triệu|trieu|m)?\b", q_clean)
+                if m_amt:
+                    num_s = m_amt.group(1).replace(",", ".")
+                    unit = (m_amt.group(2) or "").lower()
+                    try:
+                        val = float(num_s)
+                        if unit in ("k", "nghìn", "nghin"):
+                            val *= 1000
+                        elif unit in ("tr", "triệu", "trieu", "m"):
+                            val *= 1_000_000
+                        elif "." in m_amt.group(1) or "," in m_amt.group(1):
+                            digits_only = _re_amt.sub(r"[.,]", "", m_amt.group(1))
+                            val = float(digits_only)
+                        if val >= 1000 and abs(amt_num - val) < 1.0:
+                            matched = True
+                    except Exception:
+                        pass
+            if not matched:
                 continue
         filtered.append(r)
 
