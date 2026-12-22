@@ -7,7 +7,6 @@
   let routeLayerGroup = null;
   let currentRouteDate = '';
   let routeRenderToken = 0;
-  let osrmCooldownUntil = 0;
 
   function getTodayIsoVN() {
     if (typeof window.getLocalTodayIso === 'function') return window.getLocalTodayIso();
@@ -220,61 +219,7 @@
 
       const drawRouteCoords = cleanedPts.map((p) => [p.lat, p.lon]);
       if (drawRouteCoords.length >= 2) {
-        let matchedCoords = null;
-        try {
-          window._routeSnapCache = window._routeSnapCache || {};
-          const cacheKey = `${data.date || ''}:${drawRouteCoords.length}:${drawRouteCoords[0][0].toFixed(4)},${drawRouteCoords[0][1].toFixed(4)}:${drawRouteCoords[drawRouteCoords.length - 1][0].toFixed(4)},${drawRouteCoords[drawRouteCoords.length - 1][1].toFixed(4)}`;
-          if (window._routeSnapCache[cacheKey]) {
-            matchedCoords = window._routeSnapCache[cacheKey];
-          } else if (Date.now() >= osrmCooldownUntil) {
-            // Deduplicate consecutive near-identical coords (< 15m) and cap at 50 waypoints
-            const deduped = [];
-            for (const c of drawRouteCoords) {
-              if (!deduped.length || _haversineMeters(deduped[deduped.length - 1], c) >= 15) {
-                deduped.push(c);
-              }
-            }
-            if (deduped.length >= 2) {
-              const maxPts = 50;
-              const step = Math.max(1, Math.ceil(deduped.length / maxPts));
-              const sampled = deduped.filter((_, i) => i === 0 || i === deduped.length - 1 || i % step === 0);
-              const coordStr = sampled.map(([la, lo]) => `${lo.toFixed(6)},${la.toFixed(6)}`).join(';');
-              const radiuses = sampled.map(() => '45').join(';');
-              const osrmUrl = `https://router.project-osrm.org/match/v1/driving/${coordStr}?geometries=geojson&overview=full&tidy=true&radiuses=${radiuses}`;
-              const ctrl = new AbortController();
-              const timer = setTimeout(() => ctrl.abort(), 3500);
-              try {
-                const mRes = await fetch(osrmUrl, { signal: ctrl.signal });
-                if (myToken !== routeRenderToken) return;
-                if (mRes.ok) {
-                  const mJson = await mRes.json();
-                  if (mJson.code === 'Ok' && Array.isArray(mJson.matchings) && mJson.matchings.length) {
-                    const snapped = [];
-                    mJson.matchings.forEach((mg) => {
-                      const coords = mg?.geometry?.coordinates || [];
-                      coords.forEach(([lo, la]) => snapped.push([la, lo]));
-                    });
-                    if (snapped.length >= 2) {
-                      matchedCoords = snapped;
-                      window._routeSnapCache[cacheKey] = snapped;
-                    }
-                  }
-                } else if (mRes.status === 400 || mRes.status === 429 || mRes.status >= 500) {
-                  osrmCooldownUntil = Date.now() + 60000;
-                }
-              } finally {
-                clearTimeout(timer);
-              }
-            }
-          }
-        } catch (_) {
-          // Graceful fallback to clustered polyline with 60s cooldown
-          osrmCooldownUntil = Date.now() + 60000;
-        }
-        if (myToken !== routeRenderToken) return;
-
-        const polyCoords = (matchedCoords && matchedCoords.length >= 2) ? matchedCoords : drawRouteCoords;
-        L.polyline(polyCoords, {
+        L.polyline(drawRouteCoords, {
           color: '#526F5D',
           weight: 4,
           opacity: 0.9,

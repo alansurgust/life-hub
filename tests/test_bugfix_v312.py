@@ -55,7 +55,7 @@ class TestBugfixV312(unittest.TestCase):
         self.assertIn("dashHealthKcal", self.health_js)
         self.assertIn("_mountPendingWorkoutStreams", self.health_js)
 
-        for tok in ("leaflet-js", "osrmCooldownUntil", "routeRenderToken"):
+        for tok in ("leaflet-js", "drawRouteCoords", "routeRenderToken"):
             self.assertIn(tok, self.loc_js)
 
         self.assertIn("_localDateIso", self.life_js)

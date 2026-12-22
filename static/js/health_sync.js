@@ -1307,16 +1307,41 @@
       _todayDate = data.today_date || '';
       _caloriesGoal = Number(data.calories_goal || 700);
 
+      const hasRealDayData = (row) => {
+        if (!row) return false;
+        const steps = Number(row.steps || 0);
+        const hasHr = Number(row.avg_hr || row.resting_hr || 0) > 0 || (Array.isArray(row.hr_points) && row.hr_points.length > 0);
+        const hasCal = Number(row.active_calories || 0) > 0;
+        return steps > 0 || (hasHr && hasCal);
+      };
+
+      const prevSelectedDate = _selectedDate || '';
+      const todayRow = data.today || _healthHistory.find((h) => h.date === _todayDate) || null;
+      const explicitTarget = prevSelectedDate ? _healthHistory.find((h) => h.date === prevSelectedDate) : null;
+      let target = explicitTarget || todayRow || data.latest || null;
+      if (!explicitTarget && !hasRealDayData(target)) {
+        const latestWithSteps = _healthHistory.find((h) => Number(h.steps || 0) > 0)
+          || _healthHistory.find((h) => hasRealDayData(h))
+          || null;
+        if (latestWithSteps) target = latestWithSteps;
+      }
+
       if (selEl) {
         if (_healthHistory.length > 0) {
           selEl.innerHTML = _healthHistory
-            .map((h) => `<option value="${escapeHtmlStr(h.date)}">${escapeHtmlStr(h.date === _todayDate ? `${h.date} (Today)` : h.date)}</option>`)
+            .map((h) => {
+              const isToday = h.date === _todayDate;
+              const label = isToday
+                ? (hasRealDayData(h) ? `${h.date} (Today)` : `${h.date} (No data yet)`)
+                : h.date;
+              return `<option value="${escapeHtmlStr(h.date)}">${escapeHtmlStr(label)}</option>`;
+            })
             .join('');
+          if (target && target.date) selEl.value = target.date;
           syncHealthDateDropdownUI(selEl);
         }
       }
 
-      const target = data.today || data.latest;
       renderDayTarget(target);
       if (_healthExpandedCards.steps) renderPeriodChart('steps');
       if (_healthExpandedCards.sleep) renderPeriodChart('sleep');

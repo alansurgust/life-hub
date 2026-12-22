@@ -1,3 +1,17 @@
+## v3.5.0 (Video Feedback Polish — 2026-12-22)
+- **Finance Breakdown & Cashflow Polish (`static/js/app.js`, `static/css/style.css`):**
+  - Fixed `Breakdown` hover headline truncation (`"2. M"`) via `_formatBreakdownMoney()` and `_stabilizeCategoryMeterRoll()`, keeping `.ctx-num` crisp and unbroken during hover transitions.
+  - Compacted `#financeCategoryMeter` and Finance Cashflow chart containers (`_syncCashflowContainerHeight()`, `#weeklyChartContainer`, `#monthlyChartContainer` `11rem`) so `Breakdown` + `Cashflow` balance beside `Budgets` + `Debts`, and replayed Finance KPI count-up animations whenever returning to `#section-finance`.
+- **Routes & Health Polish (`static/js/location_tracker.js`, `static/js/health_sync.js`):**
+  - Removed the external `router.project-osrm.org/match/v1/driving/` snap fetch from `renderRouteMap()` so routes draw clean direct GPS polylines with zero HTTP 400 errors or distorted loops.
+  - Updated `loadHealthSummary()` to auto-select the latest date with real activity data (`steps > 0`) when today has no activity yet (labeling empty today as `<date> (No data yet)`).
+- **Overview, Header, Habits & Journal Polish (`static/index.html`, `static/css/style.css`, `static/js/life_hub.js`):**
+  - Matched `#headerThemeToggleBtn` sizing/border parity (`h-9 w-9 rounded-xl`) with `#aiChatToggleBtn`; removed redundant `Net Balance` / `Finance →` text on Overview, hid `#dashExamNextBadge` clutter, capped `#dashExamCountdownList` at `max-h-[210px] overflow-y-auto`, and balanced `#dashHealthOverviewCard` in the 2-column grid.
+  - Restored the 53-week Habit Contributions Heatmap (`#habitContribCardMount`) inside unified `Calendar` -> `Habits` by fixing `#section-todos` visibility assumptions in `loadHabits()` / `renderHabitAreaChart()`.
+  - Flattened `#section-journal` into 4 standalone hairline `apple-card` cards (`Date + Mood + Editor`, `Gratitude`, `Lessons`, `Journal History`) with sleek `4px` scrollbars.
+- **Global Stagger Motion & Sliding Pills (`static/js/shadcn_ui.js`, `static/js/calendar_budgets.js`, `static/js/life_hub.js`, `static/css/style.css`):**
+  - Added `window.replayTabStagger()` on tab and sub-tab switches, hardened `syncAllSlidingSegmentedIndicators()` via container-relative `getBoundingClientRect()`, and triggered `_scheduleCalSegmentedSync()` across all 5 Calendar views (`Day · Week · Month · Year · Schedule`) while keeping `#sidebarWaveSvg` untouched.
+
 ## v3.4.0 (Dashboard v14 Clean Bento — 2026-12-22)
 - **Overview Bento Redesign (`static/index.html`, `static/css/style.css`, `static/js/life_hub.js`):**
   - Rebuilt `#section-dashboard` with the clean Dashboard v14 3-column upper bento grid: **Net Balance Hero Card** (with `+ Add Tx` / `Ask AI` pill CTAs and live **Monthly Spending** progress bar), **2×2 Compact KPI Matrix** (signature Sage Green gradient highlight tile for `Habits` + 3 clean neutral tiles for `Tasks`, `Mood`, `Speaking`), and **Cashflow Snapshot** rounded-top vertical bar chart (`Income` / `Expense` / `Net`).

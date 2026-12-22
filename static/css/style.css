@@ -3347,8 +3347,8 @@ html.dark .otp {
   min-height: 0;
   display: flex;
   align-items: stretch;
-  gap: 5px;
-  padding: 6px 2px 4px;
+  gap: 4px;
+  padding: 4px 2px 2px;
 }
 
 .bencho-sb-zero-line {
@@ -3764,6 +3764,7 @@ html.dark .bencho-sb-stub {
   border: 0.5px solid var(--soft-border);
   max-width: 100%;
   overflow-x: auto;
+  overflow-y: hidden;
   scrollbar-width: none;
 }
 
@@ -3776,10 +3777,11 @@ html.dark .bencho-sb-stub {
   top: 0;
   left: 0;
   z-index: 0;
+  box-sizing: border-box;
   border-radius: 9px;
   background-color: var(--soft-surface);
   box-shadow: 0 1px 3px rgba(17, 19, 18, 0.08), 0 0 0 0.5px var(--soft-border);
-  transition: transform 0.28s cubic-bezier(0.32, 0.72, 0, 1), width 0.28s cubic-bezier(0.32, 0.72, 0, 1), opacity 0.16s ease;
+  transition: transform 0.28s cubic-bezier(0.32, 0.72, 0, 1), width 0.28s cubic-bezier(0.32, 0.72, 0, 1), height 0.28s cubic-bezier(0.32, 0.72, 0, 1), opacity 0.16s ease;
   pointer-events: none;
   will-change: transform, width;
 }
@@ -3826,6 +3828,7 @@ html.dark .apple-seg-indicator {
 
 html.warm-dark .apple-seg-btn.is-active,
 html.dark .apple-seg-btn.is-active {
+  color: #F4F5F3;
   background-color: var(--soft-surface-muted);
   box-shadow: 0 1px 3px rgba(0, 0, 0, 0.32), 0 0 0 0.5px var(--soft-border-strong);
 }
@@ -3839,11 +3842,12 @@ html.dark .apple-seg-btn.is-active {
   align-self: flex-start;
   gap: 6px;
   padding: 0;
-  margin-bottom: 10px;
+  margin-bottom: 8px;
   background-color: transparent !important;
   border: none !important;
   box-shadow: none !important;
   border-radius: 9999px;
+  overflow: visible;
 }
 
 .unified-cal-mode-bar .apple-seg-indicator {
@@ -4088,17 +4092,17 @@ html.dark .v14-kpi-accent {
 @keyframes v14FadeUp {
   from {
     opacity: 0;
-    transform: translate3d(0, 12px, 0) scale(0.992);
+    transform: translate3d(0, 10px, 0) scale(0.992);
   }
   to {
     opacity: 1;
-    transform: translate3d(0, 0, 0) scale(1);
+    transform: none;
   }
 }
 
 .v14-stagger {
-  animation: v14FadeUp 0.42s cubic-bezier(0.22, 1, 0.36, 1) both;
-  animation-delay: calc(var(--stagger, 0) * 40ms);
+  animation: v14FadeUp 0.36s cubic-bezier(0.32, 0.72, 0, 1) both;
+  animation-delay: calc(min(var(--stagger, 0), 7) * 36ms);
 }
 
 @keyframes v14BarGrow {
@@ -4118,10 +4122,158 @@ html.dark .v14-kpi-accent {
   animation-delay: calc(var(--bar-i, 0) * 55ms);
 }
 
+/* ==========================================================================
+   v3.5.0 VIDEO POLISH (Compact Finance Charts, Exam Scrollbar & Journal Hairlines)
+   ========================================================================== */
+
+/* 1. Compact Finance Breakdown + Cashflow Height Balanced Beside Budgets & Debts */
+#section-finance > .grid:has(#financeCategoryMeter) > div {
+  padding: 14px 16px;
+}
+
+#financeCategoryMeter .ctx-figure {
+  margin: 2px 0 8px;
+  gap: 6px;
+}
+
+#financeCategoryMeter .ctx-num {
+  font-size: 24px;
+  line-height: 28px;
+  white-space: nowrap;
+}
+
+#financeCategoryMeter .ctx-bar {
+  height: 26px;
+}
+
+#financeCategoryMeter .ctx-grid {
+  gap: 2px;
+}
+
+#financeCategoryMeter .ctx-dot {
+  aspect-ratio: auto;
+  height: 8px;
+}
+
+#financeCategoryMeter .ctx-chips {
+  margin-top: 8px;
+  gap: 4px;
+}
+
+#financeCategoryMeter .ctx-chip {
+  height: 26px;
+  padding: 0 9px;
+  font-size: 11px;
+}
+
+#categoryLegendList {
+  max-height: 7.5rem;
+  padding-top: 0.5rem;
+}
+
+#weeklyChartContainer,
+#monthlyChartContainer {
+  height: 11rem;
+  margin-top: 0.375rem;
+}
+
+#weeklyChartContainer .bencho-sb-axis,
+#monthlyChartContainer .bencho-sb-axis {
+  padding-top: 2px;
+}
+
+/* 2. Sleek 4px Scrollbar for Overview HUST Exam Countdown & Journal History */
+#dashExamCountdownList,
+#journalHistoryList {
+  scrollbar-width: thin;
+  scrollbar-color: rgba(113, 113, 122, 0.24) transparent;
+}
+
+#dashExamCountdownList::-webkit-scrollbar,
+#journalHistoryList::-webkit-scrollbar {
+  width: 4px;
+  height: 4px;
+}
+
+#dashExamCountdownList::-webkit-scrollbar-track,
+#journalHistoryList::-webkit-scrollbar-track {
+  background: transparent;
+}
+
+#dashExamCountdownList::-webkit-scrollbar-thumb,
+#journalHistoryList::-webkit-scrollbar-thumb {
+  background: rgba(113, 113, 122, 0.24);
+  border-radius: 9999px;
+}
+
+#dashExamCountdownList::-webkit-scrollbar-thumb:hover,
+#journalHistoryList::-webkit-scrollbar-thumb:hover {
+  background: rgba(113, 113, 122, 0.42);
+}
+
+html.warm-dark #dashExamCountdownList,
+html.dark #dashExamCountdownList,
+html.warm-dark #journalHistoryList,
+html.dark #journalHistoryList {
+  scrollbar-color: rgba(244, 245, 243, 0.20) transparent;
+}
+
+html.warm-dark #dashExamCountdownList::-webkit-scrollbar-thumb,
+html.dark #dashExamCountdownList::-webkit-scrollbar-thumb,
+html.warm-dark #journalHistoryList::-webkit-scrollbar-thumb,
+html.dark #journalHistoryList::-webkit-scrollbar-thumb {
+  background: rgba(244, 245, 243, 0.20);
+}
+
+/* 3. Journal Clean Hairline Separation (No Heavy Nested Box-Inside-Box Borders) */
+#section-journal .rounded-2xl {
+  border-width: 0.5px;
+  border-color: var(--soft-border);
+  box-shadow: var(--soft-shadow-xs);
+}
+
+#section-journal #journalTitleInput,
+#section-journal #journalContentInput,
+#section-journal #journalHistorySearch {
+  border-color: var(--soft-border-hairline);
+  background-color: var(--soft-surface-muted);
+}
+
+#section-journal #journalTitleInput:focus,
+#section-journal #journalContentInput:focus,
+#section-journal #journalHistorySearch:focus {
+  border-color: var(--soft-border-focus);
+  background-color: var(--soft-surface);
+}
+
+#section-journal .border-l-2 {
+  border-left-width: 0;
+  border-top: 0.5px solid var(--soft-border-hairline);
+  border-radius: var(--r-inset);
+  background-color: var(--soft-surface-muted);
+}
+
+html.warm-dark #section-journal #journalTitleInput,
+html.dark #section-journal #journalTitleInput,
+html.warm-dark #section-journal #journalContentInput,
+html.dark #section-journal #journalContentInput,
+html.warm-dark #section-journal #journalHistorySearch,
+html.dark #section-journal #journalHistorySearch,
+html.warm-dark #section-journal .border-l-2,
+html.dark #section-journal .border-l-2 {
+  background-color: rgba(255, 255, 255, 0.04);
+  border-color: rgba(244, 245, 243, 0.08);
+}
+
 @media (prefers-reduced-motion: reduce) {
   .v14-stagger,
   .v14-bar {
     animation: none !important;
+    opacity: 1 !important;
+    transform: none !important;
+  }
+  .apple-seg-indicator {
+    transition-duration: 0.01ms !important;
   }
   .v14-card-interactive:hover,
   .v14-kpi-accent:hover {

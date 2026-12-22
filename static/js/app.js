@@ -719,8 +719,12 @@ document.addEventListener('DOMContentLoaded', async () => {
   const finSecEl = document.getElementById('section-finance');
   if (finSecEl && typeof MutationObserver !== 'undefined' && !finSecEl.dataset.kpiAnimObs) {
     finSecEl.dataset.kpiAnimObs = '1';
+    let wasHidden = finSecEl.classList.contains('hidden');
     const obs = new MutationObserver(() => {
-      if (!finSecEl.classList.contains('hidden') && state.financeKpiAnimPending && state.lastOverviewKpis) {
+      const isHidden = finSecEl.classList.contains('hidden');
+      const justEntered = wasHidden && !isHidden;
+      wasHidden = isHidden;
+      if (!isHidden && state.lastOverviewKpis && (justEntered || state.financeKpiAnimPending)) {
         state.financeKpiAnimPending = false;
         _applyFinanceKpiNumbers(state.lastOverviewKpis, true);
       }
@@ -951,8 +955,19 @@ function toggleActionMenu() {
   }
 }
 
+function _syncCashflowContainerHeight() {
+  ['weeklyChartContainer', 'monthlyChartContainer'].forEach((id) => {
+    const el = document.getElementById(id);
+    if (!el) return;
+    el.classList.remove('h-64', 'mt-2');
+    el.classList.add('h-44', 'mt-1.5');
+    el.style.height = '176px';
+  });
+}
+
 function switchChartTab(tab) {
   state.activeChartTab = tab;
+  _syncCashflowContainerHeight();
   const btnWeekly = document.getElementById('tabWeeklyBtn');
   const btnMonthly = document.getElementById('tabMonthlyBtn');
   const cWeekly = document.getElementById('weeklyChartContainer');
@@ -1520,19 +1535,59 @@ async function renderCategoryPieChart() {
       legendEl.appendChild(toggleBtn);
     }
 
+function _formatBreakdownMoney(val) {
+  const num = Number(val) || 0;
+  const abs = Math.abs(num);
+  if (abs >= 1e9) return `${(num / 1e9).toFixed(2).replace(/\.?0+$/, '')}B`;
+  if (abs >= 1e6) return `${(num / 1e6).toFixed(2).replace(/\.?0+$/, '')}M`;
+  if (abs >= 1e3) return `${(num / 1e3).toFixed(abs >= 1e5 ? 0 : 1).replace(/\.0$/, '')}K`;
+  return `${Math.round(num)}đ`;
+}
+
+function _stabilizeCategoryMeterRoll(meterEl, animateRoll) {
+  if (!meterEl) return;
+  const numEl = meterEl.querySelector('.ctx-num');
+  if (numEl) numEl.style.whiteSpace = 'nowrap';
+  const rollEl = meterEl.querySelector('.ctx-roll');
+  if (!rollEl) return;
+  // Cancel staggered per-digit opacity:0 animations that can leave mid-number gaps ("2. M") on hover
+  rollEl.querySelectorAll('.ctx-digit').forEach((digitEl) => {
+    if (typeof digitEl.getAnimations === 'function') {
+      digitEl.getAnimations().forEach((anim) => anim.cancel());
+    }
+    digitEl.style.opacity = '1';
+    digitEl.style.filter = 'none';
+    digitEl.style.transform = 'none';
+  });
+  const reduced = typeof window.isReducedMotionPreferred === 'function'
+    ? window.isReducedMotionPreferred()
+    : (typeof window.matchMedia === 'function' && window.matchMedia('(prefers-reduced-motion: reduce)').matches);
+  if (animateRoll && !reduced && typeof rollEl.animate === 'function') {
+    rollEl.getAnimations().forEach((anim) => anim.cancel());
+    rollEl.animate(
+      [
+        { transform: 'translate3d(0, 3px, 0)', opacity: 0.78 },
+        { transform: 'translate3d(0, 0, 0)', opacity: 1 },
+      ],
+      { duration: 150, easing: 'cubic-bezier(0.22, 1, 0.36, 1)', fill: 'both' }
+    );
+  }
+}
+
     if (window.ContextMeterUI) {
       const incomeWindow = Number(state.overviewTotalIncome) || 0;
       const showIncomeRoom = monthVal !== 'all' && incomeWindow > totalSpent && totalSpent > 0;
-      const fmtMoney = window.ContextMeterUI.formatCompactCurrency;
       window.ContextMeterUI.render(meterEl, {
         items: meterItems,
         windowTotal: showIncomeRoom ? incomeWindow : totalSpent,
-        restSubtitle: showIncomeRoom ? `of ${fmtMoney(incomeWindow)} income` : `total · ${totalCount} items`,
-        formatValue: fmtMoney,
+        restSubtitle: showIncomeRoom ? `of ${_formatBreakdownMoney(incomeWindow)} income` : `total · ${totalCount} items`,
+        formatValue: _formatBreakdownMoney,
         forceMode: 'bar',
         emptyText: 'No expense data',
         onItemClick: filterByCat,
+        onHoverChange: () => _stabilizeCategoryMeterRoll(meterEl, true),
       });
+      _stabilizeCategoryMeterRoll(meterEl, false);
     }
   } catch (err) {
     console.error('Failed to render breakdown context meter', err);
@@ -1666,6 +1721,7 @@ function _renderCashflowSkeleton(hostEl, count = 14) {
 
 // 2. Month Cashflow (All Days in Selected Month)
 async function renderWeeklyChart() {
+  _syncCashflowContainerHeight();
   const sec = document.getElementById('section-finance');
   if (sec && sec.classList.contains('hidden')) {
     state.financeChartsPending = true;
@@ -1725,6 +1781,7 @@ async function renderWeeklyChart() {
 
 // 3. Year Cashflow (12 Months of Selected Year)
 async function renderMonthlyChart() {
+  _syncCashflowContainerHeight();
   const sec = document.getElementById('section-finance');
   if (sec && sec.classList.contains('hidden')) {
     state.financeChartsPending = true;

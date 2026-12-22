@@ -654,11 +654,29 @@
         btn.classList.remove('bg-[#FFF9F6]', 'shadow-2xs');
       }
     });
+
+    const contRect = container.getBoundingClientRect();
+    const btnRect = activeBtn.getBoundingClientRect();
+    if (contRect.width <= 0 || btnRect.width <= 0) {
+      indicator.style.opacity = '0';
+      container.classList.remove('has-sliding-indicator');
+      return;
+    }
+
+    const left = btnRect.left - contRect.left + (container.scrollLeft || 0) - (container.clientLeft || 0);
+    const top = btnRect.top - contRect.top + (container.scrollTop || 0) - (container.clientTop || 0);
+    const snapImmediate = !indicator.style.width || indicator.style.opacity === '0';
+
     container.classList.add('has-sliding-indicator');
+    if (snapImmediate) indicator.style.transition = 'none';
     indicator.style.opacity = '1';
-    indicator.style.width = `${activeBtn.offsetWidth}px`;
-    indicator.style.height = `${activeBtn.offsetHeight}px`;
-    indicator.style.transform = `translate3d(${activeBtn.offsetLeft}px, ${activeBtn.offsetTop}px, 0)`;
+    indicator.style.width = `${Math.round(btnRect.width * 100) / 100}px`;
+    indicator.style.height = `${Math.round(btnRect.height * 100) / 100}px`;
+    indicator.style.transform = `translate3d(${Math.round(left * 100) / 100}px, ${Math.round(top * 100) / 100}px, 0)`;
+    if (snapImmediate) {
+      void indicator.offsetWidth;
+      indicator.style.transition = '';
+    }
   }
 
   let _segSyncRaf = 0;
@@ -725,6 +743,41 @@
 
   window.isReducedMotionPreferred = function () {
     return typeof window.matchMedia === 'function' && window.matchMedia('(prefers-reduced-motion: reduce)').matches;
+  };
+
+  window.replayTabStagger = function (sectionEl) {
+    if (!sectionEl || sectionEl.nodeType !== 1) return;
+    if (window.isReducedMotionPreferred()) return;
+
+    const cards = [];
+    const seen = new Set();
+    const pushCard = (el) => {
+      if (!el || el.nodeType !== 1 || seen.has(el)) return;
+      if (el.classList.contains('hidden') || el.tagName === 'SCRIPT' || el.tagName === 'STYLE') return;
+      if (el.getAttribute('role') === 'dialog') return;
+      seen.add(el);
+      cards.push(el);
+    };
+
+    Array.from(sectionEl.children).forEach((child) => {
+      if (child.classList.contains('hidden') || child.tagName === 'SCRIPT' || child.tagName === 'STYLE') return;
+      const isGrid = /\bgrid\b/.test(child.className || '');
+      if (isGrid && child.children.length > 1 && child.children.length <= 12) {
+        Array.from(child.children).forEach(pushCard);
+      } else {
+        pushCard(child);
+      }
+    });
+
+    const targets = cards.slice(0, 8);
+    if (!targets.length) return;
+
+    targets.forEach((el) => el.classList.remove('v14-stagger'));
+    void sectionEl.offsetWidth;
+    targets.forEach((el, idx) => {
+      el.style.setProperty('--stagger', String(idx));
+      el.classList.add('v14-stagger');
+    });
   };
 
   function _closeTopmostDialogOnEscape() {

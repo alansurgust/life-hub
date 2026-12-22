@@ -1018,9 +1018,7 @@ function renderUnifiedCalendar() {
 
   const calSec = document.getElementById('section-calendar');
   if (window.lucide) window.lucide.createIcons({ root: calSec || document.body });
-  if (typeof window.syncAllSlidingSegmentedIndicators === 'function') {
-    window.syncAllSlidingSegmentedIndicators();
-  }
+  _scheduleCalSegmentedSync();
 }
 
 function renderXCalMonthView(grid, year, month, byDate, holidaysByDate) {
@@ -1575,6 +1573,24 @@ async function deleteCalendarEvent(eventId) {
 }
 
 // ================= XCALENDAR VIEW MODES & DRAWER MINI CALENDAR =================
+let _xcalSegSettleTimer = null;
+function _scheduleCalSegmentedSync() {
+  if (typeof window.syncAllSlidingSegmentedIndicators !== 'function') return;
+  window.syncAllSlidingSegmentedIndicators();
+  requestAnimationFrame(() => {
+    if (typeof window.syncAllSlidingSegmentedIndicators === 'function') {
+      window.syncAllSlidingSegmentedIndicators();
+    }
+  });
+  if (_xcalSegSettleTimer) clearTimeout(_xcalSegSettleTimer);
+  _xcalSegSettleTimer = setTimeout(() => {
+    _xcalSegSettleTimer = null;
+    if (typeof window.syncAllSlidingSegmentedIndicators === 'function') {
+      window.syncAllSlidingSegmentedIndicators();
+    }
+  }, 60);
+}
+
 function _syncCalViewModeUI() {
   const mode = _normalizeXCalView(calState.viewMode);
   document.querySelectorAll('[data-xcal-view]').forEach((btn) => {
@@ -1587,9 +1603,7 @@ function _syncCalViewModeUI() {
   });
   const mSel = document.getElementById('xcalMobileViewSelect');
   if (mSel && mSel.value !== mode) mSel.value = mode;
-  if (typeof window.syncAllSlidingSegmentedIndicators === 'function') {
-    window.syncAllSlidingSegmentedIndicators();
-  }
+  _scheduleCalSegmentedSync();
 }
 
 function setCalendarViewMode(mode) {
@@ -1598,6 +1612,7 @@ function setCalendarViewMode(mode) {
   closeCalPopovers();
   _syncCalViewModeUI();
   renderUnifiedCalendar();
+  _scheduleCalSegmentedSync();
 }
 
 function renderCalSidebarMiniCalendar(year, month, byDate, holidaysByDate) {

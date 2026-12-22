@@ -909,6 +909,13 @@ function switchUnifiedCalSection(sectionName) {
     if (typeof loadCalendarMonth === 'function') loadCalendarMonth();
   }
 
+  if (target === 'habits' && lifeState.lastHabitsData && lifeState.lastHabitsData.chart) {
+    renderHabitAreaChart(lifeState.lastHabitsData.chart, lifeState.lastHabitsData);
+  }
+  const activePane = target === 'tasks' ? tView : (target === 'habits' ? hView : xcalShell);
+  if (activePane && typeof window.replayTabStagger === 'function') {
+    window.replayTabStagger(activePane);
+  }
   if (typeof window.syncAllSlidingSegmentedIndicators === 'function') {
     window.syncAllSlidingSegmentedIndicators();
   }
@@ -1204,12 +1211,16 @@ function switchLifeTab(tabName) {
       if (s) {
         if (t === tabName) {
           s.classList.remove('hidden');
-          triggerSectionStagger(s);
+          if (typeof window.replayTabStagger === 'function') window.replayTabStagger(s);
+          else triggerSectionStagger(s);
         } else {
           s.classList.add('hidden');
         }
       }
     });
+    if (typeof window.syncAllSlidingSegmentedIndicators === 'function') {
+      window.syncAllSlidingSegmentedIndicators();
+    }
 
     if (tabName === 'routes') {
       if (typeof window.initRoutesTab === 'function') window.initRoutesTab();
@@ -1341,6 +1352,7 @@ function _renderBootstrapExamCountdown(exams, todayIso) {
     listEl.innerHTML = '<div class="text-xs text-[#9BA59D] py-2">Chưa có lịch thi nào được đồng bộ.</div>';
     return true;
   }
+  listEl.classList.add('max-h-[210px]', 'overflow-y-auto', 'pr-0.5');
   listEl.innerHTML = enriched.map((ex) => {
     const dParts = String(ex.date || '').split('-');
     const dShort = dParts.length === 3 ? `${dParts[2]}/${dParts[1]}` : ex.date;
@@ -2557,11 +2569,11 @@ function renderHabits(data) {
   if (consistencyElem) animateNumberValue(consistencyElem, consistencyRate, 650, v => `${Math.round(v)}%`);
 
   lifeState.lastHabitsData = data;
-  // Render BoardUI Contributions Card
+  // Render BoardUI Contributions Card (works whether inside #section-todos or unified #section-calendar)
   if (data.chart) {
-    const todoSec = document.getElementById('section-todos');
     const habView = document.getElementById('plannerHabitsView');
-    if (todoSec && !todoSec.classList.contains('hidden') && habView && !habView.classList.contains('hidden')) {
+    const habHostSec = habView ? habView.closest('section') : document.getElementById('section-todos');
+    if (habView && !habView.classList.contains('hidden') && (!habHostSec || !habHostSec.classList.contains('hidden'))) {
       renderHabitAreaChart(data.chart, data);
     }
   }
@@ -2717,9 +2729,9 @@ function renderHabitAreaChart(chartData, fullData) {
   const mount = document.getElementById('habitContribCardMount');
   if (!mount) return;
 
-  const todoSec = document.getElementById('section-todos');
   const habView = document.getElementById('plannerHabitsView');
-  if ((todoSec && todoSec.classList.contains('hidden')) || (habView && habView.classList.contains('hidden'))) {
+  const habHostSec = habView ? habView.closest('section') : document.getElementById('section-todos');
+  if ((habHostSec && habHostSec.classList.contains('hidden')) || (habView && habView.classList.contains('hidden'))) {
     return;
   }
 
