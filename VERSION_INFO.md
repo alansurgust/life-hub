@@ -1,3 +1,11 @@
+## v3.4.0 (Dashboard v14 Clean Bento — 2026-12-22)
+- **Overview Bento Redesign (`static/index.html`, `static/css/style.css`, `static/js/life_hub.js`):**
+  - Rebuilt `#section-dashboard` with the clean Dashboard v14 3-column upper bento grid: **Net Balance Hero Card** (with `+ Add Tx` / `Ask AI` pill CTAs and live **Monthly Spending** progress bar), **2×2 Compact KPI Matrix** (signature Sage Green gradient highlight tile for `Habits` + 3 clean neutral tiles for `Tasks`, `Mood`, `Speaking`), and **Cashflow Snapshot** rounded-top vertical bar chart (`Income` / `Expense` / `Net`).
+  - Added Framer-Motion-feel CSS animations (`.v14-stagger` / `@keyframes v14FadeUp`, `.v14-bar` / `@keyframes v14BarGrow`, subtle `.v14-card-interactive` hover lift, full `prefers-reduced-motion: reduce` support).
+- **One-Click Header Theme Toggle Wipe (`static/index.html`, `static/js/calendar_budgets.js`):**
+  - Added `#headerThemeToggleBtn` beside `#aiChatToggleBtn` wired to `toggleWarmDarkMode(event)` with circular View Transitions wipe and live icon sync.
+- **Preserved Contracts:** Kept `#sidebarWaveSvg` concave-notch wave, unified `Calendar` (`Tasks · Habits · Calendar`), Finance cleanup, and expanded Health cards completely intact.
+
 ## v3.3.1 (2026-12-21)
 - **Restored Classic Concave-Notch Sidebar Wave (`#sidebarWaveSvg`):**
   - Restored `<svg id="sidebarWaveSvg">` and `#sidebarCapsulePath` (`capsuleSoftShadow`) in `static/index.html`, removed the rectangular frosted box around `#sidebarCapsuleInner` so the liquid curved notch connects cleanly to the popped-out circular active button.

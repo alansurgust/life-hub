@@ -1940,6 +1940,11 @@ function _syncSettingsThemeButton(isDark, modeOverride) {
     legacyBtn.innerHTML = `<i data-lucide="${lucideName}" class="w-4 h-4"></i>`;
     if (window.lucide) lucide.createIcons({ root: legacyBtn });
   }
+  const headerBtn = document.getElementById('headerThemeToggleBtn');
+  if (headerBtn) {
+    headerBtn.innerHTML = `<i id="headerThemeToggleIcon" data-lucide="${lucideName === 'monitor' ? 'sun-moon' : lucideName}" class="w-4 h-4"></i>`;
+    if (window.lucide) lucide.createIcons({ root: headerBtn });
+  }
 }
 
 function _applyThemeMode(mode) {

@@ -1545,15 +1545,63 @@ function renderDashboard(data) {
     heroQuote.textContent = quotes[idx];
   }
 
-  // 2. Pulse metric cards
+  // 2. Pulse metric cards (Dashboard v14 Hero + 2x2 KPI + Mini Cashflow Bar Chart)
   const pulseBalance = document.getElementById('dashPulseBalance');
   const pulseExpenseSub = document.getElementById('dashPulseExpenseSub');
   if (pulseBalance && data.finance) {
-    animateNumberValue(pulseBalance, data.finance.balance, 700, v => formatVND(v));
-    pulseBalance.className = `text-sm sm:text-base font-extrabold mt-2 whitespace-nowrap tabular-nums ${data.finance.balance >= 0 ? 'text-[#6F7C6B]' : 'text-[#D05D0A]'}`;
+    animateNumberValue(pulseBalance, data.finance.balance, 650, v => formatVND(v));
+    pulseBalance.className = `text-[clamp(1.65rem,2.6vw,2.15rem)] font-semibold tracking-tight leading-none whitespace-nowrap tabular-nums ${data.finance.balance >= 0 ? 'text-[#111312] dark:text-[#F4F5F3]' : 'text-[#C25E3A]'}`;
   }
   if (pulseExpenseSub && data.finance) {
     pulseExpenseSub.textContent = `Spent ${formatVND(data.finance.total_expense)} (${data.finance.month_label})`;
+  }
+
+  // Monthly Spending Limit progress bar inside Hero Card
+  const spendText = document.getElementById('ovSpendLimitText');
+  const spendBar = document.getElementById('ovSpendLimitBar');
+  if (data.finance && (spendText || spendBar)) {
+    const expVal = Math.max(0, Number(data.finance.total_expense || 0));
+    const incVal = Math.max(0, Number(data.finance.total_income || 0));
+    const denom = Math.max(incVal, expVal, 1);
+    const pct = incVal > 0 ? Math.min(100, Math.round((expVal / denom) * 100)) : 0;
+    if (spendText) spendText.textContent = incVal > 0 ? `${pct}% of income` : formatVND(expVal);
+    if (spendBar) {
+      spendBar.style.width = `${pct}%`;
+      spendBar.className = `h-full rounded-full transition-all duration-700 ease-out ${pct > 90 ? 'bg-[#C25E3A]' : 'bg-[#526F5D]'}`;
+    }
+  }
+
+  // Mini Cashflow Vertical Bar Chart (Income vs Expense vs Net)
+  const miniCfEl = document.getElementById('ovMiniCashflowChart');
+  const miniCfSub = document.getElementById('ovMiniCashflowSub');
+  if (miniCfEl && data.finance) {
+    const inc = Math.max(0, Number(data.finance.total_income || 0));
+    const exp = Math.max(0, Number(data.finance.total_expense || 0));
+    const net = Number(data.finance.balance || (inc - exp));
+    const maxV = Math.max(inc, exp, Math.abs(net), 1);
+    const fmtCompact = (v) => {
+      const av = Math.abs(v);
+      const sign = v < 0 ? '-' : '';
+      if (av >= 1e6) return `${sign}${(av / 1e6).toFixed(1)}M`;
+      if (av >= 1e3) return `${sign}${Math.round(av / 1e3)}k`;
+      return `${sign}${Math.round(av)}`;
+    };
+    const barDefs = [
+      { label: 'Income', val: inc, cls: 'bg-[#18181B] dark:bg-[#E4E4E7]' },
+      { label: 'Expense', val: exp, cls: 'bg-[#526F5D]' },
+      { label: 'Net', val: Math.abs(net), rawVal: net, cls: net >= 0 ? 'bg-[#A7D7B8] dark:bg-[#639278]' : 'bg-[#C25E3A]' },
+    ];
+    miniCfEl.innerHTML = barDefs.map((b, i) => {
+      const hPct = Math.max(10, Math.round((b.val / maxV) * 84));
+      return `
+        <div class="flex flex-col items-center gap-1.5 h-full justify-end flex-1 min-w-0">
+          <span class="text-[11px] font-semibold text-[#111312] dark:text-[#F4F5F3] tabular-nums whitespace-nowrap">${fmtCompact(b.rawVal !== undefined ? b.rawVal : b.val)}</span>
+          <div class="w-9 sm:w-12 rounded-t-[10px] v14-bar ${b.cls}" style="height:${hPct}%; --bar-i:${i}"></div>
+          <span class="text-[11px] font-medium text-[#6E726E]">${b.label}</span>
+        </div>
+      `;
+    }).join('');
+    if (miniCfSub && data.finance.month_label) miniCfSub.textContent = data.finance.month_label;
   }
 
   const pulseTodos = document.getElementById('dashPulseTodos');

@@ -4030,3 +4030,101 @@ button.apple-inset-row:hover {
     box-shadow: none !important;
   }
 }
+
+/* =========================================================================
+   DASHBOARD V14 — CLEAN BENTO SYSTEM & FRAMER-STYLE MOTION (v3.4.0)
+   ========================================================================= */
+.v14-card {
+  background: #FFFFFF;
+  border: 1px solid rgba(17, 19, 18, 0.06);
+  border-radius: 20px;
+  box-shadow: 0 1px 2px rgba(17, 19, 18, 0.03), 0 4px 16px rgba(17, 19, 18, 0.02);
+  transition: transform 0.24s cubic-bezier(0.22, 1, 0.36, 1), box-shadow 0.24s cubic-bezier(0.22, 1, 0.36, 1), border-color 0.2s ease;
+}
+
+.v14-card:hover {
+  border-color: rgba(17, 19, 18, 0.11);
+  box-shadow: 0 4px 20px rgba(17, 19, 18, 0.055);
+}
+
+.v14-card-interactive:hover {
+  transform: translate3d(0, -2px, 0);
+}
+
+html.warm-dark .v14-card,
+html.dark .v14-card {
+  background: #161817;
+  border-color: rgba(244, 245, 243, 0.08);
+  box-shadow: 0 1px 2px rgba(0, 0, 0, 0.32), 0 6px 20px rgba(0, 0, 0, 0.2);
+}
+
+html.warm-dark .v14-card:hover,
+html.dark .v14-card:hover {
+  border-color: rgba(244, 245, 243, 0.15);
+  box-shadow: 0 6px 24px rgba(0, 0, 0, 0.38);
+}
+
+.v14-kpi-accent {
+  background: linear-gradient(135deg, #526F5D 0%, #3E5247 100%);
+  border: 1px solid rgba(255, 255, 255, 0.12);
+  color: #FFFFFF;
+  border-radius: 20px;
+  box-shadow: 0 8px 22px rgba(62, 82, 71, 0.24), inset 0 1px 0 rgba(255, 255, 255, 0.18);
+  transition: transform 0.24s cubic-bezier(0.22, 1, 0.36, 1), box-shadow 0.24s cubic-bezier(0.22, 1, 0.36, 1);
+}
+
+.v14-kpi-accent:hover {
+  transform: translate3d(0, -2px, 0);
+  box-shadow: 0 12px 28px rgba(62, 82, 71, 0.32), inset 0 1px 0 rgba(255, 255, 255, 0.22);
+}
+
+html.warm-dark .v14-kpi-accent,
+html.dark .v14-kpi-accent {
+  background: linear-gradient(135deg, #4F6E5B 0%, #31443A 100%);
+  border-color: rgba(167, 215, 184, 0.2);
+  box-shadow: 0 8px 24px rgba(0, 0, 0, 0.42), inset 0 1px 0 rgba(255, 255, 255, 0.12);
+}
+
+@keyframes v14FadeUp {
+  from {
+    opacity: 0;
+    transform: translate3d(0, 12px, 0) scale(0.992);
+  }
+  to {
+    opacity: 1;
+    transform: translate3d(0, 0, 0) scale(1);
+  }
+}
+
+.v14-stagger {
+  animation: v14FadeUp 0.42s cubic-bezier(0.22, 1, 0.36, 1) both;
+  animation-delay: calc(var(--stagger, 0) * 40ms);
+}
+
+@keyframes v14BarGrow {
+  from {
+    transform: scaleY(0.06);
+    opacity: 0.4;
+  }
+  to {
+    transform: scaleY(1);
+    opacity: 1;
+  }
+}
+
+.v14-bar {
+  transform-origin: bottom center;
+  animation: v14BarGrow 0.55s cubic-bezier(0.22, 1, 0.36, 1) both;
+  animation-delay: calc(var(--bar-i, 0) * 55ms);
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .v14-stagger,
+  .v14-bar {
+    animation: none !important;
+  }
+  .v14-card-interactive:hover,
+  .v14-kpi-accent:hover {
+    transform: none !important;
+  }
+}

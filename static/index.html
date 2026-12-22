@@ -47,7 +47,7 @@
     }
   </script>
   <script src="/static/vendor/lucide.min.js"></script>
-  <link rel="stylesheet" href="/static/css/style.css?v=3.3.1">
+  <link rel="stylesheet" href="/static/css/style.css?v=3.4.0">
   <style>
     /* Video-Matched Dark Mode base & Zero-Flash PIN Prelock */
     html.warm-dark body { background-color: #0F1110 !important; color: #F4F5F3 !important; }
@@ -309,6 +309,11 @@
               </button>
             </div>
 
+            <!-- Quick Theme Toggle Button (Circular View-Transition Wipe) -->
+            <button type="button" id="headerThemeToggleBtn" onclick="toggleWarmDarkMode(event)" class="w-9 h-9 rounded-xl flex items-center justify-center bg-black/[0.04] dark:bg-white/[0.06] hover:bg-black/[0.08] dark:hover:bg-white/[0.1] border border-black/[0.06] dark:border-white/[0.08] shrink-0 transition text-[#6E726E] hover:text-[#111312] dark:hover:text-[#F4F5F3] cursor-pointer tap-spring" title="Toggle theme" aria-label="Toggle theme">
+              <i id="headerThemeToggleIcon" data-lucide="sun" class="w-4 h-4"></i>
+            </button>
+
             <!-- Mobile Quick Settings Button -->
             <button onclick="openSettingsModal()" class="flex md:hidden w-9 h-9 rounded-xl items-center justify-center bg-black/[0.04] dark:bg-white/[0.06] hover:bg-black/[0.08] dark:hover:bg-white/[0.1] border border-black/[0.06] dark:border-white/[0.08] shrink-0 transition text-[#6E726E] hover:text-[#111312] dark:hover:text-[#F4F5F3] cursor-pointer" title="Settings" aria-label="Settings">
               <i data-lucide="settings" class="w-4 h-4"></i>
@@ -346,56 +351,126 @@
         <!-- ================= SECTION 0: DASHBOARD / OVERVIEW ================= -->
         <section id="section-dashboard" class="space-y-6">
 
-          <!-- 1. Hero Greeting & 5 Pulse Cards (Borderless Apple Bento Header) -->
+          <!-- 1. Hero Greeting & V14 3-Column Bento Row -->
           <div class="space-y-4">
-            <div class="flex flex-col sm:flex-row sm:items-end sm:justify-between gap-3 px-0.5">
-              <div class="flex flex-col gap-1 min-w-0">
+            <div class="flex flex-col sm:flex-row sm:items-end sm:justify-between gap-3 px-0.5 v14-stagger" style="--stagger:0">
+              <div class="flex flex-col gap-0.5 min-w-0">
                 <span class="text-xs font-medium text-[#6E726E] tracking-tight" id="dashHeroDate">Monday, 11/02/2026</span>
-                <h2 class="text-2xl sm:text-[28px] font-semibold text-[#111312] dark:text-[#F4F5F3] tracking-tight leading-tight" id="dashHeroGreeting">Welcome back</h2>
+                <h2 class="text-2xl sm:text-[30px] font-semibold text-[#111312] dark:text-[#F4F5F3] tracking-tight leading-tight" id="dashHeroGreeting">Welcome back</h2>
                 <p class="hidden sm:block text-xs text-[#6E726E] leading-relaxed italic mt-0.5 truncate" id="dashHeroQuote"></p>
               </div>
               <div class="shrink-0">
-                <button type="button" id="dashWeeklyReviewBtn" onclick="generateWeeklyAiReview()" class="soft-cta-btn inline-flex items-center gap-1.5 px-3.5 py-1.5 rounded-full text-xs font-semibold transition cursor-pointer tap-spring">
+                <button type="button" id="dashWeeklyReviewBtn" onclick="generateWeeklyAiReview()" class="soft-cta-btn inline-flex items-center gap-1.5 px-3.5 py-2 rounded-full text-xs font-semibold transition cursor-pointer tap-spring">
                   <i data-lucide="sparkles" class="w-3.5 h-3.5"></i>
                   <span>AI Review</span>
                 </button>
               </div>
             </div>
 
-            <!-- 5 Quick Pulse Metric Tiles (Calm Tinted Bento Strip) -->
-            <div class="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-5 gap-3 min-w-0">
-              <!-- Finance pulse (full-width on 2-col mobile so VND never truncates) -->
-              <div role="button" tabindex="0" onkeydown="if(event.key==='Enter'||event.key===' '){event.preventDefault();this.click();}" onclick="switchLifeTab('finance')" class="col-span-2 sm:col-span-1 bg-[#FAF9F6] dark:bg-white/[0.04] hover:bg-white dark:hover:bg-white/[0.07] p-4 min-h-[104px] rounded-[18px] border border-black/[0.06] dark:border-white/[0.08] cursor-pointer transition flex flex-col justify-between min-w-0">
-                <div class="text-xs font-semibold text-[#6E726E]">Balance</div>
-                <div class="text-[clamp(1.05rem,2.4vw,1.3rem)] font-semibold tracking-tight text-[#111312] dark:text-[#F4F5F3] mt-1.5 whitespace-nowrap tabular-nums" id="dashPulseBalance">0 ₫</div>
-                <span id="dashPulseExpenseSub" class="text-[11px] font-medium text-[#6E726E] mt-1 truncate tabular-nums empty:hidden"></span>
+            <!-- Upper 3-Column Bento Grid -->
+            <div class="grid grid-cols-1 lg:grid-cols-12 gap-4 min-w-0 items-stretch">
+              <!-- Col 1: Primary Balance Hero + Quick Actions + Spending Limit Bar -->
+              <div class="lg:col-span-4 v14-card v14-stagger p-5 flex flex-col justify-between gap-4 min-w-0" style="--stagger:1">
+                <div class="space-y-3">
+                  <div class="flex items-center justify-between gap-2">
+                    <span class="text-xs font-semibold text-[#6E726E]">Net Balance</span>
+                    <button type="button" onclick="switchLifeTab('finance')" class="text-[11px] font-semibold text-[#526F5D] dark:text-[#A7D7B8] hover:underline cursor-pointer">Finance →</button>
+                  </div>
+                  <div>
+                    <div class="text-[clamp(1.65rem,2.6vw,2.15rem)] font-semibold tracking-tight text-[#111312] dark:text-[#F4F5F3] leading-none whitespace-nowrap tabular-nums" id="dashPulseBalance">0 ₫</div>
+                    <div id="dashPulseExpenseSub" class="text-[11px] font-medium text-[#6E726E] mt-2 truncate tabular-nums empty:hidden"></div>
+                  </div>
+                  <div class="flex items-center gap-2 pt-0.5">
+                    <button type="button" onclick="switchLifeTab('finance'); if(typeof openAddTransactionModal==='function') setTimeout(openAddTransactionModal, 120);" class="flex-1 h-9 px-3 rounded-full bg-[#18181B] dark:bg-[#F4F5F3] text-white dark:text-[#111312] text-xs font-semibold hover:opacity-90 transition cursor-pointer inline-flex items-center justify-center gap-1.5 tap-spring">
+                      <i data-lucide="plus" class="w-3.5 h-3.5"></i>
+                      <span>Add Tx</span>
+                    </button>
+                    <button type="button" onclick="if(typeof toggleAiChatDrawer==='function') toggleAiChatDrawer()" class="flex-1 h-9 px-3 rounded-full bg-[#F4F4F5] dark:bg-white/[0.06] hover:bg-[#E8E8EC] dark:hover:bg-white/[0.1] border border-black/[0.06] dark:border-white/[0.08] text-[#111312] dark:text-[#F4F5F3] text-xs font-semibold transition cursor-pointer inline-flex items-center justify-center gap-1.5 tap-spring">
+                      <i data-lucide="sparkles" class="w-3.5 h-3.5 text-[#526F5D] dark:text-[#A7D7B8]"></i>
+                      <span>Ask AI</span>
+                    </button>
+                  </div>
+                </div>
+                <div class="pt-3 border-t border-black/[0.06] dark:border-white/[0.08] space-y-1.5">
+                  <div class="flex items-center justify-between text-[11px]">
+                    <span class="font-medium text-[#6E726E]">Monthly Spending</span>
+                    <span id="ovSpendLimitText" class="font-semibold text-[#111312] dark:text-[#F4F5F3] tabular-nums">—</span>
+                  </div>
+                  <div class="h-1.5 w-full rounded-full bg-black/[0.06] dark:bg-white/[0.08] overflow-hidden">
+                    <div id="ovSpendLimitBar" class="h-full rounded-full bg-[#526F5D] transition-all duration-700 ease-out" style="width: 0%"></div>
+                  </div>
+                </div>
               </div>
 
-              <!-- Todos pulse -->
-              <div role="button" tabindex="0" onkeydown="if(event.key==='Enter'||event.key===' '){event.preventDefault();this.click();}" onclick="switchLifeTab('todos')" class="bg-[#FAF9F6] dark:bg-white/[0.04] hover:bg-white dark:hover:bg-white/[0.07] p-4 min-h-[104px] rounded-[18px] border border-black/[0.06] dark:border-white/[0.08] cursor-pointer transition flex flex-col justify-between min-w-0">
-                <div class="text-xs font-semibold text-[#6E726E]">Tasks</div>
-                <div class="text-lg sm:text-xl font-semibold tracking-tight text-[#111312] dark:text-[#F4F5F3] mt-1.5 whitespace-nowrap tabular-nums" id="dashPulseTodos">0 pending</div>
-                <span id="dashPulseTodosSub" class="text-[11px] font-medium text-[#6E726E] mt-1 truncate tabular-nums">0% completed</span>
+              <!-- Col 2: 2x2 Compact KPI Matrix (1 Gradient Accent + 3 Crisp Neutral) -->
+              <div class="lg:col-span-4 grid grid-cols-2 gap-3 min-w-0 v14-stagger" style="--stagger:2">
+                <!-- Accent Tile: Habits -->
+                <div role="button" tabindex="0" onkeydown="if(event.key==='Enter'||event.key===' '){event.preventDefault();this.click();}" onclick="switchLifeTab('habits')" class="v14-kpi-accent p-4 min-h-[104px] cursor-pointer flex flex-col justify-between min-w-0">
+                  <div class="flex items-center justify-between gap-1">
+                    <span class="text-xs font-semibold text-white/85">Habits</span>
+                    <i data-lucide="flame" class="w-3.5 h-3.5 text-white/80 shrink-0"></i>
+                  </div>
+                  <div class="text-lg sm:text-xl font-semibold tracking-tight text-white mt-1.5 whitespace-nowrap tabular-nums" id="dashPulseHabits">0/0 done</div>
+                  <span id="dashPulseHabitsSub" class="text-[11px] font-medium text-white/80 mt-1 truncate tabular-nums">Daily streak</span>
+                </div>
+
+                <!-- Todos -->
+                <div role="button" tabindex="0" onkeydown="if(event.key==='Enter'||event.key===' '){event.preventDefault();this.click();}" onclick="switchLifeTab('todos')" class="v14-card v14-card-interactive p-4 min-h-[104px] cursor-pointer flex flex-col justify-between min-w-0">
+                  <div class="flex items-center justify-between gap-1">
+                    <span class="text-xs font-semibold text-[#6E726E]">Tasks</span>
+                    <i data-lucide="check-square" class="w-3.5 h-3.5 text-[#526F5D] dark:text-[#A7D7B8] shrink-0"></i>
+                  </div>
+                  <div class="text-lg sm:text-xl font-semibold tracking-tight text-[#111312] dark:text-[#F4F5F3] mt-1.5 whitespace-nowrap tabular-nums" id="dashPulseTodos">0 pending</div>
+                  <span id="dashPulseTodosSub" class="text-[11px] font-medium text-[#6E726E] mt-1 truncate tabular-nums">0% completed</span>
+                </div>
+
+                <!-- Mood -->
+                <div role="button" tabindex="0" onkeydown="if(event.key==='Enter'||event.key===' '){event.preventDefault();this.click();}" onclick="switchLifeTab('journal')" class="v14-card v14-card-interactive p-4 min-h-[104px] cursor-pointer flex flex-col justify-between min-w-0">
+                  <div class="flex items-center justify-between gap-1">
+                    <span class="text-xs font-semibold text-[#6E726E]">Mood</span>
+                    <i data-lucide="smile" class="w-3.5 h-3.5 text-[#6E726E] shrink-0"></i>
+                  </div>
+                  <div class="text-lg sm:text-xl font-semibold tracking-tight text-[#111312] dark:text-[#F4F5F3] mt-1.5 whitespace-nowrap" id="dashPulseMood">Great</div>
+                  <span class="text-[11px] font-medium text-[#6E726E] mt-1 truncate">Journal today</span>
+                </div>
+
+                <!-- Speaking -->
+                <div role="button" tabindex="0" onkeydown="if(event.key==='Enter'||event.key===' '){event.preventDefault();this.click();}" onclick="switchLifeTab('english')" class="v14-card v14-card-interactive p-4 min-h-[104px] cursor-pointer flex flex-col justify-between min-w-0">
+                  <div class="flex items-center justify-between gap-1">
+                    <span class="text-xs font-semibold text-[#6E726E]">Speaking</span>
+                    <i data-lucide="mic" class="w-3.5 h-3.5 text-[#6E726E] shrink-0"></i>
+                  </div>
+                  <div class="text-lg sm:text-xl font-semibold tracking-tight text-[#111312] dark:text-[#F4F5F3] mt-1.5 whitespace-nowrap tabular-nums" id="dashPulseSpeaking">0/1 today</div>
+                  <span id="dashPulseSpeakingSub" class="text-[11px] font-medium text-[#6E726E] mt-1 truncate empty:hidden"></span>
+                </div>
               </div>
 
-              <!-- Habits pulse -->
-              <div role="button" tabindex="0" onkeydown="if(event.key==='Enter'||event.key===' '){event.preventDefault();this.click();}" onclick="switchLifeTab('habits')" class="bg-[#FAF9F6] dark:bg-white/[0.04] hover:bg-white dark:hover:bg-white/[0.07] p-4 min-h-[104px] rounded-[18px] border border-black/[0.06] dark:border-white/[0.08] cursor-pointer transition flex flex-col justify-between min-w-0">
-                <div class="text-xs font-semibold text-[#6E726E]">Habits</div>
-                <div class="text-lg sm:text-xl font-semibold tracking-tight text-[#111312] dark:text-[#F4F5F3] mt-1.5 whitespace-nowrap tabular-nums" id="dashPulseHabits">0/0 done</div>
-                <span id="dashPulseHabitsSub" class="text-[11px] font-medium text-[#6E726E] mt-1 truncate tabular-nums">Daily streak</span>
-              </div>
-
-              <!-- Mood pulse -->
-              <div role="button" tabindex="0" onkeydown="if(event.key==='Enter'||event.key===' '){event.preventDefault();this.click();}" onclick="switchLifeTab('journal')" class="bg-[#FAF9F6] dark:bg-white/[0.04] hover:bg-white dark:hover:bg-white/[0.07] p-4 min-h-[104px] rounded-[18px] border border-black/[0.06] dark:border-white/[0.08] cursor-pointer transition flex flex-col justify-between min-w-0">
-                <div class="text-xs font-semibold text-[#6E726E]">Mood</div>
-                <div class="text-lg sm:text-xl font-semibold tracking-tight text-[#111312] dark:text-[#F4F5F3] mt-1.5 whitespace-nowrap" id="dashPulseMood">Great</div>
-              </div>
-
-              <!-- Speaking pulse -->
-              <div role="button" tabindex="0" onkeydown="if(event.key==='Enter'||event.key===' '){event.preventDefault();this.click();}" onclick="switchLifeTab('english')" class="col-span-1 bg-[#FAF9F6] dark:bg-white/[0.04] hover:bg-white dark:hover:bg-white/[0.07] p-4 min-h-[104px] rounded-[18px] border border-black/[0.06] dark:border-white/[0.08] cursor-pointer transition flex flex-col justify-between min-w-0">
-                <div class="text-xs font-semibold text-[#6E726E]">Speaking</div>
-                <div class="text-lg sm:text-xl font-semibold tracking-tight text-[#111312] dark:text-[#F4F5F3] mt-1.5 whitespace-nowrap tabular-nums" id="dashPulseSpeaking">0/1 today</div>
-                <span id="dashPulseSpeakingSub" class="text-[11px] font-medium text-[#6E726E] mt-1 truncate empty:hidden"></span>
+              <!-- Col 3: Compact Vertical Bar Chart (Cashflow Summary) -->
+              <div class="lg:col-span-4 v14-card v14-stagger p-5 flex flex-col justify-between gap-3 min-w-0" style="--stagger:3">
+                <div class="flex items-center justify-between gap-2">
+                  <div>
+                    <h3 class="text-xs font-semibold text-[#111312] dark:text-[#F4F5F3]">Cashflow Snapshot</h3>
+                    <p id="ovMiniCashflowSub" class="text-[11px] text-[#6E726E] tabular-nums mt-0.5">This month</p>
+                  </div>
+                  <div class="flex items-center gap-3 text-[11px] font-medium text-[#6E726E]">
+                    <span class="inline-flex items-center gap-1"><span class="w-2 h-2 rounded-full bg-[#18181B] dark:bg-[#E4E4E7]"></span>In</span>
+                    <span class="inline-flex items-center gap-1"><span class="w-2 h-2 rounded-full bg-[#526F5D]"></span>Out</span>
+                  </div>
+                </div>
+                <div id="ovMiniCashflowChart" class="flex-1 min-h-[122px] flex items-end justify-around gap-4 pt-2 pb-1 px-2 border-b border-black/[0.06] dark:border-white/[0.08]">
+                  <div class="flex flex-col items-center gap-1.5 h-full justify-end flex-1">
+                    <div class="w-8 sm:w-10 h-16 rounded-t-lg bg-[#18181B]/10 dark:bg-white/[0.08] skeleton-shimmer"></div>
+                    <span class="text-[11px] font-medium text-[#6E726E]">Income</span>
+                  </div>
+                  <div class="flex flex-col items-center gap-1.5 h-full justify-end flex-1">
+                    <div class="w-8 sm:w-10 h-12 rounded-t-lg bg-[#526F5D]/15 skeleton-shimmer"></div>
+                    <span class="text-[11px] font-medium text-[#6E726E]">Expense</span>
+                  </div>
+                  <div class="flex flex-col items-center gap-1.5 h-full justify-end flex-1">
+                    <div class="w-8 sm:w-10 h-8 rounded-t-lg bg-[#526F5D]/10 skeleton-shimmer"></div>
+                    <span class="text-[11px] font-medium text-[#6E726E]">Net</span>
+                  </div>
+                </div>
               </div>
             </div>
           </div>
@@ -2909,22 +2984,22 @@
   <div id="toastContainer" role="status" aria-live="polite" class="fixed top-4 left-1/2 -translate-x-1/2 z-[1200] flex flex-col items-center gap-2 pointer-events-none w-[calc(100vw-2rem)] max-w-sm"></div>
 
   <!-- Application Logic -->
-  <script src="/static/js/offline_sync.js?v=3.3.1"></script>
-  <script src="/static/js/context_meter.js?v=3.3.1"></script>
-  <script src="/static/js/bencho_otp.js?v=3.3.1"></script>
-  <script src="/static/js/app.js?v=3.3.1"></script>
-  <script src="/static/js/shadcn_ui.js?v=3.3.1"></script>
-  <script src="/static/js/life_hub.js?v=3.3.1"></script>
-  <script src="/static/js/realtime_sync.js?v=3.3.1"></script>
-  <script src="/static/js/calendar_budgets.js?v=3.3.1"></script>
-  <script src="/static/js/hust_academic.js?v=3.3.1"></script>
-  <script src="/static/js/location_tracker.js?v=3.3.1"></script>
-  <script src="/static/js/exam_countdown.js?v=3.3.1"></script>
-  <script src="/static/js/health_sync.js?v=3.3.1"></script>
-  <script src="/static/js/english_tracker.js?v=3.3.1"></script>
-  <script src="/static/js/system_health.js?v=3.3.1"></script>
-  <script src="/static/js/overview_bootstrap.js?v=3.3.1"></script>
-  <script src="/static/js/ai_chat_drawer.js?v=3.3.1"></script>
+  <script src="/static/js/offline_sync.js?v=3.4.0"></script>
+  <script src="/static/js/context_meter.js?v=3.4.0"></script>
+  <script src="/static/js/bencho_otp.js?v=3.4.0"></script>
+  <script src="/static/js/app.js?v=3.4.0"></script>
+  <script src="/static/js/shadcn_ui.js?v=3.4.0"></script>
+  <script src="/static/js/life_hub.js?v=3.4.0"></script>
+  <script src="/static/js/realtime_sync.js?v=3.4.0"></script>
+  <script src="/static/js/calendar_budgets.js?v=3.4.0"></script>
+  <script src="/static/js/hust_academic.js?v=3.4.0"></script>
+  <script src="/static/js/location_tracker.js?v=3.4.0"></script>
+  <script src="/static/js/exam_countdown.js?v=3.4.0"></script>
+  <script src="/static/js/health_sync.js?v=3.4.0"></script>
+  <script src="/static/js/english_tracker.js?v=3.4.0"></script>
+  <script src="/static/js/system_health.js?v=3.4.0"></script>
+  <script src="/static/js/overview_bootstrap.js?v=3.4.0"></script>
+  <script src="/static/js/ai_chat_drawer.js?v=3.4.0"></script>
   <script>
     if ('serviceWorker' in navigator) {
       window.addEventListener('load', () => {
