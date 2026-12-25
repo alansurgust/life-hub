@@ -1,3 +1,6 @@
+## v3.5.2 (Sidebar Wave Notch Alignment Fix — 2026-12-25)
+- Restored exact `.sidebar-dock-stack` geometry (`width: 50px; margin: auto 0 auto 12px; padding: 40px 0;`) in `static/css/style.css` to match `_renderSidebarWaveSvg()` (`xL=12, xR=62, minCy=topY+58.33px`), fixing the Home (`#navTabDashboard`) concave notch misalignment where `padding: 10px 6px` clamped the notch 29px below the popped-out Home button.
+
 ## v3.5.1 (AI Debt Direction & Amount Lookup Fix — 2026-12-22)
 - Clarified Vietnamese loan direction rules in `app/ai/telegram_bot.py` (`cho <ai> vay` / `nợ mình` → `owed_to_me`; `mình vay` / `mình nợ` → `i_owe`), stopped passing full sentences into transaction `search`, and instructed the assistant to re-answer typo corrections (`thấy*`) instead of replying `Done!`.
 - Enhanced `query_transactions_tool()` in `app/ai/ai_tools.py` to match VND amounts and shorthand (`300k`, `300.000`, `1.2tr`) directly inside `search`.

@@ -2473,12 +2473,12 @@ html.dark .ai-static-eye-pupil {
 }
 
 .sidebar-dock-stack {
-  width: 52px;
-  min-width: 52px;
-  max-width: 52px;
-  flex: 0 0 52px;
-  margin: auto 0 auto 11px;
-  padding: 10px 6px;
+  width: 50px;
+  min-width: 50px;
+  max-width: 50px;
+  flex: 0 0 50px;
+  margin: auto 0 auto 12px;
+  padding: 40px 0;
   overflow: visible;
 }
 
