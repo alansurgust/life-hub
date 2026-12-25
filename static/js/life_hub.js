@@ -134,11 +134,11 @@ function updateSlidingPills(activeTabKey, instant = false) {
   const startY = _sidebarWaveCurrentY;
   const deltaY = targetY - startY;
   const startTime = performance.now();
-  const duration = 320;
+  const duration = 560;
 
   function step(now) {
     const t = Math.min(1, (now - startTime) / duration);
-    const ease = 1 - Math.pow(1 - t, 3);
+    const ease = 1 - Math.pow(1 - t, 4);
     _sidebarWaveCurrentY = startY + deltaY * ease;
     _renderSidebarWaveSvg(_sidebarWaveCurrentY);
     if (t < 1) {

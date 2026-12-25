@@ -2523,7 +2523,7 @@ html.dark .sidebar-dock-divider {
   color: var(--soft-text-muted);
   cursor: pointer;
   will-change: transform;
-  transition: transform 0.34s cubic-bezier(0.32, 0.72, 0, 1), box-shadow 0.28s cubic-bezier(0.32, 0.72, 0, 1), color 0.18s ease, background-color 0.22s ease, border-color 0.18s ease;
+  transition: transform 0.56s cubic-bezier(0.22, 1, 0.36, 1), box-shadow 0.48s cubic-bezier(0.22, 1, 0.36, 1), color 0.28s ease, background-color 0.32s ease, border-color 0.28s ease;
 }
 
 .sidebar-dock-btn > svg,
@@ -2533,7 +2533,7 @@ html.dark .sidebar-dock-divider {
 }
 
 .sidebar-dock-btn.tap-spring {
-  transition: transform 0.34s cubic-bezier(0.32, 0.72, 0, 1), box-shadow 0.28s cubic-bezier(0.32, 0.72, 0, 1), color 0.18s ease, background-color 0.22s ease, border-color 0.18s ease !important;
+  transition: transform 0.56s cubic-bezier(0.22, 1, 0.36, 1), box-shadow 0.48s cubic-bezier(0.22, 1, 0.36, 1), color 0.28s ease, background-color 0.32s ease, border-color 0.28s ease !important;
 }
 
 .sidebar-dock-btn:focus-visible {
@@ -2549,7 +2549,7 @@ html.dark .sidebar-dock-btn {
 
 .sidebar-dock-btn.sidebar-tab-idle:hover {
   color: var(--soft-text) !important;
-  transform: translate3d(3px, 0, 0) scale(1.07);
+  transform: translate3d(0, 0, 0) scale(1.06);
   border-color: var(--soft-border-strong);
   box-shadow: 0 4px 10px rgba(17, 19, 18, 0.08), inset 0 1px 0 var(--soft-inner-highlight);
 }
@@ -2562,7 +2562,7 @@ html.dark .sidebar-dock-btn.sidebar-tab-idle:hover {
 }
 
 .sidebar-dock-btn.sidebar-tab-idle.tap-spring:active {
-  transform: scale(0.93) !important;
+  transform: translate3d(0, 0, 0) scale(0.95) !important;
 }
 
 .sidebar-dock-btn.sidebar-tab-active {
@@ -2575,7 +2575,7 @@ html.dark .sidebar-dock-btn.sidebar-tab-idle:hover {
 }
 
 .sidebar-dock-btn.sidebar-tab-active.tap-spring:active {
-  transform: translate3d(31px, 0, 0) scale(0.98) !important;
+  transform: translate3d(31px, 0, 0) scale(0.99) !important;
 }
 
 html.warm-dark .sidebar-dock-btn.sidebar-tab-active,

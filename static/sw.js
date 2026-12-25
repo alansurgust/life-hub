@@ -1,11 +1,11 @@
-const SW_VERSION = 'lifehub-v3.5.2';
+const SW_VERSION = 'lifehub-v3.5.3';
 const VENDOR_CACHE = `lifehub-vendor-${SW_VERSION}`;
 const SHELL_CACHE = `lifehub-shell-${SW_VERSION}`;
 const VENDOR_PREFIX = '/static/vendor/';
 const SHELL_ASSETS = [
   '/',
-  '/static/css/style.css?v=3.5.2',
-  '/static/js/offline_sync.js?v=3.5.2',
+  '/static/css/style.css?v=3.5.3',
+  '/static/js/offline_sync.js?v=3.5.3',
   '/static/manifest.json',
 ];
 

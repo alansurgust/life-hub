@@ -1,3 +1,7 @@
+## v3.5.3 (Sidebar Smooth Pop-Out Polish — 2026-12-25)
+- Eliminated the leftward icon snap on sidebar click by removing the `translate3d(3px, 0, 0)` idle hover nudge that fought `:active` `scale(0.93)`.
+- Slowed and unified both the circular pop-out button CSS transition (`0.56s cubic-bezier(0.22, 1, 0.36, 1)`) and `_renderSidebarWaveSvg()` concave notch wave (`560ms` quartic ease-out) so the active circle glides smoothly out from inside the capsule rail.
+
 ## v3.5.2 (Sidebar Wave Notch Alignment Fix — 2026-12-25)
 - Restored exact `.sidebar-dock-stack` geometry (`width: 50px; margin: auto 0 auto 12px; padding: 40px 0;`) in `static/css/style.css` to match `_renderSidebarWaveSvg()` (`xL=12, xR=62, minCy=topY+58.33px`), fixing the Home (`#navTabDashboard`) concave notch misalignment where `padding: 10px 6px` clamped the notch 29px below the popped-out Home button.
 
