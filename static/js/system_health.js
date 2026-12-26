@@ -10,14 +10,14 @@
 
   function statusRowHtml(label, valueHtml) {
     return `<div class="apple-inset-row flex items-center justify-between gap-2 px-3 py-2 text-[11px]">
-      <span class="text-[#6F7C6B]">${escapeHtml(label)}</span>
+      <span class="text-[#6F7C6B] dark:text-[#9CA39E]">${escapeHtml(label)}</span>
       <span class="min-w-0 truncate">${valueHtml}</span>
     </div>`;
   }
 
   function statusDotHtml(label, ok) {
-    const dotCls = ok ? 'bg-[#3E5247]' : 'bg-[#C25E3A]';
-    const textCls = ok ? 'text-[#352116]' : 'text-[#C25E3A]';
+    const dotCls = ok ? 'bg-[#3E5247] dark:bg-[#639278]' : 'bg-[#C25E3A] dark:bg-[#E07A57]';
+    const textCls = ok ? 'text-[#352116] dark:text-[#F4F5F3]' : 'text-[#C25E3A] dark:text-[#E07A57]';
     return `<span class="inline-flex items-center gap-1.5 font-semibold ${textCls}"><span class="w-1.5 h-1.5 rounded-full shrink-0 ${dotCls}"></span><span>${escapeHtml(label)}</span></span>`;
   }
 
@@ -48,7 +48,7 @@
     try {
       const res = await fetch('/api/system/health');
       if (!res.ok) {
-        panel.innerHTML = `<div class="text-[11px] text-[#C25E3A]">Unable to load system health (HTTP ${res.status}).</div>`;
+        panel.innerHTML = `<div class="text-[11px] text-[#C25E3A] dark:text-[#E07A57]">Unable to load system health (HTTP ${res.status}).</div>`;
         return;
       }
       const data = await res.json();
@@ -88,13 +88,13 @@
         .slice(0, 8);
 
       const countsHtml = countEntries.length
-        ? `<details class="pt-2.5 mt-2.5 border-t border-[#BABDB2]/35 group">
-             <summary class="text-[11px] font-semibold text-[#6F7C6B] hover:text-[#352116] cursor-pointer select-none flex items-center justify-between">
+        ? `<details class="pt-2.5 mt-2.5 border-t border-[#BABDB2]/35 dark:border-white/10 group">
+             <summary class="text-[11px] font-semibold text-[#6F7C6B] dark:text-[#9CA39E] hover:text-[#352116] dark:hover:text-[#F4F5F3] cursor-pointer select-none flex items-center justify-between">
                <span>Database row counts</span>
-               <span class="text-[10px] tabular-nums opacity-75">${countEntries.length} tables</span>
+               <span class="text-[11px] tabular-nums opacity-75">${countEntries.length} tables</span>
              </summary>
-             <div class="pt-2 grid grid-cols-2 gap-x-4 gap-y-1 text-[10px] text-[#6F7C6B] tabular-nums">${countEntries
-               .map(([k, v]) => `<div class="flex items-center justify-between gap-2 py-0.5 border-b border-[#BABDB2]/20"><span class="truncate font-mono">${escapeHtml(k)}</span><b class="text-[#352116] shrink-0">${Number(v).toLocaleString('en-US')}</b></div>`)
+             <div class="pt-2 grid grid-cols-2 gap-x-4 gap-y-1 text-[11px] text-[#6F7C6B] dark:text-[#9CA39E] tabular-nums">${countEntries
+               .map(([k, v]) => `<div class="flex items-center justify-between gap-2 py-0.5 border-b border-[#BABDB2]/20 dark:border-white/10"><span class="truncate font-mono">${escapeHtml(k)}</span><b class="text-[#352116] dark:text-[#F4F5F3] shrink-0">${Number(v).toLocaleString('en-US')}</b></div>`)
                .join('')}</div>
            </details>`
         : '';
@@ -106,8 +106,8 @@
       const aiLat = aiUsage ? Math.round(Number(aiUsage.avg_latency_ms || 0)) : 0;
       const aiFallbackPct = aiUsage ? Math.round(Number(aiUsage.fallback_rate || 0) * 100) : 0;
       const aiUsageHtml = aiUsage
-        ? `<div class="pt-2 mt-2 border-t border-[#BABDB2]/40 flex flex-wrap items-center justify-between gap-1.5 text-[10px] text-[#6F7C6B] tabular-nums">
-             <span>AI today: <b class="text-[#352116]">${aiTokens.toLocaleString('en-US')}${aiBudget > 0 ? ` / ${aiBudget.toLocaleString('en-US')}` : ''}</b> tok (${aiCalls} calls)</span>
+        ? `<div class="pt-2 mt-2 border-t border-[#BABDB2]/40 dark:border-white/10 flex flex-wrap items-center justify-between gap-1.5 text-[11px] text-[#6F7C6B] dark:text-[#9CA39E] tabular-nums">
+             <span>AI today: <b class="text-[#352116] dark:text-[#F4F5F3]">${aiTokens.toLocaleString('en-US')}${aiBudget > 0 ? ` / ${aiBudget.toLocaleString('en-US')}` : ''}</b> tok (${aiCalls} calls)</span>
              <span>Avg ${aiLat}ms · Fallback ${aiFallbackPct}%</span>
            </div>`
         : '';
@@ -119,8 +119,8 @@
               const lvl = String((a && a.level) || 'warning').toLowerCase();
               const isErr = lvl === 'error' || lvl === 'critical';
               const tone = isErr
-                ? 'bg-[#FCEEED] text-[#C25E3A] border-[#F2C6C2]'
-                : 'bg-[#FCF5E6] text-[#9E5B13] border-[#E7C68E]';
+                ? 'bg-[#FCEEED] dark:bg-[#3A1E1C] text-[#C25E3A] dark:text-[#F29A7D] border-[#F2C6C2] dark:border-[#6B332E]'
+                : 'bg-[#FCF5E6] dark:bg-[#352915] text-[#9E5B13] dark:text-[#E7B56E] border-[#E7C68E] dark:border-[#5C4620]';
               const msg = typeof a === 'string' ? a : (a.message || a.title || JSON.stringify(a));
               return `<div class="px-2.5 py-1.5 rounded-xl border text-[11px] font-medium ${tone}">${escapeHtml(msg)}</div>`;
             })
@@ -128,21 +128,35 @@
         : '';
 
       const previewDiffHtml = `
-        <div class="pt-2 mt-2 border-t border-[#BABDB2]/40 space-y-2">
+        <div class="pt-2 mt-2 border-t border-[#BABDB2]/40 dark:border-white/10 space-y-2">
           <div class="flex items-center justify-between gap-2">
-            <span class="text-[11px] font-semibold text-[#6F7C6B]">Cloud Backup Diff</span>
-            <button type="button" id="sysPreviewDiffBtn" onclick="window.previewBackupDiff && window.previewBackupDiff()" class="px-2.5 py-1 rounded-lg bg-[#F4F3EF] hover:bg-[#EAE8E2] text-[#352116] text-[10px] font-semibold cursor-pointer">Preview Diff</button>
+            <span class="text-[11px] font-semibold text-[#6F7C6B] dark:text-[#9CA39E]">Cloud Backup Diff</span>
+            <button type="button" id="sysPreviewDiffBtn" data-action="preview-backup-diff" class="px-2.5 py-1 rounded-lg bg-[#F4F3EF] dark:bg-[#232724] hover:bg-[#EAE8E2] dark:hover:bg-[#2C312D] text-[#352116] dark:text-[#F4F5F3] text-[11px] font-semibold cursor-pointer">Preview Diff</button>
           </div>
-          <div id="sysBackupDiffBox" class="hidden text-[10px] text-[#6F7C6B] bg-[#FFF9F6] border border-[#BABDB2]/50 rounded-xl p-2 space-y-1 tabular-nums"></div>
+          <div id="sysBackupDiffBox" class="hidden text-[11px] text-[#6F7C6B] dark:text-[#9CA39E] bg-[#FFF9F6] dark:bg-[#1B1E1C] border border-[#BABDB2]/50 dark:border-white/10 rounded-xl p-2 space-y-1 tabular-nums"></div>
         </div>
       `;
 
+      const dataIntegrityHtml = `
+        <details class="pt-2 mt-2 border-t border-[#BABDB2]/40 dark:border-white/10 space-y-2">
+          <summary class="text-[11px] font-semibold text-[#6F7C6B] dark:text-[#9CA39E] hover:text-[#352116] dark:hover:text-[#F4F5F3] cursor-pointer select-none flex items-center justify-between gap-2">
+            <span>Data Integrity Audit</span>
+            <span id="sysIntegrityBadge" class="text-[11px] font-semibold text-[#6F7C6B] dark:text-[#9CA39E] tabular-nums">Checking…</span>
+          </summary>
+          <div class="pt-1.5 flex items-center justify-between gap-2">
+            <span class="text-[11px] text-[#6F7C6B] dark:text-[#9CA39E]">7 automated checks (read-only)</span>
+            <button type="button" id="sysRunIntegrityBtn" data-action="run-integrity-audit" class="px-2.5 py-1 rounded-lg bg-[#F4F3EF] dark:bg-[#232724] hover:bg-[#EAE8E2] dark:hover:bg-[#2C312D] text-[#352116] dark:text-[#F4F5F3] text-[11px] font-semibold cursor-pointer">Run Audit</button>
+          </div>
+          <div id="sysIntegrityBox" class="text-[11px] text-[#6F7C6B] dark:text-[#9CA39E] bg-[#FFF9F6] dark:bg-[#1B1E1C] border border-[#BABDB2]/50 dark:border-white/10 rounded-xl p-2 space-y-1 tabular-nums">Click Run Audit to scan data quality.</div>
+        </details>
+      `;
+
       panel.innerHTML = `
-        <div class="apple-inset-group divide-y divide-[#BABDB2]/35 rounded-xl border border-[#BABDB2]/45 bg-[#FFF9F6]/60 overflow-hidden">
+        <div class="apple-inset-group divide-y divide-[#BABDB2]/35 dark:divide-white/10 rounded-xl border border-[#BABDB2]/45 dark:border-white/10 bg-[#FFF9F6]/60 dark:bg-[#1B1E1C]/80 overflow-hidden">
           ${statusRowHtml('Database', statusDotHtml(String(dbLabel), tursoOn || dbLabel === 'sqlite' || dbLabel === 'SQLite Local'))}
           ${statusRowHtml('OwnTracks', statusDotHtml(gpsText, gpsOk))}
-          ${statusRowHtml('Apple Health', `<span class="font-semibold text-[#352116] tabular-nums">${escapeHtml(healthDate || 'Not synced')}</span>`)}
-          ${statusRowHtml('SePay', `<span class="font-semibold text-[#352116] tabular-nums">${escapeHtml(sepaySync || 'Not synced')}</span>`)}
+          ${statusRowHtml('Apple Health', `<span class="font-semibold text-[#352116] dark:text-[#F4F5F3] tabular-nums">${escapeHtml(healthDate || 'Not synced')}</span>`)}
+          ${statusRowHtml('SePay', `<span class="font-semibold text-[#352116] dark:text-[#F4F5F3] tabular-nums">${escapeHtml(sepaySync || 'Not synced')}</span>`)}
           ${statusRowHtml('TomTom', statusDotHtml(tomtomOn ? 'Configured' : 'Fallback', tomtomOn))}
           ${statusRowHtml('TG Secret', statusDotHtml(tgSecOn ? 'Protected' : 'Open', tgSecOn))}
         </div>
@@ -150,9 +164,47 @@
         ${aiUsageHtml}
         ${countsHtml}
         ${previewDiffHtml}
+        ${dataIntegrityHtml}
       `;
+      const diffBtn = document.getElementById('sysPreviewDiffBtn');
+      if (diffBtn) diffBtn.onclick = () => window.previewBackupDiff && window.previewBackupDiff();
+      const auditBtn = document.getElementById('sysRunIntegrityBtn');
+      if (auditBtn) auditBtn.onclick = () => window.loadDataIntegrityAudit && window.loadDataIntegrityAudit();
+      if (typeof window.loadDataIntegrityAudit === 'function') {
+        window.loadDataIntegrityAudit(true);
+      }
     } catch (err) {
-      panel.innerHTML = '<div class="text-[11px] text-[#C25E3A]">Connection error while checking system health.</div>';
+      panel.innerHTML = '<div class="text-[11px] text-[#C25E3A] dark:text-[#E07A57]">Connection error while checking system health.</div>';
+    }
+  };
+
+  window.loadDataIntegrityAudit = async function (silent) {
+    const badge = document.getElementById('sysIntegrityBadge');
+    const box = document.getElementById('sysIntegrityBox');
+    if (!silent && box) box.textContent = 'Running 7 data integrity checks...';
+    try {
+      const res = await fetch('/api/system/data-integrity');
+      if (!res.ok) throw new Error(`HTTP ${res.status}`);
+      const d = await res.json();
+      const total = Number(d.total_issues || 0);
+      if (badge) {
+        badge.textContent = total === 0 ? '0 issues' : `${total} issues`;
+        badge.className = total === 0
+          ? 'text-[11px] font-semibold text-[#3E5247] dark:text-[#639278] tabular-nums'
+          : 'text-[11px] font-semibold text-[#9E5B13] dark:text-[#E7B56E] tabular-nums';
+      }
+      if (!box) return;
+      const items = Array.isArray(d.items) ? d.items : [];
+      if (total === 0 || !items.length) {
+        box.innerHTML = '<div class="font-semibold text-[#3E5247] dark:text-[#639278]">All 7 checks clean — no anomalies found.</div>';
+        return;
+      }
+      box.innerHTML = items.slice(0, 12)
+        .map((it) => `<div class="py-0.5 border-b border-[#BABDB2]/20 dark:border-white/10 last:border-b-0"><span class="text-[#352116] dark:text-[#F4F5F3]">${escapeHtml(it.summary || it.check || '')}</span></div>`)
+        .join('') + (items.length > 12 ? `<div class="pt-1 opacity-75">+${items.length - 12} more</div>` : '');
+    } catch (e) {
+      if (badge) badge.textContent = 'Error';
+      if (box && !silent) box.textContent = `Audit unavailable: ${e.message}`;
     }
   };
 
@@ -173,8 +225,8 @@
       }
       const changedCount = entries.filter(([, v]) => v && typeof v === 'object' && Number(v.delta ?? 0) !== 0).length;
       const summaryLine = changedCount > 0
-        ? `<div class="pb-1 mb-1 border-b border-[#BABDB2]/35 font-semibold text-[#C25E3A]">${changedCount} table${changedCount === 1 ? '' : 's'} out of sync</div>`
-        : `<div class="pb-1 mb-1 border-b border-[#BABDB2]/35 font-semibold text-[#3E5247]">All ${entries.length} tables in sync</div>`;
+        ? `<div class="pb-1 mb-1 border-b border-[#BABDB2]/35 dark:border-white/10 font-semibold text-[#C25E3A] dark:text-[#F29A7D]">${changedCount} table${changedCount === 1 ? '' : 's'} out of sync</div>`
+        : `<div class="pb-1 mb-1 border-b border-[#BABDB2]/35 dark:border-white/10 font-semibold text-[#3E5247] dark:text-[#639278]">All ${entries.length} tables in sync</div>`;
       box.innerHTML = summaryLine + entries
         .map(([k, v]) => {
           const isObj = v && typeof v === 'object';
@@ -183,8 +235,8 @@
           const desc = isObj
             ? `local ${v.local ?? '?'} / cloud ${v.remote !== undefined && v.remote >= 0 ? v.remote : 'offline'} (Δ ${deltaNum > 0 ? '+' + deltaNum : deltaNum})`
             : String(v);
-          const rowCls = isZero ? 'opacity-50' : (isObj && deltaNum !== 0 ? 'text-[#C25E3A] font-semibold' : '');
-          return `<div class="flex items-center justify-between gap-2 py-0.5 ${rowCls}"><span class="font-mono font-semibold ${isZero ? 'text-[#6F7C6B]' : 'text-[#352116]'}">${escapeHtml(k)}</span><span>${escapeHtml(desc)}</span></div>`;
+          const rowCls = isZero ? 'opacity-50' : (isObj && deltaNum !== 0 ? 'text-[#C25E3A] dark:text-[#F29A7D] font-semibold' : '');
+          return `<div class="flex items-center justify-between gap-2 py-0.5 ${rowCls}"><span class="font-mono font-semibold ${isZero ? 'text-[#6F7C6B] dark:text-[#9CA39E]' : 'text-[#352116] dark:text-[#F4F5F3]'}">${escapeHtml(k)}</span><span>${escapeHtml(desc)}</span></div>`;
         })
         .join('');
     } catch (e) {

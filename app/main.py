@@ -29,6 +29,7 @@ from fastapi.middleware.gzip import GZipMiddleware
 from fastapi.staticfiles import StaticFiles
 from fastapi.responses import FileResponse, StreamingResponse, JSONResponse, HTMLResponse
 
+from app.core.bounded_state import bounded_set
 from app.core.sync_helpers import (
     exec_chunked_batch,
     export_extra_sync_tables,
@@ -208,13 +209,12 @@ app.add_middleware(GZipMiddleware, minimum_size=500)
 
 _CSP_HEADER = (
     "default-src 'self'; "
-    "script-src 'self' 'unsafe-inline' 'unsafe-eval' https://cdn.jsdelivr.net https://unpkg.com https://cdnjs.cloudflare.com https://cdn.tailwindcss.com; "
-    "style-src 'self' 'unsafe-inline' https://fonts.googleapis.com https://cdn.jsdelivr.net https://unpkg.com https://cdnjs.cloudflare.com; "
-    "font-src 'self' data: https://fonts.gstatic.com https://cdn.jsdelivr.net https://cdnjs.cloudflare.com; "
-    "img-src 'self' data: blob: https: http:; "
-    "media-src 'self' data: blob: https:; "
-    "connect-src 'self' wss: ws: https:; "
-    "frame-ancestors 'none'"
+    "script-src 'self' 'unsafe-inline' 'unsafe-eval'; "
+    "style-src 'self' 'unsafe-inline'; "
+    "img-src 'self' data: blob: https:; "
+    "font-src 'self' data:; "
+    "connect-src 'self' ws: wss:; "
+    "frame-ancestors 'self'; base-uri 'self'; form-action 'self'"
 )
 
 
@@ -259,7 +259,7 @@ PIN_COOKIE_NAME = "lh_auth"
 _PIN_FAIL_LOG: Dict[str, List[float]] = {}
 _PIN_GLOBAL_CACHE: Tuple[int, float] = (0, 0.0)
 _PIN_RATE_LOCK = threading.Lock()
-_MAX_PIN_TRACKED_IPS = 2048
+_MAX_PIN_TRACKED_IPS = 512
 _GLOBAL_PIN_FAIL_WINDOW = 300.0
 _GLOBAL_PIN_COOLDOWN_AFTER = 20
 
@@ -451,6 +451,18 @@ async def pin_auth_middleware(request: Request, call_next):
     cookie_val = request.cookies.get(PIN_COOKIE_NAME)
     if not _is_cookie_valid(cookie_val, pin):
         return JSONResponse({"detail": "PIN required", "locked": True}, status_code=401)
+
+    if request.method in ("POST", "PUT", "PATCH", "DELETE"):
+        expected_host = (request.headers.get("x-forwarded-host") or request.headers.get("host") or "").split(",")[0].strip().lower()
+        origin = (request.headers.get("origin") or "").strip()
+        referer = (request.headers.get("referer") or "").strip()
+        req_host = ""
+        if origin and origin.lower() != "null":
+            req_host = urllib.parse.urlparse(origin).netloc.lower()
+        elif referer:
+            req_host = urllib.parse.urlparse(referer).netloc.lower()
+        if expected_host and req_host and req_host != expected_host:
+            return JSONResponse({"detail": "Cross-origin state-changing request rejected"}, status_code=403)
 
     return await call_next(request)
 
@@ -655,7 +667,7 @@ class RealtimeSyncManager:
             if source not in ("import_sync", "cloud_pull", "cloud_sync", "gist_restore", "sepay_gist_synced") and not is_turso_enabled():
                 try:
                     from app.cloud_persistence import schedule_gist_backup
-                    schedule_gist_backup(export_sync_data, delay_sec=0.5)
+                    schedule_gist_backup(_export_gist_backup_data, delay_sec=0.5)
                 except Exception as ex:
                     logger.debug(f"[WS-Sync] Gist backup error: {ex}")
 
@@ -968,14 +980,24 @@ async def _on_startup_tasks():
 
                             def _cached_export() -> Dict[str, Any]:
                                 if "data" not in snapshot_holder:
-                                    snapshot_holder["data"] = export_sync_data()
+                                    snapshot_holder["data"] = _export_gist_backup_data()
                                 return snapshot_holder["data"]
 
                             ran_nightly = await check_and_run_nightly_backup(_cached_export)
                             if ran_nightly and is_turso_enabled():
                                 from app.cloud_persistence import save_data_to_gist_sync
-                                snap = snapshot_holder.get("data") or await asyncio.to_thread(export_sync_data)
+                                snap = snapshot_holder.get("data") or await asyncio.to_thread(_export_gist_backup_data)
                                 await asyncio.to_thread(save_data_to_gist_sync, snap)
+
+                        async def _sepay_catchup_job():
+                            def _has_sepay_token() -> bool:
+                                if os.environ.get("SEPAY_API_TOKEN", "").strip():
+                                    return True
+                                vals = _load_settings_keys(("sepay_api_token",))
+                                return bool((vals.get("sepay_api_token") or "").strip())
+
+                            if await asyncio.to_thread(_has_sepay_token):
+                                await _fetch_sepay_from_api(limit=20)
 
                         light_jobs = [
                             _run_worker_job("sub_reminders", check_and_send_subscription_reminders(), timeout_sec=30.0),
@@ -991,14 +1013,24 @@ async def _on_startup_tasks():
 
                         if tick % 3 == 1:
                             light_jobs.append(_run_worker_job("important_gmail", check_and_send_important_gmail(dry_run=False), timeout_sec=45.0))
+                        if tick % 3 == 2:
+                            light_jobs.append(_run_worker_job("sepay_catchup", _sepay_catchup_job(), timeout_sec=45.0))
 
                         try:
                             from app.ai import telegram_briefings as _tg_briefings
                             _periodic_review_fn = getattr(_tg_briefings, "check_and_send_periodic_ai_review", None)
                             if callable(_periodic_review_fn):
                                 light_jobs.append(_run_worker_job("periodic_ai_review", _periodic_review_fn(), timeout_sec=60.0))
-                        except Exception:
-                            pass
+                            if tick % 12 == 5:
+                                _stale_fn = getattr(_tg_briefings, "check_and_send_sync_staleness_alert", None)
+                                if callable(_stale_fn):
+                                    light_jobs.append(_run_worker_job("sync_staleness_alert", _stale_fn(), timeout_sec=30.0))
+                            if tick % 6 == 4:
+                                _audit_fn = getattr(_tg_briefings, "check_and_send_daily_data_audit", None)
+                                if callable(_audit_fn):
+                                    light_jobs.append(_run_worker_job("daily_data_audit", _audit_fn(), timeout_sec=45.0))
+                        except Exception as _exc:
+                            logger.debug("Optional telegram briefing jobs skipped: %s", _exc)
 
                         await asyncio.gather(*light_jobs, return_exceptions=True)
 
@@ -1020,7 +1052,7 @@ async def _on_startup_tasks():
 
                             await _run_worker_job("strava_sync", _strava_job(), timeout_sec=45.0)
 
-                        if tick > 0 and tick % 288 == 0:
+                        if tick > 0 and tick % 144 == 0:
                             from app.maintenance import prune_old_records
                             await _run_worker_job("db_retention_prune", asyncio.to_thread(prune_old_records), timeout_sec=60.0)
 
@@ -3195,7 +3227,7 @@ async def post_web_ai_action(payload: Dict[str, Any]):
             import secrets as _sec_w
             ut = _sec_w.token_hex(5)
             _LAST_UNDO_BY_CHAT[WEB_AI_CHAT_ID] = ut
-            _PENDING_UNDO[ut] = u_ops
+            bounded_set(_PENDING_UNDO, ut, u_ops, max_items=64)
             await asyncio.to_thread(_save_pending_action_db, ut, "undo_ops", WEB_AI_CHAT_ID, {"ops": u_ops}, 1800.0)
         reply = "✅ Đã xác nhận & thực hiện:\n• " + "\n• ".join(notes) if notes else "✅ Đã thực hiện."
     elif kind == "disambig":
@@ -3222,7 +3254,7 @@ async def post_web_ai_action(payload: Dict[str, Any]):
             import secrets as _sec_wd
             ut = _sec_wd.token_hex(5)
             _LAST_UNDO_BY_CHAT[WEB_AI_CHAT_ID] = ut
-            _PENDING_UNDO[ut] = u_ops
+            bounded_set(_PENDING_UNDO, ut, u_ops, max_items=64)
             await asyncio.to_thread(_save_pending_action_db, ut, "undo_ops", WEB_AI_CHAT_ID, {"ops": u_ops}, 1800.0)
         if c_queue:
             import secrets as _sec_cf
@@ -3231,7 +3263,7 @@ async def post_web_ai_action(payload: Dict[str, Any]):
                 "actions": [q["action"] for q in c_queue],
                 "summaries": [q["summary"] for q in c_queue],
             }
-            _PENDING_CONFIRM_OPS[cftok] = cf_payload
+            bounded_set(_PENDING_CONFIRM_OPS, cftok, cf_payload, max_items=64)
             await asyncio.to_thread(_save_pending_action_db, cftok, "confirm_ops", WEB_AI_CHAT_ID, cf_payload, 900.0)
             extra_resp["pending_confirm_token"] = cftok
             extra_resp["confirm_summaries"] = cf_payload["summaries"]
@@ -3380,7 +3412,7 @@ async def post_web_ai_action(payload: Dict[str, Any]):
             import secrets as _sec_ho
             ut = _sec_ho.token_hex(5)
             _LAST_UNDO_BY_CHAT[WEB_AI_CHAT_ID] = ut
-            _PENDING_UNDO[ut] = u_ops
+            bounded_set(_PENDING_UNDO, ut, u_ops, max_items=64)
             await asyncio.to_thread(_save_pending_action_db, ut, "undo_ops", WEB_AI_CHAT_ID, {"ops": u_ops}, 1800.0)
         reply = "\n".join(notes) if notes else "✅ Đã lưu thông tin sức khỏe."
     elif kind == "save_schedule_ocr":
@@ -3410,7 +3442,7 @@ async def post_web_ai_action(payload: Dict[str, Any]):
             import secrets as _sec_so
             ut = _sec_so.token_hex(5)
             _LAST_UNDO_BY_CHAT[WEB_AI_CHAT_ID] = ut
-            _PENDING_UNDO[ut] = u_ops
+            bounded_set(_PENDING_UNDO, ut, u_ops, max_items=64)
             await asyncio.to_thread(_save_pending_action_db, ut, "undo_ops", WEB_AI_CHAT_ID, {"ops": u_ops}, 1800.0)
         reply = "\n".join(notes) if notes else "✅ Đã lưu vào Lịch."
     elif kind == "confirm_batch":
@@ -3469,7 +3501,7 @@ async def post_web_ai_action(payload: Dict[str, Any]):
             import secrets as _sec_bb
             ut = _sec_bb.token_hex(5)
             _LAST_UNDO_BY_CHAT[WEB_AI_CHAT_ID] = ut
-            _PENDING_UNDO[ut] = u_ops
+            bounded_set(_PENDING_UNDO, ut, u_ops, max_items=64)
             await asyncio.to_thread(_save_pending_action_db, ut, "undo_ops", WEB_AI_CHAT_ID, {"ops": u_ops}, 1800.0)
         reply = "✅ Đã lưu các mục đã chọn:\n• " + "\n• ".join(notes) if notes else "✅ Đã lưu các mục đã chọn."
     elif kind == "retry_ai":
@@ -3609,7 +3641,7 @@ async def post_web_ai_chat_upload(
             "date_iso": date_iso, "month_iso": month_iso, "week_iso": week_iso,
             "tx_type": tx_type, "amt": amt, "cat": cat, "desc": desc, "items": sub_items,
         }
-        _PENDING_OCR_TX[pid] = ocr_payload
+        bounded_set(_PENDING_OCR_TX, pid, ocr_payload, max_items=64)
         await asyncio.to_thread(_save_pending_action_db, pid, "ocr_tx", WEB_AI_CHAT_ID, ocr_payload, 3600.0)
         items_line = ""
         if len(sub_items) >= 2:
@@ -4217,6 +4249,45 @@ async def _ingest_sepay_transactions_locked(items: list[dict], source: str = "se
                     {"text": "🙅 Bỏ qua", "callback_data": f"dismissrefund:{p0['income_id']}:{p0['expense_id']}"},
                 ]]}
                 await send_telegram_message(cids[0], msg_rf, reply_markup=kb_rf)
+
+            if inserted_expenses and cids:
+                new_ids = {int(e["id"]) for e in inserted_expenses if e.get("id")}
+
+                def _audit_transfers_and_debts():
+                    ctd = get_db_connection()
+                    try:
+                        from app.core.data_audit import (
+                            detect_debt_repayment_matches,
+                            detect_self_transfer_candidates,
+                        )
+                        st_cands = [m for m in detect_self_transfer_candidates(ctd, days=3) if m["tx_id"] in new_ids]
+                        db_cands = [m for m in detect_debt_repayment_matches(ctd, days=7) if m["tx_id"] in new_ids]
+                        return st_cands, db_cands
+                    finally:
+                        ctd.close()
+
+                st_cands, db_cands = await asyncio.to_thread(_audit_transfers_and_debts)
+                for m in st_cands[:3]:
+                    msg_st = (
+                        f"🔄 Giao dịch #{m['tx_id']} (+{int(m['amount']):,}đ) có thể là chuyển khoản nội bộ MB ↔ MB:\n"
+                        f"• Nội dung: {m['description']}"
+                    )
+                    kb_st = {"inline_keyboard": [[
+                        {"text": "🔄 Đổi sang Chuyển khoản nội bộ", "callback_data": f"marktransfer:{m['tx_id']}"},
+                        {"text": "❌ Giữ nguyên Thu nhập", "callback_data": f"dismisstransfer:{m['tx_id']}"},
+                    ]]}
+                    await send_telegram_message(cids[0], msg_st, reply_markup=kb_st)
+                for m in db_cands[:3]:
+                    msg_db = (
+                        f"🤝 Phát hiện giao dịch khớp khoản nợ đang mở:\n"
+                        f"• Nợ #{m['debt_id']}: {m['person']} — {int(m['amount']):,}đ\n"
+                        f"• GD #{m['tx_id']}: {m['description']}"
+                    )
+                    kb_db = {"inline_keyboard": [[
+                        {"text": f"✅ Chốt đã trả nợ ({m['person'][:18]})", "callback_data": f"settledebt:{m['debt_id']}:{m['tx_id']}"},
+                        {"text": "❌ Bỏ qua", "callback_data": f"dismissdebt:{m['debt_id']}:{m['tx_id']}"},
+                    ]]}
+                    await send_telegram_message(cids[0], msg_db, reply_markup=kb_db)
         except Exception as aud_ex:
             logger.debug(f"[SePay -> RefundAudit] Error: {aud_ex}")
 
@@ -6222,8 +6293,17 @@ async def upload_english_drive_endpoint(
 # SECTION 7: TWO-WAY CLOUD RUN SYNC
 # =========================================================================
 
+def _export_gist_backup_data() -> Dict[str, Any]:
+    """Bounded export for Gist cold backups so Render stays well below 512 MB RAM."""
+    return export_sync_data(location_days=30, max_location_rows=5000)
+
+
 @app.get("/api/sync/export-data")
-def export_sync_data(since: Optional[str] = None):
+def export_sync_data(
+    since: Optional[str] = None,
+    location_days: Optional[int] = None,
+    max_location_rows: Optional[int] = None,
+):
     since_norm = _norm_sync_ts(since) if since else ""
 
     def _filter_since(
@@ -6297,7 +6377,28 @@ def export_sync_data(since: Optional[str] = None):
             except Exception:
                 return []
 
-        location_points = _safe_fetch_all("location_points")
+        if location_days is not None or max_location_rows is not None:
+            try:
+                loc_clauses = []
+                loc_params: List[Any] = []
+                if location_days is not None:
+                    loc_cutoff = (get_vn_now().date() - datetime.timedelta(days=max(1, int(location_days)))).isoformat()
+                    loc_clauses.append("date >= ?")
+                    loc_params.append(loc_cutoff)
+                loc_sql = "SELECT * FROM location_points"
+                if loc_clauses:
+                    loc_sql += " WHERE " + " AND ".join(loc_clauses)
+                loc_sql += " ORDER BY tst DESC"
+                if max_location_rows is not None:
+                    loc_sql += " LIMIT ?"
+                    loc_params.append(max(1, int(max_location_rows)))
+                c.execute(loc_sql, tuple(loc_params))
+                location_points = _filter_since([dict(r) for r in c.fetchall()])
+            except Exception as _exc:
+                logger.debug("Bounded location_points export failed: %s", _exc)
+                location_points = []
+        else:
+            location_points = _safe_fetch_all("location_points")
         saved_places = _safe_fetch_all("saved_places")
         daily_activity_logs = _safe_fetch_all("daily_activity_logs")
         hust_profile = _safe_fetch_all("hust_profile")
@@ -7588,9 +7689,9 @@ def import_sync_data(payload: dict):
             if is_cloud_instance():
                 try:
                     from app.cloud_persistence import schedule_gist_backup
-                    schedule_gist_backup(export_sync_data, delay_sec=2.0)
-                except Exception:
-                    pass
+                    schedule_gist_backup(_export_gist_backup_data, delay_sec=2.0)
+                except Exception as _exc:
+                    logger.debug("Post-import Gist backup skipped: %s", _exc)
             sync_manager.broadcast({"event": "data_changed", "source": "import_sync", "changes_count": changes_count, "timestamp": datetime.datetime.now().isoformat()})
         return {"success": True, "message": "Sync data imported successfully", "changes_count": changes_count}
     finally:

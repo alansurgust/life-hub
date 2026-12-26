@@ -250,18 +250,22 @@ async def check_and_send_budget_alerts(month_iso: Optional[str] = None) -> int:
 
     target_month = (month_iso or "").strip() or _get_vn_today().strftime("%Y-%m")
 
-    # Phase 1: read budgets & notified state, then close DB connection BEFORE awaiting Telegram API
-    conn = get_db_connection()
-    try:
-        items = compute_budgets_for_month(conn, target_month)
-        c = conn.cursor()
-        row = c.execute("SELECT value FROM settings WHERE key = 'tg_notified_budgets'").fetchone()
+    # Phase 1: read budgets & notified state off the event loop
+    def _read_budgets_state() -> Tuple[List[Dict[str, Any]], List[str]]:
+        conn = get_db_connection()
         try:
-            notified_list: List[str] = json.loads(row["value"]) if (row and row["value"]) else []
-        except Exception:
-            notified_list = []
-    finally:
-        conn.close()
+            computed = compute_budgets_for_month(conn, target_month)
+            c = conn.cursor()
+            row = c.execute("SELECT value FROM settings WHERE key = 'tg_notified_budgets'").fetchone()
+            try:
+                n_list: List[str] = json.loads(row["value"]) if (row and row["value"]) else []
+            except Exception:
+                n_list = []
+            return computed, n_list
+        finally:
+            conn.close()
+
+    items, notified_list = await asyncio.to_thread(_read_budgets_state)
 
     notified_set = set(notified_list)
     pending_alerts: List[Tuple[str, str]] = []
@@ -303,19 +307,23 @@ async def check_and_send_budget_alerts(month_iso: Optional[str] = None) -> int:
             notified_list.append(alert_key)
             sent_count += 1
 
-    # Phase 3: persist notified keys
+    # Phase 3: persist notified keys off the event loop
     if sent_count > 0:
         trimmed = notified_list[-200:]
-        conn2 = get_db_connection()
-        try:
-            conn2.execute(
-                "INSERT INTO settings (key, value) VALUES ('tg_notified_budgets', ?) "
-                "ON CONFLICT(key) DO UPDATE SET value = excluded.value",
-                (json.dumps(trimmed),),
-            )
-            conn2.commit()
-        finally:
-            conn2.close()
+
+        def _save_notified_budgets() -> None:
+            conn2 = get_db_connection()
+            try:
+                conn2.execute(
+                    "INSERT INTO settings (key, value) VALUES ('tg_notified_budgets', ?) "
+                    "ON CONFLICT(key) DO UPDATE SET value = excluded.value",
+                    (json.dumps(trimmed),),
+                )
+                conn2.commit()
+            finally:
+                conn2.close()
+
+        await asyncio.to_thread(_save_notified_budgets)
     return sent_count
 
 

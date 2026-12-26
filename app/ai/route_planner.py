@@ -12,6 +12,7 @@ from urllib.parse import quote_plus
 
 import httpx
 
+from app.core.bounded_state import bounded_set
 from app.database import get_db_connection
 from app.routers.location import VN_TZ, _ensure_default_places, _haversine_m
 
@@ -584,8 +585,8 @@ def create_pending_route(chat_id: str, text: str) -> Dict[str, Any]:
         "expires_at": time.time() + PENDING_TTL_SEC,
     }
     with _ROUTE_LOCK:
-        _PENDING_ROUTE_QUERIES[token] = entry
-        _LAST_ROUTE_TOKEN_BY_CHAT[str(chat_id)] = token
+        bounded_set(_PENDING_ROUTE_QUERIES, token, entry, max_items=64)
+        bounded_set(_LAST_ROUTE_TOKEN_BY_CHAT, str(chat_id), token, max_items=64)
     _persist_pending_route(token, str(chat_id), entry)
 
     reply = (
@@ -620,8 +621,8 @@ def get_pending_route_for_chat(chat_id: str) -> Optional[Tuple[str, Dict[str, An
     if loaded:
         db_tok, db_entry = loaded
         with _ROUTE_LOCK:
-            _PENDING_ROUTE_QUERIES[db_tok] = db_entry
-            _LAST_ROUTE_TOKEN_BY_CHAT[cid] = db_tok
+            bounded_set(_PENDING_ROUTE_QUERIES, db_tok, db_entry, max_items=64)
+            bounded_set(_LAST_ROUTE_TOKEN_BY_CHAT, cid, db_tok, max_items=64)
         return db_tok, db_entry
     return None
 

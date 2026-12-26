@@ -66,10 +66,6 @@ async function autoCloudSync(silent = true, isBackgroundPoll = false) {
   isSyncing = true;
   updateSyncStatusUI('syncing');
 
-  const badge = document.getElementById('syncLastTimeBadge');
-  const icon = document.getElementById('syncSpinIcon');
-  if (icon && !silent) icon.classList.add('animate-spin');
-
   try {
     const res = await fetch('/api/sync/trigger', {
       method: 'POST',
@@ -242,8 +238,6 @@ async function pullFromCloudSilently() {
     });
     if (res.ok) {
       const data = await res.json();
-      const badge = document.getElementById('syncLastTimeBadge');
-      if (badge && data.last_synced) badge.textContent = `Synced: ${data.last_synced}`;
       if (data.changes_count > 0) {
         _scheduleDebouncedTabReload();
         console.debug('[Realtime Sync] Desktop pulled new changes from cloud:', data.changes_count);

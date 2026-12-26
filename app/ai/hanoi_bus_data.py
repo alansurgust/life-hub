@@ -5,6 +5,8 @@ from typing import Any, Dict, List, Optional, Tuple
 
 import httpx
 
+from app.core.bounded_state import bounded_set
+
 logger = logging.getLogger("life_hub.hanoi_bus")
 
 _BUS_STOPS_CACHE: Dict[str, Tuple[float, List[str]]] = {}
@@ -542,7 +544,15 @@ def fetch_bus_route_stops_overpass(bus_line: str) -> List[str]:
                             break
     except Exception as e:
         logger.debug(f"[HanoiBus] Overpass lookup skipped for {line}: {e}")
-    _BUS_STOPS_CACHE[line] = (now_m, stops)
+    bounded_set(
+        _BUS_STOPS_CACHE,
+        line,
+        (now_m, stops),
+        max_items=64,
+        ttl_sec=_BUS_CACHE_TTL_SEC,
+        ts_getter=lambda v: v[0] if isinstance(v, tuple) and v else None,
+        now=now_m,
+    )
     return list(stops)
 
 

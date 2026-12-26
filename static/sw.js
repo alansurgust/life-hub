@@ -1,12 +1,27 @@
-const SW_VERSION = 'lifehub-v3.5.3';
+const SW_VERSION = 'lifehub-v3.6.0';
 const VENDOR_CACHE = `lifehub-vendor-${SW_VERSION}`;
 const SHELL_CACHE = `lifehub-shell-${SW_VERSION}`;
 const VENDOR_PREFIX = '/static/vendor/';
 const SHELL_ASSETS = [
   '/',
-  '/static/css/style.css?v=3.5.3',
-  '/static/js/offline_sync.js?v=3.5.3',
   '/static/manifest.json',
+  '/static/css/style.css?v=3.6.0',
+  '/static/js/offline_sync.js?v=3.6.0',
+  '/static/js/context_meter.js?v=3.6.0',
+  '/static/js/bencho_otp.js?v=3.6.0',
+  '/static/js/app.js?v=3.6.0',
+  '/static/js/shadcn_ui.js?v=3.6.0',
+  '/static/js/life_hub.js?v=3.6.0',
+  '/static/js/realtime_sync.js?v=3.6.0',
+  '/static/js/calendar_budgets.js?v=3.6.0',
+  '/static/js/hust_academic.js?v=3.6.0',
+  '/static/js/location_tracker.js?v=3.6.0',
+  '/static/js/exam_countdown.js?v=3.6.0',
+  '/static/js/health_sync.js?v=3.6.0',
+  '/static/js/english_tracker.js?v=3.6.0',
+  '/static/js/system_health.js?v=3.6.0',
+  '/static/js/overview_bootstrap.js?v=3.6.0',
+  '/static/js/ai_chat_drawer.js?v=3.6.0',
 ];
 
 self.addEventListener('install', (event) => {
@@ -45,7 +60,7 @@ self.addEventListener('activate', (event) => {
   );
 });
 
-// Cache-First for /static/vendor/ assets; Stale-While-Revalidate for shell; direct network pass-through for APIs & WebSockets.
+// Cache-First for /static/vendor/ assets; Stale-While-Revalidate for /static/js/ & /static/css/; network-first navigate fallback.
 self.addEventListener('fetch', (event) => {
   if (event.request.method !== 'GET') return;
 
@@ -65,6 +80,28 @@ self.addEventListener('fetch', (event) => {
             }
             return response;
           });
+        })
+      )
+    );
+    return;
+  }
+
+  if (
+    url.origin === self.location.origin &&
+    (url.pathname.startsWith('/static/js/') || url.pathname.startsWith('/static/css/'))
+  ) {
+    event.respondWith(
+      caches.open(SHELL_CACHE).then((cache) =>
+        cache.match(event.request).then((cached) => {
+          const networkFetch = fetch(event.request)
+            .then((response) => {
+              if (response && response.ok) {
+                cache.put(event.request, response.clone());
+              }
+              return response;
+            })
+            .catch(() => cached);
+          return cached || networkFetch;
         })
       )
     );

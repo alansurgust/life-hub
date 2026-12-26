@@ -1379,7 +1379,7 @@
                   ${fKey ? `<div class="text-[11px] font-semibold text-[#526F5D] uppercase tracking-wide truncate">${fKey}</div>` : ''}
                   <div class="text-xs font-medium text-[#111312] dark:text-[#F4F5F3] break-words">${fVal}</div>
                 </div>
-                <button type="button" data-del-fact-id="${fid}" title="Delete memory" class="p-1 rounded-lg text-[#9BA09B] hover:text-[#C25E3A] hover:bg-black/[0.05] dark:hover:bg-white/[0.08] shrink-0 cursor-pointer">
+                <button type="button" data-del-fact-id="${fid}" title="Xóa ghi nhớ" class="p-1 rounded-lg text-[#9BA09B] hover:text-[#C25E3A] hover:bg-black/[0.05] dark:hover:bg-white/[0.08] shrink-0 cursor-pointer">
                   <i data-lucide="trash-2" class="w-3.5 h-3.5"></i>
                 </button>
               </div>
@@ -1399,7 +1399,7 @@
                   <span class="text-[#6E726E] mx-1">→</span>
                   <span class="font-semibold text-[#526F5D] dark:text-[#8FB9A0]">${_esc(a.canonical_name)}</span>
                 </div>
-                <button type="button" data-del-alias-id="${aid}" title="Delete alias" class="p-1 rounded-lg text-[#9BA09B] hover:text-[#C25E3A] hover:bg-black/[0.05] dark:hover:bg-white/[0.08] shrink-0 cursor-pointer">
+                <button type="button" data-del-alias-id="${aid}" title="Xóa biệt danh" class="p-1 rounded-lg text-[#9BA09B] hover:text-[#C25E3A] hover:bg-black/[0.05] dark:hover:bg-white/[0.08] shrink-0 cursor-pointer">
                   <i data-lucide="trash-2" class="w-3.5 h-3.5"></i>
                 </button>
               </div>
@@ -1427,7 +1427,7 @@
           <i data-lucide="sliders-horizontal" class="w-4 h-4 text-[#526F5D] shrink-0"></i>
           <div class="text-sm font-semibold text-[#111312] dark:text-[#F4F5F3] truncate">AI Preferences &amp; Memory</div>
         </div>
-        <button type="button" id="aiMemoryCloseBtn" class="px-2.5 py-1 rounded-full text-[11px] font-semibold bg-black/[0.05] dark:bg-white/[0.08] hover:bg-black/[0.09] text-[#111312] dark:text-[#F4F5F3] transition cursor-pointer">Done</button>
+        <button type="button" id="aiMemoryCloseBtn" class="px-2.5 py-1 rounded-full text-[11px] font-semibold bg-black/[0.05] dark:bg-white/[0.08] hover:bg-black/[0.09] text-[#111312] dark:text-[#F4F5F3] transition cursor-pointer">Xong</button>
       </div>
       <div class="shrink-0 px-4 pt-3 pb-1">
         <div class="apple-segmented w-full flex">${segTabs}</div>
@@ -1455,7 +1455,7 @@
                 <span class="text-[#6E726E]">Used / Limit</span>
                 <div class="flex items-center gap-2">
                   <strong class="font-semibold text-[#111312] dark:text-[#F4F5F3]">${uTokens.toLocaleString('en-US')}${uBudget > 0 ? ` / ${uBudget.toLocaleString('en-US')}` : ' (Unlimited)'}</strong>
-                  <button type="button" id="aiTokenBudgetEditBtn" class="text-[11px] font-semibold text-[#526F5D] hover:underline cursor-pointer">${_memoryState.editingBudget ? 'Cancel' : 'Edit limit'}</button>
+                  <button type="button" id="aiTokenBudgetEditBtn" class="text-[11px] font-semibold text-[#526F5D] hover:underline cursor-pointer">${_memoryState.editingBudget ? 'Hủy' : 'Sửa giới hạn'}</button>
                 </div>
               </div>
               <div class="flex items-center justify-between text-[11px] text-[#6E726E] tabular-nums">

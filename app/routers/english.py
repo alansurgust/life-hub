@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import asyncio
+import inspect
 import datetime
 from typing import Any, Dict, List
 
@@ -228,7 +229,7 @@ async def post_speaking_roleplay_turn(payload: RoleplayTurnPayload) -> Dict[str,
         }
 
     try:
-        if asyncio.iscoroutinefunction(fn):
+        if inspect.iscoroutinefunction(fn):
             res = await fn("web_ui", msg, scenario=scenario, reset=bool(payload.reset))
         else:
             res = await asyncio.to_thread(fn, "web_ui", msg, scenario=scenario, reset=bool(payload.reset))
@@ -241,7 +242,7 @@ async def post_speaking_roleplay_turn(payload: RoleplayTurnPayload) -> Dict[str,
                 "new_vocab_saved": [],
                 "active": True,
             }
-        if asyncio.iscoroutinefunction(fn):
+        if inspect.iscoroutinefunction(fn):
             res = await fn("web_ui", msg, scenario=scenario)
         else:
             res = await asyncio.to_thread(fn, "web_ui", msg, scenario=scenario)

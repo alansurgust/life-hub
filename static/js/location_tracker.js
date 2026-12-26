@@ -467,7 +467,7 @@
             </div>
             <div class="flex items-center gap-2 shrink-0 text-[11px] text-[#6F7C6B] tabular-nums">
               <span class="apple-badge-calm px-2 py-0.5 rounded-full bg-[#F2E4DC]/60 dark:bg-white/10 dark:text-[#D5E1DA]">${p.radius_m || 150} m</span>
-              <span class="text-[10px] opacity-70 group-open:rotate-90 transition-transform">›</span>
+              <span class="text-[11px] opacity-70 group-open:rotate-90 transition-transform">›</span>
             </div>
           </summary>
           <div class="apple-inset-detail mt-2 pt-2 border-t border-[#BABDB2]/30 flex flex-wrap items-center justify-between gap-2 text-[11px] text-[#6F7C6B]">
@@ -715,7 +715,7 @@
             const bp = formatPlaceDisplayName(it.board_place);
             const ap = formatPlaceDisplayName(it.alight_place || it.arrive_place);
             const routeLbl = (bp && ap) ? `${bp} → ${ap}` : fallbackDir;
-            const lineBadge = it.bus_line ? ` <span class="apple-badge-calm px-1.5 py-0.5 rounded bg-[#EEF1ED] dark:bg-white/10 text-[#3E5247] dark:text-[#D5E1DA] text-[10px] font-semibold">Bus ${escapeHtml(it.bus_line)}</span>` : '';
+            const lineBadge = it.bus_line ? ` <span class="apple-badge-calm px-1.5 py-0.5 rounded bg-[#EEF1ED] dark:bg-white/10 text-[#3E5247] dark:text-[#D5E1DA] text-[11px] font-semibold">Bus ${escapeHtml(it.bus_line)}</span>` : '';
             const jamTxt = Number(it.jam_minutes || 0) > 0 ? ` · Delay ${Math.round(it.jam_minutes)}m` : '';
             const walkTxt = Number(it.walk_distance_m || 0) > 0 ? ` · Walk ${Math.round(it.walk_distance_m)}m (${Math.round(it.walk_duration_min || 0)}m)` : '';
             return `<div class="apple-inset-row flex flex-wrap items-center justify-between gap-2 py-2 px-1 tabular-nums"><div><span class="font-semibold text-[#352116] dark:text-[#F4F3EF]">${escapeHtml(it.date)} ${escapeHtml(it.board_time)}</span> · ${escapeHtml(routeLbl)}${lineBadge}</div><div class="text-[11px] text-[#6F7C6B] dark:text-[#A3ACA2]">Bus ${Math.round(it.bus_duration_min || 0)}m${escapeHtml(jamTxt)}${escapeHtml(walkTxt)} · <span class="font-semibold text-[#352116] dark:text-[#F4F3EF]">${escapeHtml(it.status)}</span></div></div>`;

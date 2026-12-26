@@ -42,7 +42,7 @@
             ? (ex.end_time ? ` · ${escHtml(ex.start_time)}–${escHtml(ex.end_time)}` : ` · ${escHtml(ex.start_time)}`)
             : '';
           const loc = ex.location ? ` · ${escHtml(ex.location)}` : '';
-          const typeTag = ex.exam_type_label ? `<span class="ml-1.5 text-[10px] font-semibold text-[#6F7C6B]">· ${escHtml(ex.exam_type_label)}</span>` : '';
+          const typeTag = ex.exam_type_label ? `<span class="ml-1.5 text-[11px] font-semibold text-[#6F7C6B]">· ${escHtml(ex.exam_type_label)}</span>` : '';
           let daysTxt = 'Sắp xếp';
           let badgeCls = 'bg-[#F4F3EF] text-[#6E726E]';
           if (ex.days_until === 0) {

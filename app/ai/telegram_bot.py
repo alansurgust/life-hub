@@ -23,6 +23,7 @@ from app.ai.telegram_actions import (
     validate_bot_actions,
 )
 from app.config import get_setting
+from app.core.bounded_state import bounded_append_list, bounded_set, prune_bounded_dict
 from app.database import DEFAULT_CATEGORIES, get_db_connection
 from app.parsers.normalizer import parse_vietnamese_date
 
@@ -1980,7 +1981,9 @@ def _load_ai_context(user_text: str = "", history_text: str = "") -> Dict[str, A
 _STATE_LOCK = threading.Lock()
 _CHAT_HISTORY: Dict[str, List[Tuple[str, str]]] = {}
 _PENDING_EXPIRES: Dict[Tuple[str, str], float] = {}
-_MAX_PENDING_MEM = 200
+_MAX_PENDING_MEM = 64
+_MAX_CHAT_HISTORY_KEYS = 32
+_MAX_SPEAK_MODE_KEYS = 32
 _LAST_PENDING_SWEEP_AT = 0.0
 
 
@@ -2047,7 +2050,7 @@ def _load_unified_history(chat_id: str, limit: int = 8) -> List[Tuple[str, str]]
         hist = [(str(r["user_text"]), str(r["bot_reply"])) for r in reversed(rows)]
         if len(cids) == 1:
             with _STATE_LOCK:
-                _CHAT_HISTORY[cid] = hist
+                bounded_set(_CHAT_HISTORY, cid, hist, max_items=_MAX_CHAT_HISTORY_KEYS)
         return list(hist)
     except Exception:
         return []
@@ -2180,9 +2183,9 @@ def _append_chat_history(chat_id: str, user_text: str, bot_reply: str) -> None:
     with _STATE_LOCK:
         cur = list(_CHAT_HISTORY.get(cid) or hist)
         cur.append((u_short, b_short))
-        if len(cur) > 10:
-            del cur[:-10]
-        _CHAT_HISTORY[cid] = cur
+        if len(cur) > 24:
+            del cur[:-24]
+        bounded_set(_CHAT_HISTORY, cid, cur, max_items=_MAX_CHAT_HISTORY_KEYS)
     conn = get_db_connection()
     try:
         conn.execute(
@@ -2712,42 +2715,47 @@ async def _finalize_ai_turn(
                 st_str = str(ev.get("start") or act.get("start") or "")
                 en_str = str(ev.get("end") or act.get("end") or "")
                 if ev_id and len(st_str) >= 10:
-                    c_cal = None
-                    try:
-                        c_cal = get_db_connection()
-                        c_cal.execute(
-                            """
-                            INSERT INTO calendar_events (
-                                id, google_event_id, date, start_time, end_time, all_day,
-                                title, location, description, synced_to_google, updated_at
-                            ) VALUES (?, ?, ?, ?, ?, 0, ?, ?, ?, 1, CURRENT_TIMESTAMP)
-                            ON CONFLICT(id) DO UPDATE SET
-                                date = excluded.date, start_time = excluded.start_time,
-                                end_time = excluded.end_time, title = excluded.title,
-                                location = excluded.location, description = excluded.description,
-                                synced_to_google = 1, updated_at = CURRENT_TIMESTAMP
-                            """,
-                            (
-                                f"gcal:{ev_id}||{st_str[:16]}",
-                                ev_id,
-                                st_str[:10],
-                                st_str[11:16] if len(st_str) >= 16 else "09:00",
-                                en_str[11:16] if len(en_str) >= 16 else "10:00",
-                                str(ev.get("title") or act.get("title") or "Event"),
-                                str(act.get("location") or ""),
-                                str(act.get("description") or ""),
-                            ),
-                        )
-                        c_cal.commit()
+                    def _save_gcal_event_sync() -> bool:
+                        c_cal = None
+                        try:
+                            c_cal = get_db_connection()
+                            c_cal.execute(
+                                """
+                                INSERT INTO calendar_events (
+                                    id, google_event_id, date, start_time, end_time, all_day,
+                                    title, location, description, synced_to_google, updated_at
+                                ) VALUES (?, ?, ?, ?, ?, 0, ?, ?, ?, 1, CURRENT_TIMESTAMP)
+                                ON CONFLICT(id) DO UPDATE SET
+                                    date = excluded.date, start_time = excluded.start_time,
+                                    end_time = excluded.end_time, title = excluded.title,
+                                    location = excluded.location, description = excluded.description,
+                                    synced_to_google = 1, updated_at = CURRENT_TIMESTAMP
+                                """,
+                                (
+                                    f"gcal:{ev_id}||{st_str[:16]}",
+                                    ev_id,
+                                    st_str[:10],
+                                    st_str[11:16] if len(st_str) >= 16 else "09:00",
+                                    en_str[11:16] if len(en_str) >= 16 else "10:00",
+                                    str(ev.get("title") or act.get("title") or "Event"),
+                                    str(act.get("location") or ""),
+                                    str(act.get("description") or ""),
+                                ),
+                            )
+                            c_cal.commit()
+                            return True
+                        except Exception as cal_db_err:
+                            logger.debug(f"[Telegram -> Turso Calendar] Save error: {cal_db_err}")
+                            return False
+                        finally:
+                            if c_cal is not None:
+                                try:
+                                    c_cal.close()
+                                except Exception:
+                                    pass
+
+                    if await asyncio.to_thread(_save_gcal_event_sync):
                         mutated = True
-                    except Exception as cal_db_err:
-                        logger.debug(f"[Telegram -> Turso Calendar] Save error: {cal_db_err}")
-                    finally:
-                        if c_cal is not None:
-                            try:
-                                c_cal.close()
-                            except Exception:
-                                pass
                 action_notes.append(f"+ Google Calendar: {ev.get('title', act.get('title'))} ({ev.get('start', act.get('start'))})")
             else:
                 action_notes.append(f"! Calendar error: {cal_res.get('error', 'Failed')}")
@@ -3056,7 +3064,7 @@ def _get_speak_mode(chat_id: str) -> Dict[str, Any]:
             data = json.loads(str(row["value"]))
             if isinstance(data, dict):
                 with _STATE_LOCK:
-                    _SPEAK_MODE[cid] = data
+                    bounded_set(_SPEAK_MODE, cid, data, max_items=_MAX_SPEAK_MODE_KEYS)
                 return dict(data)
     except Exception:
         pass
@@ -3073,7 +3081,7 @@ def _set_speak_mode(chat_id: str, active: bool, topic: str = "Daily English Conv
         "question": (question or "").strip(),
     }
     with _STATE_LOCK:
-        _SPEAK_MODE[cid] = state
+        bounded_set(_SPEAK_MODE, cid, state, max_items=_MAX_SPEAK_MODE_KEYS)
     conn = get_db_connection()
     try:
         conn.execute(
@@ -4616,6 +4624,109 @@ async def handle_telegram_update(update: Dict[str, Any]) -> bool:
                 await answer_callback_query(cb_id, "Đã bỏ qua cặp này")
                 if cb_msg_id:
                     await edit_telegram_message(cb_chat_id, int(cb_msg_id), f"✅ Đã bỏ qua gợi ý ghép hoàn tiền (#{inc_i} ↔ #{exp_i}).", reply_markup={"inline_keyboard": []})
+                return False
+
+        if cb_data.startswith("marktransfer:"):
+            tx_raw = cb_data.split(":", 1)[1].strip()
+            if tx_raw.isdigit():
+                def _mark_transfer_db() -> None:
+                    conn_mt = get_db_connection()
+                    try:
+                        conn_mt.execute(
+                            "UPDATE transactions SET type = 'transfer', category = 'Internal Transfer', is_manual_category = 1, updated_at = CURRENT_TIMESTAMP WHERE id = ?",
+                            (int(tx_raw),),
+                        )
+                        conn_mt.commit()
+                    finally:
+                        conn_mt.close()
+
+                await asyncio.to_thread(_mark_transfer_db)
+                try:
+                    from app.database import cache_invalidate
+                    cache_invalidate("stats:")
+                except Exception as _exc:
+                    logger.debug("cache_invalidate failed after marktransfer: %s", _exc)
+                await answer_callback_query(cb_id, "🔄 Đã chuyển sang Chuyển khoản nội bộ!")
+                if cb_msg_id:
+                    await edit_telegram_message(cb_chat_id, int(cb_msg_id), f"🔄 Đã đổi giao dịch #{tx_raw} sang Chuyển khoản nội bộ.", reply_markup={"inline_keyboard": []})
+                return True
+
+        if cb_data.startswith("dismisstransfer:"):
+            tx_raw = cb_data.split(":", 1)[1].strip()
+            if tx_raw.isdigit():
+                def _dismiss_transfer_db() -> None:
+                    conn_dt = get_db_connection()
+                    try:
+                        row = conn_dt.execute("SELECT value FROM settings WHERE key = 'dismissed_self_transfers'").fetchone()
+                        arr = json.loads(row[0]) if (row and row[0]) else []
+                        if not isinstance(arr, list):
+                            arr = []
+                        if tx_raw not in arr:
+                            arr.append(tx_raw)
+                        conn_dt.execute(
+                            "INSERT INTO settings (key, value) VALUES ('dismissed_self_transfers', ?) "
+                            "ON CONFLICT(key) DO UPDATE SET value = excluded.value",
+                            (json.dumps(arr[-200:]),),
+                        )
+                        conn_dt.commit()
+                    finally:
+                        conn_dt.close()
+
+                await asyncio.to_thread(_dismiss_transfer_db)
+                await answer_callback_query(cb_id, "Đã giữ nguyên Thu nhập")
+                if cb_msg_id:
+                    await edit_telegram_message(cb_chat_id, int(cb_msg_id), f"✅ Đã giữ nguyên giao dịch #{tx_raw} là Thu nhập.", reply_markup={"inline_keyboard": []})
+                return False
+
+        if cb_data.startswith("settledebt:"):
+            parts_sd = cb_data.split(":")
+            if len(parts_sd) >= 3 and parts_sd[1].isdigit() and parts_sd[2].isdigit():
+                d_id, t_id = int(parts_sd[1]), int(parts_sd[2])
+
+                def _settle_debt_db() -> None:
+                    conn_sd = get_db_connection()
+                    try:
+                        conn_sd.execute(
+                            "UPDATE debts SET status = 'paid', settled_at = CURRENT_TIMESTAMP, updated_at = CURRENT_TIMESTAMP WHERE id = ? AND status = 'open'",
+                            (d_id,),
+                        )
+                        conn_sd.commit()
+                    finally:
+                        conn_sd.close()
+
+                await asyncio.to_thread(_settle_debt_db)
+                await answer_callback_query(cb_id, "✅ Đã chốt trả nợ!")
+                if cb_msg_id:
+                    await edit_telegram_message(cb_chat_id, int(cb_msg_id), f"✅ Đã đánh dấu khoản nợ #{d_id} là đã thanh toán (khớp GD #{t_id}).", reply_markup={"inline_keyboard": []})
+                return True
+
+        if cb_data.startswith("dismissdebt:"):
+            parts_dd = cb_data.split(":")
+            if len(parts_dd) >= 3 and parts_dd[1].isdigit() and parts_dd[2].isdigit():
+                pair_k = f"{parts_dd[1]}:{parts_dd[2]}"
+
+                def _dismiss_debt_db() -> None:
+                    conn_dd = get_db_connection()
+                    try:
+                        row = conn_dd.execute("SELECT value FROM settings WHERE key = 'dismissed_debt_matches'").fetchone()
+                        arr = json.loads(row[0]) if (row and row[0]) else []
+                        if not isinstance(arr, list):
+                            arr = []
+                        if pair_k not in arr:
+                            arr.append(pair_k)
+                        conn_dd.execute(
+                            "INSERT INTO settings (key, value) VALUES ('dismissed_debt_matches', ?) "
+                            "ON CONFLICT(key) DO UPDATE SET value = excluded.value",
+                            (json.dumps(arr[-200:]),),
+                        )
+                        conn_dd.commit()
+                    finally:
+                        conn_dd.close()
+
+                await asyncio.to_thread(_dismiss_debt_db)
+                await answer_callback_query(cb_id, "Đã bỏ qua gợi ý đối soát nợ")
+                if cb_msg_id:
+                    await edit_telegram_message(cb_chat_id, int(cb_msg_id), f"✅ Đã bỏ qua gợi ý đối soát nợ ({pair_k}).", reply_markup={"inline_keyboard": []})
                 return False
 
         if cb_data.startswith("adjustbal:"):

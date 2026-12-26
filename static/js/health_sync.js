@@ -593,7 +593,7 @@
               <span class="w-2 h-2 rounded-full inline-block" style="background:${hit.style.color}"></span>
               <span>${hit.style.label} ${hit.seg.duration_min} mins</span>
             </div>
-            <div class="text-[10px] text-[#CFCFCF] tabular-nums mt-0.5">${escapeHtmlStr(hit.seg.start)}–${escapeHtmlStr(hit.seg.end)}</div>
+            <div class="text-[11px] text-[#CFCFCF] tabular-nums mt-0.5">${escapeHtmlStr(hit.seg.start)}–${escapeHtmlStr(hit.seg.end)}</div>
           `;
           tooltip.classList.remove('hidden');
           const tw = tooltip.offsetWidth || 120;
@@ -1627,10 +1627,10 @@
             <i data-lucide="${icon}" class="w-3.5 h-3.5 shrink-0"></i>
             <div class="min-w-0">
               <div class="text-xs font-extrabold truncate">${escapeHtmlStr(w.name || w.sport_type || 'Workout')}</div>
-              <div class="text-[10px] ${subCls} truncate">${escapeHtmlStr(subParts.join(' · '))}</div>
+              <div class="text-[11px] ${subCls} truncate">${escapeHtmlStr(subParts.join(' · '))}</div>
             </div>
           </div>
-          <span class="text-[10px] font-bold shrink-0 ${subCls}">${escapeHtmlStr(w.sport_type || 'Workout')}</span>
+          <span class="text-[11px] font-bold shrink-0 ${subCls}">${escapeHtmlStr(w.sport_type || 'Workout')}</span>
         </button>
       `;
     }).join('');
@@ -1882,9 +1882,9 @@
 
     const metricCard = (lbl, val, sub) => `
       <div class="rounded-xl border border-[#BABDB2]/50 dark:border-white/10 bg-[#FFF0E9]/30 dark:bg-white/5 p-3">
-        <div class="text-[10px] font-semibold text-[#6F7C6B] dark:text-[#A3ACA2]">${escapeHtmlStr(lbl)}</div>
+        <div class="text-[11px] font-semibold text-[#6F7C6B] dark:text-[#A3ACA2]">${escapeHtmlStr(lbl)}</div>
         <div class="text-base font-semibold text-[#352116] dark:text-[#F4F3EF] tabular-nums mt-0.5">${escapeHtmlStr(val)}</div>
-        ${sub ? `<div class="text-[10px] text-[#6F7C6B] dark:text-[#A3ACA2] mt-0.5 tabular-nums">${escapeHtmlStr(sub)}</div>` : ''}
+        ${sub ? `<div class="text-[11px] text-[#6F7C6B] dark:text-[#A3ACA2] mt-0.5 tabular-nums">${escapeHtmlStr(sub)}</div>` : ''}
       </div>
     `;
 
@@ -1913,10 +1913,10 @@
         <div class="rounded-xl border border-[#BABDB2]/50 bg-[#FFF0E9]/20 p-3 space-y-1.5">
           <div class="text-[11px] font-bold text-[#352116]">Training Analysis</div>
           <div class="grid grid-cols-2 sm:grid-cols-4 gap-2 text-xs">
-            <div><span class="text-[#6F7C6B] text-[10px] block">Training Effect</span><strong class="tabular-nums">${w.train_effect || '--'}</strong></div>
-            <div><span class="text-[#6F7C6B] text-[10px] block">Training Load</span><strong class="tabular-nums">${w.train_load || '--'}</strong></div>
-            <div><span class="text-[#6F7C6B] text-[10px] block">Recovery</span><strong class="tabular-nums">${w.recover_time_hr ? `${w.recover_time_hr}h` : '--'}</strong></div>
-            <div><span class="text-[#6F7C6B] text-[10px] block">Vitality</span><strong class="tabular-nums">${w.vitality ? `+${w.vitality}` : '--'}</strong></div>
+            <div><span class="text-[#6F7C6B] text-[11px] block">Training Effect</span><strong class="tabular-nums">${w.train_effect || '--'}</strong></div>
+            <div><span class="text-[#6F7C6B] text-[11px] block">Training Load</span><strong class="tabular-nums">${w.train_load || '--'}</strong></div>
+            <div><span class="text-[#6F7C6B] text-[11px] block">Recovery</span><strong class="tabular-nums">${w.recover_time_hr ? `${w.recover_time_hr}h` : '--'}</strong></div>
+            <div><span class="text-[#6F7C6B] text-[11px] block">Vitality</span><strong class="tabular-nums">${w.vitality ? `+${w.vitality}` : '--'}</strong></div>
           </div>
         </div>
       ` : ''}
@@ -1924,9 +1924,9 @@
         <div class="rounded-xl border border-[#BABDB2]/50 bg-[#FFF0E9]/20 p-3 space-y-1.5">
           <div class="text-[11px] font-bold text-[#352116]">Elevation</div>
           <div class="grid grid-cols-3 gap-2 text-xs">
-            <div><span class="text-[#6F7C6B] text-[10px] block">Gain</span><strong class="tabular-nums">${Number(w.total_elevation_gain || 0)} m</strong></div>
-            <div><span class="text-[#6F7C6B] text-[10px] block">High</span><strong class="tabular-nums">${w.elev_high !== null && w.elev_high !== undefined ? `${w.elev_high} m` : '--'}</strong></div>
-            <div><span class="text-[#6F7C6B] text-[10px] block">Low</span><strong class="tabular-nums">${w.elev_low !== null && w.elev_low !== undefined ? `${w.elev_low} m` : '--'}</strong></div>
+            <div><span class="text-[#6F7C6B] text-[11px] block">Gain</span><strong class="tabular-nums">${Number(w.total_elevation_gain || 0)} m</strong></div>
+            <div><span class="text-[#6F7C6B] text-[11px] block">High</span><strong class="tabular-nums">${w.elev_high !== null && w.elev_high !== undefined ? `${w.elev_high} m` : '--'}</strong></div>
+            <div><span class="text-[#6F7C6B] text-[11px] block">Low</span><strong class="tabular-nums">${w.elev_low !== null && w.elev_low !== undefined ? `${w.elev_low} m` : '--'}</strong></div>
           </div>
         </div>
       ` : ''}
@@ -1993,7 +1993,7 @@
           <div class="flex items-center justify-between text-[11px]">
             <div class="flex items-center gap-2">
               <span class="font-bold text-[#352116]">Route Map</span>
-              ${w.map_source ? `<span class="apple-badge-calm px-2 py-0.5 rounded-full bg-[#EEF1ED] text-[#3E5247] text-[10px] font-semibold">${w.map_source === 'mi_fitness' ? 'Mi Fitness' : 'Strava'}</span>` : ''}
+              ${w.map_source ? `<span class="apple-badge-calm px-2 py-0.5 rounded-full bg-[#EEF1ED] text-[#3E5247] text-[11px] font-semibold">${w.map_source === 'mi_fitness' ? 'Mi Fitness' : 'Strava'}</span>` : ''}
             </div>
             ${gmapsHref ? `<a href="${escapeHtmlStr(gmapsHref)}" target="_blank" rel="noopener" class="font-semibold text-[#3E5247] hover:underline">Google Maps ↗</a>` : ''}
           </div>
@@ -2027,7 +2027,7 @@
               <span class="font-semibold text-[#3E5247]">${escapeHtmlStr(w.sport_type || 'Workout')}</span>
               <span>·</span>
               <span>${escapeHtmlStr([w.date, w.start_time].filter(Boolean).join(' at ') || '--')}</span>
-              <span class="apple-badge-calm px-2 py-0.5 rounded-full bg-[#EEF1ED] text-[#3E5247] text-[10px] font-semibold">${escapeHtmlStr(srcLabel)}</span>
+              <span class="apple-badge-calm px-2 py-0.5 rounded-full bg-[#EEF1ED] text-[#3E5247] text-[11px] font-semibold">${escapeHtmlStr(srcLabel)}</span>
             </div>
           </div>
         </div>
@@ -2303,7 +2303,7 @@
       const payload = {};
       if (waterVal !== null) payload.water_ml = waterVal;
       if (weightVal !== null) payload.weight_kg = weightVal;
-      const res = await fetch('/api/health/quick-log', {
+      const res = await (window.offlineAwareFetch || fetch)('/api/health/quick-log', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify(payload),

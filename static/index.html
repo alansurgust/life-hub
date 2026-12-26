@@ -47,7 +47,8 @@
     }
   </script>
   <script src="/static/vendor/lucide.min.js"></script>
-  <link rel="stylesheet" href="/static/css/style.css?v=3.5.3">
+  <link rel="preload" as="style" href="/static/css/style.css?v=3.6.0">
+  <link rel="stylesheet" href="/static/css/style.css?v=3.6.0">
   <style>
     /* Video-Matched Dark Mode base & Zero-Flash PIN Prelock */
     html.warm-dark body { background-color: #0F1110 !important; color: #F4F5F3 !important; }
@@ -103,55 +104,55 @@
       <div id="sidebarCapsuleInner" class="sidebar-dock-stack relative z-10 flex flex-col items-center">
         <nav class="sidebar-nav-list flex flex-col items-center relative select-none" aria-label="Primary rail">
           <div id="sidebarNavPill" class="hidden" aria-hidden="true"></div>
-          <button onclick="switchLifeTab('dashboard')" id="navTabDashboard" title="Overview" data-tooltip="Overview" aria-label="Overview" class="sidebar-dock-btn sidebar-tab-active tap-spring">
+          <button data-action="switch-tab" data-tab="dashboard" id="navTabDashboard" title="Overview" data-tooltip="Overview" aria-label="Overview" class="sidebar-dock-btn sidebar-tab-active tap-spring">
             <i data-lucide="home" class="w-[18px] h-[18px]"></i>
           </button>
 
           <div class="sidebar-dock-divider" aria-hidden="true"></div>
 
-          <button onclick="switchLifeTab('finance')" id="navTabFinance" title="Finance" data-tooltip="Finance" aria-label="Finance" class="sidebar-dock-btn sidebar-tab-idle tap-spring">
+          <button data-action="switch-tab" data-tab="finance" id="navTabFinance" title="Finance" data-tooltip="Finance" aria-label="Finance" class="sidebar-dock-btn sidebar-tab-idle tap-spring">
             <i data-lucide="wallet" class="w-[18px] h-[18px]"></i>
           </button>
 
-          <button onclick="switchLifeTab('subscriptions')" id="navTabSubscriptions" title="Subscriptions" data-tooltip="Subscriptions" aria-label="Subscriptions" class="sidebar-dock-btn sidebar-tab-idle tap-spring">
+          <button data-action="switch-tab" data-tab="subscriptions" id="navTabSubscriptions" title="Subscriptions" data-tooltip="Subscriptions" aria-label="Subscriptions" class="sidebar-dock-btn sidebar-tab-idle tap-spring">
             <i data-lucide="repeat" class="w-[18px] h-[18px]"></i>
           </button>
 
-          <button onclick="switchLifeTab('calendar')" id="navTabCalendar" title="Calendar" data-tooltip="Calendar" aria-label="Calendar" class="sidebar-dock-btn sidebar-tab-idle tap-spring">
+          <button data-action="switch-tab" data-tab="calendar" id="navTabCalendar" title="Calendar" data-tooltip="Calendar" aria-label="Calendar" class="sidebar-dock-btn sidebar-tab-idle tap-spring">
             <i data-lucide="calendar-days" class="w-[18px] h-[18px]"></i>
           </button>
 
-          <button onclick="switchLifeTab('todos')" id="navTabTodos" title="Planner" data-tooltip="Planner" aria-label="Planner" aria-hidden="true" tabindex="-1" class="hidden sidebar-dock-btn sidebar-tab-idle tap-spring">
+          <button data-action="switch-tab" data-tab="todos" id="navTabTodos" title="Planner" data-tooltip="Planner" aria-label="Planner" aria-hidden="true" tabindex="-1" class="hidden sidebar-dock-btn sidebar-tab-idle tap-spring">
             <i data-lucide="check-square" class="w-[18px] h-[18px]"></i>
           </button>
 
-          <button onclick="switchLifeTab('routes')" id="navTabRoutes" title="Routes" data-tooltip="Routes" aria-label="Routes" class="sidebar-dock-btn sidebar-tab-idle tap-spring">
+          <button data-action="switch-tab" data-tab="routes" id="navTabRoutes" title="Routes" data-tooltip="Routes" aria-label="Routes" class="sidebar-dock-btn sidebar-tab-idle tap-spring">
             <i data-lucide="map-pin" class="w-[18px] h-[18px]"></i>
           </button>
 
-          <button onclick="switchLifeTab('health')" id="navTabHealth" title="Health" data-tooltip="Health" aria-label="Health" class="sidebar-dock-btn sidebar-tab-idle tap-spring">
+          <button data-action="switch-tab" data-tab="health" id="navTabHealth" title="Health" data-tooltip="Health" aria-label="Health" class="sidebar-dock-btn sidebar-tab-idle tap-spring">
             <i data-lucide="heart-pulse" class="w-[18px] h-[18px]"></i>
           </button>
 
-          <button onclick="switchLifeTab('study')" id="navTabStudy" title="HUST" data-tooltip="HUST" aria-label="HUST" class="sidebar-dock-btn sidebar-tab-idle tap-spring">
+          <button data-action="switch-tab" data-tab="study" id="navTabStudy" title="HUST" data-tooltip="HUST" aria-label="HUST" class="sidebar-dock-btn sidebar-tab-idle tap-spring">
             <i data-lucide="graduation-cap" class="w-[18px] h-[18px]"></i>
           </button>
 
-          <button onclick="switchLifeTab('english')" id="navTabEnglish" title="English" data-tooltip="English" aria-label="English" class="sidebar-dock-btn sidebar-tab-idle tap-spring">
+          <button data-action="switch-tab" data-tab="english" id="navTabEnglish" title="English" data-tooltip="English" aria-label="English" class="sidebar-dock-btn sidebar-tab-idle tap-spring">
             <i data-lucide="mic" class="w-[18px] h-[18px]"></i>
           </button>
 
-          <button onclick="switchLifeTab('journal')" id="navTabJournal" title="Journal" data-tooltip="Journal" aria-label="Journal" class="sidebar-dock-btn sidebar-tab-idle tap-spring">
+          <button data-action="switch-tab" data-tab="journal" id="navTabJournal" title="Journal" data-tooltip="Journal" aria-label="Journal" class="sidebar-dock-btn sidebar-tab-idle tap-spring">
             <i data-lucide="book-open" class="w-[18px] h-[18px]"></i>
           </button>
 
           <div class="sidebar-dock-divider" aria-hidden="true"></div>
 
-          <button onclick="openSettingsModal()" id="sidebarSettingsBtn" title="Settings" data-tooltip="Settings" aria-label="Settings" class="sidebar-dock-btn sidebar-tab-idle tap-spring">
+          <button data-action="open-settings" id="sidebarSettingsBtn" title="Settings" data-tooltip="Settings" aria-label="Settings" class="sidebar-dock-btn sidebar-tab-idle tap-spring">
             <i data-lucide="settings" class="w-[18px] h-[18px]"></i>
           </button>
 
-          <button id="sidebarLockBtn" onclick="lockAppNow()" title="Lock App" data-tooltip="Lock App" aria-label="Lock App" class="hidden sidebar-dock-btn sidebar-tab-idle tap-spring">
+          <button id="sidebarLockBtn" data-action="lock-app" title="Lock App" data-tooltip="Lock App" aria-label="Lock App" class="hidden sidebar-dock-btn sidebar-tab-idle tap-spring">
             <i data-lucide="lock" class="w-[18px] h-[18px]"></i>
           </button>
         </nav>
@@ -174,7 +175,7 @@
           <!-- Dynamic Controls based on active tab -->
           <div class="flex items-center gap-1 sm:gap-2 shrink-0">
             <!-- Quiet Realtime Sync Status Dot -->
-            <button type="button" id="liveSyncStatus" onclick="if (typeof autoCloudSync === 'function') autoCloudSync(false)" title="Sync status" aria-label="Sync status" class="hidden sm:inline-flex items-center gap-1.5 h-8 px-2 rounded-xl hover:bg-black/[0.04] dark:hover:bg-white/[0.06] transition cursor-pointer shrink-0">
+            <button type="button" id="liveSyncStatus" data-action="sync-now" title="Sync status" aria-label="Sync status" class="hidden sm:inline-flex items-center gap-1.5 h-8 px-2 rounded-xl hover:bg-black/[0.04] dark:hover:bg-white/[0.06] transition cursor-pointer shrink-0">
               <span id="syncPulseDot" class="w-2 h-2 rounded-full bg-[#526F5D] dark:bg-[#639278] transition-colors"></span>
               <i id="liveSyncCloudIcon" data-lucide="cloud" class="w-3.5 h-3.5 text-[#6E726E] hidden md:inline-block"></i>
             </button>
@@ -2969,30 +2970,30 @@
   <!-- SW Update Available Banner -->
   <div id="swUpdateBanner" role="status" aria-live="polite" class="hidden fixed bottom-[calc(4.75rem+env(safe-area-inset-bottom))] md:bottom-5 left-1/2 -translate-x-1/2 z-[1190] material-chrome border border-black/[0.08] dark:border-white/[0.12] rounded-full px-4 py-2 shadow-xl flex items-center gap-3 text-xs transition-all duration-200 opacity-0 translate-y-2">
     <span class="font-semibold text-[#111312] dark:text-[#F4F5F3]">Update ready</span>
-    <button type="button" id="swUpdateReloadBtn" onclick="if (typeof applySwUpdate === 'function') applySwUpdate(); else window.location.reload();" class="px-3 py-1 rounded-full bg-[#526F5D] hover:bg-[#425B4C] text-white font-semibold cursor-pointer">Reload</button>
-    <button type="button" onclick="if (typeof hideSwUpdateBanner === 'function') hideSwUpdateBanner(); else document.getElementById('swUpdateBanner')?.classList.add('hidden');" aria-label="Dismiss update" class="text-[#6E726E] hover:text-[#111312] dark:hover:text-[#F4F5F3] cursor-pointer"><i data-lucide="x" class="w-3.5 h-3.5"></i></button>
+    <button type="button" id="swUpdateReloadBtn" data-action="sw-reload" class="px-3 py-1 rounded-full bg-[#526F5D] hover:bg-[#425B4C] text-white font-semibold cursor-pointer">Reload</button>
+    <button type="button" data-action="sw-dismiss" aria-label="Dismiss update" class="text-[#6E726E] hover:text-[#111312] dark:hover:text-[#F4F5F3] cursor-pointer"><i data-lucide="x" class="w-3.5 h-3.5"></i></button>
   </div>
 
   <!-- Dynamic Island Centered Toast Container -->
   <div id="toastContainer" role="status" aria-live="polite" class="fixed top-4 left-1/2 -translate-x-1/2 z-[1200] flex flex-col items-center gap-2 pointer-events-none w-[calc(100vw-2rem)] max-w-sm"></div>
 
   <!-- Application Logic -->
-  <script src="/static/js/offline_sync.js?v=3.5.3"></script>
-  <script src="/static/js/context_meter.js?v=3.5.3"></script>
-  <script src="/static/js/bencho_otp.js?v=3.5.3"></script>
-  <script src="/static/js/app.js?v=3.5.3"></script>
-  <script src="/static/js/shadcn_ui.js?v=3.5.3"></script>
-  <script src="/static/js/life_hub.js?v=3.5.3"></script>
-  <script src="/static/js/realtime_sync.js?v=3.5.3"></script>
-  <script src="/static/js/calendar_budgets.js?v=3.5.3"></script>
-  <script src="/static/js/hust_academic.js?v=3.5.3"></script>
-  <script src="/static/js/location_tracker.js?v=3.5.3"></script>
-  <script src="/static/js/exam_countdown.js?v=3.5.3"></script>
-  <script src="/static/js/health_sync.js?v=3.5.3"></script>
-  <script src="/static/js/english_tracker.js?v=3.5.3"></script>
-  <script src="/static/js/system_health.js?v=3.5.3"></script>
-  <script src="/static/js/overview_bootstrap.js?v=3.5.3"></script>
-  <script src="/static/js/ai_chat_drawer.js?v=3.5.3"></script>
+  <script src="/static/js/offline_sync.js?v=3.6.0"></script>
+  <script src="/static/js/context_meter.js?v=3.6.0"></script>
+  <script src="/static/js/bencho_otp.js?v=3.6.0"></script>
+  <script src="/static/js/app.js?v=3.6.0"></script>
+  <script src="/static/js/shadcn_ui.js?v=3.6.0"></script>
+  <script src="/static/js/life_hub.js?v=3.6.0"></script>
+  <script src="/static/js/realtime_sync.js?v=3.6.0"></script>
+  <script src="/static/js/calendar_budgets.js?v=3.6.0"></script>
+  <script src="/static/js/hust_academic.js?v=3.6.0"></script>
+  <script src="/static/js/location_tracker.js?v=3.6.0"></script>
+  <script src="/static/js/exam_countdown.js?v=3.6.0"></script>
+  <script src="/static/js/health_sync.js?v=3.6.0"></script>
+  <script src="/static/js/english_tracker.js?v=3.6.0"></script>
+  <script src="/static/js/system_health.js?v=3.6.0"></script>
+  <script src="/static/js/overview_bootstrap.js?v=3.6.0"></script>
+  <script src="/static/js/ai_chat_drawer.js?v=3.6.0"></script>
   <script>
     if ('serviceWorker' in navigator) {
       window.addEventListener('load', () => {

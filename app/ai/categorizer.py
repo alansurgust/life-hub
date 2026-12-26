@@ -1,3 +1,4 @@
+import asyncio
 import json
 import os
 import re
@@ -6,8 +7,34 @@ from typing import List, Dict, Any, Tuple, Optional
 from app.database import get_db_connection
 from app.ai.llm_client import call_gemini_categorizer, call_openai_categorizer, call_openrouter_json_async
 from app.ai.ai_tools import lookup_nearby_place_for_tx, _strip_vn_accents
+from app.core.data_audit import (
+    INCOME_ONLY_CATEGORIES as _INCOME_ONLY_CATEGORIES,
+    EXPENSE_ONLY_CATEGORIES as _EXPENSE_ONLY_CATEGORIES,
+    _NOISE_RULE_TOKENS,
+    _BLOCKED_RULE_PATTERNS,
+    _is_poisoned_rule_pattern,
+    _fold_text,
+)
 
 logger = logging.getLogger(__name__)
+
+
+def is_category_compatible(trans_type: str, category: str) -> bool:
+    """Ensure income-only and expense-only categories never cross transaction type boundaries."""
+    t = str(trans_type or "expense").strip().lower()
+    cat = str(category or "").strip()
+    if not cat or cat in ("Other", "Internal Transfer", "Chuyển khoản nội bộ", "Transfer"):
+        return True
+    if t == "income" and cat in _EXPENSE_ONLY_CATEGORIES:
+        return False
+    if t == "expense" and cat in _INCOME_ONLY_CATEGORIES:
+        return False
+    return True
+
+
+def is_poisoned_rule_pattern(pattern: str) -> bool:
+    """Return True for overly generic bank/transfer tokens or personal name noise patterns."""
+    return _is_poisoned_rule_pattern(pattern)
 
 # Heuristic patterns for Vietnamese transactions
 # (Pattern regex, Category, Confidence)
@@ -82,7 +109,8 @@ def load_user_rules() -> Dict[str, str]:
         cursor.execute("SELECT pattern, category FROM user_rules")
         rules = {row["pattern"].lower(): row["category"] for row in cursor.fetchall() if row["pattern"]}
         return rules
-    except Exception:
+    except Exception as _exc:
+        logger.debug("load_user_rules failed: %s", _exc)
         return {}
     finally:
         conn.close()
@@ -99,7 +127,8 @@ def load_category_rules() -> List[Tuple[str, str]]:
             for row in cursor.fetchall()
             if row["pattern"] and row["category"]
         ]
-    except Exception:
+    except Exception as _exc:
+        logger.debug("load_category_rules failed: %s", _exc)
         return []
     finally:
         conn.close()
@@ -118,7 +147,8 @@ def load_entity_aliases() -> Dict[str, str]:
             if al and canon:
                 aliases[al.lower()] = canon
         return aliases
-    except Exception:
+    except Exception as _exc:
+        logger.debug("load_entity_aliases failed: %s", _exc)
         return {}
     finally:
         conn.close()
@@ -139,8 +169,8 @@ def resolve_entity_alias(conn: Any, raw_name: str) -> str:
                 continue
             if al.lower() == cleaned.lower() or _strip_vn_accents(al).lower() == folded:
                 return canon
-    except Exception:
-        pass
+    except Exception as _exc:
+        logger.debug("resolve_entity_alias failed: %s", _exc)
     return cleaned
 
 
@@ -192,12 +222,12 @@ def categorize_single_transaction(
     # Layer 1a: Weighted category_rules (most-frequently reinforced rules win)
     if category_rules:
         for pattern, cat in category_rules:
-            if pattern and pattern in desc:
+            if pattern and pattern in desc and not is_poisoned_rule_pattern(pattern) and is_category_compatible(trans_type, cat):
                 return cat, 1.0
 
     # Layer 1b: Legacy user_rules
     for pattern, cat in user_rules.items():
-        if pattern and pattern in desc:
+        if pattern and pattern in desc and not is_poisoned_rule_pattern(pattern) and is_category_compatible(trans_type, cat):
             return cat, 1.0
 
     # If it's an income transaction, match income categories first
@@ -212,7 +242,7 @@ def categorize_single_transaction(
     best_cat = "Other"
     best_conf = 0.3
     for pat, cat, conf in VIETNAMESE_PATTERNS:
-        if cat not in ['Salary & Income', 'Other', 'Refund / Excluded']:
+        if cat not in ['Salary & Income', 'Other', 'Refund / Excluded'] and is_category_compatible(trans_type, cat):
             if re.search(pat, desc, re.IGNORECASE):
                 best_cat, best_conf = cat, conf
                 break
@@ -221,10 +251,13 @@ def categorize_single_transaction(
     hint = location_hint if location_hint is not None else trans.get("location_hint")
     if hint and (best_cat in ("Other", "Khác") or best_conf < 0.75):
         hinted = _infer_category_from_location_hint(hint)
-        if hinted and hinted[1] > best_conf:
+        if hinted and hinted[1] > best_conf and is_category_compatible(trans_type, hinted[0]):
             return hinted
 
+    if not is_category_compatible(trans_type, best_cat):
+        return "Other", min(best_conf, 0.5)
     return best_cat, best_conf
+
 
 async def batch_categorize_transactions(
     transactions: List[Dict[str, Any]],
@@ -236,63 +269,59 @@ async def batch_categorize_transactions(
     2. Heuristics + Commute/Location Hints
     3. AI LLM (Gemini / OpenAI / OpenRouter) for low confidence (< 0.75) or 'Other'/'Khác'
     """
-    user_rules = load_user_rules()
-    category_rules = load_category_rules()
-    entity_aliases = load_entity_aliases()
-    
-    # Get available categories, settings, and keep connection open briefly for nearby place hints
-    conn = get_db_connection()
-    try:
-        c = conn.cursor()
-        c.execute("SELECT name FROM categories")
-        valid_categories = [row["name"] for row in c.fetchall()]
-        
-        c.execute("SELECT key, value FROM settings")
-        settings = {row["key"]: row["value"] for row in c.fetchall()}
+    def _prepare_batch_sync():
+        u_rules = load_user_rules()
+        c_rules = load_category_rules()
+        e_aliases = load_entity_aliases()
+        conn = get_db_connection()
+        try:
+            c = conn.cursor()
+            c.execute("SELECT name FROM categories")
+            valid_cats = [row["name"] for row in c.fetchall()]
+            c.execute("SELECT key, value FROM settings")
+            cfg = {row["key"]: row["value"] for row in c.fetchall()}
 
-        categorized = []
-        needs_ai = []
+            cat_out = []
+            need_ai_out = []
+            for t in transactions:
+                t_copy = dict(t)
+                if t_copy.get("is_manual_category", 0) == 1:
+                    t_copy["ai_confidence"] = 1.0
+                    cat_out.append(t_copy)
+                    continue
 
-        for t in transactions:
-            t_copy = dict(t)
-            # If user explicitly set category manually already, keep it
-            if t_copy.get("is_manual_category", 0) == 1:
-                t_copy["ai_confidence"] = 1.0
-                categorized.append(t_copy)
-                continue
+                cat, conf = categorize_single_transaction(
+                    t_copy,
+                    u_rules,
+                    category_rules=c_rules,
+                    entity_aliases=e_aliases,
+                )
+                if (conf < 0.75 or cat in ("Other", "Khác")) and t_copy.get("type", "expense") == "expense":
+                    tx_dt = str(t_copy.get("created_at") or t_copy.get("transaction_date") or "").strip()
+                    if tx_dt:
+                        hint = lookup_nearby_place_for_tx(conn, tx_dt)
+                        if hint:
+                            cat2, conf2 = categorize_single_transaction(
+                                t_copy,
+                                u_rules,
+                                category_rules=c_rules,
+                                entity_aliases=e_aliases,
+                                location_hint=hint,
+                            )
+                            if conf2 > conf:
+                                cat, conf = cat2, conf2
+                                t_copy["location_hint"] = hint
 
-            cat, conf = categorize_single_transaction(
-                t_copy,
-                user_rules,
-                category_rules=category_rules,
-                entity_aliases=entity_aliases,
-            )
-            if (conf < 0.75 or cat in ("Other", "Khác")) and t_copy.get("type", "expense") == "expense":
-                tx_dt = str(t_copy.get("created_at") or t_copy.get("transaction_date") or "").strip()
-                if tx_dt:
-                    hint = lookup_nearby_place_for_tx(conn, tx_dt)
-                    if hint:
-                        cat2, conf2 = categorize_single_transaction(
-                            t_copy,
-                            user_rules,
-                            category_rules=category_rules,
-                            entity_aliases=entity_aliases,
-                            location_hint=hint,
-                        )
-                        if conf2 > conf:
-                            cat, conf = cat2, conf2
-                            t_copy["location_hint"] = hint
+                t_copy["category"] = cat
+                t_copy["ai_confidence"] = conf
+                if conf < 0.75 or cat in ("Other", "Khác"):
+                    need_ai_out.append(t_copy)
+                cat_out.append(t_copy)
+            return valid_cats, cfg, cat_out, need_ai_out
+        finally:
+            conn.close()
 
-            t_copy["category"] = cat
-            t_copy["ai_confidence"] = conf
-
-            # If low confidence or classified as "Other", queue for AI
-            if conf < 0.75 or cat in ("Other", "Khác"):
-                needs_ai.append(t_copy)
-            
-            categorized.append(t_copy)
-    finally:
-        conn.close()
+    valid_categories, settings, categorized, needs_ai = await asyncio.to_thread(_prepare_batch_sync)
 
     # Layer 3: Call LLM if enabled and we have pending items (chunked <= 25 per batch)
     if use_ai and needs_ai:
@@ -342,19 +371,34 @@ async def batch_categorize_transactions(
                     if ai_cat in ("Khác", "Chưa phân loại", "Uncategorized"):
                         ai_cat = "Other" if "Other" in valid_categories else ai_cat
                     ai_conf = ai_map[item_id].get("confidence", 0.9)
-                    if ai_cat:
+                    if ai_cat and is_category_compatible(item.get("type", "expense"), ai_cat):
                         item["category"] = ai_cat
                         item["ai_confidence"] = float(ai_conf)
 
     return categorized
 
 def _extract_rule_pattern(description: str) -> str:
-    """Extracts a normalized 1-2 word merchant pattern from a transaction description."""
-    cleaned = re.sub(r'[^a-zA-Z0-9\sáàảãạăắằẳẵặâấầẩẫậéèẻẽẹêếềểễệíìỉĩịóòỏõọôốồổỗộơớờởỡợúùủũụưứừửữựýỳỷỹỵđĐ]', ' ', description or '')
-    words = [w.strip() for w in cleaned.split() if len(w.strip()) > 2]
+    """Extracts a normalized 1-2 word merchant pattern while filtering bank noise & personal names."""
+    folded = _fold_text(description or "")
+    cleaned = re.sub(r"[^a-z0-9\s]", " ", folded)
+    words = []
+    for raw_w in cleaned.split():
+        w = raw_w.strip()
+        if len(w) < 3:
+            continue
+        if w in _NOISE_RULE_TOKENS:
+            continue
+        if re.match(r"^(ft|523)\d+$", w) or re.match(r"^\d+$", w):
+            continue
+        if re.match(r"^(qalymb|appmb)\w*$", w):
+            continue
+        words.append(w)
     if not words:
         return ""
-    return " ".join(words[:2]).lower()
+    candidate = " ".join(words[:2]) if len(words) >= 2 else (words[0] if len(words[0]) >= 4 else "")
+    if not candidate or is_poisoned_rule_pattern(candidate):
+        return ""
+    return candidate
 
 
 def learn_category_rule(description: str, category: str, conn: Any = None) -> str:
@@ -364,7 +408,7 @@ def learn_category_rule(description: str, category: str, conn: Any = None) -> st
     """
     pattern = _extract_rule_pattern(description)
     cat = str(category or "").strip()
-    if not pattern or not cat:
+    if not pattern or not cat or cat in ("Other", "Internal Transfer", "Chuyển khoản nội bộ", "Refund / Excluded"):
         return ""
 
     owns_conn = conn is None
@@ -384,8 +428,8 @@ def learn_category_rule(description: str, category: str, conn: Any = None) -> st
                 """,
                 (pattern, cat),
             )
-        except Exception:
-            pass
+        except Exception as _exc:
+            logger.debug("Upsert category_rules failed: %s", _exc)
         try:
             cursor.execute(
                 """
@@ -395,8 +439,8 @@ def learn_category_rule(description: str, category: str, conn: Any = None) -> st
                 """,
                 (pattern, cat),
             )
-        except Exception:
-            pass
+        except Exception as _exc:
+            logger.debug("Upsert user_rules failed: %s", _exc)
         if owns_conn:
             conn.commit()
     finally:

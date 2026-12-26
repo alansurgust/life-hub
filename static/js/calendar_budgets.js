@@ -966,11 +966,10 @@ function renderUnifiedCalendar() {
   const monthHdr = document.getElementById('calMonthHeaderRow');
   const schedGrid = document.getElementById('unifiedCalendarScheduleGrid');
   const dayGrid = document.getElementById('unifiedCalendarDayGrid');
-  const threeDayGrid = document.getElementById('unifiedCalendarThreeDayGrid');
   const weekGrid = document.getElementById('unifiedCalendarWeekGrid');
   const yearGrid = document.getElementById('unifiedCalendarYearGrid');
 
-  [grid, monthHdr, schedGrid, dayGrid, threeDayGrid, weekGrid, yearGrid].forEach((el) => el?.classList.add('hidden'));
+  [grid, monthHdr, schedGrid, dayGrid, weekGrid, yearGrid].forEach((el) => el?.classList.add('hidden'));
 
   const mode = _normalizeXCalView(calState.viewMode);
   if (mode !== calState.viewMode) calState.viewMode = mode;
@@ -1646,11 +1645,6 @@ function renderCalSidebarMiniCalendar(year, month, byDate, holidaysByDate) {
   }
   const gridHtml = cells.join('');
 
-  const legacyTitle = document.getElementById('calSidebarMiniTitle');
-  const legacyGrid = document.getElementById('calSidebarMiniGrid');
-  if (legacyTitle) legacyTitle.textContent = titleText;
-  if (legacyGrid) legacyGrid.innerHTML = gridHtml;
-
   const fixedTitle = document.getElementById('xcalFixedMiniTitle');
   const fixedGrid = document.getElementById('xcalFixedMiniGrid');
   if (fixedTitle) fixedTitle.textContent = titleText;
@@ -1680,7 +1674,7 @@ function renderCalSidebarMiniCalendar(year, month, byDate, holidaysByDate) {
 // ================= DEBTS & SPLIT =================
 async function loadDebts() {
   const listEl = document.getElementById('debtsList');
-  const sumEl = document.getElementById('debtsSummaryRow') || document.getElementById('debtsSummaryText');
+  const sumEl = document.getElementById('debtsSummaryRow');
   if (!listEl) return;
   try {
     const res = await fetch('/api/debts', { credentials: 'same-origin' });
@@ -1851,7 +1845,7 @@ async function loadAiMemories() {
         <div class="flex items-center justify-between gap-2">
           <span class="text-xs font-extrabold text-[#352116]">${_calEsc(n.title)}</span>
           <div class="flex items-center gap-1.5">
-            <span class="px-2 py-0.5 rounded-md bg-[#EEF1ED] text-[#3E5247] text-[10px] font-bold">${_calEsc(n.category || 'Personal')}</span>
+            <span class="px-2 py-0.5 rounded-md bg-[#EEF1ED] text-[#3E5247] text-[11px] font-bold">${_calEsc(n.category || 'Personal')}</span>
             <button type="button" onclick="deleteAiMemory(${n.id})" class="text-xs text-[#D05D0A] hover:underline px-1 cursor-pointer">Delete</button>
           </div>
         </div>

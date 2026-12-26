@@ -831,6 +831,34 @@
     } catch (_) {}
   }
 
+  document.addEventListener('click', (e) => {
+    const el = e.target && e.target.closest ? e.target.closest('[data-action]') : null;
+    if (!el) return;
+    const action = el.getAttribute('data-action') || '';
+    if (action === 'switch-tab') {
+      const tab = el.getAttribute('data-tab');
+      if (tab && typeof window.switchLifeTab === 'function') window.switchLifeTab(tab);
+    } else if (action === 'open-settings') {
+      if (typeof window.openSettingsModal === 'function') window.openSettingsModal();
+    } else if (action === 'lock-app') {
+      if (typeof window.lockAppNow === 'function') window.lockAppNow();
+    } else if (action === 'sync-now') {
+      if (typeof window.autoCloudSync === 'function') window.autoCloudSync(false);
+    } else if (action === 'sw-reload') {
+      if (typeof window.applySwUpdate === 'function') window.applySwUpdate();
+      else window.location.reload();
+    } else if (action === 'sw-dismiss') {
+      if (typeof window.hideSwUpdateBanner === 'function') window.hideSwUpdateBanner();
+      else document.getElementById('swUpdateBanner')?.classList.add('hidden');
+    } else if (action === 'close-modal') {
+      const targetId = el.getAttribute('data-target');
+      if (targetId) {
+        if (typeof window.closeAppModal === 'function') window.closeAppModal(targetId);
+        else document.getElementById(targetId)?.classList.add('hidden');
+      }
+    }
+  });
+
   document.addEventListener('keydown', (e) => {
     if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 'k') {
       e.preventDefault();

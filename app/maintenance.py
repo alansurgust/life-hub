@@ -75,6 +75,7 @@ def prune_old_records(
         ),
     ]
 
+    compacted_location_points = 0
     try:
         for key, sql, params in tasks:
             try:
@@ -83,20 +84,28 @@ def prune_old_records(
                 pruned[key] = max(0, int(rc)) if rc is not None else 0
             except Exception as exc:
                 logger.debug(f"[Maintenance] Skipped pruning {key}: {exc}")
+        try:
+            from app.routers.location import compact_old_location_points
+            cmp_res = compact_old_location_points(db, retention_days=14)
+            if isinstance(cmp_res, dict):
+                compacted_location_points = int(cmp_res.get("deleted") or cmp_res.get("compacted") or 0)
+        except Exception as exc:
+            logger.warning(f"[Maintenance] GPS compaction failed: {exc}")
         db.commit()
     finally:
         if owns_conn:
             db.close()
 
     total_pruned = sum(pruned.values())
-    if total_pruned > 0:
-        logger.info(f"[Maintenance] Pruned {total_pruned} old records (retention={days}d): {pruned}")
+    if total_pruned > 0 or compacted_location_points > 0:
+        logger.info(f"[Maintenance] Pruned {total_pruned} old records, compacted {compacted_location_points} GPS pts (retention={days}d): {pruned}")
 
     return {
         "status": "ok",
         "retention_days": days,
         "cutoff_date": cutoff_date_iso,
         "pruned": pruned,
+        "compacted_location_points": compacted_location_points,
         "total_pruned": total_pruned,
     }
 

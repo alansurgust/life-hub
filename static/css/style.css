@@ -357,9 +357,9 @@ html.dark .bg-\[\#6F7C6B\] {
 
 /* Forest Green Hero Card & Primary CTA Classes */
 .soft-cta-btn {
-  background-color: var(--soft-cta) !important;
-  color: #FFFFFF !important;
-  border-color: transparent !important;
+  background-color: var(--soft-cta);
+  color: #FFFFFF;
+  border-color: transparent;
 }
 
 .soft-cta-btn:hover {
@@ -367,9 +367,9 @@ html.dark .bg-\[\#6F7C6B\] {
 }
 
 .hero-forest-card {
-  background: linear-gradient(135deg, #526F5D 0%, #3F5949 100%) !important;
-  color: #FFFFFF !important;
-  border-color: rgba(255, 255, 255, 0.12) !important;
+  background: linear-gradient(135deg, #526F5D 0%, #3F5949 100%);
+  color: #FFFFFF;
+  border-color: rgba(255, 255, 255, 0.12);
 }
 
 .hero-forest-card * {
@@ -377,14 +377,14 @@ html.dark .bg-\[\#6F7C6B\] {
 }
 
 /* Pastel Icon Pill Tokens (Reference Video Distinct Category Colors) */
-.pastel-mint { background-color: var(--cat-mint-bg) !important; color: var(--cat-mint) !important; border-color: transparent !important; }
-.pastel-coral { background-color: var(--cat-coral-bg) !important; color: var(--cat-coral) !important; border-color: transparent !important; }
-.pastel-blue { background-color: var(--cat-blue-bg) !important; color: var(--cat-blue) !important; border-color: transparent !important; }
-.pastel-amber { background-color: var(--cat-amber-bg) !important; color: var(--cat-amber) !important; border-color: transparent !important; }
-.pastel-lavender { background-color: var(--cat-lavender-bg) !important; color: var(--cat-lavender) !important; border-color: transparent !important; }
-.pastel-olive { background-color: var(--cat-olive-bg) !important; color: var(--cat-olive) !important; border-color: transparent !important; }
-.pastel-rose { background-color: var(--cat-rose-bg) !important; color: var(--cat-rose) !important; border-color: transparent !important; }
-.pastel-teal { background-color: var(--cat-teal-bg) !important; color: var(--cat-teal) !important; border-color: transparent !important; }
+.pastel-mint { background-color: var(--cat-mint-bg); color: var(--cat-mint); border-color: transparent; }
+.pastel-coral { background-color: var(--cat-coral-bg); color: var(--cat-coral); border-color: transparent; }
+.pastel-blue { background-color: var(--cat-blue-bg); color: var(--cat-blue); border-color: transparent; }
+.pastel-amber { background-color: var(--cat-amber-bg); color: var(--cat-amber); border-color: transparent; }
+.pastel-lavender { background-color: var(--cat-lavender-bg); color: var(--cat-lavender); border-color: transparent; }
+.pastel-olive { background-color: var(--cat-olive-bg); color: var(--cat-olive); border-color: transparent; }
+.pastel-rose { background-color: var(--cat-rose-bg); color: var(--cat-rose); border-color: transparent; }
+.pastel-teal { background-color: var(--cat-teal-bg); color: var(--cat-teal); border-color: transparent; }
 
 .bg-\[\#D05D0A\],
 .bg-\[\#B34E06\] {
@@ -658,8 +658,8 @@ table tbody tr {
 
 .card-hover:hover {
   transform: translateY(-1px);
-  box-shadow: inset 0 1px 0 var(--soft-inner-highlight), var(--soft-shadow-md) !important;
-  border-color: var(--soft-border-strong) !important;
+  box-shadow: inset 0 1px 0 var(--soft-inner-highlight), var(--soft-shadow-md);
+  border-color: var(--soft-border-strong);
 }
 
 /* Subtle static status indicator (ambient pulse loop removed for Apple calm) */
@@ -3259,8 +3259,8 @@ html.dark .otp {
   height: 100%;
   opacity: 0;
   color: transparent;
-  background: transparent !important;
-  border: 0 !important;
+  background: transparent;
+  border: 0;
   padding: 0;
   font-size: 16px;
   caret-color: transparent;
@@ -3588,10 +3588,10 @@ html.dark .bencho-sb-stub {
 .sc-cmd-input {
   flex: 1;
   min-width: 0;
-  background: transparent !important;
-  border: none !important;
-  outline: none !important;
-  box-shadow: none !important;
+  background: transparent;
+  border: none;
+  outline: none;
+  box-shadow: none;
   color: var(--popover-foreground);
   font-size: 13.5px;
   font-weight: 500;

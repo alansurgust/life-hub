@@ -429,3 +429,14 @@ def get_system_health() -> Dict[str, Any]:
             _HEALTH_SNAP_CACHE["ts"] = now_mono
             _HEALTH_SNAP_CACHE["data"] = snap
     return snap
+
+
+@router.get("/api/system/data-integrity")
+def get_system_data_integrity() -> Dict[str, Any]:
+    from app.core.data_audit import run_daily_data_integrity_audit
+
+    conn = get_db_connection()
+    try:
+        return run_daily_data_integrity_audit(conn)
+    finally:
+        conn.close()

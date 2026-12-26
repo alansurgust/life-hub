@@ -194,6 +194,8 @@
     doReload();
   }
 
+  let _lastSwCheckAt = 0;
+
   function _initSwLifecycle() {
     if (typeof navigator === 'undefined' || !('serviceWorker' in navigator)) return;
     navigator.serviceWorker.addEventListener('message', (event) => {
@@ -214,6 +216,13 @@
             _showSwUpdateBanner();
           }
         });
+      });
+      document.addEventListener('visibilitychange', () => {
+        if (document.visibilityState !== 'visible') return;
+        const now = Date.now();
+        if (now - _lastSwCheckAt < 5 * 60 * 1000) return;
+        _lastSwCheckAt = now;
+        reg.update().catch(() => {});
       });
     }).catch(() => {});
   }

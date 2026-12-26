@@ -93,8 +93,8 @@ def _verify_owntracks_request(request: Request) -> bool:
             _, pwd = decoded.split(":", 1) if ":" in decoded else ("", decoded)
             if pwd and hmac.compare_digest(pwd.strip(), expected):
                 return True
-        except Exception:
-            pass
+        except Exception as _exc:
+            logger.debug("Ignored error in app/routers/location.py: %s", _exc)
     if auth.lower().startswith("bearer "):
         tok = auth[7:].strip()
         if tok and hmac.compare_digest(tok, expected):
@@ -117,8 +117,8 @@ def _ensure_default_places(conn) -> List[Dict[str, Any]]:
             )
             conn.commit()
             rows = conn.execute("SELECT id, name, lat, lon, radius_m FROM saved_places ORDER BY id ASC").fetchall()
-        except Exception:
-            pass
+        except Exception as _exc:
+            logger.debug("Ignored error in app/routers/location.py: %s", _exc)
     res = [dict(r) for r in rows]
     if use_cache and res:
         cache_set("saved_places", res, ttl_sec=30.0)
@@ -308,8 +308,8 @@ def _compute_day_from_points(
                 first_stop["is_overnight"] = True
                 if not first_stop["is_named"]:
                     first_stop["place_name"] = f"Overnight ({first_stop['lat']:.4f}, {first_stop['lon']:.4f})"
-        except Exception:
-            pass
+        except Exception as _exc:
+            logger.debug("Ignored error in app/routers/location.py: %s", _exc)
 
     if resolve_geocodes:
         budget = geo_budget if geo_budget is not None else [5]
@@ -627,8 +627,8 @@ async def owntracks_webhook(request: Request):
             "date": date_iso,
             "timestamp": datetime.datetime.now(VN_TZ).isoformat(),
         })
-    except Exception:
-        pass
+    except Exception as _exc:
+        logger.debug("Ignored error in app/routers/location.py: %s", _exc)
 
     return []
 
@@ -867,8 +867,8 @@ def _resolve_stop_place_name(conn: Any, lat: float, lon: float, budget: List[int
         if row and row["place_name"]:
             _reverse_cache_put(key, str(row["place_name"]))
             return str(row["place_name"])
-    except Exception:
-        pass
+    except Exception as _exc:
+        logger.debug("Ignored error in app/routers/location.py: %s", _exc)
 
     if budget[0] <= 0:
         return ""
@@ -891,11 +891,11 @@ def _resolve_stop_place_name(conn: Any, lat: float, lon: float, budget: List[int
                         (lat_k, lon_k, clean),
                     )
                     conn.commit()
-                except Exception:
-                    pass
+                except Exception as _exc:
+                    logger.debug("Ignored error in app/routers/location.py: %s", _exc)
                 return clean
-    except Exception:
-        pass
+    except Exception as _exc:
+        logger.debug("Ignored error in app/routers/location.py: %s", _exc)
     return ""
 
 
@@ -946,8 +946,8 @@ async def reverse_geocode_stop(lat: float = Query(..., ge=-90.0, le=90.0), lon: 
                 if clean:
                     addr_label = clean
                     resolved_clean = clean
-    except Exception:
-        pass
+    except Exception as _exc:
+        logger.debug("Ignored error in app/routers/location.py: %s", _exc)
 
     if resolved_clean:
         def _write_db_cache() -> None:
@@ -958,8 +958,8 @@ async def reverse_geocode_stop(lat: float = Query(..., ge=-90.0, le=90.0), lon: 
                     (lat_k, lon_k, resolved_clean),
                 )
                 conn.commit()
-            except Exception:
-                pass
+            except Exception as _exc:
+                logger.debug("Ignored error in app/routers/location.py: %s", _exc)
             finally:
                 conn.close()
 

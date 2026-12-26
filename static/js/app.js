@@ -478,7 +478,7 @@ document.addEventListener('DOMContentLoaded', async () => {
       underlying.forEach((m) => m.classList.add('modal-backdrop-dimmed'));
 
       const card = document.createElement('div');
-      card.className = 'w-full sm:max-w-sm bg-[#FFF9F6] border border-[#BABDB2] rounded-t-3xl sm:rounded-2xl p-5 sm:p-6 shadow-2xl space-y-4 modal-dialog-content modal-content-animate';
+      card.className = 'w-full sm:max-w-sm bg-[#FFF9F6] dark:bg-[#1B1E1C] border border-[#BABDB2] dark:border-white/10 rounded-t-3xl sm:rounded-2xl p-5 sm:p-6 shadow-2xl space-y-4 modal-dialog-content modal-content-animate';
 
       const h3 = document.createElement('h3');
       h3.className = 'text-base font-extrabold text-[#352116]';
@@ -554,7 +554,7 @@ document.addEventListener('DOMContentLoaded', async () => {
       underlying.forEach((m) => m.classList.add('modal-backdrop-dimmed'));
 
       const card = document.createElement('div');
-      card.className = 'w-full sm:max-w-md bg-[#FFF9F6] border border-[#BABDB2] rounded-t-3xl sm:rounded-2xl p-5 sm:p-6 shadow-2xl space-y-4 modal-dialog-content modal-content-animate';
+      card.className = 'w-full sm:max-w-md bg-[#FFF9F6] dark:bg-[#1B1E1C] border border-[#BABDB2] dark:border-white/10 rounded-t-3xl sm:rounded-2xl p-5 sm:p-6 shadow-2xl space-y-4 modal-dialog-content modal-content-animate';
 
       const header = document.createElement('div');
       const h3 = document.createElement('h3');
@@ -980,7 +980,7 @@ function switchChartTab(tab) {
   }
 
   if (tab === 'weekly') {
-    if (btnWeekly) btnWeekly.className = 'apple-seg-btn is-active px-2.5 py-1 rounded-lg font-semibold bg-[#FFF9F6] text-[#352116] shadow-2xs transition cursor-pointer';
+    if (btnWeekly) btnWeekly.className = 'apple-seg-btn is-active px-2.5 py-1 rounded-lg font-semibold bg-[#FFF9F6] dark:bg-[#1B1E1C] text-[#352116] dark:text-[#F4F5F3] shadow-2xs transition cursor-pointer';
     if (btnMonthly) btnMonthly.className = 'apple-seg-btn px-2.5 py-1 rounded-lg font-medium text-[#6F7C6B] hover:text-[#352116] transition cursor-pointer';
     if (cWeekly) cWeekly.classList.remove('hidden');
     if (cMonthly) cMonthly.classList.add('hidden');
@@ -989,7 +989,7 @@ function switchChartTab(tab) {
     renderWeeklyChart();
   } else {
     if (btnWeekly) btnWeekly.className = 'apple-seg-btn px-2.5 py-1 rounded-lg font-medium text-[#6F7C6B] hover:text-[#352116] transition cursor-pointer';
-    if (btnMonthly) btnMonthly.className = 'apple-seg-btn is-active px-2.5 py-1 rounded-lg font-semibold bg-[#FFF9F6] text-[#352116] shadow-2xs transition cursor-pointer';
+    if (btnMonthly) btnMonthly.className = 'apple-seg-btn is-active px-2.5 py-1 rounded-lg font-semibold bg-[#FFF9F6] dark:bg-[#1B1E1C] text-[#352116] dark:text-[#F4F5F3] shadow-2xs transition cursor-pointer';
     if (cWeekly) cWeekly.classList.add('hidden');
     if (cMonthly) cMonthly.classList.remove('hidden');
     if (title) title.textContent = 'Cashflow';
@@ -1420,8 +1420,7 @@ async function loadOverview() {
       }
     }
 
-    document.getElementById('financeAccountsGoalsHost')?.remove();
-    document.getElementById('financeExportMenuWrap')?.remove();
+    // Legacy finance accounts/export elements removed in v3.2.0
     return true;
   } catch (err) {
     console.error('Failed to load overview', err);
@@ -1879,8 +1878,8 @@ async function loadDailyStats() {
 function renderFinanceCalendar(monthStr) {
   const grid = document.getElementById('financeCalendarGrid');
   const label = document.getElementById('calendarMonthLabel');
-  const allBtn = document.getElementById('btnCalendarAllMonth');
-  const sumEl = document.getElementById('calendarSelectedSummary');
+  const allBtn = null;
+  const sumEl = null;
   const dateBadge = document.getElementById('selectedDateBadge');
   if (!grid) return;
 
@@ -1932,7 +1931,7 @@ function renderFinanceCalendar(monthStr) {
 
     const ratio = dayExp > 0 ? Math.min(1, Math.max(0.25, dayExp / HEATMAP_MAX_EXPENSE)) : 0;
     const expDot = dayExp > 0
-      ? `<span class="w-1.5 h-1.5 rounded-full ${isSelected ? 'bg-[#FFF9F6]' : 'bg-[#C25E3A]'}" style="opacity:${ratio.toFixed(2)}"></span>`
+      ? `<span class="w-1.5 h-1.5 rounded-full ${isSelected ? 'bg-[#FFF9F6] dark:bg-[#1B1E1C]' : 'bg-[#C25E3A]'}" style="opacity:${ratio.toFixed(2)}"></span>`
       : '';
     const incDot = dayInc > 0
       ? `<span class="w-1.5 h-1.5 rounded-full ${isSelected ? 'bg-[#D8EBE4]' : 'bg-[#526F5D]'}"></span>`
@@ -2162,7 +2161,7 @@ function updatePaginationControls() {
 async function toggleRefundTransaction(transId, isCurrentlyRefund) {
   const newCategory = isCurrentlyRefund ? 'Other' : 'Refund / Excluded';
   try {
-    const res = await fetch(`/api/transactions/${transId}/category`, {
+    const res = await (window.offlineAwareFetch || fetch)(`/api/transactions/${transId}/category`, {
       method: 'PUT',
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify({ category: newCategory })
@@ -2254,7 +2253,7 @@ function openTransactionInspector(transId) {
       saveBtn.disabled = true;
       try {
         if (nextDesc !== origDesc.trim()) {
-          const dr = await fetch(`/api/transactions/${t.id}/description`, {
+          const dr = await (window.offlineAwareFetch || fetch)(`/api/transactions/${t.id}/description`, {
             method: 'PATCH',
             headers: { 'Content-Type': 'application/json' },
             body: JSON.stringify({ description: nextDesc })
@@ -2265,7 +2264,7 @@ function openTransactionInspector(transId) {
           }
         }
         if (nextNote.trim() !== String(t.note || '').trim()) {
-          const nr = await fetch(`/api/transactions/${t.id}/note`, {
+          const nr = await (window.offlineAwareFetch || fetch)(`/api/transactions/${t.id}/note`, {
             method: 'PATCH',
             headers: { 'Content-Type': 'application/json' },
             body: JSON.stringify({ note: nextNote.trim() })
@@ -2317,7 +2316,7 @@ async function editTransactionNote(transId, currentNote = '') {
     nextNote = val;
   }
   try {
-    const res = await fetch(`/api/transactions/${transId}/note`, {
+    const res = await (window.offlineAwareFetch || fetch)(`/api/transactions/${transId}/note`, {
       method: 'PATCH',
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify({ note: String(nextNote || '').trim() })
@@ -2614,7 +2613,7 @@ async function saveManualTransaction() {
       category: category
     };
     if (note) payload.note = note;
-    const res = await fetch('/api/transactions', {
+    const res = await (window.offlineAwareFetch || fetch)('/api/transactions', {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify(payload)
@@ -2713,7 +2712,7 @@ async function loadUserRulesInSettings() {
     }
 
     container.innerHTML = rules.map(r => `
-      <div class="flex items-center justify-between gap-2 bg-[#FFF9F6] border border-[#BABDB2]/80 rounded-xl px-2.5 py-1.5 text-[11px]">
+      <div class="flex items-center justify-between gap-2 bg-[#FFF9F6] dark:bg-[#1B1E1C] border border-[#BABDB2]/80 rounded-xl px-2.5 py-1.5 text-[11px]">
         <div class="min-w-0 flex-1 flex items-center gap-1.5">
           <span class="font-mono font-bold text-[#352116] truncate">${escapeHtml(r.pattern)}</span>
           <span class="text-[#9BA59D]">→</span>
@@ -2780,7 +2779,7 @@ async function loadSettings() {
         sepayBadge.className = 'text-[11px] px-2 py-0.5 rounded-full font-bold bg-[#FCF0E3] text-[#9E4405] border border-[#E7A366]';
       } else {
         sepayBadge.textContent = 'Not configured';
-        sepayBadge.className = 'text-[11px] px-2 py-0.5 rounded-full font-bold bg-[#FFF9F6] text-[#6F7C6B] border border-[#BABDB2]';
+        sepayBadge.className = 'text-[11px] px-2 py-0.5 rounded-full font-bold bg-[#FFF9F6] dark:bg-[#1B1E1C] text-[#6F7C6B] border border-[#BABDB2] dark:border-white/10';
       }
     }
 

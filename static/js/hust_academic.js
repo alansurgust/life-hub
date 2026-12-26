@@ -217,24 +217,24 @@ function renderHustAcademic() {
     const pct = m.total_required_credits ? Math.round((m.earned_credits / m.total_required_credits) * 100) : 0;
     const semSummary = sems.filter(s => s.gpa !== null).map(s => `${s.semester}: ${s.gpa.toFixed(2)}`).join(' | ') || 'Chưa có';
     kpiGrid.innerHTML = `
-      <div class="bg-[#FFF9F6] border border-[#BABDB2] rounded-2xl p-4 shadow-2xs tabular-nums">
+      <div class="bg-[#FFF9F6] dark:bg-[#1B1E1C] border border-[#BABDB2] dark:border-white/10 rounded-2xl p-4 shadow-2xs tabular-nums">
         <div class="text-[11px] font-bold text-[#6F7C6B] uppercase tracking-wider">CPA Tích lũy</div>
         <div class="text-2xl font-semibold text-[#352116] mt-1 tracking-tight">${Number(m.cpa || 0).toFixed(2)} <span class="apple-badge-calm text-xs font-semibold px-2 py-0.5 rounded-full bg-[#E2E8E0] text-[#3E5247]">${escHust(m.classification || '')}</span></div>
         <div class="text-[11px] text-[#6F7C6B] mt-1">GPA: ${escHust(semSummary)}</div>
       </div>
-      <div class="bg-[#FFF9F6] border border-[#BABDB2] rounded-2xl p-4 shadow-2xs tabular-nums">
+      <div class="bg-[#FFF9F6] dark:bg-[#1B1E1C] border border-[#BABDB2] dark:border-white/10 rounded-2xl p-4 shadow-2xs tabular-nums">
         <div class="text-[11px] font-bold text-[#6F7C6B] uppercase tracking-wider">Tín chỉ tích lũy</div>
         <div class="text-2xl font-semibold text-[#352116] mt-1 tracking-tight">${m.earned_credits || 0} <span class="text-sm font-medium text-[#6F7C6B]">/ ${m.total_required_credits || 132} TC (${pct}%)</span></div>
         <div class="w-full h-1.5 bg-[#F2E4DC] rounded-full overflow-hidden mt-2">
           <div class="h-full bg-[#3E5247]" style="width:${Math.min(100, pct)}%"></div>
         </div>
       </div>
-      <div class="bg-[#FFF9F6] border border-[#BABDB2] rounded-2xl p-4 shadow-2xs tabular-nums">
+      <div class="bg-[#FFF9F6] dark:bg-[#1B1E1C] border border-[#BABDB2] dark:border-white/10 rounded-2xl p-4 shadow-2xs tabular-nums">
         <div class="text-[11px] font-bold text-[#6F7C6B] uppercase tracking-wider">Đang học (${escHust(prof.current_semester || '20261')})</div>
         <div class="text-2xl font-semibold text-[#352116] mt-1 tracking-tight">${m.in_progress_credits || 0} <span class="text-sm font-medium text-[#6F7C6B]">TC tính CPA</span></div>
         <div class="text-[11px] text-[#6F7C6B] mt-1">+ ${m.gdtc_in_progress || 0} môn GDTC đang học</div>
       </div>
-      <div class="bg-[#FFF9F6] border border-[#BABDB2] rounded-2xl p-4 shadow-2xs tabular-nums">
+      <div class="bg-[#FFF9F6] dark:bg-[#1B1E1C] border border-[#BABDB2] dark:border-white/10 rounded-2xl p-4 shadow-2xs tabular-nums">
         <div class="text-[11px] font-bold text-[#6F7C6B] uppercase tracking-wider">Điều kiện &amp; Cảnh báo</div>
         <div class="text-lg font-semibold text-[#3E5247] mt-1">${escHust(m.warning_level || 'Mức 0')}</div>
         <div class="text-[11px] text-[#6F7C6B] mt-1">GDQP: ${m.gdqp_done || 0}/${m.gdqp_required || 4} · GDTC: ${m.gdtc_done || 0}/${m.gdtc_required || 5} (+${m.gdtc_in_progress || 0})</div>
@@ -292,7 +292,7 @@ function renderHustAcademic() {
           <span class="text-[#6F7C6B]">(${c.credits}TC)</span>
           <div class="text-[11px] text-[#6F7C6B] truncate">${escHust(c.name)}</div>
         </div>
-        <select data-hust-sim-code="${escHust(c.code)}" onchange="runHustSimulation()" class="bg-[#FFF9F6] border border-[#BABDB2] rounded-lg px-2 py-1 text-xs font-bold text-[#352116]">
+        <select data-hust-sim-code="${escHust(c.code)}" onchange="runHustSimulation()" class="bg-[#FFF9F6] dark:bg-[#1B1E1C] border border-[#BABDB2] dark:border-white/10 rounded-lg px-2 py-1 text-xs font-bold text-[#352116] dark:text-[#F4F5F3]">
           ${grades.map(g => `<option value="${g}" ${g === 'B+' ? 'selected' : ''}>${g}</option>`).join('')}
         </select>
       </div>
@@ -318,7 +318,7 @@ function renderHustAcademic() {
           </div>
           <div class="text-xs font-extrabold text-[#352116]">${escHust(c.name)}</div>
           ${c.class_code ? `<div class="text-[11px] text-[#6F7C6B]">Mã lớp: <span class="font-semibold text-[#352116]">${escHust(c.class_code)}</span></div>` : ''}
-          ${c.schedule_info ? `<div class="text-[11px] text-[#352116] leading-relaxed bg-[#FFF9F6] rounded-xl p-2 border border-[#BABDB2]/50">${escHust(c.schedule_info)}</div>` : ''}
+          ${c.schedule_info ? `<div class="text-[11px] text-[#352116] dark:text-[#F4F5F3] leading-relaxed bg-[#FFF9F6] dark:bg-[#1B1E1C] rounded-xl p-2 border border-[#BABDB2]/50">${escHust(c.schedule_info)}</div>` : ''}
         </div>
       `).join('');
     }
@@ -388,7 +388,7 @@ function renderHustUpcomingExams() {
         <div class="flex-1 min-w-0">
           <div class="font-bold text-[#352116] break-words">
             ${escHust(titleStr)}
-            <span class="text-[10px] font-semibold text-[#6F7C6B] ml-1">· ${escHust(typeLabel)}</span>
+            <span class="text-[11px] font-semibold text-[#6F7C6B] ml-1">· ${escHust(typeLabel)}</span>
           </div>
           <div class="text-[11px] text-[#6F7C6B] mt-0.5">${escHust(dShort + timePart + locPart)}</div>
           ${ex.topics ? `<div class="text-[11px] text-[#3E5247] mt-0.5 break-words">Ôn tập: ${escHust(ex.topics)}</div>` : ''}
@@ -461,7 +461,7 @@ function setHustCourseFilter(filterVal) {
   document.querySelectorAll('[data-hust-filter]').forEach(btn => {
     const active = btn.getAttribute('data-hust-filter') === filterVal;
     btn.className = active
-      ? 'apple-seg-btn is-active px-3 py-1 rounded-lg text-xs font-semibold bg-[#FFF9F6] text-[#352116] shadow-2xs cursor-pointer'
+      ? 'apple-seg-btn is-active px-3 py-1 rounded-lg text-xs font-semibold bg-[#FFF9F6] dark:bg-[#1B1E1C] text-[#352116] dark:text-[#F4F5F3] shadow-2xs cursor-pointer'
       : 'apple-seg-btn px-3 py-1 rounded-lg text-xs font-medium text-[#6F7C6B] hover:text-[#352116] cursor-pointer';
   });
   renderHustCoursesTable();
@@ -521,8 +521,8 @@ function _syncHustWeightUi(qtVal) {
   document.querySelectorAll('[data-hust-weight-preset]').forEach((btn) => {
     const active = Number(btn.getAttribute('data-hust-weight-preset')) === qt;
     btn.className = active
-      ? 'px-2 py-0.5 rounded-lg text-[10px] font-semibold bg-[#3E5247] text-white cursor-pointer'
-      : 'px-2 py-0.5 rounded-lg text-[10px] font-semibold bg-[#F2E4DC] text-[#352116] hover:bg-[#E5D5CC] cursor-pointer';
+      ? 'px-2 py-0.5 rounded-lg text-[11px] font-semibold bg-[#3E5247] text-white cursor-pointer'
+      : 'px-2 py-0.5 rounded-lg text-[11px] font-semibold bg-[#F2E4DC] text-[#352116] hover:bg-[#E5D5CC] cursor-pointer';
   });
 }
 
@@ -534,9 +534,9 @@ window.setHustWeightPreset = function (qtPct) {
 
 function renderHustCourseRowHtml(c) {
   const statusBadge = (s) => {
-    if (s === 'completed') return '<span class="px-2 py-0.5 rounded-full text-[10px] font-bold bg-[#E2E8E0] text-[#3E5247]">Đã xong</span>';
-    if (s === 'in_progress') return '<span class="px-2 py-0.5 rounded-full text-[10px] font-bold bg-[#FCF0E3] text-[#B34E06]">Đang học</span>';
-    return '<span class="px-2 py-0.5 rounded-full text-[10px] font-bold bg-[#F2E4DC] text-[#6F7C6B]">Dự kiến</span>';
+    if (s === 'completed') return '<span class="px-2 py-0.5 rounded-full text-[11px] font-bold bg-[#E2E8E0] text-[#3E5247]">Đã xong</span>';
+    if (s === 'in_progress') return '<span class="px-2 py-0.5 rounded-full text-[11px] font-bold bg-[#FCF0E3] text-[#B34E06]">Đang học</span>';
+    return '<span class="px-2 py-0.5 rounded-full text-[11px] font-bold bg-[#F2E4DC] text-[#6F7C6B]">Dự kiến</span>';
   };
   return `
     <tr class="border-b border-[#BABDB2]/40 hover:bg-[#F2E4DC]/30 text-xs tabular-nums">
@@ -748,9 +748,9 @@ function openEditHustCourse(courseId) {
       bar.innerHTML = `
         <span class="text-[11px] text-[#6F7C6B] tabular-nums">Hệ số QT/CK: <b id="hustWeightRatioReadout" class="text-[#3E5247]">${qtDefault}/${100 - qtDefault}</b></span>
         <div class="flex items-center gap-1">
-          <button type="button" data-hust-weight-preset="30" onclick="setHustWeightPreset(30)" class="px-2 py-0.5 rounded-lg text-[10px] font-semibold bg-[#F2E4DC] text-[#352116] cursor-pointer">30/70</button>
-          <button type="button" data-hust-weight-preset="40" onclick="setHustWeightPreset(40)" class="px-2 py-0.5 rounded-lg text-[10px] font-semibold bg-[#F2E4DC] text-[#352116] cursor-pointer">40/60</button>
-          <button type="button" data-hust-weight-preset="50" onclick="setHustWeightPreset(50)" class="px-2 py-0.5 rounded-lg text-[10px] font-semibold bg-[#F2E4DC] text-[#352116] cursor-pointer">50/50</button>
+          <button type="button" data-hust-weight-preset="30" onclick="setHustWeightPreset(30)" class="px-2 py-0.5 rounded-lg text-[11px] font-semibold bg-[#F2E4DC] text-[#352116] cursor-pointer">30/70</button>
+          <button type="button" data-hust-weight-preset="40" onclick="setHustWeightPreset(40)" class="px-2 py-0.5 rounded-lg text-[11px] font-semibold bg-[#F2E4DC] text-[#352116] cursor-pointer">40/60</button>
+          <button type="button" data-hust-weight-preset="50" onclick="setHustWeightPreset(50)" class="px-2 py-0.5 rounded-lg text-[11px] font-semibold bg-[#F2E4DC] text-[#352116] cursor-pointer">50/50</button>
         </div>
       `;
       qtWEl.parentElement.appendChild(bar);

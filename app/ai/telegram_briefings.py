@@ -1766,6 +1766,134 @@ async def check_and_send_system_alerts(cooldown_sec: float = 21600.0) -> int:
     return sent
 
 
+async def check_and_send_sync_staleness_alert() -> int:
+    """Alert once per 24h during daytime VN hours if OwnTracks GPS or Health/Mi Band stops syncing >28h."""
+    token = _get_bot_token()
+    allowed = _get_allowed_chat_ids()
+    if not token or not allowed:
+        return 0
+
+    now_vn = datetime.datetime.now(VN_TZ)
+    if not (8 <= now_vn.hour <= 21):
+        return 0
+    now_e = now_vn.timestamp()
+
+    def _check_stale() -> List[Tuple[str, str]]:
+        conn = get_db_connection()
+        try:
+            def _last_alert_ts(key: str) -> float:
+                row = conn.execute("SELECT value FROM settings WHERE key = ?", (key,)).fetchone()
+                try:
+                    return float(row[0]) if row and row[0] else 0.0
+                except Exception:
+                    return 0.0
+
+            alerts: List[Tuple[str, str]] = []
+            # OwnTracks GPS check
+            ot_row = conn.execute("SELECT MAX(tst) FROM location_points").fetchone()
+            ot_max = int(ot_row[0]) if ot_row and ot_row[0] else 0
+            if ot_max > 0:
+                ot_age_h = (now_e - ot_max) / 3600.0
+                if ot_age_h > 28.0 and (now_e - _last_alert_ts("sync_stale_alert_owntracks")) >= 86400.0:
+                    alerts.append((
+                        "sync_stale_alert_owntracks",
+                        f"📍 OwnTracks GPS ngừng đồng bộ khoảng {ot_age_h:.0f} giờ rồi. Bạn mở lại app kiểm tra kết nối nhé.",
+                    ))
+
+            # Mi Band / Health check
+            hl_row = conn.execute("SELECT MAX(date) FROM health_metrics").fetchone()
+            hl_date = str(hl_row[0] or "")[:10] if hl_row and hl_row[0] else ""
+            if hl_date:
+                d_obj = datetime.date.fromisoformat(hl_date)
+                end_dt = datetime.datetime.combine(d_obj, datetime.time(23, 59, 59), tzinfo=VN_TZ)
+                hl_age_h = (now_vn - end_dt).total_seconds() / 3600.0
+                if hl_age_h > 28.0 and (now_e - _last_alert_ts("sync_stale_alert_health")) >= 86400.0:
+                    alerts.append((
+                        "sync_stale_alert_health",
+                        f"⌚ Dữ liệu Sức khỏe / Mi Band chưa cập nhật từ {hl_date} ({hl_age_h:.0f} giờ). Nhớ đồng bộ lại nhé.",
+                    ))
+            return alerts
+        finally:
+            conn.close()
+
+    alerts = await asyncio.to_thread(_check_stale)
+    if not alerts:
+        return 0
+
+    body = "⏱️ Nhắc nhở đồng bộ thiết bị:\n" + "\n".join(f"• {msg}" for _, msg in alerts)
+    sent = 0
+    for cid in allowed:
+        if cid.lstrip("-").isdigit() and await send_logged_telegram_message(cid, body, "[SyncStaleAlert]"):
+            sent += 1
+
+    if sent > 0:
+        def _save_ts() -> None:
+            conn = get_db_connection()
+            try:
+                for key, _ in alerts:
+                    conn.execute(
+                        "INSERT INTO settings (key, value) VALUES (?, ?) "
+                        "ON CONFLICT(key) DO UPDATE SET value = excluded.value",
+                        (key, str(now_e)),
+                    )
+                conn.commit()
+            finally:
+                conn.close()
+
+        await asyncio.to_thread(_save_ts)
+    return sent
+
+
+async def check_and_send_daily_data_audit() -> int:
+    """Run read-only 7-check data integrity audit once daily after 21:15 VN and alert only if issues exist."""
+    token = _get_bot_token()
+    allowed = _get_allowed_chat_ids()
+    if not token or not allowed:
+        return 0
+
+    now_vn = datetime.datetime.now(VN_TZ)
+    if (now_vn.hour, now_vn.minute) < (21, 15):
+        return 0
+    today_iso = now_vn.date().isoformat()
+
+    def _run_if_due() -> Optional[Dict[str, Any]]:
+        conn = get_db_connection()
+        try:
+            row = conn.execute("SELECT value FROM settings WHERE key = 'daily_data_audit_last_date'").fetchone()
+            if row and str(row[0] or "").strip() == today_iso:
+                return None
+            from app.core.data_audit import run_daily_data_integrity_audit
+            report = run_daily_data_integrity_audit(conn)
+            conn.execute(
+                "INSERT INTO settings (key, value) VALUES ('daily_data_audit_last_date', ?) "
+                "ON CONFLICT(key) DO UPDATE SET value = excluded.value",
+                (today_iso,),
+            )
+            conn.commit()
+            return report
+        finally:
+            conn.close()
+
+    report = await asyncio.to_thread(_run_if_due)
+    if not report or int(report.get("total_issues") or 0) == 0:
+        return 0
+
+    total = int(report["total_issues"])
+    top_items = report.get("items") or []
+    lines = [f"🩺 Báo cáo kiểm tra dữ liệu ngày {today_iso}: phát hiện {total} điểm cần rà soát"]
+    for it in top_items[:8]:
+        lines.append(f"• {it.get('summary', '')}")
+    if len(top_items) > 8:
+        lines.append(f"... và {len(top_items) - 8} mục khác (xem trong Settings → Data Integrity Audit).")
+    body = "\n".join(lines)
+
+    sent = 0
+    for cid in allowed:
+        if cid.lstrip("-").isdigit() and await send_logged_telegram_message(cid, body, "[DailyDataAudit]"):
+            sent += 1
+    return sent
+
+
 from app.ai.telegram_bot import (  # noqa: E402, F401
     _build_habits_list,
     _call_gworkspace,

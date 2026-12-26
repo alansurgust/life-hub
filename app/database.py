@@ -3,12 +3,15 @@ from __future__ import annotations
 import base64
 import collections
 import json
+import logging
 import os
 import sqlite3
 import threading
 import time
 import zlib
 from typing import Any, Dict, List, Optional, Tuple
+
+logger = logging.getLogger("life_hub.database")
 
 
 CURRENT_SCHEMA_VERSION = "2026-12-20-v11"
@@ -87,8 +90,8 @@ def _load_env_fallback():
                         v = v.strip().strip('"').strip("'")
                         if k and k not in os.environ:
                             os.environ[k] = v
-        except Exception:
-            pass
+        except Exception as _exc:
+            logger.debug("Ignored error in app/database.py: %s", _exc)
 
 
 _load_env_fallback()
@@ -113,16 +116,16 @@ if not DB_PATH:
     DATA_DIR = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
     try:
         os.makedirs(DATA_DIR, exist_ok=True)
-    except Exception:
-        pass
+    except Exception as _exc:
+        logger.debug("Ignored error in app/database.py: %s", _exc)
 
     DB_PATH = os.path.join(DATA_DIR, "expense_data.db")
 else:
     # Ensure parent dir exists for custom DB_PATH (e.g. /data/expense_data.db in Docker/Cloud Run)
     try:
         os.makedirs(os.path.dirname(DB_PATH), exist_ok=True)
-    except Exception:
-        pass
+    except Exception as _exc:
+        logger.debug("Ignored error in app/database.py: %s", _exc)
 
 FINANCE_CATEGORY_VN_TO_EN = {
     "Ăn uống": "Food",
@@ -353,8 +356,8 @@ def _migrate_transfer_type(conn):
         # Ensure updated_at column exists before explicit column copy
         try:
             cursor.execute("ALTER TABLE transactions ADD COLUMN updated_at DATETIME")
-        except Exception:
-            pass
+        except Exception as _exc:
+            logger.debug("Ignored error in app/database.py: %s", _exc)
         stmts.extend([
             ("""
             CREATE TABLE transactions_new (
@@ -432,20 +435,24 @@ def _migrate_transfer_type(conn):
 
 
 def _ensure_trans_ref_no_unique_index(conn):
-    """Create partial unique index on transactions(ref_no), safely deduplicating legacy conflicts first."""
+    """Create composite partial unique index on transactions(ref_no, type, amount) so card fees sharing ref_no insert cleanly."""
     cursor = conn.cursor()
+    try:
+        cursor.execute("DROP INDEX IF EXISTS idx_trans_ref_no_unique")
+    except Exception as _exc:
+        logger.debug("DROP INDEX idx_trans_ref_no_unique failed: %s", _exc)
+
     idx_sql = (
-        "CREATE UNIQUE INDEX IF NOT EXISTS idx_trans_ref_no_unique "
-        "ON transactions(ref_no) WHERE ref_no IS NOT NULL AND ref_no != ''"
+        "CREATE UNIQUE INDEX IF NOT EXISTS idx_trans_ref_type_amount_unique "
+        "ON transactions(ref_no, type, amount) WHERE ref_no IS NOT NULL AND ref_no != ''"
     )
     try:
         cursor.execute(idx_sql)
         return
-    except Exception:
-        pass
+    except Exception as _exc:
+        logger.debug("Initial composite ref_no unique index creation failed: %s", _exc)
 
-    # Safely resolve any legacy duplicate ref_no rows without losing distinct transactions:
-    # 1. Remove exact duplicates (same ref_no, date, amount, type), keeping the lowest id
+    # Safely resolve any exact duplicate (ref_no, date, amount, type) rows, keeping lowest id
     try:
         cursor.execute("""
             DELETE FROM transactions
@@ -456,36 +463,36 @@ def _ensure_trans_ref_no_unique_index(conn):
                   GROUP BY ref_no, date, amount, type
               )
         """)
-    except Exception:
-        pass
+    except Exception as _exc:
+        logger.warning("Deduplicating exact duplicate ref_no rows failed: %s", _exc)
 
-    # 2. If any non-identical rows still share a ref_no, suffix later rows so no financial row is lost
+    # If any remaining rows still collide on (ref_no, type, amount), suffix later rows so no row is lost
     try:
         cursor.execute("""
-            SELECT id, ref_no FROM transactions
+            SELECT id, ref_no, type, amount FROM transactions
             WHERE ref_no IS NOT NULL AND ref_no != ''
-              AND ref_no IN (
-                  SELECT ref_no FROM transactions
+              AND (ref_no, type, amount) IN (
+                  SELECT ref_no, type, amount FROM transactions
                   WHERE ref_no IS NOT NULL AND ref_no != ''
-                  GROUP BY ref_no HAVING COUNT(*) > 1
+                  GROUP BY ref_no, type, amount HAVING COUNT(*) > 1
               )
             ORDER BY ref_no ASC, id ASC
         """)
         rows = cursor.fetchall()
-        seen_refs = set()
+        seen_keys = set()
         for r in rows:
             rid = r[0]
-            rref = r[1]
-            if rref in seen_refs:
+            key = (r[1], r[2], r[3])
+            if key in seen_keys:
                 cursor.execute(
                     "UPDATE transactions SET ref_no = ? WHERE id = ?",
-                    (f"{rref}_dup_{rid}", rid),
+                    (f"{r[1]}_dup_{rid}", rid),
                 )
             else:
-                seen_refs.add(rref)
+                seen_keys.add(key)
         cursor.execute(idx_sql)
-    except Exception:
-        pass
+    except Exception as _exc:
+        logger.warning("Final composite ref_no unique index creation failed: %s", _exc)
 
 
 def _ensure_fts5_tables(conn) -> None:
@@ -566,8 +573,8 @@ def _ensure_fts5_tables(conn) -> None:
         else:
             for sql, params in fts_stmts:
                 cursor.execute(sql, params)
-    except Exception:
-        pass
+    except Exception as _exc:
+        logger.debug("Ignored error in app/database.py: %s", _exc)
 
 
 def init_db():
@@ -587,14 +594,14 @@ def _init_db_inner(conn):
         ).fetchone()
         if row and str(row[0] or "").strip() == CURRENT_SCHEMA_VERSION:
             return
-    except Exception:
-        pass
+    except Exception as _exc:
+        logger.debug("Ignored error in app/database.py: %s", _exc)
 
     if isinstance(conn, sqlite3.Connection):
         try:
             conn.execute("PRAGMA journal_mode = WAL")
-        except Exception:
-            pass
+        except Exception as _exc:
+            logger.debug("Ignored error in app/database.py: %s", _exc)
 
     schema_stmts = [
         ("""
@@ -1313,8 +1320,8 @@ def _init_db_inner(conn):
     for tbl in ["todos", "habits", "transactions"]:
         try:
             cursor.execute(f"ALTER TABLE {tbl} ADD COLUMN updated_at DATETIME")
-        except Exception:
-            pass
+        except Exception as _exc:
+            logger.debug("Ignored error in app/database.py: %s", _exc)
 
     table_cols_map: Dict[str, List[str]] = {}
     _check_tables = (
@@ -1352,15 +1359,15 @@ def _init_db_inner(conn):
         cols = _get_cols("english_sessions")
         if cols and "audio_url" not in cols:
             cursor.execute("ALTER TABLE english_sessions ADD COLUMN audio_url TEXT DEFAULT ''")
-    except Exception:
-        pass
+    except Exception as _exc:
+        logger.debug("Ignored error in app/database.py: %s", _exc)
 
     try:
         t_cols = _get_cols("todos")
         if t_cols and "recurrence" not in t_cols:
             cursor.execute("ALTER TABLE todos ADD COLUMN recurrence TEXT DEFAULT 'none'")
-    except Exception:
-        pass
+    except Exception as _exc:
+        logger.debug("Ignored error in app/database.py: %s", _exc)
 
     try:
         v_cols = _get_cols("english_vocab")
@@ -1368,8 +1375,8 @@ def _init_db_inner(conn):
             cursor.execute("ALTER TABLE english_vocab ADD COLUMN next_review_date TEXT DEFAULT ''")
         if v_cols and "review_interval" not in v_cols:
             cursor.execute("ALTER TABLE english_vocab ADD COLUMN review_interval INTEGER DEFAULT 1")
-    except Exception:
-        pass
+    except Exception as _exc:
+        logger.debug("Ignored error in app/database.py: %s", _exc)
 
     try:
         hp_cols = _get_cols("hust_profile")
@@ -1377,8 +1384,8 @@ def _init_db_inner(conn):
             for col_name in ("student_name", "student_id", "class_name", "school_name", "student_email", "admission_year", "high_school", "hometown"):
                 if col_name not in hp_cols:
                     cursor.execute(f"ALTER TABLE hust_profile ADD COLUMN {col_name} TEXT DEFAULT ''")
-    except Exception:
-        pass
+    except Exception as _exc:
+        logger.debug("Ignored error in app/database.py: %s", _exc)
 
     try:
         hm_cols = _get_cols("health_metrics")
@@ -1386,22 +1393,22 @@ def _init_db_inner(conn):
             for col_name in ("hr_series", "steps_series", "calories_series", "sleep_stages", "ai_review"):
                 if col_name not in hm_cols:
                     cursor.execute(f"ALTER TABLE health_metrics ADD COLUMN {col_name} TEXT DEFAULT ''")
-    except Exception:
-        pass
+    except Exception as _exc:
+        logger.debug("Ignored error in app/database.py: %s", _exc)
 
     try:
         hw_cols = _get_cols("health_workouts")
         if hw_cols and "streams_json" not in hw_cols:
             cursor.execute("ALTER TABLE health_workouts ADD COLUMN streams_json TEXT DEFAULT ''")
-    except Exception:
-        pass
+    except Exception as _exc:
+        logger.debug("Ignored error in app/database.py: %s", _exc)
 
     try:
         tx_cols = _get_cols("transactions")
         if tx_cols and "note" not in tx_cols:
             cursor.execute("ALTER TABLE transactions ADD COLUMN note TEXT DEFAULT ''")
-    except Exception:
-        pass
+    except Exception as _exc:
+        logger.debug("Ignored error in app/database.py: %s", _exc)
 
     try:
         update_stmts = [
@@ -1416,8 +1423,8 @@ def _init_db_inner(conn):
         else:
             for sql, params in update_stmts:
                 cursor.execute(sql, params)
-    except Exception:
-        pass
+    except Exception as _exc:
+        logger.debug("Ignored error in app/database.py: %s", _exc)
 
     # Seed initial sample data if tables are empty
     _seed_initial_life_hub_data(cursor)
@@ -1437,8 +1444,8 @@ def _init_db_inner(conn):
             "ON CONFLICT(key) DO UPDATE SET value = excluded.value",
             (CURRENT_SCHEMA_VERSION,),
         )
-    except Exception:
-        pass
+    except Exception as _exc:
+        logger.debug("Ignored error in app/database.py: %s", _exc)
 
     conn.commit()
 

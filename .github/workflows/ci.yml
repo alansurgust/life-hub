@@ -35,6 +35,10 @@ jobs:
             echo "Checking $f"
             node --check "$f"
           done
+          node --check static/sw.js
+
+      - name: Check asset integrity & static invariants
+        run: python scripts/check_assets.py
 
       - name: Run Python syntax compile check
         run: python -m compileall -q app tests

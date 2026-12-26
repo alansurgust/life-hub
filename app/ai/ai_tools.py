@@ -2117,3 +2117,10 @@ def execute_ai_tool_calls(conn: Any, tool_calls: List[Dict[str, Any]], today_iso
         except Exception as ex:
             outputs.append({"tool": name, "error": str(ex)})
     return outputs
+
+
+from app.core.data_audit import (  # noqa: E402, F401
+    detect_debt_repayment_matches,
+    detect_self_transfer_candidates,
+    run_daily_data_integrity_audit,
+)

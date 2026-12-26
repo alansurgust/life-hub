@@ -384,7 +384,7 @@ class TestAIGroups1To3Upgrades(unittest.TestCase):
             conn.execute("INSERT OR REPLACE INTO category_budgets (category, monthly_limit) VALUES ('Shopping', 1000000)")
             conn.execute(
                 "INSERT INTO transactions (id, date, month, week, type, amount, category, description) "
-                "VALUES (103, ?, ?, '2026-W51', 'expense', 950000, 'Shopping', 'Uniqlo')",
+                "VALUES (103, ?, ?, '2026-W51', 'expense', 1250000, 'Shopping', 'Uniqlo')",
                 (today_iso, month_iso),
             )
             conn.execute(

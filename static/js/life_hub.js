@@ -386,7 +386,7 @@ const VINTAGE_CATEGORY_PALETTE = {
 
 function getCategoryBadgeHtml(catName) {
   const meta = VINTAGE_CATEGORY_PALETTE[catName] || VINTAGE_CATEGORY_PALETTE['Khác'];
-  return `<span class="inline-flex items-center gap-1.5 px-2 py-0.5 rounded-lg text-[10px] font-bold border transition shadow-2xs" style="color: ${meta.color}; background-color: ${meta.bg}; border-color: ${meta.border};">
+  return `<span class="inline-flex items-center gap-1.5 px-2 py-0.5 rounded-lg text-[11px] font-bold border transition shadow-2xs" style="color: ${meta.color}; background-color: ${meta.bg}; border-color: ${meta.border};">
     <span class="w-1.5 h-1.5 rounded-full shrink-0" style="background-color: ${meta.chartColor};"></span>
     <span>${escapeHtml(displayTodoCategory(catName || 'Công việc'))}</span>
   </span>`;
@@ -644,19 +644,19 @@ function _recomputeHabitMetricsAndPatchDom(habitId, dateStr) {
     if (monthBtn) {
       const isTodayCell = dateStr === todayStr;
       monthBtn.className = nextDone
-        ? 'aspect-square w-full rounded-[4px] bg-[#3E5247] text-[#FFF9F6] border border-[#3E5247] flex items-center justify-center text-[10px] font-semibold cursor-pointer select-none transition hover:opacity-85 tabular-nums'
+        ? 'aspect-square w-full rounded-[4px] bg-[#3E5247] text-[#FFF9F6] border border-[#3E5247] flex items-center justify-center text-[11px] font-semibold cursor-pointer select-none transition hover:opacity-85 tabular-nums'
         : isTodayCell
-          ? 'aspect-square w-full rounded-[4px] bg-[#FFF9F6] text-[#352116] border-2 border-[#3E5247] flex items-center justify-center text-[10px] font-bold cursor-pointer select-none transition hover:bg-[#F2E4DC] tabular-nums'
-          : 'aspect-square w-full rounded-[4px] bg-[#FFF9F6] text-[#9BA59D] border border-[#BABDB2]/50 flex items-center justify-center text-[10px] font-medium cursor-pointer select-none transition hover:border-[#3E5247] hover:text-[#352116] tabular-nums';
+          ? 'aspect-square w-full rounded-[4px] bg-[#FFF9F6] dark:bg-[#1B1E1C] text-[#352116] dark:text-[#F4F5F3] border-2 border-[#3E5247] flex items-center justify-center text-[11px] font-bold cursor-pointer select-none transition hover:bg-[#F2E4DC] tabular-nums'
+          : 'aspect-square w-full rounded-[4px] bg-[#FFF9F6] dark:bg-[#1B1E1C] text-[#9BA59D] border border-[#BABDB2]/50 flex items-center justify-center text-[11px] font-medium cursor-pointer select-none transition hover:border-[#3E5247] hover:text-[#352116] dark:text-[#F4F5F3] tabular-nums';
     }
     const weekBtn = card.querySelector(`[data-habit-week-btn="${habitId}_${dateStr}"]`);
     if (weekBtn) {
       const isTodayCell = dateStr === todayStr;
       weekBtn.className = nextDone
-        ? 'w-6 h-6 rounded-full bg-[#3E5247] text-[#FFF9F6] flex items-center justify-center text-[10px] font-bold cursor-pointer transition tabular-nums'
+        ? 'w-6 h-6 rounded-full bg-[#3E5247] text-[#FFF9F6] flex items-center justify-center text-[11px] font-bold cursor-pointer transition tabular-nums'
         : isTodayCell
-          ? 'w-6 h-6 rounded-full border-2 border-[#3E5247] text-[#352116] flex items-center justify-center text-[10px] font-bold cursor-pointer transition tabular-nums'
-          : 'w-6 h-6 rounded-full bg-[#F2E4DC]/60 text-[#6F7C6B] hover:bg-[#F2E4DC] flex items-center justify-center text-[10px] font-medium cursor-pointer transition tabular-nums';
+          ? 'w-6 h-6 rounded-full border-2 border-[#3E5247] text-[#352116] flex items-center justify-center text-[11px] font-bold cursor-pointer transition tabular-nums'
+          : 'w-6 h-6 rounded-full bg-[#F2E4DC]/60 text-[#6F7C6B] hover:bg-[#F2E4DC] flex items-center justify-center text-[11px] font-medium cursor-pointer transition tabular-nums';
     }
   }
 
@@ -725,7 +725,7 @@ function renderHabitSkeletons() {
   const container = document.getElementById('habitListContainer');
   if (!container) return;
   container.innerHTML = [1, 2, 3].map(() => `
-    <div class="p-4 sm:p-5 rounded-2xl bg-[#FFF9F6] border border-[#BABDB2]/70 shadow-xs flex flex-col md:flex-row gap-4 items-stretch justify-between">
+    <div class="p-4 sm:p-5 rounded-2xl bg-[#FFF9F6] dark:bg-[#1B1E1C] border border-[#BABDB2]/70 shadow-xs flex flex-col md:flex-row gap-4 items-stretch justify-between">
       <div class="flex items-start gap-3.5 flex-1 min-w-0">
         <div class="w-10 h-10 rounded-2xl skeleton shrink-0"></div>
         <div class="space-y-2 flex-1 min-w-0">
@@ -743,7 +743,7 @@ function renderTodoSkeletons() {
   const container = document.getElementById('todoListItems') || document.getElementById('todoListContainer');
   if (!container) return;
   container.innerHTML = [1, 2, 3, 4].map(() => `
-    <div class="p-3.5 rounded-2xl bg-[#FFF9F6] border border-[#BABDB2]/70 shadow-xs flex items-start gap-3">
+    <div class="p-3.5 rounded-2xl bg-[#FFF9F6] dark:bg-[#1B1E1C] border border-[#BABDB2]/70 shadow-xs flex items-start gap-3">
       <div class="w-5 h-5 rounded-full skeleton shrink-0 mt-0.5"></div>
       <div class="space-y-2 flex-1">
         <div class="h-4 w-2/3 rounded-md skeleton"></div>
@@ -1746,7 +1746,7 @@ function renderDashboard(data) {
               ${renderUiverseCheckboxHtml({ checked: isDone, onchange: `toggleHabitLogFromDash(${h.id}, '${data.today_str}')`, title: isDone ? 'Uncheck' : 'Check in', size: '1.25em' })}
               <div class="min-w-0">
                 <span class="text-xs font-bold text-[#352116] truncate block ${isDone ? 'line-through text-[#6F7C6B]' : ''}">${escapeHtml(h.name)}</span>
-                <span class="inline-flex items-center gap-1 text-[10px] text-[#D05D0A] font-bold mt-0.5">
+                <span class="inline-flex items-center gap-1 text-[11px] text-[#D05D0A] font-bold mt-0.5">
                   <i data-lucide="flame" class="w-3 h-3 text-[#D05D0A]"></i>
                   <span>${h.streak} days</span>
                 </span>
@@ -1781,7 +1781,7 @@ async function quickAddTodoFromDash() {
   };
 
   try {
-    const res = await fetch('/api/todos', {
+    const res = await (window.offlineAwareFetch || fetch)('/api/todos', {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify(payload)
@@ -1801,7 +1801,7 @@ async function toggleTodoFromDash(id) {
   try {
     playTickSound();
     const [res] = await Promise.all([
-      fetch(`/api/todos/${id}/toggle`, { method: 'PATCH' }),
+      (window.offlineAwareFetch || fetch)(`/api/todos/${id}/toggle`, { method: 'PATCH' }),
       new Promise((r) => setTimeout(r, 380)),
     ]);
     if (!res.ok) throw new Error('Failed to update task');
@@ -1818,7 +1818,7 @@ async function toggleHabitLogFromDash(habitId, date) {
   try {
     playTickSound();
     const [res] = await Promise.all([
-      fetch(`/api/habits/${habitId}/toggle?date=${date}`, { method: 'POST' }),
+      (window.offlineAwareFetch || fetch)(`/api/habits/${habitId}/toggle?date=${date}`, { method: 'POST' }),
       new Promise((r) => setTimeout(r, 380)),
     ]);
     if (!res.ok) throw new Error('Failed to update habit');
@@ -2134,7 +2134,7 @@ function renderTodoList() {
 
     return `
       <div ontouchstart="handleTodoTouchStart(event, ${t.id})" ontouchend="handleTodoTouchEnd(event, ${t.id})" 
-           class="p-3 sm:p-3.5 rounded-2xl bg-[#FFF9F6] border border-[#BABDB2]/80 hover:border-[#6F7C6B] transition shadow-2xs group">
+           class="p-3 sm:p-3.5 rounded-2xl bg-[#FFF9F6] dark:bg-[#1B1E1C] border border-[#BABDB2]/80 hover:border-[#6F7C6B] transition shadow-2xs group">
         <div class="flex items-start justify-between gap-2.5">
           <div class="flex items-start gap-2.5 min-w-0 flex-1">
             <div class="min-w-[28px] min-h-[28px] flex items-center justify-center shrink-0">
@@ -2178,7 +2178,7 @@ function setTodoFilter(filter) {
     const btn = document.getElementById(`todoFilterBtn_${f}`);
     if (btn) {
       if (f === filter) {
-        btn.className = 'apple-seg-btn is-active px-3 py-1 text-xs font-semibold rounded-lg bg-[#FFF9F6] text-[#352116] shadow-2xs cursor-pointer';
+        btn.className = 'apple-seg-btn is-active px-3 py-1 text-xs font-semibold rounded-lg bg-[#FFF9F6] dark:bg-[#1B1E1C] text-[#352116] dark:text-[#F4F5F3] shadow-2xs cursor-pointer';
       } else {
         btn.className = 'apple-seg-btn px-3 py-1 text-xs font-medium rounded-lg text-[#6F7C6B] hover:text-[#352116] cursor-pointer';
       }
@@ -2206,7 +2206,7 @@ async function quickAddTodo(e) {
   };
 
   try {
-    const res = await fetch('/api/todos', {
+    const res = await (window.offlineAwareFetch || fetch)('/api/todos', {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify(payload)
@@ -2226,7 +2226,7 @@ async function toggleTodo(id) {
   const todoItem = (lifeState.todos || []).find(t => t.id === id);
 
   try {
-    const res = await fetch(`/api/todos/${id}/toggle`, { method: 'PATCH' });
+    const res = await (window.offlineAwareFetch || fetch)(`/api/todos/${id}/toggle`, { method: 'PATCH' });
     if (!res.ok) throw new Error('Failed to update task');
     const updated = await res.json();
 
@@ -2597,17 +2597,17 @@ function renderHabits(data) {
 
       if (isToday || isPast) {
         const cls = isDone
-          ? 'aspect-square w-full rounded-[4px] bg-[#3E5247] text-[#FFF9F6] border border-[#3E5247] flex items-center justify-center text-[10px] font-semibold cursor-pointer select-none transition hover:opacity-85 tabular-nums'
+          ? 'aspect-square w-full rounded-[4px] bg-[#3E5247] text-[#FFF9F6] border border-[#3E5247] flex items-center justify-center text-[11px] font-semibold cursor-pointer select-none transition hover:opacity-85 tabular-nums'
           : isToday
-            ? 'aspect-square w-full rounded-[4px] bg-[#FFF9F6] text-[#352116] border-2 border-[#3E5247] flex items-center justify-center text-[10px] font-bold cursor-pointer select-none transition hover:bg-[#F2E4DC] tabular-nums'
-            : 'aspect-square w-full rounded-[4px] bg-[#FFF9F6] text-[#9BA59D] border border-[#BABDB2]/50 flex items-center justify-center text-[10px] font-medium cursor-pointer select-none transition hover:border-[#3E5247] hover:text-[#352116] tabular-nums';
+            ? 'aspect-square w-full rounded-[4px] bg-[#FFF9F6] dark:bg-[#1B1E1C] text-[#352116] dark:text-[#F4F5F3] border-2 border-[#3E5247] flex items-center justify-center text-[11px] font-bold cursor-pointer select-none transition hover:bg-[#F2E4DC] tabular-nums'
+            : 'aspect-square w-full rounded-[4px] bg-[#FFF9F6] dark:bg-[#1B1E1C] text-[#9BA59D] border border-[#BABDB2]/50 flex items-center justify-center text-[11px] font-medium cursor-pointer select-none transition hover:border-[#3E5247] hover:text-[#352116] dark:text-[#F4F5F3] tabular-nums';
         const title = isToday
           ? `Today (${ws.day}): Click to ${isDone ? 'undo' : 'check in'}`
           : `Day ${ws.day}: ${isDone ? 'Completed' : 'Incomplete'} (click to toggle)`;
         return `<button type="button" data-habit-month-btn="${h.id}_${ws.date}" onclick="toggleHabitLogWithFeedback(event, ${h.id}, '${ws.date}')" class="${cls}" title="${title}"><span>${ws.day}</span></button>`;
       }
 
-      return `<div class="aspect-square w-full rounded-[4px] bg-transparent text-[#BABDB2]/55 flex items-center justify-center text-[10px] select-none tabular-nums" title="Day ${ws.day}"><span>${ws.day}</span></div>`;
+      return `<div class="aspect-square w-full rounded-[4px] bg-transparent text-[#BABDB2]/55 flex items-center justify-center text-[11px] select-none tabular-nums" title="Day ${ws.day}"><span>${ws.day}</span></div>`;
     }).join('');
 
     // 7-day rolling dot strip up to today (or last 7 active days of selected month)
@@ -2617,10 +2617,10 @@ function renderHabits(data) {
       const isDone = ws.completed;
       const isToday = ws.is_today;
       const cls = isDone
-        ? 'w-6 h-6 rounded-full bg-[#3E5247] text-[#FFF9F6] flex items-center justify-center text-[10px] font-bold cursor-pointer transition tabular-nums'
+        ? 'w-6 h-6 rounded-full bg-[#3E5247] text-[#FFF9F6] flex items-center justify-center text-[11px] font-bold cursor-pointer transition tabular-nums'
         : isToday
-          ? 'w-6 h-6 rounded-full border-2 border-[#3E5247] text-[#352116] flex items-center justify-center text-[10px] font-bold cursor-pointer transition tabular-nums'
-          : 'w-6 h-6 rounded-full bg-[#F2E4DC]/60 text-[#6F7C6B] hover:bg-[#F2E4DC] flex items-center justify-center text-[10px] font-medium cursor-pointer transition tabular-nums';
+          ? 'w-6 h-6 rounded-full border-2 border-[#3E5247] text-[#352116] flex items-center justify-center text-[11px] font-bold cursor-pointer transition tabular-nums'
+          : 'w-6 h-6 rounded-full bg-[#F2E4DC]/60 text-[#6F7C6B] hover:bg-[#F2E4DC] flex items-center justify-center text-[11px] font-medium cursor-pointer transition tabular-nums';
       return `<button type="button" data-habit-week-btn="${h.id}_${ws.date}" onclick="toggleHabitLogWithFeedback(event, ${h.id}, '${ws.date}')" class="${cls}" title="Day ${ws.day}">${ws.day}</button>`;
     }).join('');
 
@@ -2628,7 +2628,7 @@ function renderHabits(data) {
     const resolvedIcon = _resolveHabitIcon(h);
 
     return `
-      <div id="habitCard_${h.id}" class="p-4 rounded-2xl bg-[#FFF9F6] border border-[#BABDB2]/80 hover:border-[#6F7C6B] transition shadow-2xs space-y-3">
+      <div id="habitCard_${h.id}" class="p-4 rounded-2xl bg-[#FFF9F6] dark:bg-[#1B1E1C] border border-[#BABDB2]/80 hover:border-[#6F7C6B] transition shadow-2xs space-y-3">
         <div class="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
           <div class="flex items-center gap-3 min-w-0 flex-1">
             <div class="shrink-0">
@@ -2669,7 +2669,7 @@ function renderHabits(data) {
             <div class="h-1.5 w-full bg-[#F2E4DC] rounded-full overflow-hidden">
               <div data-habit-progress-bar="${h.id}" class="h-full bg-[#526F5D] rounded-full transition-all duration-300" style="width: ${completedRate}%;"></div>
             </div>
-            <div class="flex items-center justify-between text-[10px] font-semibold text-[#6F7C6B]">
+            <div class="flex items-center justify-between text-[11px] font-semibold text-[#6F7C6B]">
               <span class="text-[#352116]">${data.month_label}</span>
               <div class="flex items-center gap-2">
                 <span data-habit-month-summary="${h.id}" class="tabular-nums">${h.month_completed_count || 0}/${daysInMonth}</span>
@@ -2677,7 +2677,7 @@ function renderHabits(data) {
                 <button type="button" onclick="deleteHabit(${h.id})" class="px-2 py-0.5 rounded-lg bg-[#FCEEED] text-[#C25E3A] cursor-pointer">Delete</button>
               </div>
             </div>
-            <div class="grid grid-cols-7 gap-1 text-center text-[9px] font-semibold text-[#6F7C6B] uppercase tracking-wider">
+            <div class="grid grid-cols-7 gap-1 text-center text-[11px] font-semibold text-[#6F7C6B] uppercase tracking-wider">
               <span>M</span><span>T</span><span>W</span><span>T</span><span>F</span><span>S</span><span>S</span>
             </div>
             <div class="grid grid-cols-7 gap-1">
@@ -2832,7 +2832,7 @@ function renderHabitAreaChart(chartData, fullData) {
 
   const periodBtn = (w, lbl) => {
     const active = weeksCount === w;
-    return `<button type="button" onclick="setHabitContribPeriod(${w})" class="px-2.5 py-1 rounded-md text-xs transition cursor-pointer ${active ? 'font-bold text-[#352116] bg-[#FFF9F6] shadow-2xs' : 'font-medium text-[#6F7C6B] hover:text-[#352116]'}">${lbl}</button>`;
+    return `<button type="button" onclick="setHabitContribPeriod(${w})" class="px-2.5 py-1 rounded-md text-xs transition cursor-pointer ${active ? 'font-bold text-[#352116] dark:text-[#F4F5F3] bg-[#FFF9F6] dark:bg-[#1B1E1C] shadow-2xs' : 'font-medium text-[#6F7C6B] hover:text-[#352116] dark:text-[#F4F5F3]'}">${lbl}</button>`;
   };
 
   const accentDot = (key, hex) => {
@@ -2911,7 +2911,7 @@ async function toggleHabitLog(habitId, date, opts = {}) {
   const habitName = habitObj ? habitObj.name : '';
 
   try {
-    const res = await fetch(`/api/habits/${habitId}/toggle?date=${date}`, { method: 'POST', credentials: 'same-origin' });
+    const res = await (window.offlineAwareFetch || fetch)(`/api/habits/${habitId}/toggle?date=${date}`, { method: 'POST', credentials: 'same-origin' });
     if (!res.ok) throw new Error('Failed to update habit');
     const resData = await res.json();
 
@@ -3203,7 +3203,7 @@ async function saveCurrentJournal(opts = {}) {
   };
 
   try {
-    const res = await fetch('/api/journal', {
+    const res = await (window.offlineAwareFetch || fetch)('/api/journal', {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify(payload)
@@ -3250,12 +3250,12 @@ function _renderJournalHistoryList() {
     stressed: 'Stressed'
   };
 
-  container.className = 'apple-inset-group divide-y divide-[#BABDB2]/40 rounded-2xl border border-[#BABDB2]/70 bg-[#FFF9F6] max-h-[600px] overflow-y-auto';
+  container.className = 'apple-inset-group divide-y divide-[#BABDB2]/40 rounded-2xl border border-[#BABDB2]/70 bg-[#FFF9F6] dark:bg-[#1B1E1C] max-h-[600px] overflow-y-auto';
   container.innerHTML = filtered.map(e => `
     <div onclick="loadJournal('${e.date}')" class="apple-inset-row p-3 ${e.date === lifeState.currentJournalDate ? 'bg-[#EEF1ED]/80' : 'hover:bg-[#F2E4DC]/40'} transition cursor-pointer space-y-1">
       <div class="flex items-center justify-between text-xs tabular-nums">
         <span class="font-semibold text-[#352116]">${formatDisplayDate(e.date)}</span>
-        <span class="apple-badge-calm px-2 py-0.5 rounded-full bg-[#F2E4DC]/70 text-[#6F7C6B] text-[10px] font-semibold">${moodLabels[e.mood] || 'Good'}</span>
+        <span class="apple-badge-calm px-2 py-0.5 rounded-full bg-[#F2E4DC]/70 text-[#6F7C6B] text-[11px] font-semibold">${moodLabels[e.mood] || 'Good'}</span>
       </div>
       <p class="font-semibold text-xs text-[#3E5247] truncate">${escapeHtml(e.title || 'Untitled')}</p>
       <p class="text-[11px] text-[#6F7C6B] line-clamp-1">${escapeHtml(e.content || e.gratitude || '')}</p>
@@ -4048,7 +4048,7 @@ function renderSubscriptions() {
   if (!filtered.length) {
     grid.className = 'grid grid-cols-1 gap-4';
     grid.innerHTML = `
-      <div class="bg-[#FFF9F6] rounded-2xl border border-dashed border-[#BABDB2] p-8 text-center space-y-2">
+      <div class="bg-[#FFF9F6] dark:bg-[#1B1E1C] rounded-2xl border border-dashed border-[#BABDB2] dark:border-white/10 p-8 text-center space-y-2">
         <p class="text-sm font-semibold text-[#352116]">No subscriptions yet</p>
         <p class="text-xs text-[#6F7C6B]">Click "+ Add Subscription" to track recurring plans and renewal dates.</p>
       </div>
@@ -4092,7 +4092,7 @@ function renderSubscriptions() {
             <div class="flex items-center justify-between text-[11px] px-2 py-1 rounded-lg bg-[#FFF0E9]/60 text-[#352116]">
               <div class="flex items-center gap-1.5 min-w-0">
                 <span class="font-semibold tabular-nums">${_formatSubDate(r.renewed_date)}</span>
-                ${r.source === 'sepay_confirmed' ? '<span class="apple-badge-calm px-1.5 py-0.2 rounded bg-[#EEF1ED] text-[#3E5247] text-[9px] font-bold">MB</span>' : ''}
+                ${r.source === 'sepay_confirmed' ? '<span class="apple-badge-calm px-1.5 py-0.2 rounded bg-[#EEF1ED] text-[#3E5247] text-[11px] font-bold">MB</span>' : ''}
                 ${r.note ? `<span class="text-[#6F7C6B] truncate max-w-[120px]" title="${escapeHtml(r.note)}">${escapeHtml(r.note)}</span>` : ''}
               </div>
               <div class="flex items-center gap-1.5 shrink-0">
@@ -4105,14 +4105,14 @@ function renderSubscriptions() {
       : '';
 
     return `
-      <div class="bg-[#FFF9F6] rounded-2xl border border-[#BABDB2]/80 p-4 flex flex-col justify-between gap-3.5 shadow-2xs hover:border-[#3E5247]/40 transition">
+      <div class="bg-[#FFF9F6] dark:bg-[#1B1E1C] rounded-2xl border border-[#BABDB2]/80 p-4 flex flex-col justify-between gap-3.5 shadow-2xs hover:border-[#3E5247]/40 transition">
         <div class="space-y-3">
           <div class="flex items-start justify-between gap-2.5">
             <div class="min-w-0 flex-1">
               <h4 class="text-sm font-bold text-[#352116] truncate">${escapeHtml(s.name)}</h4>
               ${s.notes ? `<p class="text-[11px] text-[#6F7C6B] mt-0.5 truncate">${escapeHtml(s.notes)}</p>` : `<p class="text-[11px] text-[#9BA59D] mt-0.5">${cycleLabel[s.billing_cycle] || s.billing_cycle} plan</p>`}
             </div>
-            <span class="apple-badge-calm shrink-0 px-2 py-0.5 rounded-full text-[10px] font-bold tabular-nums ${badgeClass}">${daysText}</span>
+            <span class="apple-badge-calm shrink-0 px-2 py-0.5 rounded-full text-[11px] font-bold tabular-nums ${badgeClass}">${daysText}</span>
           </div>
 
           <div class="flex items-baseline justify-between gap-2">
@@ -4133,7 +4133,7 @@ function renderSubscriptions() {
 
           ${historyHtml ? `
             <details class="pt-2 border-t border-[#BABDB2]/35 group">
-              <summary class="text-[10px] font-semibold text-[#6F7C6B] hover:text-[#352116] uppercase tracking-wider cursor-pointer select-none flex items-center justify-between">
+              <summary class="text-[11px] font-semibold text-[#6F7C6B] hover:text-[#352116] uppercase tracking-wider cursor-pointer select-none flex items-center justify-between">
                 <span>Renewals (${renewals.length})</span>
                 <span class="transition-transform group-open:rotate-90">›</span>
               </summary>
@@ -4145,9 +4145,9 @@ function renderSubscriptions() {
         <div class="flex items-center justify-end gap-1.5 pt-2 border-t border-[#BABDB2]/35 relative">
           <button type="button" onclick="openRenewSubscriptionModal(${s.id})" class="px-3 py-1.5 rounded-lg bg-[#EEF1ED] hover:bg-[#3E5247] hover:text-[#FFF9F6] text-[#3E5247] text-[11px] font-semibold transition cursor-pointer" title="Renew for next cycle">Renew</button>
           <details data-sub-menu class="relative" ontoggle="if(this.open){document.querySelectorAll('details[data-sub-menu]').forEach(d=>{if(d!==this)d.removeAttribute('open');});}">
-            <summary class="list-none px-2.5 py-1.5 rounded-lg bg-[#F4F3EF] hover:bg-[#E8E6DF] text-[#352116] text-[11px] font-semibold cursor-pointer select-none" aria-label="More actions">•••</summary>
-            <div class="absolute right-0 bottom-full mb-1 z-20 min-w-[100px] rounded-xl bg-[#FFF9F6] border border-[#BABDB2]/70 shadow-lg p-1 flex flex-col text-[11px]">
-              <button type="button" onclick="this.closest('details')?.removeAttribute('open'); openSubscriptionModal(${s.id})" class="text-left px-2.5 py-1.5 rounded-lg hover:bg-[#F4F3EF] text-[#352116] font-semibold cursor-pointer">Edit</button>
+            <summary class="list-none px-2.5 py-1.5 rounded-lg bg-[#F4F3EF] dark:bg-[#232724] hover:bg-[#E8E6DF] text-[#352116] dark:text-[#F4F5F3] text-[11px] font-semibold cursor-pointer select-none" aria-label="More actions">•••</summary>
+            <div class="absolute right-0 bottom-full mb-1 z-20 min-w-[100px] rounded-xl bg-[#FFF9F6] dark:bg-[#1B1E1C] border border-[#BABDB2]/70 shadow-lg p-1 flex flex-col text-[11px]">
+              <button type="button" onclick="this.closest('details')?.removeAttribute('open'); openSubscriptionModal(${s.id})" class="text-left px-2.5 py-1.5 rounded-lg hover:bg-[#F4F3EF] dark:bg-[#232724] text-[#352116] dark:text-[#F4F5F3] font-semibold cursor-pointer">Edit</button>
               <button type="button" onclick="this.closest('details')?.removeAttribute('open'); deleteSubscription(${s.id})" class="text-left px-2.5 py-1.5 rounded-lg hover:bg-[#FCEEED] text-[#C25E3A] font-semibold cursor-pointer">Delete</button>
             </div>
           </details>
@@ -4319,7 +4319,7 @@ window.detectRecurringSubscriptions = async function () {
   if (!host) {
     host = document.createElement('div');
     host.id = 'subRecurringHost';
-    host.className = 'mb-3 bg-[#FFF9F6] rounded-2xl border border-[#BABDB2] p-3.5 space-y-2 text-xs';
+    host.className = 'mb-3 bg-[#FFF9F6] dark:bg-[#1B1E1C] rounded-2xl border border-[#BABDB2] dark:border-white/10 p-3.5 space-y-2 text-xs';
     grid.insertAdjacentElement('beforebegin', host);
   }
   host.innerHTML = '<div class="space-y-1.5"><div class="h-8 rounded-xl skeleton skeleton-shimmer"></div><div class="h-8 rounded-xl skeleton skeleton-shimmer"></div></div>';
@@ -4339,7 +4339,7 @@ window.detectRecurringSubscriptions = async function () {
       </div>
       <div class="space-y-1.5">
         ${items.slice(0, 6).map((c) => `
-          <div class="flex items-center justify-between gap-2 px-2.5 py-1.5 rounded-xl bg-[#F4F3EF]">
+          <div class="flex items-center justify-between gap-2 px-2.5 py-1.5 rounded-xl bg-[#F4F3EF] dark:bg-[#232724]">
             <div class="min-w-0 truncate"><strong class="text-[#352116]">${escapeHtml(c.name || c.description || 'Recurring')}</strong> <span class="text-[#6F7C6B] tabular-nums">· ${formatVND(c.amount || 0)} (${c.occurrences || c.count || 2}x)</span></div>
             <button type="button" data-sub-name="${escapeHtml(c.name || c.description || '')}" data-sub-amount="${Number(c.amount || 0)}" onclick="quickAddDetectedSub(this.getAttribute('data-sub-name'), Number(this.getAttribute('data-sub-amount')))" class="px-2.5 py-1 rounded-lg bg-[#3E5247] text-white text-[11px] font-semibold shrink-0 cursor-pointer">+ Add</button>
           </div>
@@ -4484,15 +4484,15 @@ document.addEventListener('DOMContentLoaded', () => {
   if (todoBox && !document.getElementById('plannerFocusMiniTimer')) {
     const bar = document.createElement('div');
     bar.id = 'plannerFocusMiniTimer';
-    bar.className = 'mb-3 flex items-center justify-between gap-2 bg-[#FFF9F6] border border-[#BABDB2]/70 rounded-2xl px-3.5 py-2 text-xs';
+    bar.className = 'mb-3 flex items-center justify-between gap-2 bg-[#FFF9F6] dark:bg-[#1B1E1C] border border-[#BABDB2]/70 rounded-2xl px-3.5 py-2 text-xs';
     bar.innerHTML = `
       <div class="flex items-center gap-2">
         <span class="font-semibold text-[#352116]">Focus</span>
         <span id="plannerFocusDisplay" class="font-mono font-semibold text-[#3E5247] tabular-nums">25:00</span>
       </div>
       <div class="flex items-center gap-1.5">
-        <button type="button" onclick="setPlannerFocusPreset(25)" class="px-2 py-1 rounded-lg bg-[#F4F3EF] text-[#352116] text-[11px] font-semibold cursor-pointer">25m</button>
-        <button type="button" onclick="setPlannerFocusPreset(50)" class="px-2 py-1 rounded-lg bg-[#F4F3EF] text-[#352116] text-[11px] font-semibold cursor-pointer">50m</button>
+        <button type="button" onclick="setPlannerFocusPreset(25)" class="px-2 py-1 rounded-lg bg-[#F4F3EF] dark:bg-[#232724] text-[#352116] dark:text-[#F4F5F3] text-[11px] font-semibold cursor-pointer">25m</button>
+        <button type="button" onclick="setPlannerFocusPreset(50)" class="px-2 py-1 rounded-lg bg-[#F4F3EF] dark:bg-[#232724] text-[#352116] dark:text-[#F4F5F3] text-[11px] font-semibold cursor-pointer">50m</button>
         <button type="button" id="plannerFocusToggleBtn" onclick="togglePlannerFocusTimer()" class="px-3 py-1 rounded-lg bg-[#3E5247] text-white text-[11px] font-semibold cursor-pointer">Start</button>
       </div>
     `;

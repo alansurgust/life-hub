@@ -128,8 +128,8 @@ async def webhook_health_connect(request: Request, payload: Dict[str, Any] = Bod
                         ),
                     )
                     w_saved += 1
-                except Exception:
-                    pass
+                except Exception as _exc:
+                    logger.debug("Ignored error in app/routers/health.py: %s", _exc)
             conn.commit()
             return merged, ticked, w_saved
         finally:
@@ -176,14 +176,14 @@ def _parse_gpx_track_xml(xml_bytes: bytes) -> Dict[str, Any]:
                 if child.tag.endswith("ele") and child.text:
                     try:
                         ele = float(child.text.strip())
-                    except Exception:
-                        pass
+                    except Exception as _exc:
+                        logger.debug("Ignored error in app/routers/health.py: %s", _exc)
                 elif child.tag.endswith("time") and child.text:
                     try:
                         dt = datetime.datetime.fromisoformat(child.text.strip().replace("Z", "+00:00"))
                         ts_sec = dt.timestamp()
-                    except Exception:
-                        pass
+                    except Exception as _exc:
+                        logger.debug("Ignored error in app/routers/health.py: %s", _exc)
             pts.append((lat, lon, ele, ts_sec))
 
     if len(pts) < 2:
@@ -716,8 +716,8 @@ def _normalize_date(val: Any) -> str:
         if m:
             try:
                 return datetime.date.fromisoformat(m.group(1)).isoformat()
-            except Exception:
-                pass
+            except Exception as _exc:
+                logger.debug("Ignored error in app/routers/health.py: %s", _exc)
         m2 = re.search(r"\b(\d{1,2})/(\d{1,2})/(\d{2,4})\b", s)
         if m2:
             a, b, y = int(m2.group(1)), int(m2.group(2)), int(m2.group(3))
@@ -822,8 +822,8 @@ def _decode_hr_series(raw: Any) -> List[Dict[str, Any]]:
         parsed = json.loads(str(raw))
         if isinstance(parsed, list):
             return _parse_hr_series(parsed)
-    except Exception:
-        pass
+    except Exception as _exc:
+        logger.debug("Ignored error in app/routers/health.py: %s", _exc)
     return _parse_hr_series(raw)
 
 
@@ -939,8 +939,8 @@ def _decode_sleep_stages(raw: Any) -> Dict[str, Any]:
                 "awake": int(parsed.get("awake") or 0),
                 "segments": segs,
             }
-    except Exception:
-        pass
+    except Exception as _exc:
+        logger.debug("Ignored error in app/routers/health.py: %s", _exc)
     return {"deep": 0, "light": 0, "rem": 0, "awake": 0, "segments": []}
 
 
@@ -968,8 +968,8 @@ def _decode_ai_review(raw: Any) -> Optional[Dict[str, Any]]:
         parsed = json.loads(str(raw))
         if isinstance(parsed, dict) and (parsed.get("overview") or parsed.get("steps")):
             return parsed
-    except Exception:
-        pass
+    except Exception as _exc:
+        logger.debug("Ignored error in app/routers/health.py: %s", _exc)
     return None
 
 
@@ -1459,7 +1459,17 @@ def upsert_health_metrics(conn, payload: Dict[str, Any]) -> Tuple[Dict[str, Any]
     )
     is_manual_override = source_in.lower() == "manual"
     is_higher_rank = bool(existing_source) and (inc_rank > old_rank)
+    is_existing_short_fragment = 0 < existing_sleep < 120
+    is_incoming_short_fragment = 0 < effective_sleep_in < 120
+    is_longer_full_upgrade = (
+        effective_sleep_in > existing_sleep
+        and (effective_sleep_in >= 120 or is_existing_short_fragment)
+    )
     is_fragment_shrink = (
+        existing_sleep >= 120
+        and is_incoming_short_fragment
+        and not is_manual_override
+    ) or (
         existing_sleep > 0
         and effective_sleep_in > 0
         and effective_sleep_in < existing_sleep
@@ -1477,6 +1487,11 @@ def upsert_health_metrics(conn, payload: Dict[str, Any]) -> Tuple[Dict[str, Any]
         merged_sleep = existing_sleep
         merged_bed = str(existing.get("bed_time") or "") or bed_in
         merged_wake = str(existing.get("wake_time") or "") or wake_in
+    elif is_longer_full_upgrade:
+        # Allow a longer complete sleep record (or longer update over a <120m fragment) to supersede
+        merged_sleep = effective_sleep_in
+        merged_bed = bed_in or str(existing.get("bed_time") or "")
+        merged_wake = wake_in or str(existing.get("wake_time") or "")
     else:
         merged_sleep = _merge_int(effective_sleep_in if effective_sleep_in > 0 else None, existing_sleep)
         allow_window_update = (effective_sleep_in > 0 and prefer_incoming) or (
@@ -1686,8 +1701,8 @@ async def webhook_health(request: Request, background_tasks: BackgroundTasks):
                 )
                 for cid in cids:
                     await send_telegram_message(cid, msg)
-        except Exception:
-            pass
+        except Exception as _exc:
+            logger.debug("Ignored error in app/routers/health.py: %s", _exc)
 
     return {
         "status": "ok",
@@ -1904,8 +1919,8 @@ async def post_doctor_review(date: Optional[str] = Query(None)):
                     workouts_7d.append(wd)
                     if wd.get("date") == d["date"]:
                         workouts_today.append(wd)
-            except Exception:
-                pass
+            except Exception as _exc:
+                logger.debug("Ignored error in app/routers/health.py: %s", _exc)
             return d, avg_7d, workouts_today, workouts_7d
         finally:
             conn.close()
@@ -2065,8 +2080,8 @@ def format_health_summary_for_telegram(conn) -> str:
                 if float(wr["calories"] or 0) > 0:
                     parts.append(f"{int(round(float(wr['calories'])))} kcal")
                 lines.append("• " + " · ".join(parts))
-    except Exception:
-        pass
+    except Exception as _exc:
+        logger.debug("Ignored error in app/routers/health.py: %s", _exc)
     return "\n".join(lines)
 
 
@@ -2472,8 +2487,8 @@ def compute_sleep_recovery_coaching(conn, target_wake_hhmm: str = "") -> Dict[st
             st = _parse_hhmm(cr["start_time"])
             if st:
                 candidates.append((st, str(cr["title"] or "Sự kiện"), "calendar"))
-    except Exception:
-        pass
+    except Exception as _exc:
+        logger.debug("Ignored error in app/routers/health.py: %s", _exc)
     try:
         ex_rows = conn.execute(
             "SELECT course_name, start_time FROM hust_exams WHERE date = ? AND start_time != '' ORDER BY start_time ASC LIMIT 3",
@@ -2483,8 +2498,8 @@ def compute_sleep_recovery_coaching(conn, target_wake_hhmm: str = "") -> Dict[st
             st = _parse_hhmm(er["start_time"])
             if st:
                 candidates.append((st, f"Thi: {er['course_name']}", "exam"))
-    except Exception:
-        pass
+    except Exception as _exc:
+        logger.debug("Ignored error in app/routers/health.py: %s", _exc)
 
     if candidates:
         candidates.sort(key=lambda x: x[0])

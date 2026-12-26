@@ -1,3 +1,30 @@
+## v3.6.0 (Full 30-Point System Audit Remediation — 2026-12-26)
+- **Group 1 — Financial Logic & Data Integrity (`#1`–`#6`):**
+  - Replaced single-column `idx_trans_ref_no_unique` with composite `UNIQUE` index `idx_trans_ref_type_amount_unique(ref_no, type, amount)` in `app/database.py`, `app/migrations/runner.py` (`2026-12-26-v12`), and live Turso so MB Bank `5,500 ₫` international JCB card fees sharing `FT...` `ref_no` never get dropped.
+  - Hardened `_extract_rule_pattern()` and `learn_category_rule()` in `app/ai/categorizer.py` to strip bank/transfer/card tokens and block personal-name patterns (cleaned poisoned live Turso rules `#5`, `#7`, `#8`, `#9` without touching transactions).
+  - Enforced `is_category_compatible(trans_type, category)` across `category_rules`, `user_rules`, heuristics, and LLM outputs.
+  - Added `detect_self_transfer_candidates()` and `detect_debt_repayment_matches()` in `app/core/data_audit.py` + post-SePay Telegram inline prompts and callbacks (`marktransfer:`, `dismisstransfer:`, `settledebt:`, `dismissdebt:`).
+  - Upgraded health sleep merge guard in `app/routers/health.py` so complete `>=120m` sleep records (or longer updates over `<120m` fragments) supersede early short fragments while still blocking naps from overwriting real night sleep.
+- **Group 2 — Performance, Render 512 MB RAM & Sync (`#7`–`#12`):**
+  - Added bounded SQL filtering (`location_days=30, max_location_rows=5000`) to `export_sync_data()` via `_export_gist_backup_data()` for Gist cold backups while preserving full `/api/sync/export-data` behavior.
+  - Added `app/core/bounded_state.py` (`bounded_set`, `prune_bounded_dict`, `bounded_append_list`) and bounded `_PENDING_*`, `_CHAT_HISTORY`, `_SPEAK_MODE`, `_LAST_ROUTE_TOKEN_BY_CHAT`, and `_BUS_STOPS_CACHE` (`_MAX_PENDING_MEM = 64`).
+  - Offloaded all remaining direct `get_db_connection()` calls inside `async def` functions (`categorizer.py`, `telegram_bot.py`, `budgets.py`) to `asyncio.to_thread()` (0 hits in AST scan).
+  - Added 15-minute SePay catch-up sync, daytime 28h sensor staleness Telegram alerts (`check_and_send_sync_staleness_alert()`), and 12-hour `compact_old_location_points(retention_days=14)` compaction in `app/maintenance.py`.
+- **Group 3 — PWA, Offline Queue & Frontend UX (`#13`–`#18`):**
+  - Wired `window.offlineAwareFetch` into key mutating actions across `life_hub.js`, `app.js`, and `health_sync.js`.
+  - Expanded `static/sw.js` (`lifehub-v3.6.0`) to precache all 16 JS modules with Stale-While-Revalidate caching, and added throttled `visibilitychange` `reg.update()` checks in `offline_sync.js`.
+  - Added `dark:` pairs to 56 bare light template lines (`english_tracker.js`, `hust_academic.js`, `life_hub.js`, `app.js`, `system_health.js`), upgraded all 53 sub-11px classes to `text-[11px]`, and unified mixed EN/VI controls in `ai_chat_drawer.js`.
+- **Group 4 — Security & Reliability (`#19`–`#23`):**
+  - Tightened `_CSP_HEADER` by removing dead external CDN origins while retaining local Tailwind Play CDN directives.
+  - Added `[data-action]` event delegation in `shadcn_ui.js` and migrated primary sidebar, sync, and SW banner buttons in `static/index.html`.
+  - Added same-origin `Origin`/`Referer` CSRF guard for cookie-authenticated mutating API requests in `pin_auth_middleware` and lowered `_MAX_PIN_TRACKED_IPS` to `512`.
+  - Replaced 41 silent `except Exception: pass` blocks in `runner.py`, `database.py`, `health.py`, and `location.py` with debug/warning logging.
+- **Group 5 — Architecture, Hygiene & Testing (`#24`–`#30`):**
+  - Modularized bounded-state and data-audit helpers into `app/core/bounded_state.py` and `app/core/data_audit.py`.
+  - Removed dead orphaned `getElementById()` references, trimmed 38 redundant `!important` declarations in `static/css/style.css` (`253 -> 215`), added CSS `<link rel="preload">`, created `scripts/check_assets.py`, and updated `.github/workflows/ci.yml`.
+  - Replaced deprecated `asyncio.iscoroutinefunction` with `inspect.iscoroutinefunction` in `app/routers/english.py`.
+  - Exposed `GET /api/system/data-integrity`, added the collapsible **Data Integrity Audit** panel in Settings (`system_health.js`), and scheduled daily 21:15 VN read-only Telegram audit alerts (`check_and_send_daily_data_audit()`).
+
 ## v3.5.3 (Sidebar Smooth Pop-Out Polish — 2026-12-25)
 - Eliminated the leftward icon snap on sidebar click by removing the `translate3d(3px, 0, 0)` idle hover nudge that fought `:active` `scale(0.93)`.
 - Slowed and unified both the circular pop-out button CSS transition (`0.56s cubic-bezier(0.22, 1, 0.36, 1)`) and `_renderSidebarWaveSvg()` concave notch wave (`560ms` quartic ease-out) so the active circle glides smoothly out from inside the capsule rail.

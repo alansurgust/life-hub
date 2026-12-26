@@ -35,8 +35,8 @@ def _safe_add_column(cur: Any, table: str, column: str, ddl_type: str) -> None:
         return
     try:
         cur.execute(f"ALTER TABLE {table} ADD COLUMN {column} {ddl_type}")
-    except Exception:
-        pass
+    except Exception as _exc:
+        logger.debug("Ignored error in app/migrations/runner.py: %s", _exc)
 
 
 def _m0011_v3_0_core(conn: Any) -> None:
@@ -66,8 +66,8 @@ def _m0011_v3_0_core(conn: Any) -> None:
     for idx_sql in composite_indexes:
         try:
             cur.execute(idx_sql)
-        except Exception:
-            pass
+        except Exception as _exc:
+            logger.debug("Ignored error in app/migrations/runner.py: %s", _exc)
 
     # Seed default accounts only when accounts table is empty
     try:
@@ -87,12 +87,29 @@ def _m0011_v3_0_core(conn: Any) -> None:
                     """,
                     (name, acc_type, currency, bal, is_def),
                 )
-    except Exception:
-        pass
+    except Exception as _exc:
+        logger.debug("Ignored error in app/migrations/runner.py: %s", _exc)
+
+
+def _m0012_v3_6_ref_composite_unique(conn: Any) -> None:
+    """Replace single-column ref_no unique index with composite (ref_no, type, amount) index."""
+    cur = conn.cursor()
+    try:
+        cur.execute("DROP INDEX IF EXISTS idx_trans_ref_no_unique")
+    except Exception as exc:
+        logger.debug("DROP INDEX idx_trans_ref_no_unique failed: %s", exc)
+    try:
+        cur.execute(
+            "CREATE UNIQUE INDEX IF NOT EXISTS idx_trans_ref_type_amount_unique "
+            "ON transactions(ref_no, type, amount) WHERE ref_no IS NOT NULL AND ref_no != ''"
+        )
+    except Exception as exc:
+        logger.warning("Creating idx_trans_ref_type_amount_unique failed: %s", exc)
 
 
 MIGRATIONS: List[Tuple[str, str, Callable[[Any], None]]] = [
     ("2026-12-20-v11", "v3.0 core schema, composite indexes, and accounts", _m0011_v3_0_core),
+    ("2026-12-26-v12", "v3.6 composite unique index (ref_no, type, amount) for card fees", _m0012_v3_6_ref_composite_unique),
 ]
 
 

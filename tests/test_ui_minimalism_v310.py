@@ -60,9 +60,10 @@ class TestUiMinimalismV310(unittest.TestCase):
             'id="transTypeSegBar"',
             'id="calEvAllDay"',
             'id="hustWeightPresetBar"',
-            "applySwUpdate()",
+            'data-action="sw-reload"',
         ):
             self.assertIn(contract, self.index_html)
+        self.assertIn("applySwUpdate", self.js_texts["shadcn_ui.js"])
 
     def test_js_v310_minimalism_contracts(self):
         drawer_js = self.js_texts["ai_chat_drawer.js"]

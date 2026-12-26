@@ -207,7 +207,7 @@ function switchEnglishSubTab(subTab) {
     if (btn) {
       const active = t === subTab;
       btn.className = active
-        ? 'apple-seg-btn is-active inline-flex items-center gap-1.5 px-3.5 py-1.5 rounded-lg text-xs font-semibold bg-[#FFF9F6] text-[#352116] shadow-2xs transition cursor-pointer'
+        ? 'apple-seg-btn is-active inline-flex items-center gap-1.5 px-3.5 py-1.5 rounded-lg text-xs font-semibold bg-[#FFF9F6] dark:bg-[#1B1E1C] text-[#352116] dark:text-[#F4F5F3] shadow-2xs transition cursor-pointer'
         : 'apple-seg-btn inline-flex items-center gap-1.5 px-3.5 py-1.5 rounded-lg text-xs font-medium text-[#6F7C6B] hover:text-[#352116] transition cursor-pointer';
     }
     if (panel) {
@@ -294,7 +294,7 @@ function renderEnglishSeriesToggles() {
       <button type="button" onclick="toggleEnglishSeries('${s.key}')"
         class="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-full text-[11px] font-bold border transition cursor-pointer ${
           active
-            ? 'bg-[#FFF9F6] text-[#352116] border-[#BABDB2] shadow-2xs'
+            ? 'bg-[#FFF9F6] dark:bg-[#1B1E1C] text-[#352116] dark:text-[#F4F5F3] border-[#BABDB2] dark:border-white/10 shadow-2xs'
             : 'bg-transparent text-[#6F7C6B]/60 border-transparent hover:bg-[#FFF0E9]'
         }">
         <span class="w-2 h-2 rounded-full" style="background-color: ${s.color}; opacity: ${active ? 1 : 0.35}"></span>
@@ -481,7 +481,7 @@ function renderEnglishReviewVocab() {
     return;
   }
 
-  box.innerHTML = `<div class="apple-inset-group divide-y divide-[#BABDB2]/35 rounded-2xl border border-[#BABDB2]/60 bg-[#FFF9F6]/60 overflow-hidden">${pending.map(v => `
+  box.innerHTML = `<div class="apple-inset-group divide-y divide-[#BABDB2]/35 rounded-2xl border border-[#BABDB2]/60 bg-[#FFF9F6]/60 dark:bg-[#1B1E1C]/80 overflow-hidden">${pending.map(v => `
     <div class="apple-inset-row flex items-center justify-between gap-2.5 px-3 py-2.5">
       <div class="min-w-0">
         <div class="flex items-center gap-1.5 flex-wrap">
@@ -516,7 +516,7 @@ function renderEnglishSessions() {
   });
 
   if (!ordered.length) {
-    list.innerHTML = '<div class="bg-[#FFF9F6] rounded-2xl border border-[#BABDB2] p-8 text-center text-xs text-[#6F7C6B]">No speaking sessions found.</div>';
+    list.innerHTML = '<div class="bg-[#FFF9F6] dark:bg-[#1B1E1C] rounded-2xl border border-[#BABDB2] dark:border-white/10 p-8 text-center text-xs text-[#6F7C6B]">No speaking sessions found.</div>';
     return;
   }
 
@@ -524,7 +524,7 @@ function renderEnglishSessions() {
     const avg = _engSessionAvg(s).toFixed(1);
     const sc = s.scores || {};
     return `
-      <div class="bg-[#FFF9F6] rounded-2xl border border-[#BABDB2] p-4 sm:p-5 shadow-2xs space-y-3">
+      <div class="bg-[#FFF9F6] dark:bg-[#1B1E1C] rounded-2xl border border-[#BABDB2] dark:border-white/10 p-4 sm:p-5 shadow-2xs space-y-3">
         <div class="flex flex-wrap items-start justify-between gap-3">
           <div>
             <div class="flex items-center gap-2 flex-wrap">
@@ -579,7 +579,7 @@ function setEnglishVocabFilter(filter) {
     if (btn) {
       const active = f === filter;
       btn.className = active
-        ? 'apple-seg-btn is-active px-3 py-1 rounded-lg text-xs font-semibold bg-[#FFF9F6] text-[#352116] shadow-2xs cursor-pointer'
+        ? 'apple-seg-btn is-active px-3 py-1 rounded-lg text-xs font-semibold bg-[#FFF9F6] dark:bg-[#1B1E1C] text-[#352116] dark:text-[#F4F5F3] shadow-2xs cursor-pointer'
         : 'apple-seg-btn px-3 py-1 rounded-lg text-xs font-medium text-[#6F7C6B] hover:text-[#352116] cursor-pointer';
     }
   });
@@ -614,7 +614,7 @@ function renderEnglishVocabulary() {
   });
 
   if (!items.length) {
-    grid.innerHTML = '<div class="col-span-full bg-[#FFF9F6] rounded-2xl border border-[#BABDB2] p-8 text-center text-xs text-[#6F7C6B]">No vocabulary items match the filter.</div>';
+    grid.innerHTML = '<div class="col-span-full bg-[#FFF9F6] dark:bg-[#1B1E1C] rounded-2xl border border-[#BABDB2] dark:border-white/10 p-8 text-center text-xs text-[#6F7C6B]">No vocabulary items match the filter.</div>';
     return;
   }
 
@@ -622,7 +622,7 @@ function renderEnglishVocabulary() {
     const st = statusMap[v.status] || statusMap.new;
     const nextStatus = v.status === 'new' ? 'practicing' : (v.status === 'practicing' ? 'mastered' : 'new');
     return `
-      <div class="bg-[#FFF9F6] rounded-2xl border border-[#BABDB2] p-4 shadow-2xs flex flex-col justify-between gap-3">
+      <div class="bg-[#FFF9F6] dark:bg-[#1B1E1C] rounded-2xl border border-[#BABDB2] dark:border-white/10 p-4 shadow-2xs flex flex-col justify-between gap-3">
         <div class="space-y-2">
           <div class="flex items-start justify-between gap-2">
             <div class="min-w-0">
@@ -673,7 +673,7 @@ function setEnglishFlashcardFilter(filter) {
     if (btn) {
       const active = f === filter;
       btn.className = active
-        ? 'apple-seg-btn is-active px-3 py-1 rounded-lg text-xs font-semibold bg-[#FFF9F6] text-[#352116] shadow-2xs cursor-pointer'
+        ? 'apple-seg-btn is-active px-3 py-1 rounded-lg text-xs font-semibold bg-[#FFF9F6] dark:bg-[#1B1E1C] text-[#352116] dark:text-[#F4F5F3] shadow-2xs cursor-pointer'
         : 'apple-seg-btn px-3 py-1 rounded-lg text-xs font-medium text-[#6F7C6B] hover:text-[#352116] cursor-pointer';
     }
   });
@@ -747,7 +747,7 @@ function renderEnglishFlashcards() {
   if (!engState.fcOrder.length) {
     if (counter) counter.textContent = '0 / 0';
     if (actions) actions.classList.add('hidden');
-    container.innerHTML = '<div class="bg-[#FFF9F6] rounded-2xl border border-[#BABDB2] p-10 text-center text-xs text-[#6F7C6B]">No flashcards left to review in this filter!</div>';
+    container.innerHTML = '<div class="bg-[#FFF9F6] dark:bg-[#1B1E1C] rounded-2xl border border-[#BABDB2] dark:border-white/10 p-10 text-center text-xs text-[#6F7C6B]">No flashcards left to review in this filter!</div>';
     return;
   }
 
@@ -765,7 +765,7 @@ function renderEnglishFlashcards() {
 
   if (!engState.fcFlipped) {
     container.innerHTML = `
-      <div onclick="flipEnglishFlashcard()" class="bg-[#FFF9F6] rounded-3xl border-2 border-[#BABDB2] p-8 sm:p-12 shadow-sm text-center cursor-pointer hover:border-[#3E5247] transition space-y-4 min-h-[240px] flex flex-col items-center justify-center">
+      <div onclick="flipEnglishFlashcard()" class="bg-[#FFF9F6] dark:bg-[#1B1E1C] rounded-3xl border-2 border-[#BABDB2] dark:border-white/10 p-8 sm:p-12 shadow-sm text-center cursor-pointer hover:border-[#3E5247] transition space-y-4 min-h-[240px] flex flex-col items-center justify-center">
         <span class="text-[11px] uppercase tracking-wider font-bold text-[#6F7C6B]">Tap to flip</span>
         <h3 class="text-2xl sm:text-3xl font-extrabold text-[#352116]">${_engEsc(card.word)}</h3>
         ${card.phonetic ? `<p class="text-sm font-mono text-[#6F7C6B]">${_engEsc(card.phonetic)}</p>` : ''}
@@ -781,7 +781,7 @@ function renderEnglishFlashcards() {
         <span class="text-[11px] uppercase tracking-wider font-bold text-[#3E5247]">${_engEsc(card.word)}</span>
         <p class="text-lg font-extrabold text-[#352116] max-w-lg">${_engEsc(card.meaning)}</p>
         ${card.example ? `<p class="text-xs italic text-[#6F7C6B] max-w-lg">“${_engEsc(card.example)}”</p>` : ''}
-        ${card.context ? `<p class="text-xs text-[#D05D0A] bg-[#FFF9F6] px-3 py-1.5 rounded-xl border border-[#E7A366]/60 max-w-lg">${_engEsc(card.context)}</p>` : ''}
+        ${card.context ? `<p class="text-xs text-[#D05D0A] bg-[#FFF9F6] dark:bg-[#1B1E1C] px-3 py-1.5 rounded-xl border border-[#E7A366]/60 max-w-lg">${_engEsc(card.context)}</p>` : ''}
       </div>
     `;
   }
@@ -1104,13 +1104,13 @@ function setEnglishPracticeMode(mode) {
   if (btnFree) {
     const active = engState.practiceMode === 'free';
     btnFree.className = active
-      ? 'apple-seg-btn is-active inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg text-xs font-semibold bg-[#FFF9F6] text-[#352116] shadow-2xs cursor-pointer'
+      ? 'apple-seg-btn is-active inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg text-xs font-semibold bg-[#FFF9F6] dark:bg-[#1B1E1C] text-[#352116] dark:text-[#F4F5F3] shadow-2xs cursor-pointer'
       : 'apple-seg-btn inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg text-xs font-medium text-[#6F7C6B] hover:text-[#352116] cursor-pointer';
   }
   if (btnRead) {
     const active = engState.practiceMode === 'read';
     btnRead.className = active
-      ? 'apple-seg-btn is-active inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg text-xs font-semibold bg-[#FFF9F6] text-[#352116] shadow-2xs cursor-pointer'
+      ? 'apple-seg-btn is-active inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg text-xs font-semibold bg-[#FFF9F6] dark:bg-[#1B1E1C] text-[#352116] dark:text-[#F4F5F3] shadow-2xs cursor-pointer'
       : 'apple-seg-btn inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg text-xs font-medium text-[#6F7C6B] hover:text-[#352116] cursor-pointer';
   }
   if (box) {
@@ -1291,7 +1291,7 @@ function renderEnglishAssessment(r) {
   const improvementsText = (r.improvements || '').trim() || corrections.slice(0, 3).map((c, idx) => `${idx + 1}) Say '${c.fixed}' instead of '${c.original}'.`).join(' ');
 
   box.innerHTML = `
-    <div class="bg-[#FFF9F6] rounded-3xl border border-[#BABDB2] p-4 sm:p-5 shadow-xs space-y-3.5">
+    <div class="bg-[#FFF9F6] dark:bg-[#1B1E1C] rounded-3xl border border-[#BABDB2] dark:border-white/10 p-4 sm:p-5 shadow-xs space-y-3.5">
       <div class="flex flex-wrap items-center justify-between gap-2.5 border-b border-[#BABDB2]/60 pb-3">
         <div class="flex items-center gap-2 flex-wrap">
           <span class="px-3 py-1 rounded-xl bg-[#3E5247] text-[#FFF9F6] text-xs font-bold tabular-nums">Avg ${Number(sc.average || 0).toFixed(1)} / 10</span>
@@ -1339,7 +1339,7 @@ function renderEnglishAssessment(r) {
             <span class="font-semibold uppercase tracking-wider text-[#3E5247] mr-1.5">Follow-up:</span>
             <span class="font-medium">${_engEsc(r.follow_up_question)}</span>
           </div>
-          <button type="button" onclick="replyToFollowUpQuestion()" class="inline-flex items-center gap-1.5 px-3.5 py-1.5 rounded-xl bg-[#FFF9F6] hover:bg-white border border-[#BABDB2]/70 text-[#352116] text-xs font-semibold shrink-0 cursor-pointer"><i data-lucide="mic" class="w-3.5 h-3.5 text-[#3E5247]"></i><span>Reply</span></button>
+          <button type="button" onclick="replyToFollowUpQuestion()" class="inline-flex items-center gap-1.5 px-3.5 py-1.5 rounded-xl bg-[#FFF9F6] dark:bg-[#1B1E1C] hover:bg-white border border-[#BABDB2]/70 text-[#352116] dark:text-[#F4F5F3] text-xs font-semibold shrink-0 cursor-pointer"><i data-lucide="mic" class="w-3.5 h-3.5 text-[#3E5247]"></i><span>Reply</span></button>
         </div>
       ` : ''}
 
@@ -1360,12 +1360,12 @@ function renderEnglishAssessment(r) {
                 <div class="text-[11px] font-extrabold uppercase tracking-wider text-[#D05D0A]">Unclear Words</div>
                 <div class="flex items-center gap-1.5">
                   <button type="button" onclick="saveAllUnclearWordsToFlashcards()" class="px-2.5 py-1 rounded-lg bg-[#3E5247] hover:bg-[#2F4037] text-[#FFF9F6] text-[11px] font-bold cursor-pointer">+ Save All to Flashcards</button>
-                  <button type="button" onclick="switchEnglishSubTab('flashcards')" class="inline-flex items-center gap-1 px-2.5 py-1 rounded-lg bg-[#FFF9F6] border border-[#BABDB2] hover:bg-[#F2E4DC] text-[#352116] text-[11px] font-semibold cursor-pointer"><i data-lucide="layers" class="w-3 h-3"></i><span>Practice Flashcards</span></button>
+                  <button type="button" onclick="switchEnglishSubTab('flashcards')" class="inline-flex items-center gap-1 px-2.5 py-1 rounded-lg bg-[#FFF9F6] dark:bg-[#1B1E1C] border border-[#BABDB2] dark:border-white/10 hover:bg-[#F2E4DC] text-[#352116] dark:text-[#F4F5F3] text-[11px] font-semibold cursor-pointer"><i data-lucide="layers" class="w-3 h-3"></i><span>Practice Flashcards</span></button>
                 </div>
               </div>
               <div class="grid grid-cols-1 md:grid-cols-3 gap-2">
                 ${unclear.map((u, idx) => `
-                  <div class="bg-[#FFF9F6] rounded-xl p-2.5 border border-[#E7A366]/70 flex items-start justify-between gap-2 text-xs">
+                  <div class="bg-[#FFF9F6] dark:bg-[#1B1E1C] rounded-xl p-2.5 border border-[#E7A366]/70 flex items-start justify-between gap-2 text-xs">
                     <div>
                       <strong class="text-[#352116]">${_engEsc(u.word)}</strong>
                       ${u.ipa ? `<span class="text-[11px] font-mono text-[#6F7C6B] ml-1">${_engEsc(u.ipa)}</span>` : ''}
@@ -1390,7 +1390,7 @@ function renderEnglishAssessment(r) {
               <div class="text-[11px] font-extrabold uppercase tracking-wider text-[#352116]">Sentence Corrections</div>
               <div class="space-y-1.5">
                 ${corrections.map(c => `
-                  <div class="bg-[#FFF9F6] rounded-xl p-2.5 border border-[#BABDB2]/70 text-xs">
+                  <div class="bg-[#FFF9F6] dark:bg-[#1B1E1C] rounded-xl p-2.5 border border-[#BABDB2]/70 text-xs">
                     <div class="flex flex-wrap items-center gap-1.5">
                       <span class="line-through text-[#D05D0A]">${_engEsc(c.original)}</span>
                       <span class="text-[#6F7C6B]">→</span>
@@ -1412,7 +1412,7 @@ function renderEnglishAssessment(r) {
                 </div>
                 <p class="text-[#352116] leading-relaxed">${_engEsc(nat.casual || '')}</p>
               </div>
-              <div class="bg-[#FFF9F6] rounded-xl p-2.5 border border-[#BABDB2] text-xs space-y-1">
+              <div class="bg-[#FFF9F6] dark:bg-[#1B1E1C] rounded-xl p-2.5 border border-[#BABDB2] dark:border-white/10 text-xs space-y-1">
                 <div class="flex items-center justify-between">
                   <span class="text-[11px] font-extrabold uppercase tracking-wider text-[#352116]">Native Vibe • Polite</span>
                   <button type="button" data-speak-text="${_engEsc(nat.polite || '')}" onclick="speakEnglishFromEl(this)" class="inline-flex items-center gap-1 text-[11px] font-semibold text-[#3E5247] cursor-pointer"><i data-lucide="volume-2" class="w-3 h-3"></i><span>Listen</span></button>
@@ -1594,7 +1594,7 @@ async function _loadSm2IntoFlashcards() {
   if (!host) {
     host = document.createElement('div');
     host.id = 'engSm2ReviewCard';
-    host.className = 'bg-[#FFF9F6] rounded-2xl border border-[#BABDB2] p-5 space-y-3 shadow-2xs';
+    host.className = 'bg-[#FFF9F6] dark:bg-[#1B1E1C] rounded-2xl border border-[#BABDB2] dark:border-white/10 p-5 space-y-3 shadow-2xs';
     fcContainer.insertAdjacentElement('afterend', host);
   }
   fcContainer.classList.add('hidden');
