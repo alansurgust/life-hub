@@ -446,13 +446,18 @@ async def call_openrouter_stream_async(
     temperature: float = 0.4,
     max_tokens: int = 2048,
     json_mode: bool = True,
+    bypass_budget: bool = False,
 ):
     """Async generator streaming OpenRouter SSE chunks: yields {'type':'delta','text':...} then {'type':'final','text':...,'model':...}."""
     key = (api_key or get_setting("OPENROUTER_API_KEY", "openrouter_api_key") or "").strip()
     if not key:
         raise RuntimeError("Thiếu OPENROUTER_API_KEY.")
+    if not bypass_budget:
+        exceeded, used_tok, budget_tok = await asyncio.to_thread(check_daily_token_budget)
+        if exceeded:
+            raise RuntimeError(f"Đã chạm ngưỡng token AI trong ngày ({used_tok:,}/{budget_tok:,} tokens).")
 
-    candidates = _resolve_candidate_models(model)
+    candidates = _order_candidates_by_health(_resolve_candidate_models(model))
     client = _get_async_client()
     last_err = ""
 
@@ -491,6 +496,8 @@ async def call_openrouter_stream_async(
                     if res.status_code in (401, 402, 403):
                         await asyncio.to_thread(_log_ai_usage_safe, feature, target_model, latency_ms=int((time.monotonic() - t0) * 1000), success=False, error_text=last_err, fallback_used=(idx > 0))
                         raise RuntimeError(last_err)
+                    if res.status_code >= 500:
+                        _mark_model_unhealthy(target_model)
                     if res.status_code == 429 and idx < len(candidates) - 1:
                         retry_after = float(res.headers.get("Retry-After") or 1.0)
                         await asyncio.sleep(min(max(retry_after, 0.4), 2.5))
@@ -541,11 +548,14 @@ async def call_openrouter_stream_async(
                 success=True,
                 fallback_used=(idx > 0),
             )
+            _mark_model_healthy(target_model)
             yield {"type": "final", "text": full_text, "model": target_model}
             return
         except RuntimeError:
             raise
         except Exception as e:
+            if isinstance(e, (httpx.TimeoutException, httpx.RequestError)):
+                _mark_model_unhealthy(target_model)
             if chunks:
                 partial_txt = "".join(chunks)
                 await asyncio.to_thread(

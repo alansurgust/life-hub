@@ -61,7 +61,9 @@ if (typeof window !== 'undefined' && typeof window.fetch === 'function' && !wind
     const res = await _origFetch(input, init);
     try {
       if (res && res.status === 401) {
-        const rawUrl = typeof input === 'string' ? input : (input && input.url ? input.url : '');
+        const rawUrl = typeof input === 'string'
+          ? input
+          : (input instanceof URL ? input.href : (input && input.url ? input.url : ''));
         const parsed = new URL(rawUrl, window.location.origin);
         if (parsed.origin === window.location.origin && parsed.pathname.startsWith('/api/') && !parsed.pathname.startsWith('/api/auth/')) {
           _handleApi401();

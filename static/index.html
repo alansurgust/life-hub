@@ -50,8 +50,8 @@
     }
   </script>
   <script src="/static/vendor/lucide.min.js"></script>
-  <link rel="preload" as="style" href="/static/css/style.css?v=3.7.0">
-  <link rel="stylesheet" href="/static/css/style.css?v=3.7.0">
+  <link rel="preload" as="style" href="/static/css/style.css?v=3.7.1">
+  <link rel="stylesheet" href="/static/css/style.css?v=3.7.1">
   <style>
     /* Video-Matched Dark Mode base & Zero-Flash PIN Prelock */
     html.warm-dark body { background-color: #0F1110 !important; color: #F4F5F3 !important; }
@@ -76,10 +76,16 @@
   <script>
     (function () {
       var savedTheme = localStorage.getItem('lh_theme');
-      if (savedTheme === 'warm-dark' || savedTheme === 'dark') {
+      var prefersDark = window.matchMedia && window.matchMedia('(prefers-color-scheme: dark)').matches;
+      var isDark = (savedTheme === 'warm-dark' || savedTheme === 'dark') || (savedTheme !== 'light' && prefersDark);
+      if (isDark) {
         document.documentElement.classList.add('warm-dark', 'dark');
+        document.documentElement.setAttribute('data-theme', 'dark');
         var metaTheme = document.querySelector('meta[name="theme-color"]');
         if (metaTheme) metaTheme.setAttribute('content', '#0F1110');
+      } else {
+        document.documentElement.classList.add('light');
+        document.documentElement.setAttribute('data-theme', 'light');
       }
       if (localStorage.getItem('lh_pin_enabled') === '1') {
         document.documentElement.classList.add('pin-prelocked');
@@ -2985,22 +2991,22 @@
   <div id="toastContainer" role="status" aria-live="polite" class="fixed top-4 left-1/2 -translate-x-1/2 z-[1200] flex flex-col items-center gap-2 pointer-events-none w-[calc(100vw-2rem)] max-w-sm"></div>
 
   <!-- Application Logic -->
-  <script src="/static/js/offline_sync.js?v=3.7.0"></script>
-  <script src="/static/js/context_meter.js?v=3.7.0"></script>
-  <script src="/static/js/bencho_otp.js?v=3.7.0"></script>
-  <script src="/static/js/app.js?v=3.7.0"></script>
-  <script src="/static/js/shadcn_ui.js?v=3.7.0"></script>
-  <script src="/static/js/life_hub.js?v=3.7.0"></script>
-  <script src="/static/js/realtime_sync.js?v=3.7.0"></script>
-  <script src="/static/js/calendar_budgets.js?v=3.7.0"></script>
-  <script src="/static/js/hust_academic.js?v=3.7.0"></script>
-  <script src="/static/js/location_tracker.js?v=3.7.0"></script>
-  <script src="/static/js/exam_countdown.js?v=3.7.0"></script>
-  <script src="/static/js/health_sync.js?v=3.7.0"></script>
-  <script src="/static/js/english_tracker.js?v=3.7.0"></script>
-  <script src="/static/js/system_health.js?v=3.7.0"></script>
-  <script src="/static/js/overview_bootstrap.js?v=3.7.0"></script>
-  <script src="/static/js/ai_chat_drawer.js?v=3.7.0"></script>
+  <script src="/static/js/offline_sync.js?v=3.7.1"></script>
+  <script src="/static/js/context_meter.js?v=3.7.1"></script>
+  <script src="/static/js/bencho_otp.js?v=3.7.1"></script>
+  <script src="/static/js/app.js?v=3.7.1"></script>
+  <script src="/static/js/shadcn_ui.js?v=3.7.1"></script>
+  <script src="/static/js/life_hub.js?v=3.7.1"></script>
+  <script src="/static/js/realtime_sync.js?v=3.7.1"></script>
+  <script src="/static/js/calendar_budgets.js?v=3.7.1"></script>
+  <script src="/static/js/hust_academic.js?v=3.7.1"></script>
+  <script src="/static/js/location_tracker.js?v=3.7.1"></script>
+  <script src="/static/js/exam_countdown.js?v=3.7.1"></script>
+  <script src="/static/js/health_sync.js?v=3.7.1"></script>
+  <script src="/static/js/english_tracker.js?v=3.7.1"></script>
+  <script src="/static/js/system_health.js?v=3.7.1"></script>
+  <script src="/static/js/overview_bootstrap.js?v=3.7.1"></script>
+  <script src="/static/js/ai_chat_drawer.js?v=3.7.1"></script>
   <script>
     if ('serviceWorker' in navigator) {
       window.addEventListener('load', () => {

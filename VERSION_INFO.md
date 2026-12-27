@@ -1,3 +1,9 @@
+## v3.7.1 (Post-Release Verification Hotfixes — 2026-12-27)
+- **AI Streaming Budget & Circuit-Breaker Parity (`app/ai/llm_client.py`):** Aligned streaming LLM calls with the same token-budget and circuit-breaker checks used by non-streaming calls.
+- **Dark-OS Light Mode & Frontend JS Guards (`static/index.html`, `static/js/calendar_budgets.js`, `static/js/app.js`, `static/js/offline_sync.js`):**
+  - Fixed Light Mode theme persistence on Dark-OS devices by explicitly setting `.light` / `data-theme="light"` so the `@media (prefers-color-scheme: dark)` CSS fallback never overrides a user's chosen Light Mode.
+  - Added `_calCssEsc` for safe CSS selector escaping in calendar interactions, handled `URL` objects cleanly in the global `fetch` `401` interceptor, and prevented duplicate `checkPinAuth` triggers in `offline_sync.js`.
+
 ## v3.7.0 (Comprehensive 100-Point Full-Stack System Audit Remediation — 2026-12-27)
 - **Domain 1 — Core Backend, DB/Turso, Sync, Maintenance & Security (`#1`–`#20`):**
   - Synced `CURRENT_SCHEMA_VERSION` with `MIGRATIONS[-1][0]` (`2026-12-26-v12`) so composite `(ref_no, type, amount)` index migration always applies on existing DBs; updated `import_sync_data()` to key `tx_by_ref` by composite `(ref_no, type, amount)`, preserve `todo_subtasks`, `receipt_url`, and `english_vocab.sm2_*`, and respect `updated_at` LWW on HUST/rules tables.

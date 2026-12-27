@@ -138,7 +138,7 @@
     const method = String((options && options.method) || 'GET').toUpperCase();
     try {
       const res = await fetch(url, options);
-      if (res && res.status === 401 && typeof window.checkPinAuth === 'function') {
+      if (res && res.status === 401 && !window.__lhFetch401Wrapped && typeof window.checkPinAuth === 'function') {
         window.checkPinAuth();
       }
       return res;

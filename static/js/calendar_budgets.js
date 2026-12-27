@@ -507,16 +507,23 @@ function _renderXCalSearchResults() {
   box.classList.remove('hidden');
 }
 
+function _calCssEsc(val) {
+  const s = String(val ?? '');
+  if (typeof CSS !== 'undefined' && typeof CSS.escape === 'function') return CSS.escape(s);
+  return s.replace(/["\\]/g, '\\$&');
+}
+
 function jumpToSearchResult(evId, dateIso, mouseEvent) {
   if (mouseEvent && typeof mouseEvent.stopPropagation === 'function') mouseEvent.stopPropagation();
   document.getElementById('xcalSearchResults')?.classList.add('hidden');
+  const safeSel = `[data-xcal-ev-id="${_calCssEsc(evId)}"]`;
   if (dateIso) {
     calState.selectedDate = dateIso;
     calState.highlightedDate = dateIso;
     const targetMonth = dateIso.slice(0, 7);
     if (targetMonth !== calState.month) {
       loadCalendarMonth(targetMonth).then(() => {
-        const el = document.querySelector(`[data-xcal-ev-id="${evId}"]`) || document.getElementById('xcalTodayCookieBtn');
+        const el = document.querySelector(safeSel) || document.getElementById('xcalTodayCookieBtn');
         openCalEventPopover(evId, el);
       });
       return;
@@ -524,7 +531,7 @@ function jumpToSearchResult(evId, dateIso, mouseEvent) {
     renderUnifiedCalendar();
     setTimeout(() => { calState.highlightedDate = null; }, 1400);
   }
-  const el = document.querySelector(`[data-xcal-ev-id="${evId}"]`) || document.getElementById('xcalTodayCookieBtn');
+  const el = document.querySelector(safeSel) || document.getElementById('xcalTodayCookieBtn');
   openCalEventPopover(evId, el);
 }
 
@@ -1970,6 +1977,8 @@ function _applyThemeMode(mode) {
   const isDark = _resolveEffectiveDark(mode);
   document.documentElement.classList.toggle('warm-dark', isDark);
   document.documentElement.classList.toggle('dark', isDark);
+  document.documentElement.classList.toggle('light', !isDark);
+  document.documentElement.setAttribute('data-theme', isDark ? 'dark' : 'light');
   try {
     localStorage.setItem('lh_theme', mode === 'dark' ? 'warm-dark' : mode);
   } catch (_) {}
