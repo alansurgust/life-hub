@@ -77,15 +77,9 @@ async function autoCloudSync(silent = true, isBackgroundPoll = false) {
       lastAutoSyncTime = Date.now();
       if (data && data.status === 'skipped') {
         updateSyncStatusUI('synced');
-        if (badge && data.reason) {
-          badge.textContent = 'Local';
-        }
         return;
       }
       updateSyncStatusUI('synced');
-      if (badge && data.last_synced) {
-        badge.textContent = `Synced: ${data.last_synced}`;
-      }
       if (!silent && !isBackgroundPoll) {
         showToast(data.message || '2-way sync complete!', 'success');
       }
@@ -103,7 +97,6 @@ async function autoCloudSync(silent = true, isBackgroundPoll = false) {
     console.warn('Auto sync skipped/failed:', err);
   } finally {
     isSyncing = false;
-    if (icon && !silent) icon.classList.remove('animate-spin');
   }
 }
 
@@ -125,12 +118,16 @@ function _scheduleWsReconnect() {
 function _ensureWsVisibilityListener() {
   if (_wsVisibilityBound || typeof document === 'undefined') return;
   _wsVisibilityBound = true;
-  document.addEventListener('visibilitychange', () => {
+  const reconnectIfNeeded = () => {
     if (!document.hidden && (!realtimeWs || realtimeWs.readyState === WebSocket.CLOSED)) {
       wsReconnectDelay = 1500;
       initRealtimeSync();
     }
-  });
+  };
+  document.addEventListener('visibilitychange', reconnectIfNeeded);
+  if (typeof window !== 'undefined') {
+    window.addEventListener('online', reconnectIfNeeded);
+  }
 }
 
 function _shouldReloadForSyncMsg(msg) {

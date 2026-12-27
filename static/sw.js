@@ -1,32 +1,44 @@
-const SW_VERSION = 'lifehub-v3.6.0';
+const SW_VERSION = 'lifehub-v3.7.0';
 const VENDOR_CACHE = `lifehub-vendor-${SW_VERSION}`;
 const SHELL_CACHE = `lifehub-shell-${SW_VERSION}`;
 const VENDOR_PREFIX = '/static/vendor/';
+const VENDOR_ASSETS = [
+  '/static/vendor/tailwind.min.js',
+  '/static/vendor/chart.min.js',
+  '/static/vendor/lucide.min.js',
+];
 const SHELL_ASSETS = [
   '/',
   '/static/manifest.json',
-  '/static/css/style.css?v=3.6.0',
-  '/static/js/offline_sync.js?v=3.6.0',
-  '/static/js/context_meter.js?v=3.6.0',
-  '/static/js/bencho_otp.js?v=3.6.0',
-  '/static/js/app.js?v=3.6.0',
-  '/static/js/shadcn_ui.js?v=3.6.0',
-  '/static/js/life_hub.js?v=3.6.0',
-  '/static/js/realtime_sync.js?v=3.6.0',
-  '/static/js/calendar_budgets.js?v=3.6.0',
-  '/static/js/hust_academic.js?v=3.6.0',
-  '/static/js/location_tracker.js?v=3.6.0',
-  '/static/js/exam_countdown.js?v=3.6.0',
-  '/static/js/health_sync.js?v=3.6.0',
-  '/static/js/english_tracker.js?v=3.6.0',
-  '/static/js/system_health.js?v=3.6.0',
-  '/static/js/overview_bootstrap.js?v=3.6.0',
-  '/static/js/ai_chat_drawer.js?v=3.6.0',
+  '/static/css/style.css?v=3.7.0',
+  '/static/js/offline_sync.js?v=3.7.0',
+  '/static/js/context_meter.js?v=3.7.0',
+  '/static/js/bencho_otp.js?v=3.7.0',
+  '/static/js/app.js?v=3.7.0',
+  '/static/js/shadcn_ui.js?v=3.7.0',
+  '/static/js/life_hub.js?v=3.7.0',
+  '/static/js/realtime_sync.js?v=3.7.0',
+  '/static/js/calendar_budgets.js?v=3.7.0',
+  '/static/js/hust_academic.js?v=3.7.0',
+  '/static/js/location_tracker.js?v=3.7.0',
+  '/static/js/exam_countdown.js?v=3.7.0',
+  '/static/js/health_sync.js?v=3.7.0',
+  '/static/js/english_tracker.js?v=3.7.0',
+  '/static/js/system_health.js?v=3.7.0',
+  '/static/js/overview_bootstrap.js?v=3.7.0',
+  '/static/js/ai_chat_drawer.js?v=3.7.0',
 ];
 
 self.addEventListener('install', (event) => {
+  const precacheList = (cacheName, urls) =>
+    caches.open(cacheName).then((cache) =>
+      Promise.allSettled(urls.map((u) => cache.add(u).catch(() => {})))
+    );
   event.waitUntil(
-    caches.open(SHELL_CACHE).then((cache) => cache.addAll(SHELL_ASSETS).catch(() => {}))
+    Promise.all([
+      precacheList(SHELL_CACHE, SHELL_ASSETS),
+      precacheList(VENDOR_CACHE, VENDOR_ASSETS),
+    ])
   );
 });
 
@@ -101,7 +113,11 @@ self.addEventListener('fetch', (event) => {
               return response;
             })
             .catch(() => cached);
-          return cached || networkFetch;
+          if (cached) {
+            event.waitUntil(networkFetch);
+            return cached;
+          }
+          return networkFetch;
         })
       )
     );

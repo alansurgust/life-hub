@@ -56,14 +56,24 @@ async def check_and_send_calendar_reminders() -> int:
             c = conn.cursor()
             local_evs: List[Dict[str, Any]] = []
             try:
-                cal_rows = c.execute(
-                    """
-                    SELECT id, date, start_time, end_time, title, location, all_day
-                    FROM calendar_events
-                    WHERE date IN (?, ?)
-                    """,
-                    (today_iso, tomorrow_iso),
-                ).fetchall()
+                try:
+                    cal_rows = c.execute(
+                        """
+                        SELECT id, google_event_id, date, start_time, end_time, title, location, all_day
+                        FROM calendar_events
+                        WHERE date IN (?, ?)
+                        """,
+                        (today_iso, tomorrow_iso),
+                    ).fetchall()
+                except Exception:
+                    cal_rows = c.execute(
+                        """
+                        SELECT id, '' AS google_event_id, date, start_time, end_time, title, location, all_day
+                        FROM calendar_events
+                        WHERE date IN (?, ?)
+                        """,
+                        (today_iso, tomorrow_iso),
+                    ).fetchall()
                 for r in cal_rows:
                     if int(r["all_day"] or 0):
                         continue
@@ -72,8 +82,9 @@ async def check_and_send_calendar_reminders() -> int:
                         continue
                     d_str = str(r["date"] or "").strip()[:10]
                     et = str(r["end_time"] or "").strip()
+                    gid = str(r["google_event_id"] or "").strip()
                     local_evs.append({
-                        "id": f"cal:{r['id']}",
+                        "id": gid or f"cal:{r['id']}",
                         "title": str(r["title"] or "Sự kiện").strip(),
                         "start": f"{d_str} {st[:5]}" if "T" not in st else st,
                         "end": f"{d_str} {et[:5]}" if et and "T" not in et else et,
@@ -172,13 +183,16 @@ async def check_and_send_calendar_reminders() -> int:
             if await send_telegram_message(cid, msg_text):
                 delivered = True
         if delivered:
+            title_key = f"{title.lower()}||{norm_start}"
             notified_set.add(ev_key)
-            notified_set.add(f"{title.lower()}||{norm_start}")
+            notified_set.add(title_key)
             notified_list.append(ev_key)
+            if title_key != ev_key:
+                notified_list.append(title_key)
             sent_count += 1
 
     if sent_count > 0:
-        trimmed = notified_list[-100:]
+        trimmed = notified_list[-200:]
 
         def _save_cal_notified() -> None:
             conn = get_db_connection()
@@ -476,13 +490,17 @@ def build_evening_summary() -> str:
             "SELECT COALESCE(SUM(amount), 0) FROM transactions WHERE date = ? AND type = 'income' AND category != 'Refund / Excluded'",
             (today_iso,),
         ).fetchone()
+        ref_row = c.execute(
+            "SELECT COALESCE(SUM(amount), 0) FROM transactions WHERE date = ? AND type = 'income' AND category = 'Refund / Excluded'",
+            (today_iso,),
+        ).fetchone()
         exp_row = c.execute(
             "SELECT COALESCE(SUM(amount), 0) FROM transactions WHERE date = ? AND type = 'expense'",
             (today_iso,),
         ).fetchone()
         cnt_row = c.execute("SELECT COUNT(*) FROM transactions WHERE date = ?", (today_iso,)).fetchone()
         inc_today = float(inc_row[0] or 0)
-        exp_today = float(exp_row[0] or 0)
+        exp_today = max(0.0, float(exp_row[0] or 0) - float(ref_row[0] or 0))
         tx_cnt = int(cnt_row[0] or 0)
 
         habits = c.execute("SELECT id, name FROM habits").fetchall()
@@ -1208,6 +1226,9 @@ async def check_and_send_debt_reminders() -> int:
     return sent
 
 
+_REMINDER_FAIL_COUNTS: Dict[int, int] = {}
+
+
 async def check_and_send_quick_reminders() -> int:
     """Send due chat-created quick reminders from telegram_reminders."""
     token = _get_bot_token()
@@ -1219,7 +1240,7 @@ async def check_and_send_quick_reminders() -> int:
         conn = get_db_connection()
         try:
             rows = conn.execute(
-                "SELECT id, chat_id, content, remind_time_str FROM telegram_reminders WHERE status = 'pending' AND remind_at_tst <= ? ORDER BY remind_at_tst ASC LIMIT 20",
+                "SELECT id, chat_id, content, remind_time_str, remind_at_tst FROM telegram_reminders WHERE status = 'pending' AND remind_at_tst <= ? ORDER BY remind_at_tst ASC LIMIT 20",
                 (now_tst,),
             ).fetchall()
             return [dict(r) for r in rows]
@@ -1236,14 +1257,24 @@ async def check_and_send_quick_reminders() -> int:
     sent_ids: List[int] = []
     failed_ids: List[int] = []
     for r in rows:
+        rid = int(r["id"])
         raw_cid = str(r["chat_id"] or "").strip()
         target_cid = raw_cid if raw_cid.lstrip("-").isdigit() else (str(allowed[0]) if allowed else "")
         if not target_cid:
-            failed_ids.append(int(r["id"]))
+            failed_ids.append(rid)
+            _REMINDER_FAIL_COUNTS.pop(rid, None)
             continue
         msg = f"⏰ Nhắc nhở ({r['remind_time_str'] or 'đến giờ'}):\n• {r['content']}"
-        if await send_logged_telegram_message(target_cid, msg, f"[Nhắc nhở #{r['id']}]"):
-            sent_ids.append(int(r["id"]))
+        if await send_logged_telegram_message(target_cid, msg, f"[Nhắc nhở #{rid}]"):
+            sent_ids.append(rid)
+            _REMINDER_FAIL_COUNTS.pop(rid, None)
+        else:
+            fails = _REMINDER_FAIL_COUNTS.get(rid, 0) + 1
+            _REMINDER_FAIL_COUNTS[rid] = fails
+            overdue_sec = now_tst - int(r.get("remind_at_tst") or now_tst)
+            if fails >= 3 or overdue_sec > 7200:
+                failed_ids.append(rid)
+                _REMINDER_FAIL_COUNTS.pop(rid, None)
 
     if sent_ids or failed_ids:
         def _mark_reminders() -> None:

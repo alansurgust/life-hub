@@ -14,7 +14,7 @@ from typing import Any, Dict, List, Optional, Tuple
 logger = logging.getLogger("life_hub.database")
 
 
-CURRENT_SCHEMA_VERSION = "2026-12-20-v11"
+CURRENT_SCHEMA_VERSION = "2026-12-26-v12"
 
 
 def compress_json_blob(obj: Any) -> str:
@@ -330,6 +330,9 @@ def get_db_connection():
     conn.row_factory = sqlite3.Row
     conn.execute("PRAGMA busy_timeout = 30000")
     conn.execute("PRAGMA foreign_keys = ON")
+    conn.execute("PRAGMA synchronous = NORMAL")
+    conn.execute("PRAGMA temp_store = MEMORY")
+    conn.execute("PRAGMA cache_size = -8000")
     return conn
 
 def _migrate_transfer_type(conn):
@@ -353,11 +356,22 @@ def _migrate_transfer_type(conn):
 
     stmts: List[Tuple[str, Tuple[Any, ...]]] = []
     if needs_tx:
-        # Ensure updated_at column exists before explicit column copy
+        # Ensure optional columns exist before explicit column copy so note/receipt_url are never lost
+        existing_tx_cols = set()
         try:
-            cursor.execute("ALTER TABLE transactions ADD COLUMN updated_at DATETIME")
-        except Exception as _exc:
-            logger.debug("Ignored error in app/database.py: %s", _exc)
+            existing_tx_cols = {str(r[1]) for r in cursor.execute("PRAGMA table_info(transactions)").fetchall()}
+        except Exception:
+            pass
+        for col_name, col_ddl in (
+            ("updated_at", "DATETIME"),
+            ("note", "TEXT DEFAULT ''"),
+            ("receipt_url", "TEXT DEFAULT ''"),
+        ):
+            if col_name not in existing_tx_cols:
+                try:
+                    cursor.execute(f"ALTER TABLE transactions ADD COLUMN {col_name} {col_ddl}")
+                except Exception as _exc:
+                    logger.debug("Ignored error in app/database.py: %s", _exc)
         stmts.extend([
             ("""
             CREATE TABLE transactions_new (
@@ -371,6 +385,8 @@ def _migrate_transfer_type(conn):
                 category TEXT NOT NULL,
                 description TEXT NOT NULL,
                 raw_description TEXT,
+                note TEXT DEFAULT '',
+                receipt_url TEXT DEFAULT '',
                 ref_no TEXT,
                 balance REAL,
                 ai_confidence REAL DEFAULT 0.8,
@@ -382,12 +398,13 @@ def _migrate_transfer_type(conn):
             ("""
             INSERT INTO transactions_new (
                 id, statement_id, date, month, week, type, amount, category,
-                description, raw_description, ref_no, balance, ai_confidence,
+                description, raw_description, note, receipt_url, ref_no, balance, ai_confidence,
                 is_manual_category, created_at, updated_at
             )
             SELECT
                 id, statement_id, date, month, week, type, amount, category,
-                description, raw_description, ref_no, balance, ai_confidence,
+                description, raw_description, COALESCE(note, ''), COALESCE(receipt_url, ''),
+                ref_no, balance, ai_confidence,
                 is_manual_category, created_at, COALESCE(updated_at, created_at, CURRENT_TIMESTAMP)
             FROM transactions
             """, ()),

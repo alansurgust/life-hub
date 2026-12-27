@@ -986,32 +986,38 @@ def delete_location_day(date: str = Query(...)):
 
 
 def compact_old_location_points(conn, retention_days: int = 30, min_dist_m: float = 20.0) -> Dict[str, Any]:
-    """Compact stationary redundant GPS points older than retention_days while preserving trips and stops."""
+    """Compact stationary redundant GPS points older than retention_days while preserving trips and stop dwell durations."""
     cutoff_iso = (_get_vn_today() - datetime.timedelta(days=retention_days)).isoformat()
-    dates = [
-        str(r[0])
-        for r in conn.execute("SELECT DISTINCT date FROM location_points WHERE date < ? ORDER BY date ASC", (cutoff_iso,)).fetchall()
-    ]
+    all_rows = conn.execute(
+        "SELECT id, date, tst, lat, lon, vel, place_name FROM location_points WHERE date < ? ORDER BY date ASC, tst ASC, id ASC",
+        (cutoff_iso,),
+    ).fetchall()
+    pts_by_date: Dict[str, List[Dict[str, Any]]] = {}
+    for r in all_rows:
+        d = str(r["date"])
+        pts_by_date.setdefault(d, []).append(dict(r))
+
     delete_ids: List[int] = []
-    for d in dates:
-        pts = [
-            dict(r)
-            for r in conn.execute(
-                "SELECT id, lat, lon, vel, place_name FROM location_points WHERE date = ? ORDER BY tst ASC, id ASC",
-                (d,),
-            ).fetchall()
-        ]
+    for d, pts in pts_by_date.items():
         if len(pts) <= 2:
             continue
         last_kept = pts[0]
+        cluster_tail: Optional[Dict[str, Any]] = None
         for idx in range(1, len(pts) - 1):
             cur = pts[idx]
             dist = _haversine_m(float(last_kept["lat"]), float(last_kept["lon"]), float(cur["lat"]), float(cur["lon"]))
             place_changed = str(cur.get("place_name") or "") != str(last_kept.get("place_name") or "")
             if dist > min_dist_m or int(cur.get("vel") or 0) > 3 or place_changed:
+                # Preserve the last point of a >=5 min stationary dwell cluster so stop duration is not collapsed
+                if cluster_tail is not None:
+                    dwell_sec = int(cluster_tail.get("tst") or 0) - int(last_kept.get("tst") or 0)
+                    if dwell_sec >= 300 and delete_ids and delete_ids[-1] == int(cluster_tail["id"]):
+                        delete_ids.pop()
                 last_kept = cur
+                cluster_tail = None
             else:
                 delete_ids.append(int(cur["id"]))
+                cluster_tail = cur
 
     if delete_ids:
         chunk_stmts = []
@@ -1025,7 +1031,7 @@ def compact_old_location_points(conn, retention_days: int = 30, min_dist_m: floa
             for sql, params in chunk_stmts:
                 conn.execute(sql, params)
             conn.commit()
-    return {"cutoff_date": cutoff_iso, "compacted_dates": len(dates), "deleted_points": len(delete_ids)}
+    return {"cutoff_date": cutoff_iso, "compacted_dates": len(pts_by_date), "deleted_points": len(delete_ids)}
 
 
 @router.post("/api/location/compact")

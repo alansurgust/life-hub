@@ -84,7 +84,7 @@ def extract_with_col_map(data_rows: List[List[Any]], col_map: Dict[str, int], de
                 amount = abs(out_val)
                 trans_type = "expense"
 
-        if col_in is not None and col_in < len(row) and row[col_in] not in [None, ""]:
+        if amount == 0 and col_in is not None and col_in < len(row) and row[col_in] not in [None, ""]:
             in_val = parse_vietnamese_amount(row[col_in])
             if abs(in_val) > 0:
                 amount = abs(in_val)
@@ -97,7 +97,7 @@ def extract_with_col_map(data_rows: List[List[Any]], col_map: Dict[str, int], de
                 trans_type = "expense"
             elif amt_val > 0:
                 d_lower = str(raw_desc).lower()
-                if any(w in d_lower for w in ['luong', 'lương', 'thu nhap', 'hoan tien', 'lai tien gui', 'nhan tien', '+']):
+                if any(w in d_lower for w in ['luong', 'lương', 'thu nhap', 'hoan tien', 'lai tien gui', 'nhan tien']) or bool(re.search(r'(?:^|\s)\+\s*\d', d_lower)):
                     trans_type = "income"
                 else:
                     trans_type = "expense"
@@ -144,8 +144,8 @@ def extract_with_pattern_scanner(rows: List[List[Any]], default_month: Optional[
             else:
                 amt = parse_vietnamese_amount(cell)
                 cell_str = clean_vietnamese_text(cell)
-                # Financial transaction in VND is usually >= 1,000 VND and not a year like 2026
-                if abs(amt) >= 1000 and amt not in [2023, 2024, 2025, 2026, 2027]:
+                # Financial transaction in VND is usually >= 1,000 VND and not a year like 2020-2029
+                if abs(amt) >= 1000 and not (2020 <= abs(amt) <= 2029 and "," not in cell_str and "." not in cell_str):
                     amounts_found.append((c_idx, amt, cell_str))
                 elif len(cell_str) >= 3 and not cell_str.isdigit():
                     texts_found.append((c_idx, cell_str))
@@ -164,7 +164,7 @@ def extract_with_pattern_scanner(rows: List[List[Any]], default_month: Optional[
                 primary_amt = abs(primary_amt)
             else:
                 desc_lower = desc.lower()
-                if any(w in desc_lower for w in ['luong', 'lương', 'thu nhap', 'hoan tien', 'nhan tien', '+', 'cr']):
+                if any(w in desc_lower for w in ['luong', 'lương', 'thu nhap', 'hoan tien', 'nhan tien']) or bool(re.search(r'(?:^|\s)\+\s*\d|\bcr\b', desc_lower)):
                     trans_type = "income"
 
             candidates.append({

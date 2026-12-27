@@ -47,27 +47,31 @@ def _build_seeded_eval_conn(tmp_dir: str) -> Tuple[sqlite3.Connection, str]:
     today = datetime.datetime.now(vn_tz).date()
     today_iso = today.isoformat()
     month_iso = today.strftime("%Y-%m")
+    iso_year, iso_week, _ = today.isocalendar()
+    week_iso = f"{iso_year}-W{iso_week:02d}"
     yest_iso = (today - datetime.timedelta(days=1)).isoformat()
+    due_soon_1 = (today + datetime.timedelta(days=3)).isoformat()
+    due_soon_2 = (today + datetime.timedelta(days=2)).isoformat()
 
     conn.execute("DELETE FROM transactions")
     conn.execute(
         "INSERT INTO transactions (date, month, week, type, amount, category, description, created_at) "
-        "VALUES (?, ?, '2026-W51', 'expense', 45000, 'Food & Beverage', 'Pho Bo', ?)",
-        (today_iso, month_iso, f"{today_iso} 08:30:00"),
+        "VALUES (?, ?, ?, 'expense', 45000, 'Food & Beverage', 'Pho Bo', ?)",
+        (today_iso, month_iso, week_iso, f"{today_iso} 08:30:00"),
     )
     conn.execute(
         "INSERT INTO transactions (date, month, week, type, amount, category, description, created_at) "
-        "VALUES (?, ?, '2026-W51', 'expense', 55000, 'Food & Beverage', 'Tra sua', ?)",
-        (today_iso, month_iso, f"{today_iso} 16:00:00"),
+        "VALUES (?, ?, ?, 'expense', 55000, 'Food & Beverage', 'Tra sua', ?)",
+        (today_iso, month_iso, week_iso, f"{today_iso} 16:00:00"),
     )
     conn.execute(
         "INSERT INTO transactions (date, month, week, type, amount, category, description, created_at) "
-        "VALUES (?, ?, '2026-W51', 'income', 5000000, 'Salary & Income', 'Luong thang', ?)",
-        (today_iso, month_iso, f"{today_iso} 09:00:00"),
+        "VALUES (?, ?, ?, 'income', 5000000, 'Salary & Income', 'Luong thang', ?)",
+        (today_iso, month_iso, week_iso, f"{today_iso} 09:00:00"),
     )
     conn.execute("INSERT OR REPLACE INTO category_budgets (category, monthly_limit) VALUES ('Food & Beverage', 2000000)")
-    conn.execute("INSERT INTO debts (person, amount, direction, status, due_date) VALUES ('Hung', 200000, 'owed_to_me', 'open', '2026-12-30')")
-    conn.execute("INSERT INTO debts (person, amount, direction, status, due_date) VALUES ('Linh', 120000, 'i_owe', 'open', '2026-12-29')")
+    conn.execute("INSERT INTO debts (person, amount, direction, status, due_date) VALUES ('Hung', 200000, 'owed_to_me', 'open', ?)", (due_soon_1,))
+    conn.execute("INSERT INTO debts (person, amount, direction, status, due_date) VALUES ('Linh', 120000, 'i_owe', 'open', ?)", (due_soon_2,))
     conn.execute(
         "INSERT INTO health_metrics (date, steps, sleep_minutes, bed_time, wake_time, resting_hr, sleep_stages) "
         "VALUES (?, 8400, 440, '23:20', '06:40', 60, ?)",
@@ -180,12 +184,23 @@ def build_golden_cases() -> List[EvalCase]:
 def run_golden_eval() -> Dict[str, Any]:
     with tempfile.TemporaryDirectory(ignore_cleanup_errors=True) as tmp_dir:
         conn, today_iso = _build_seeded_eval_conn(tmp_dir)
+        # Keep an in-memory clean snapshot so each EvalCase runs in full isolation
+        # even when offline fallback cases call conn.commit() internally.
+        clean_mem = sqlite3.connect(":memory:", check_same_thread=False)
+        conn.backup(clean_mem)
+        conn.close()
         try:
             cases = build_golden_cases()
             results: List[Dict[str, Any]] = []
             passed = 0
             for case in cases:
-                ok, detail = case.check(conn, today_iso)
+                case_conn = sqlite3.connect(":memory:", check_same_thread=False)
+                case_conn.row_factory = sqlite3.Row
+                clean_mem.backup(case_conn)
+                try:
+                    ok, detail = case.check(case_conn, today_iso)
+                finally:
+                    case_conn.close()
                 if ok:
                     passed += 1
                 results.append({"id": case.id, "category": case.category, "ok": ok, "detail": detail})
@@ -193,7 +208,7 @@ def run_golden_eval() -> Dict[str, Any]:
             score = round((passed / total) * 100.0, 2) if total else 0.0
             return {"total": total, "passed": passed, "failed": total - passed, "score_pct": score, "results": results}
         finally:
-            conn.close()
+            clean_mem.close()
 
 
 if __name__ == "__main__":

@@ -1,164 +1,119 @@
-import argparse, base64, os, shutil, subprocess, ctypes, sys
-from ctypes import wintypes
+"""Safe pre-push gate and Git push wrapper for Life Hub OS.
 
-parser = argparse.ArgumentParser(description="Sync Life Hub OS update/ mirror to GitHub")
-parser.add_argument("--version", default="", help="Optional SemVer tag to create and push (e.g. 2.84.0)")
-parser.add_argument("--message", default="", help="Optional git commit message")
-cli_args = parser.parse_args()
+Runs static asset/JS checks and the isolated unit test suite before pushing
+directly from the repository root (no deprecated `update/` or `.git_mirror/`).
+"""
+from __future__ import annotations
+
+import argparse
+import os
+import shutil
+import subprocess
+import sys
 
 ROOT_DIR = os.path.dirname(os.path.abspath(__file__))
 
-# Pre-push Gate: block push if any unit test or Python 3.11 annotation check fails
-print("[Pre-push Gate] Running automated unittest suite...")
-gate_res = subprocess.run(
-    [sys.executable, "-m", "unittest", "discover", "-s", os.path.join(ROOT_DIR, "tests"), "-v"],
-    cwd=ROOT_DIR,
-)
-if gate_res.returncode != 0:
-    print("[BLOCKED] Pre-push Gate failed! Fix failing tests before pushing to GitHub.")
-    sys.exit(gate_res.returncode)
 
-repo_dir = os.path.join(ROOT_DIR, ".git_mirror")
-update_dir = os.path.join(ROOT_DIR, "update")
-git_exe = (
-    os.environ.get("GIT_EXE", "").strip()
-    or shutil.which("git")
-    or r"C:\Users\Admin\.gemini\tools\mingit\cmd\git.exe"
-)
-
-# Read token from Windows Credential Manager
-class CREDENTIAL(ctypes.Structure):
-    _fields_ = [
-        ('Flags', wintypes.DWORD),
-        ('Type', wintypes.DWORD),
-        ('TargetName', wintypes.LPWSTR),
-        ('Comment', wintypes.LPWSTR),
-        ('LastWritten', wintypes.FILETIME),
-        ('CredentialBlobSize', wintypes.DWORD),
-        ('CredentialBlob', ctypes.POINTER(ctypes.c_byte)),
-        ('Persist', wintypes.DWORD),
-        ('AttributeCount', wintypes.DWORD),
-        ('Attributes', ctypes.c_void_p),
-        ('TargetAlias', wintypes.LPWSTR),
-        ('UserName', wintypes.LPWSTR),
-    ]
-
-Advapi32 = ctypes.WinDLL('Advapi32.dll')
-p_cred = ctypes.POINTER(CREDENTIAL)()
-res = Advapi32.CredReadW('git:https://alansurgust@github.com', 1, 0, ctypes.byref(p_cred))
-if not res:
-    print("Cannot read credentials from Windows Credential Manager")
-    exit(1)
-
-raw = ctypes.string_at(p_cred.contents.CredentialBlob, p_cred.contents.CredentialBlobSize)
-token = raw.decode('utf-16le', errors='ignore').strip() or raw.decode('utf-8', errors='ignore').strip()
-Advapi32.CredFree(p_cred)
-remote_url = "https://github.com/alansurgust/life-hub.git"
-
-# Pass PAT via git environment http.extraheader (never embed PAT in CLI args or .git/config)
-basic_auth = base64.b64encode(f"alansurgust:{token}".encode("utf-8")).decode("ascii")
-git_env = os.environ.copy()
-git_env["GIT_TERMINAL_PROMPT"] = "0"
-git_env["GIT_CONFIG_COUNT"] = "1"
-git_env["GIT_CONFIG_KEY_0"] = "http.https://github.com/.extraheader"
-git_env["GIT_CONFIG_VALUE_0"] = f"AUTHORIZATION: basic {basic_auth}"
+def _isolated_test_env() -> dict[str, str]:
+    env = os.environ.copy()
+    env["SKIP_INITIAL_SEED"] = "1"
+    env["TURSO_DATABASE_URL"] = ""
+    env["TURSO_AUTH_TOKEN"] = ""
+    return env
 
 
-def _is_sensitive_or_excluded(filename: str, rel_root: str) -> bool:
-    fl = filename.lower()
-    if "__pycache__" in rel_root:
-        return True
-    return (
-        fl.startswith(".env")
-        or fl == ".github_token"
-        or fl.endswith(".key")
-        or fl.endswith(".pem")
-        or fl.endswith(".p12")
-        or fl.endswith(".pfx")
-        or fl.endswith(".db")
-        or fl.endswith(".db-wal")
-        or fl.endswith(".db-shm")
-        or fl.endswith(".bak")
-        or ".bak" in fl
+def run_pre_push_gates() -> int:
+    print("[Pre-push Gate 1/2] Running scripts/check_assets.py ...")
+    assets_res = subprocess.run(
+        [sys.executable, os.path.join(ROOT_DIR, "scripts", "check_assets.py")],
+        cwd=ROOT_DIR,
     )
+    if assets_res.returncode != 0:
+        print("[BLOCKED] Asset integrity gate failed.")
+        return assets_res.returncode
+
+    print("[Pre-push Gate 2/2] Running isolated unittest suite ...")
+    test_res = subprocess.run(
+        [
+            sys.executable,
+            "-m",
+            "unittest",
+            "discover",
+            "-s",
+            os.path.join(ROOT_DIR, "tests"),
+            "-p",
+            "test_*.py",
+            "-v",
+        ],
+        cwd=ROOT_DIR,
+        env=_isolated_test_env(),
+    )
+    if test_res.returncode != 0:
+        print("[BLOCKED] Unit test gate failed! Fix failing tests before pushing.")
+        return test_res.returncode
+    return 0
 
 
-if not os.path.exists(os.path.join(repo_dir, ".git")):
-    os.makedirs(repo_dir, exist_ok=True)
-    subprocess.run([git_exe, "clone", "--branch", "main", remote_url, repo_dir], check=True, env=git_env)
-else:
-    # Ensure stored origin URL never retains an embedded PAT
-    subprocess.run([git_exe, "-C", repo_dir, "remote", "set-url", "origin", remote_url], check=False, env=git_env)
+def main() -> int:
+    parser = argparse.ArgumentParser(
+        description="Run pre-push gates and push Life Hub OS directly from the root Git repo."
+    )
+    parser.add_argument("--remote", default="origin", help="Git remote name (default: origin)")
+    parser.add_argument("--branch", default="main", help="Target branch to push (default: main)")
+    parser.add_argument("--version", default="", help="Optional SemVer tag to create & push without force (e.g. 3.6.0)")
+    parser.add_argument("--dry-run", action="store_true", help="Run gates and print git status without pushing")
+    args = parser.parse_args()
 
-subprocess.run([git_exe, "-C", repo_dir, "config", "user.name", "alansurgust"], check=True, env=git_env)
-subprocess.run([git_exe, "-C", repo_dir, "config", "user.email", "nguyentuan23062306@gmail.com"], check=True, env=git_env)
+    gate_rc = run_pre_push_gates()
+    if gate_rc != 0:
+        return gate_rc
 
-# Pull latest remote changes first
-pull_res = subprocess.run([git_exe, "-C", repo_dir, "pull", "--rebase", remote_url, "main"], env=git_env)
-if pull_res.returncode != 0:
-    subprocess.run([git_exe, "-C", repo_dir, "rebase", "--abort"], check=False, env=git_env)
-    print("[ERROR] git pull --rebase failed; aborted rebase cleanly.")
-    sys.exit(pull_res.returncode)
+    git_exe = os.environ.get("GIT_EXE", "").strip() or shutil.which("git")
+    if not git_exe:
+        print("[ERROR] git executable not found in PATH.")
+        return 1
 
-# Mirror files and deletions from D:\app\finance\update into scratch repo
-for root, dirs, files in os.walk(repo_dir):
-    if '.git' in root:
-        continue
-    rel_root = os.path.relpath(root, repo_dir)
-    for f in files:
-        if _is_sensitive_or_excluded(f, root):
-            try:
-                os.remove(os.path.join(root, f))
-            except Exception:
-                pass
-            continue
-        rel_f = os.path.join(rel_root, f) if rel_root != "." else f
-        src_f = os.path.join(update_dir, rel_f)
-        if not os.path.exists(src_f):
-            dest_f = os.path.join(root, f)
-            try:
-                os.remove(dest_f)
-                print(f"Removed deleted file from repo: {rel_f}")
-            except Exception:
-                pass
+    status = subprocess.run(
+        [git_exe, "-C", ROOT_DIR, "status", "--short"],
+        capture_output=True,
+        text=True,
+        check=True,
+    )
+    if status.stdout.strip():
+        print("[INFO] Uncommitted changes detected in working tree:")
+        print(status.stdout.rstrip())
+        if not args.dry_run:
+            print("[BLOCKED] Commit or stash local changes cleanly before pushing.")
+            return 1
 
-# Copy all files from D:\app\finance\update into scratch repo
-for root, dirs, files in os.walk(update_dir):
-    rel_path = os.path.relpath(root, update_dir)
-    dest_dir = os.path.join(repo_dir, rel_path) if rel_path != "." else repo_dir
-    os.makedirs(dest_dir, exist_ok=True)
-    for f in files:
-        if _is_sensitive_or_excluded(f, root):
-            continue
-        src_file = os.path.join(root, f)
-        dest_file = os.path.join(dest_dir, f)
-        shutil.copy2(src_file, dest_file)
+    if args.dry_run:
+        print("[OK] Dry-run gates passed. No git push performed.")
+        return 0
 
-subprocess.run([git_exe, "-C", repo_dir, "add", "-A"], check=True, env=git_env)
-status = subprocess.run([git_exe, "-C", repo_dir, "status", "--porcelain"], capture_output=True, text=True, check=True, env=git_env)
+    push_res = subprocess.run([git_exe, "-C", ROOT_DIR, "push", args.remote, args.branch])
+    if push_res.returncode != 0:
+        return push_res.returncode
 
-commit_msg = cli_args.message.strip() or (
-    f"release: v{cli_args.version.lstrip('v')}" if cli_args.version.strip() else "update: sync changes from D:\\life hub"
-)
-if status.stdout.strip():
-    subprocess.run([git_exe, "-C", repo_dir, "commit", "-m", commit_msg], check=True, env=git_env)
+    if args.version.strip():
+        tag_name = f"v{args.version.strip().lstrip('v')}"
+        exists = subprocess.run(
+            [git_exe, "-C", ROOT_DIR, "rev-parse", "-q", "--verify", f"refs/tags/{tag_name}"],
+            capture_output=True,
+            text=True,
+        )
+        if exists.returncode == 0:
+            print(f"[BLOCKED] Tag {tag_name} already exists (force-pushing tags is disabled).")
+            return 1
+        subprocess.run(
+            [git_exe, "-C", ROOT_DIR, "tag", "-a", tag_name, "-m", f"Release {tag_name}"],
+            check=True,
+        )
+        subprocess.run([git_exe, "-C", ROOT_DIR, "push", args.remote, tag_name], check=True)
+        print(f"[OK] Created and pushed tag {tag_name}.")
 
-# Push to remote
-push_res = subprocess.run([git_exe, "-C", repo_dir, "push", remote_url, "main"], env=git_env)
-if push_res.returncode == 0:
-    print("[OK] Da tu dong dong bo va push len GitHub thanh cong!")
-else:
-    # Try one pull rebase and push again
-    re_pull = subprocess.run([git_exe, "-C", repo_dir, "pull", "--rebase", remote_url, "main"], env=git_env)
-    if re_pull.returncode != 0:
-        subprocess.run([git_exe, "-C", repo_dir, "rebase", "--abort"], check=False, env=git_env)
-        print("[ERROR] Retry pull --rebase failed; aborted rebase cleanly.")
-        sys.exit(re_pull.returncode)
-    subprocess.run([git_exe, "-C", repo_dir, "push", remote_url, "main"], check=True, env=git_env)
-    print("[OK] Da rebase va push len GitHub thanh cong!")
+    print(f"[OK] Pushed {args.branch} to {args.remote} successfully.")
+    return 0
 
-if cli_args.version.strip():
-    tag_name = f"v{cli_args.version.strip().lstrip('v')}"
-    subprocess.run([git_exe, "-C", repo_dir, "tag", "-f", tag_name], check=True, env=git_env)
-    subprocess.run([git_exe, "-C", repo_dir, "push", "-f", remote_url, tag_name], check=True, env=git_env)
-    print(f"[OK] Da tao va push git tag {tag_name}!")
+
+if __name__ == "__main__":
+    sys.exit(main())

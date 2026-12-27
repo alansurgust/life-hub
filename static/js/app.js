@@ -47,10 +47,36 @@ window.getLocalTodayIso = function () {
 };
 
 // Shared API fetch wrapper: handles 401 session-expiry and !res.ok error parsing
+let _last401CheckAt = 0;
+function _handleApi401() {
+  const now = Date.now();
+  if (now - _last401CheckAt < 1500) return;
+  _last401CheckAt = now;
+  if (typeof checkPinAuth === 'function') checkPinAuth();
+}
+
+if (typeof window !== 'undefined' && typeof window.fetch === 'function' && !window.__lhFetch401Wrapped) {
+  const _origFetch = window.fetch.bind(window);
+  window.fetch = async function (input, init) {
+    const res = await _origFetch(input, init);
+    try {
+      if (res && res.status === 401) {
+        const rawUrl = typeof input === 'string' ? input : (input && input.url ? input.url : '');
+        const parsed = new URL(rawUrl, window.location.origin);
+        if (parsed.origin === window.location.origin && parsed.pathname.startsWith('/api/') && !parsed.pathname.startsWith('/api/auth/')) {
+          _handleApi401();
+        }
+      }
+    } catch (_) {}
+    return res;
+  };
+  window.__lhFetch401Wrapped = true;
+}
+
 window.apiFetch = async function (url, opts = {}) {
   const res = await fetch(url, { credentials: 'same-origin', ...opts });
-  if (res.status === 401 && typeof checkPinAuth === 'function') {
-    checkPinAuth();
+  if (res.status === 401) {
+    _handleApi401();
   }
   if (!res.ok) {
     let detail = `HTTP ${res.status}`;
@@ -347,23 +373,20 @@ function showToast(message, type = 'info') {
 document.addEventListener('DOMContentLoaded', async () => {
   if (window.lucide) lucide.createIcons({ root: document.body });
 
-  // Unified Modal Accessibility, Escape & Backdrop Manager (all 11 modals)
+  // Unified Modal Accessibility, Escape & Backdrop Manager
   const ALL_APP_MODAL_IDS = [
-    'todoModal', 'habitModal', 'noteModal', 'mobileConnectModal', 'uploadModal',
-    'settingsModal', 'addTransactionModal',
+    'todoModal', 'habitModal', 'settingsModal', 'addTransactionModal',
     'englishSessionModal', 'englishVocabModal', 'subscriptionModal',
-    'subRenewModal', 'calendarEventModal', 'aiMemoryModal', 'hustCourseModal'
+    'subRenewModal', 'calendarEventModal', 'hustCourseModal'
   ];
   const _modalFocusStack = new Map();
 
   const _trapModalTab = (e) => {
     if (e.key !== 'Tab') return;
-    const openId = ALL_APP_MODAL_IDS.find((id) => {
-      const m = document.getElementById(id);
-      return m && !m.classList.contains('hidden');
-    });
-    if (!openId) return;
-    const modal = document.getElementById(openId);
+    const openDialogs = Array.from(document.querySelectorAll('[role="dialog"][aria-modal="true"]:not(.hidden)'))
+      .filter((el) => el.id !== 'pinLockOverlay');
+    const modal = openDialogs[openDialogs.length - 1];
+    if (!modal) return;
     const focusables = Array.from(modal.querySelectorAll('a[href],button:not([disabled]),input:not([disabled]),select:not([disabled]),textarea:not([disabled]),[tabindex]:not([tabindex="-1"])'))
       .filter((el) => el.offsetParent !== null);
     if (!focusables.length) return;
@@ -429,14 +452,18 @@ document.addEventListener('DOMContentLoaded', async () => {
   });
 
   document.addEventListener('keydown', (e) => {
-    if (e.key !== 'Escape') return;
+    if (e.key !== 'Escape' || e.defaultPrevented) return;
     const dynamicOverlay = document.getElementById('lhDynamicDialogOverlay');
     if (dynamicOverlay) {
+      e.preventDefault();
+      e.stopImmediatePropagation();
       dynamicOverlay.dispatchEvent(new CustomEvent('lh:cancel'));
       return;
     }
     const txInspector = document.getElementById('txInspectorModal');
     if (txInspector) {
+      e.preventDefault();
+      e.stopImmediatePropagation();
       closeTransactionInspector();
       return;
     }
@@ -444,13 +471,13 @@ document.addEventListener('DOMContentLoaded', async () => {
     if (typeof window.closeCommandPalette === 'function' || typeof window.closeMobileMoreSheet === 'function') {
       return;
     }
-    for (let i = ALL_APP_MODAL_IDS.length - 1; i >= 0; i--) {
-      const id = ALL_APP_MODAL_IDS[i];
-      const el = document.getElementById(id);
-      if (el && !el.classList.contains('hidden')) {
-        window.closeAppModal(id);
-        return;
-      }
+    const openDialogs = Array.from(document.querySelectorAll('[role="dialog"][aria-modal="true"]:not(.hidden)'))
+      .filter((el) => el.id !== 'pinLockOverlay');
+    const topDialog = openDialogs[openDialogs.length - 1];
+    if (topDialog) {
+      e.preventDefault();
+      e.stopImmediatePropagation();
+      window.closeAppModal(topDialog.id);
     }
   });
 
@@ -821,6 +848,20 @@ async function checkPinAuth() {
     window.__appPinLocked = false;
     return true;
   } catch (e) {
+    let pinEnabledLocal = false;
+    try { pinEnabledLocal = localStorage.getItem('lh_pin_enabled') === '1'; } catch (_) {}
+    if (pinEnabledLocal) {
+      document.documentElement.classList.add('pin-prelocked');
+      window.__appPinLocked = true;
+      const overlay = document.getElementById('pinLockOverlay');
+      if (overlay) {
+        if (window.PinOtpUI) {
+          window.PinOtpUI.init((code) => submitPinLogin(null, code));
+        }
+        overlay.classList.remove('hidden');
+      }
+      return false;
+    }
     document.documentElement.classList.remove('pin-prelocked');
     window.__appPinLocked = false;
     return true;

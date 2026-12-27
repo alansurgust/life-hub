@@ -655,16 +655,66 @@ _ROLEPLAY_LOCK = threading.Lock()
 _ROLEPLAY_SESSIONS: Dict[str, Dict[str, Any]] = {}
 
 
+def _save_roleplay_session_db(chat_id: str, session_data: Optional[Dict[str, Any]]) -> None:
+    """Persist or clear roleplay session in settings so Render restarts preserve active sessions."""
+    try:
+        from app.database import get_db_connection
+        key = f"tg_roleplay_{str(chat_id)}"
+        conn = get_db_connection()
+        try:
+            if session_data is None:
+                conn.execute("DELETE FROM settings WHERE key = ?", (key,))
+            else:
+                conn.execute(
+                    "INSERT INTO settings (key, value) VALUES (?, ?) "
+                    "ON CONFLICT(key) DO UPDATE SET value = excluded.value",
+                    (key, json.dumps(session_data, ensure_ascii=False)),
+                )
+            conn.commit()
+        finally:
+            conn.close()
+    except Exception:
+        pass
+
+
+def _load_roleplay_session_db(chat_id: str) -> Optional[Dict[str, Any]]:
+    try:
+        from app.database import get_db_connection
+        key = f"tg_roleplay_{str(chat_id)}"
+        conn = get_db_connection()
+        try:
+            row = conn.execute("SELECT value FROM settings WHERE key = ?", (key,)).fetchone()
+            if not row or not row["value"]:
+                return None
+            parsed = json.loads(str(row["value"]))
+            if isinstance(parsed, dict) and parsed.get("active"):
+                raw_h = parsed.get("history") or []
+                hist = [(str(p[0]), str(p[1])) for p in raw_h if isinstance(p, (list, tuple)) and len(p) == 2][-8:]
+                return {"active": True, "scenario": str(parsed.get("scenario") or "daily"), "history": hist}
+        finally:
+            conn.close()
+    except Exception:
+        pass
+    return None
+
+
 def clear_roleplay_session(chat_id: str) -> None:
     with _ROLEPLAY_LOCK:
         _ROLEPLAY_SESSIONS.pop(str(chat_id), None)
+    _save_roleplay_session_db(str(chat_id), None)
 
 
 def is_roleplay_active(chat_id: str) -> Optional[str]:
+    cid = str(chat_id)
     with _ROLEPLAY_LOCK:
-        entry = _ROLEPLAY_SESSIONS.get(str(chat_id))
+        entry = _ROLEPLAY_SESSIONS.get(cid)
         if entry and entry.get("active"):
             return str(entry.get("scenario") or "daily")
+    db_entry = _load_roleplay_session_db(cid)
+    if db_entry and db_entry.get("active"):
+        with _ROLEPLAY_LOCK:
+            _ROLEPLAY_SESSIONS[cid] = db_entry
+        return str(db_entry.get("scenario") or "daily")
     return None
 
 
@@ -690,17 +740,25 @@ def handle_roleplay_turn(
 
     with _ROLEPLAY_LOCK:
         if reset or cid not in _ROLEPLAY_SESSIONS:
+            db_ex = None if reset else _load_roleplay_session_db(cid)
             while len(_ROLEPLAY_SESSIONS) >= 100:
                 _ROLEPLAY_SESSIONS.pop(next(iter(_ROLEPLAY_SESSIONS)), None)
-            _ROLEPLAY_SESSIONS[cid] = {"active": True, "scenario": scen, "history": []}
+            if db_ex is not None:
+                _ROLEPLAY_SESSIONS[cid] = db_ex
+                if scenario:
+                    _ROLEPLAY_SESSIONS[cid]["scenario"] = scen
+            else:
+                _ROLEPLAY_SESSIONS[cid] = {"active": True, "scenario": scen, "history": []}
         else:
             _ROLEPLAY_SESSIONS[cid]["active"] = True
             if scenario:
                 _ROLEPLAY_SESSIONS[cid]["scenario"] = scen
         sess = _ROLEPLAY_SESSIONS[cid]
         hist_snapshot = list(sess["history"][-6:])
+        sess_to_save = {"active": True, "scenario": sess["scenario"], "history": list(sess["history"][-8:])}
 
     if not u_msg:
+        _save_roleplay_session_db(cid, sess_to_save)
         starters = {
             "interview": "Hi! Thanks for coming in today. Could you walk me through one engineering project you're proud of?",
             "coffee": "Hey there! Welcome in — what can I get started for you today?",
@@ -776,11 +834,19 @@ def handle_roleplay_turn(
         finally:
             conn.close()
 
+    sess_snapshot: Optional[Dict[str, Any]] = None
     with _ROLEPLAY_LOCK:
         if cid in _ROLEPLAY_SESSIONS:
             _ROLEPLAY_SESSIONS[cid]["history"].append((u_msg[:300], reply_txt[:400]))
             if len(_ROLEPLAY_SESSIONS[cid]["history"]) > 8:
                 del _ROLEPLAY_SESSIONS[cid]["history"][:-8]
+            sess_snapshot = {
+                "active": True,
+                "scenario": _ROLEPLAY_SESSIONS[cid]["scenario"],
+                "history": list(_ROLEPLAY_SESSIONS[cid]["history"]),
+            }
+    if sess_snapshot is not None:
+        _save_roleplay_session_db(cid, sess_snapshot)
 
     return {
         "reply": reply_txt,

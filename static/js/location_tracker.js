@@ -56,19 +56,26 @@
         resolve(window.L);
       };
       script.onerror = () => {
+        script.remove();
         const cdnScript = document.createElement('script');
+        cdnScript.id = 'leaflet-js';
         cdnScript.src = 'https://unpkg.com/leaflet@1.9.4/dist/leaflet.js';
         cdnScript.onload = () => {
           leafletLoaded = true;
           resolve(window.L);
         };
-        cdnScript.onerror = (e) => reject(e);
+        cdnScript.onerror = (e) => {
+          cdnScript.remove();
+          leafletLoadingPromise = null;
+          reject(e);
+        };
         document.head.appendChild(cdnScript);
       };
       document.head.appendChild(script);
     });
     return leafletLoadingPromise;
   }
+  window.ensureLeaflet = ensureLeaflet;
 
   function escapeHtml(str) {
     return String(str || '')

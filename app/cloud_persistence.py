@@ -204,7 +204,7 @@ _gist_write_lock = threading.Lock()
 
 
 def _compute_payload_hash(data_dict: dict) -> str:
-    """Stream SHA-256 over top-level keys without duplicating the full payload dict in RAM."""
+    """Stream SHA-256 over top-level keys and list items without allocating huge JSON copies in RAM."""
     h = hashlib.sha256()
     if not isinstance(data_dict, dict):
         h.update(json.dumps(data_dict, ensure_ascii=False, sort_keys=True, separators=(",", ":")).encode("utf-8"))
@@ -215,7 +215,14 @@ def _compute_payload_hash(data_dict: dict) -> str:
         h.update(key.encode("utf-8"))
         h.update(b":")
         val = data_dict[key]
-        h.update(json.dumps(val, ensure_ascii=False, sort_keys=True, separators=(",", ":")).encode("utf-8"))
+        if isinstance(val, list):
+            h.update(b"[")
+            for item in val:
+                h.update(json.dumps(item, ensure_ascii=False, sort_keys=True, separators=(",", ":")).encode("utf-8"))
+                h.update(b",")
+            h.update(b"]")
+        else:
+            h.update(json.dumps(val, ensure_ascii=False, sort_keys=True, separators=(",", ":")).encode("utf-8"))
         h.update(b";")
     return h.hexdigest()
 

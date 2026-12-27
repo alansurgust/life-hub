@@ -298,11 +298,17 @@ class TestAssistantPersona(unittest.TestCase):
         raw_conn = _build_full_test_db()
         today = datetime.date(2026, 12, 9)
         captured = {}
+        captured_fin = {}
 
         def _fake_llm(sys_p, user_p, api_key):
             captured["sys"] = sys_p
             captured["user"] = user_p
             return {"reply": "**Chào bạn**, hôm nay Thứ Tư thời tiết 21.5°C rất dễ chịu!", "actions": []}
+
+        def _fake_llm_fin(sys_p, user_p, api_key):
+            captured_fin["sys"] = sys_p
+            captured_fin["user"] = user_p
+            return {"reply": "Ngân sách và công nợ tháng này vẫn ổn định.", "actions": []}
 
         try:
             with (
@@ -316,16 +322,30 @@ class TestAssistantPersona(unittest.TestCase):
                 patch.object(telegram_bot, "_call_gworkspace", return_value={"status": "ok", "items": []}),
             ):
                 reply, mutated, _, _ = asyncio.run(telegram_bot._handle_ai_message("999", "Hôm nay thứ mấy, thời tiết sao và nên làm gì tối nay?"))
+
+            with (
+                patch.dict(os.environ, {"OPENROUTER_API_KEY": "test-key"}),
+                patch.object(telegram_bot, "get_db_connection", return_value=_NoCloseConn(raw_conn)),
+                patch.object(telegram_bot, "_get_vn_today", return_value=today),
+                patch.object(telegram_bot, "_fetch_hanoi_weather_cached", return_value={"temp_c": 21.5, "condition": "Ít mây"}),
+                patch.object(telegram_bot, "_build_finance_summary", return_value="Mock summary"),
+                patch("app.routers.hust_academic.ensure_hust_seeded"),
+                patch("app.ai.speaking_assessor._call_openrouter_json", side_effect=_fake_llm_fin),
+                patch.object(telegram_bot, "_call_gworkspace", return_value={"status": "ok", "items": []}),
+            ):
+                asyncio.run(telegram_bot._handle_ai_message("998", "Gợi ý chiến lược tối ưu chi tiêu và cân đối tài chính tháng này cho tôi"))
         finally:
             raw_conn.close()
         self.assertFalse(mutated)
         self.assertNotIn("**", reply)
         self.assertIn("Thứ Tư", captured["user"])
         self.assertIn("Hanoi Weather", captured["user"])
-        self.assertIn("Category Budgets Burn", captured["user"])
-        self.assertIn("Open Debts", captured["user"])
+        self.assertNotIn("Category Budgets Burn", captured["user"])
+        self.assertNotIn("Open Debts", captured["user"])
         self.assertIn("Recent Health 7d", captured["user"])
         self.assertIn("EMOTIONALLY INTELLIGENT", captured["sys"])
+        self.assertIn("Category Budgets Burn", captured_fin["user"])
+        self.assertIn("Open Debts", captured_fin["user"])
 
     def test_telegram_tx_id_time_guard_and_followup_finance_intent(self):
         from app.ai import telegram_bot

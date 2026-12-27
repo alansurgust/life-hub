@@ -5,14 +5,30 @@ on:
     - cron: '*/10 * * * *'
   workflow_dispatch:
 
+permissions: {}
+
+concurrency:
+  group: keep-alive-ping
+  cancel-in-progress: true
+
 jobs:
   ping:
     runs-on: ubuntu-latest
     timeout-minutes: 2
+    env:
+      HEALTHCHECK_URL: ${{ vars.HEALTHCHECK_URL || 'https://surgust.io.vn/api/health' }}
     steps:
-      - name: Ping Life Hub OS Health Endpoint
+      - name: Ping Life Hub OS Health Endpoint & Verify JSON Payload
         run: |
-          echo "Pinging https://surgust.io.vn/api/health ..."
-          curl -fsS --retry 3 --retry-delay 5 --max-time 30 -w "\nHTTP %{http_code} in %{time_total}s\n" https://surgust.io.vn/api/health
-          echo "HEAD check ..."
-          curl -fsSI --max-time 15 https://surgust.io.vn/api/health | head -n 5
+          echo "Pinging ${HEALTHCHECK_URL} ..."
+          BODY=$(curl -fsS --retry 3 --retry-delay 5 --max-time 30 "${HEALTHCHECK_URL}")
+          echo "Health response: ${BODY}"
+          python3 -c '
+          import json, os, sys
+          data = json.loads(sys.argv[1])
+          status = str(data.get("status", "")).lower()
+          if status not in ("ok", "healthy"):
+              print(f"Unhealthy status: {data}", file=sys.stderr)
+              sys.exit(1)
+          print(f"Verified healthy payload: status={status}")
+          ' "${BODY}"

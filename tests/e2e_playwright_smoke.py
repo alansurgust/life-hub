@@ -11,11 +11,15 @@ import argparse
 import sys
 
 
-def run_smoke(base_url: str) -> int:
+def run_smoke(base_url: str, strict: bool = False) -> int:
     try:
         from playwright.sync_api import sync_playwright
     except ImportError:
-        print("Playwright not installed — skipping live browser smoke (pip install playwright).")
+        msg = "Playwright not installed (pip install playwright)."
+        if strict:
+            print(f"[FAIL] {msg}")
+            return 1
+        print(f"{msg} — skipping live browser smoke.")
         return 0
 
     with sync_playwright() as p:
@@ -23,7 +27,11 @@ def run_smoke(base_url: str) -> int:
             browser = p.chromium.launch(headless=True)
         except Exception as exc:
             if "Executable doesn't exist" in str(exc) or "playwright install" in str(exc):
-                print("Playwright Chromium binary not installed — skipping live browser smoke.")
+                msg = "Playwright Chromium binary not installed (playwright install chromium)."
+                if strict:
+                    print(f"[FAIL] {msg}")
+                    return 1
+                print(f"{msg} — skipping live browser smoke.")
                 return 0
             raise
         page = browser.new_page(viewport={"width": 1280, "height": 800})
@@ -34,13 +42,13 @@ def run_smoke(base_url: str) -> int:
         assert page.locator("#pageTitle").is_visible(), "Missing #pageTitle"
         assert page.locator("#aiChatToggleBtn").is_visible(), "Missing #aiChatToggleBtn"
 
-        # Verify tab switch & Spotlight Cmd+K
+        # Verify tab switch & Spotlight Ctrl+K
         page.locator("#navTabFinance").click()
         page.wait_for_timeout(300)
         assert "Finance" in (page.locator("#pageTitle").text_content() or "")
 
-        page.locator("#headerCmdTrigger").click()
-        assert page.locator("#scCommandOverlay").is_visible(), "Spotlight overlay did not open"
+        page.keyboard.press("Control+k")
+        assert page.locator("#scCommandOverlay").is_visible(), "Spotlight overlay did not open via Ctrl+K"
         page.keyboard.press("Escape")
         assert page.locator("#scCommandOverlay").is_hidden(), "Escape did not close Spotlight"
 
@@ -64,5 +72,6 @@ def run_smoke(base_url: str) -> int:
 if __name__ == "__main__":
     parser = argparse.ArgumentParser()
     parser.add_argument("--url", default="http://127.0.0.1:8000")
+    parser.add_argument("--strict", action="store_true", help="Fail with exit code 1 if Playwright/Chromium is unavailable")
     args = parser.parse_args()
-    sys.exit(run_smoke(args.url))
+    sys.exit(run_smoke(args.url, strict=args.strict))

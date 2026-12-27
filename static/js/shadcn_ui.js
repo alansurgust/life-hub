@@ -680,10 +680,30 @@
   }
 
   let _segSyncRaf = 0;
+  let _segMo = null;
+  let _segRo = null;
+  const _observedSegs = new WeakSet();
+
+  function _observeSegmentedContainers() {
+    document.querySelectorAll('.apple-segmented').forEach((el) => {
+      if (_observedSegs.has(el)) return;
+      _observedSegs.add(el);
+      if (_segMo) {
+        _segMo.observe(el, {
+          attributes: true,
+          attributeFilter: ['class', 'aria-selected', 'aria-pressed'],
+          subtree: true,
+        });
+      }
+      if (_segRo) _segRo.observe(el);
+    });
+  }
+
   window.syncAllSlidingSegmentedIndicators = function () {
     if (_segSyncRaf) cancelAnimationFrame(_segSyncRaf);
     _segSyncRaf = requestAnimationFrame(() => {
       _segSyncRaf = 0;
+      _observeSegmentedContainers();
       document.querySelectorAll('.apple-segmented').forEach(_syncSegmentedIndicator);
     });
   };
@@ -692,29 +712,19 @@
     if (window._lhSegObserversBound) return;
     window._lhSegObserversBound = true;
 
-    const mo = new MutationObserver((mutations) => {
+    _segMo = new MutationObserver((mutations) => {
       for (let i = 0; i < mutations.length; i++) {
         const m = mutations[i];
         if (m.target && m.target.classList && m.target.classList.contains('apple-seg-indicator')) continue;
-        if (m.type === 'childList') {
-          const addedOnlyIndicator = Array.from(m.addedNodes || []).every((n) => n.nodeType === 1 && n.classList && n.classList.contains('apple-seg-indicator'));
-          if (addedOnlyIndicator && !(m.removedNodes && m.removedNodes.length)) continue;
-        }
         window.syncAllSlidingSegmentedIndicators();
         break;
       }
     });
-    mo.observe(document.body, {
-      attributes: true,
-      attributeFilter: ['class', 'aria-selected', 'aria-pressed'],
-      childList: true,
-      subtree: true,
-    });
 
     if (typeof ResizeObserver !== 'undefined') {
-      const ro = new ResizeObserver(() => window.syncAllSlidingSegmentedIndicators());
-      ro.observe(document.body);
+      _segRo = new ResizeObserver(() => window.syncAllSlidingSegmentedIndicators());
     }
+    _observeSegmentedContainers();
     window.addEventListener('resize', () => window.syncAllSlidingSegmentedIndicators());
     window.addEventListener('lh:themechange', () => window.syncAllSlidingSegmentedIndicators());
     window.syncAllSlidingSegmentedIndicators();
@@ -864,8 +874,11 @@
       e.preventDefault();
       if (_cmdState.open) window.closeCommandPalette();
       else window.openCommandPalette();
-    } else if (e.key === 'Escape') {
-      _closeTopmostDialogOnEscape();
+    } else if (e.key === 'Escape' && !e.defaultPrevented) {
+      if (_closeTopmostDialogOnEscape()) {
+        e.preventDefault();
+        e.stopImmediatePropagation();
+      }
     }
   });
 

@@ -260,9 +260,22 @@ def _normalize_persona_mode(raw_mode: str) -> Optional[str]:
     return None
 
 
+_ACTION_TYPE_ALIASES: Dict[str, Tuple[str, Optional[str]]] = {
+    "add_expense": ("add_transaction", "expense"),
+    "add_income": ("add_transaction", "income"),
+    "add_transfer": ("add_transaction", "transfer"),
+    "check_habit": ("checkin_habit", None),
+    "update_health_metrics": ("log_health", None),
+    "add_hust_exam": ("add_exam", None),
+    "update_hust_exam": ("update_exam", None),
+    "delete_hust_exam": ("delete_exam", None),
+}
+
+
 def validate_bot_actions(actions: Any) -> Tuple[List[Dict[str, Any]], List[str]]:
     """
-    Validates LLM-emitted action dicts using Pydantic schemas.
+    Validates LLM-emitted action dicts using Pydantic schemas and normalizes
+    supported action aliases to their canonical executable types.
     Returns (normalized_valid_actions, error_messages).
     """
     if actions is None:
@@ -283,7 +296,14 @@ def validate_bot_actions(actions: Any) -> Tuple[List[Dict[str, Any]], List[str]]
             errors.append(f"actions[{idx}]: unknown action type '{atype}'")
             continue
         payload = dict(raw)
-        payload["type"] = atype
+        if atype in _ACTION_TYPE_ALIASES:
+            canonical_type, forced_tx_type = _ACTION_TYPE_ALIASES[atype]
+            payload["type"] = canonical_type
+            if forced_tx_type and not payload.get("tx_type"):
+                payload["tx_type"] = forced_tx_type
+            atype = canonical_type
+        else:
+            payload["type"] = atype
         model_cls = _ACTION_VALIDATORS.get(atype)
         if model_cls is not None:
             try:
@@ -626,7 +646,7 @@ def _execute_bot_actions(
                 if cat not in _tb.VALID_FINANCE_CATEGORIES:
                     cat = "Other"
                 tx_type = str(act.get("tx_type") or _tb.VALID_FINANCE_CATEGORIES.get(cat, "expense")).strip().lower()
-                if tx_type not in ("expense", "income"):
+                if tx_type not in ("expense", "income", "transfer"):
                     tx_type = "expense"
                 date_raw = str(act.get("date") or today_str).strip() or today_str
                 date_iso, month_iso, week_iso = _tb.parse_vietnamese_date(date_raw)
@@ -936,7 +956,7 @@ def _execute_bot_actions(
                 )
                 if act.get("category") and new_cat != old_tx_snap["category"]:
                     try:
-                        learn_category_rule(new_desc or old_tx_snap["description"], new_cat, conn=c)
+                        learn_category_rule(new_desc or old_tx_snap["description"], new_cat, conn=conn)
                     except Exception:
                         pass
                 mutated = True

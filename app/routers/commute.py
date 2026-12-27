@@ -350,7 +350,7 @@ def auto_close_stale_trips(conn, now_vn: Optional[datetime.datetime] = None) -> 
             timeout_sec = 45 * 60 if a_tst > 0 else 180 * 60
             if ref_tst <= 0 or (now_tst - ref_tst) > timeout_sec:
                 conn.execute(
-                    "UPDATE commute_sessions SET status = 'completed', notes = 'auto_closed_walk_timeout', updated_at = CURRENT_TIMESTAMP WHERE id = ?",
+                    "UPDATE commute_sessions SET status = 'abandoned', notes = 'auto_closed_walk_timeout', updated_at = CURRENT_TIMESTAMP WHERE id = ?",
                     (r["id"],),
                 )
                 closed += 1
@@ -621,19 +621,27 @@ def alight_bus_trip(conn, now_vn: Optional[datetime.datetime] = None) -> Dict[st
         except Exception:
             pass
 
+    leg_matches = re.findall(r"leg_board:[^:;]+:(\d+)", str(sess.get("notes") or ""))
+    leg_start_tst = int(leg_matches[-1]) if leg_matches else int(sess["board_tst"] or alight_tst)
+    is_resumed_leg = bool(leg_matches)
+
     samples = [
         dict(r)
         for r in conn.execute(
             "SELECT tst, lat, lon, vel_kmh, traffic_level, traffic_delay_min, road_name "
-            "FROM commute_samples WHERE session_id = ? AND phase = 'on_bus' ORDER BY tst ASC, id ASC",
-            (session_id,),
+            "FROM commute_samples WHERE session_id = ? AND phase = 'on_bus' AND tst >= ? ORDER BY tst ASC, id ASC",
+            (session_id, leg_start_tst),
         ).fetchall()
     ]
     if lat != 0.0 or lon != 0.0:
         samples.append({"tst": alight_tst, "lat": lat, "lon": lon, "vel_kmh": 0.0, "traffic_level": "clear", "road_name": ""})
 
-    bus_dur_min = round(max(1.0, (alight_tst - int(sess["board_tst"] or alight_tst)) / 60.0), 1)
-    bus_dist_km = round(_sum_path_distance_m(samples) / 1000.0, 2)
+    leg_dur_min = round(max(1.0, (alight_tst - leg_start_tst) / 60.0), 1)
+    leg_dist_km = round(_sum_path_distance_m(samples) / 1000.0, 2)
+    prev_bus_dur = float(sess.get("bus_duration_min") or 0.0) if is_resumed_leg else 0.0
+    prev_bus_dist = float(sess.get("bus_distance_km") or 0.0) if is_resumed_leg else 0.0
+    bus_dur_min = round(prev_bus_dur + leg_dur_min, 1)
+    bus_dist_km = round(prev_bus_dist + leg_dist_km, 2)
     bus_avg_speed = round(bus_dist_km / max(bus_dur_min / 60.0, 0.05), 1) if bus_dist_km > 0 else 0.0
 
     jam_min = 0.0
@@ -917,11 +925,12 @@ def process_location_point_for_commute(
     )
 
     if dest and dist_dest <= dest_radius and (tst - int(sess.get("alight_tst") or tst)) >= 30:
+        alight_ref_tst = int(sess.get("alight_tst") or 0)
         walk_samples = [
             dict(r)
             for r in conn.execute(
-                "SELECT tst, lat, lon FROM commute_samples WHERE session_id = ? AND phase = 'walking' ORDER BY tst ASC, id ASC",
-                (session_id,),
+                "SELECT tst, lat, lon FROM commute_samples WHERE session_id = ? AND phase = 'walking' AND tst >= ? ORDER BY tst ASC, id ASC",
+                (session_id, alight_ref_tst),
             ).fetchall()
         ]
         walk_m = round(_sum_path_distance_m(walk_samples), 1)
@@ -1162,7 +1171,7 @@ def get_commute_history(limit: int = Query(20, ge=1, le=100)):
     conn = get_db_connection()
     try:
         rows = conn.execute(
-            "SELECT * FROM commute_sessions WHERE status != 'cancelled' ORDER BY id DESC LIMIT ?",
+            "SELECT * FROM commute_sessions WHERE status NOT IN ('cancelled', 'abandoned') ORDER BY id DESC LIMIT ?",
             (limit,),
         ).fetchall()
         items = []

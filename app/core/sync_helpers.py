@@ -73,7 +73,19 @@ def export_extra_sync_tables(
     since_cmp = ts_norm_fn(since) if (since and ts_norm_fn) else (since or "")
     for tbl in EXTRA_SYNC_TABLES:
         try:
-            cursor.execute(f"SELECT * FROM {tbl}")
+            if tbl == "commute_samples":
+                try:
+                    cursor.execute(
+                        """
+                        SELECT csmp.*, cs.date AS session_date, cs.direction AS session_direction, cs.board_tst AS session_board_tst
+                        FROM commute_samples csmp
+                        LEFT JOIN commute_sessions cs ON csmp.session_id = cs.id
+                        """
+                    )
+                except Exception:
+                    cursor.execute("SELECT * FROM commute_samples")
+            else:
+                cursor.execute(f"SELECT * FROM {tbl}")
             rows = [dict(r) for r in cursor.fetchall()]
             if since_cmp:
                 filtered: List[Dict[str, Any]] = []
@@ -233,8 +245,14 @@ def import_extra_sync_tables(conn: Any, payload: Dict[str, Any]) -> int:
     except Exception:
         pass
     for smp in payload.get("commute_samples", []) or []:
-        src_sid = int(smp.get("session_id") or 0)
-        parent_key = session_key_by_src_id.get(src_sid)
+        s_date = str(smp.get("session_date") or "")
+        s_dir = str(smp.get("session_direction") or "")
+        s_btst = smp.get("session_board_tst")
+        if s_date and s_dir and s_btst is not None:
+            parent_key = (s_date, s_dir, int(s_btst or 0))
+        else:
+            src_sid = int(smp.get("session_id") or 0)
+            parent_key = session_key_by_src_id.get(src_sid)
         target_sid = existing_session_id_by_key.get(parent_key, -1) if parent_key else -1
         if target_sid <= 0:
             continue
@@ -318,9 +336,8 @@ def import_extra_sync_tables(conn: Any, payload: Dict[str, Any]) -> int:
             ),
         ))
 
-    if not stmts:
-        return 0
-    return exec_chunked_batch(conn, stmts, chunk_size=75)
+    written = exec_chunked_batch(conn, stmts, chunk_size=75) if stmts else 0
+    return inserted_sessions + written
 
 
 def import_v3_sync_tables(conn: Any, payload: Dict[str, Any]) -> int:

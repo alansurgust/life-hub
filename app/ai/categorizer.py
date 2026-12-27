@@ -105,7 +105,7 @@ def load_user_rules() -> Dict[str, str]:
     """Loads custom user pattern -> category rules from database."""
     conn = get_db_connection()
     try:
-        cursor = conn.cursor()
+        cursor = conn.cursor() if hasattr(conn, "cursor") else conn
         cursor.execute("SELECT pattern, category FROM user_rules")
         rules = {row["pattern"].lower(): row["category"] for row in cursor.fetchall() if row["pattern"]}
         return rules
@@ -120,7 +120,7 @@ def load_category_rules() -> List[Tuple[str, str]]:
     """Loads weighted category_rules ordered by hit_count DESC (guarded if table missing)."""
     conn = get_db_connection()
     try:
-        cursor = conn.cursor()
+        cursor = conn.cursor() if hasattr(conn, "cursor") else conn
         cursor.execute("SELECT pattern, category FROM category_rules ORDER BY hit_count DESC, id DESC")
         return [
             (str(row["pattern"]).strip().lower(), str(row["category"]).strip())
@@ -138,7 +138,7 @@ def load_entity_aliases() -> Dict[str, str]:
     """Loads alias -> canonical_name mappings from entity_aliases (guarded if table missing)."""
     conn = get_db_connection()
     try:
-        cursor = conn.cursor()
+        cursor = conn.cursor() if hasattr(conn, "cursor") else conn
         cursor.execute("SELECT alias, canonical_name FROM entity_aliases")
         aliases: Dict[str, str] = {}
         for row in cursor.fetchall():
@@ -330,22 +330,31 @@ async def batch_categorize_transactions(
         openai_key = (settings.get("openai_api_key") or os.environ.get("OPENAI_API_KEY") or "").strip()
         openrouter_key = (settings.get("openrouter_api_key") or os.environ.get("OPENROUTER_API_KEY") or "").strip()
 
+        # Assign stable temporary lookup keys so newly-parsed statements (without DB `id`) map back reliably
+        for pos, item in enumerate(needs_ai):
+            existing_id = item.get("id")
+            item["_cat_tmp_id"] = str(existing_id) if existing_id is not None else f"__tmp_{pos}"
+
         ai_results: List[Dict[str, Any]] = []
         chunk_size = 25
         for i in range(0, len(needs_ai), chunk_size):
             chunk = needs_ai[i:i + chunk_size]
+            llm_chunk = [
+                {**t, "id": t["_cat_tmp_id"]}
+                for t in chunk
+            ]
             chunk_res: List[Dict[str, Any]] = []
             if ai_provider == "gemini" and gemini_key:
                 model = settings.get("gemini_model", "gemini-2.5-flash")
-                chunk_res = await call_gemini_categorizer(chunk, valid_categories, gemini_key, model)
+                chunk_res = await call_gemini_categorizer(llm_chunk, valid_categories, gemini_key, model)
             elif ai_provider in ["openai", "ollama"] and (openai_key or ai_provider == "ollama"):
                 base_url = settings.get("ollama_endpoint", "http://localhost:11434/v1") if ai_provider == "ollama" else "https://api.openai.com/v1"
                 model = settings.get("openai_model", "gpt-4o-mini")
-                chunk_res = await call_openai_categorizer(chunk, valid_categories, openai_key, base_url, model)
+                chunk_res = await call_openai_categorizer(llm_chunk, valid_categories, openai_key, base_url, model)
             elif openrouter_key:
                 items_payload = [
-                    {"id": t.get("id", idx), "description": t.get("description", ""), "amount": t.get("amount", 0), "type": t.get("type", "expense")}
-                    for idx, t in enumerate(chunk)
+                    {"id": t["_cat_tmp_id"], "description": t.get("description", ""), "amount": t.get("amount", 0), "type": t.get("type", "expense")}
+                    for t in chunk
                 ]
                 sp = "You categorize Vietnamese bank transactions into valid categories. Return pure JSON: {\"items\": [{\"id\": ..., \"category\": \"...\", \"confidence\": 0.9}]}."
                 up = f"Valid categories: {json.dumps(valid_categories, ensure_ascii=False)}\nTransactions:\n{json.dumps(items_payload, ensure_ascii=False)}"
@@ -362,18 +371,23 @@ async def batch_categorize_transactions(
         # Merge AI results back with case-insensitive category matching
         if ai_results:
             valid_map = {str(cat).strip().lower(): str(cat).strip() for cat in valid_categories}
-            ai_map = {res.get("id"): res for res in ai_results if isinstance(res, dict) and "id" in res}
+            ai_map = {str(res.get("id")): res for res in ai_results if isinstance(res, dict) and res.get("id") is not None}
             for item in categorized:
-                item_id = item.get("id")
-                if item_id in ai_map:
-                    ai_cat_raw = str(ai_map[item_id].get("category") or "").strip()
+                lookup_key = item.pop("_cat_tmp_id", None)
+                if lookup_key is None and item.get("id") is not None:
+                    lookup_key = str(item.get("id"))
+                if lookup_key is not None and lookup_key in ai_map:
+                    ai_cat_raw = str(ai_map[lookup_key].get("category") or "").strip()
                     ai_cat = valid_map.get(ai_cat_raw.lower())
                     if ai_cat in ("Khác", "Chưa phân loại", "Uncategorized"):
                         ai_cat = "Other" if "Other" in valid_categories else ai_cat
-                    ai_conf = ai_map[item_id].get("confidence", 0.9)
+                    ai_conf = ai_map[lookup_key].get("confidence", 0.9)
                     if ai_cat and is_category_compatible(item.get("type", "expense"), ai_cat):
                         item["category"] = ai_cat
                         item["ai_confidence"] = float(ai_conf)
+        else:
+            for item in categorized:
+                item.pop("_cat_tmp_id", None)
 
     return categorized
 
@@ -415,7 +429,7 @@ def learn_category_rule(description: str, category: str, conn: Any = None) -> st
     if owns_conn:
         conn = get_db_connection()
     try:
-        cursor = conn.cursor()
+        cursor = conn.cursor() if hasattr(conn, "cursor") else conn
         try:
             cursor.execute(
                 """

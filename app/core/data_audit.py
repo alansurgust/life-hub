@@ -5,9 +5,10 @@ from __future__ import annotations
 import datetime
 import json
 import logging
+import os
 import re
 import unicodedata
-from typing import Any, Dict, List, Set
+from typing import Any, Dict, List, Set, Tuple
 
 logger = logging.getLogger("life_hub.data_audit")
 
@@ -112,10 +113,45 @@ def _row_to_dict(row: Any) -> Dict[str, Any]:
         return {}
 
 
+def _get_account_holder_patterns(conn: Any) -> Tuple[str, ...]:
+    """Resolve account holder name patterns from env/settings/hust_profile with safe fallback."""
+    candidates: List[str] = []
+    env_name = _fold_text(os.environ.get("ACCOUNT_HOLDER_NAME", ""))
+    if env_name and len(env_name) >= 4:
+        candidates.append(env_name)
+    try:
+        row = conn.execute("SELECT value FROM settings WHERE key = 'account_holder_name'").fetchone()
+        if row and row[0]:
+            folded = _fold_text(str(row[0]))
+            if folded and len(folded) >= 4:
+                candidates.append(folded)
+    except Exception:
+        pass
+    try:
+        row = conn.execute("SELECT student_name FROM hust_profile WHERE id = 1").fetchone()
+        if row and row[0]:
+            folded = _fold_text(str(row[0]))
+            if folded and len(folded) >= 4:
+                candidates.append(folded)
+    except Exception:
+        pass
+    if not candidates:
+        candidates.extend(ACCOUNT_HOLDER_PATTERNS)
+    # Deduplicate preserving order
+    seen: Set[str] = set()
+    out: List[str] = []
+    for c in candidates:
+        if c not in seen:
+            seen.add(c)
+            out.append(c)
+    return tuple(out)
+
+
 def detect_self_transfer_candidates(conn: Any, days: int = 14) -> List[Dict[str, Any]]:
     """Find incoming transactions that look like internal MB-to-MB self-transfers."""
     cutoff = (datetime.datetime.now(VN_TZ).date() - datetime.timedelta(days=max(1, int(days)))).isoformat()
     dismissed = _load_json_setting_set(conn, "dismissed_self_transfers")
+    holder_patterns = _get_account_holder_patterns(conn)
     try:
         rows = conn.execute(
             """
@@ -142,10 +178,17 @@ def detect_self_transfer_candidates(conn: Any, days: int = 14) -> List[Dict[str,
         folded = _fold_text(f"{r.get('description') or ''} {r.get('raw_description') or ''}")
         if not folded:
             continue
-        is_holder = any(p in folded for p in ACCOUNT_HOLDER_PATTERNS)
-        is_mb_self = bool(re.search(r"\bmbct\b.*\bnguyen\s+tuan\s+dat\b", folded))
-        is_chuyen = bool(re.search(r"\bnguyen\s+tuan\s+dat\b.*\bchuyen\s+tien\b", folded))
-        if is_holder and (is_mb_self or is_chuyen or "nguyentuandat" in folded or "nguyen tuan dat" in folded):
+        matched_holder = next(
+            (p for p in holder_patterns if p in folded or p.replace(" ", "") in folded),
+            None,
+        )
+        if not matched_holder:
+            continue
+        esc_holder = re.escape(matched_holder).replace(r"\ ", r"\s+")
+        is_mb_self = bool(re.search(rf"\bmbct\b.*{esc_holder}", folded))
+        is_chuyen = bool(re.search(rf"{esc_holder}.*\b(chuyen\s+tien|chuyen\s+khoan|noi\s+bo)\b", folded))
+        is_internal_kw = bool(re.search(r"\b(mbct|tu\s+tk|noi\s+bo|internal\s+transfer)\b", folded))
+        if is_mb_self or is_chuyen or is_internal_kw:
             matches.append({
                 "tx_id": int(r["id"]),
                 "date": str(r.get("date") or ""),

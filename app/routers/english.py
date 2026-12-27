@@ -88,6 +88,16 @@ def get_due_vocab(limit: int = Query(20, ge=1, le=100)) -> Dict[str, Any]:
         if has_legacy_review:
             select_fields.extend(["next_review_date", "review_interval"])
 
+        total_due_row = conn.execute(
+            f"""
+            SELECT COUNT(*) FROM english_vocab
+            WHERE {status_col} != 'mastered'
+              AND ({due_expr} = '' OR substr({due_expr}, 1, 10) <= ?)
+            """,
+            (today_iso,),
+        ).fetchone()
+        total_due = int(total_due_row[0] or 0) if total_due_row else 0
+
         rows = conn.execute(
             f"""
             SELECT {', '.join(select_fields)}
@@ -110,7 +120,7 @@ def get_due_vocab(limit: int = Query(20, ge=1, le=100)) -> Dict[str, Any]:
             d["due_date"] = str(d.get("due_date") or "")
             d["mastered"] = str(d.get("status") or "") == "mastered"
             items.append(d)
-        return {"today": today_iso, "due_count": len(items), "items": items}
+        return {"today": today_iso, "due_count": total_due, "items": items}
     finally:
         conn.close()
 
@@ -138,7 +148,8 @@ def post_review_vocab(vocab_id: str, payload: VocabReviewPayload) -> Dict[str, A
 
         row = conn.execute(
             f"""
-            SELECT COALESCE(id, CAST(rowid AS TEXT)) AS id,
+            SELECT rowid AS _rowid,
+                   COALESCE(id, CAST(rowid AS TEXT)) AS id,
                    word,
                    {"COALESCE(status, 'new') AS status" if "status" in cols else "'new' AS status"},
                    {"COALESCE(sm2_reps, 0) AS sm2_reps" if has_sm2 else "0 AS sm2_reps"},
@@ -187,8 +198,8 @@ def post_review_vocab(vocab_id: str, payload: VocabReviewPayload) -> Dict[str, A
 
         if set_clauses:
             conn.execute(
-                f"UPDATE english_vocab SET {', '.join(set_clauses)} WHERE {where_clause}",
-                tuple(set_params) + where_params,
+                f"UPDATE english_vocab SET {', '.join(set_clauses)} WHERE rowid = ?",
+                tuple(set_params) + (int(rd["_rowid"]),),
             )
             conn.commit()
 

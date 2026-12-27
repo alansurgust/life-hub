@@ -248,6 +248,7 @@ def sync_strava_workouts(
 
         # Enrich missing calories/HR via Strava detail endpoint WITHOUT holding DB connection open
         prepared: List[Tuple[Dict[str, Any], str, str, str, str, str, int, float, float, float, float, Optional[Dict[str, Any]], Optional[Dict[str, Any]]]] = []
+        detail_rate_limited = False
         for act in activities:
             sid = str(act.get("id") or "").strip()
             if not sid:
@@ -287,14 +288,25 @@ def sync_strava_workouts(
             if matched_mifit and distance_m <= 0 and float(matched_mifit["distance_m"] or 0) > 0:
                 distance_m = float(matched_mifit["distance_m"] or 0)
 
-            if enrich_details and calories <= 0 and detail_calls < max_detail_calls:
+            if enrich_details and not detail_rate_limited and calories <= 0 and detail_calls < max_detail_calls:
                 try:
                     d_resp = client.get(
                         f"https://www.strava.com/api/v3/activities/{sid}",
                         headers={"Authorization": f"Bearer {token}"},
                     )
                     detail_calls += 1
-                    if d_resp.status_code == 200:
+                    if d_resp.status_code == 401:
+                        new_tok, tok_err = get_strava_access_token(force_refresh=True)
+                        if new_tok and not tok_err:
+                            token = new_tok
+                            d_resp = client.get(
+                                f"https://www.strava.com/api/v3/activities/{sid}",
+                                headers={"Authorization": f"Bearer {token}"},
+                            )
+                    if d_resp.status_code == 429:
+                        detail_rate_limited = True
+                        logger.warning("[Strava] Hit HTTP 429 rate limit during detail enrichment; stopping further detail calls")
+                    elif d_resp.status_code == 200:
                         det = d_resp.json()
                         if isinstance(det, dict):
                             act = det
@@ -364,6 +376,18 @@ def sync_strava_workouts(
                 INSERT INTO health_workouts
                 (strava_id, date, start_time, sport_type, name, duration_sec, distance_m, calories, avg_hr, max_hr, source, raw_json)
                 VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'strava', ?)
+                ON CONFLICT(strava_id) DO UPDATE SET
+                    date = excluded.date,
+                    start_time = excluded.start_time,
+                    sport_type = excluded.sport_type,
+                    name = excluded.name,
+                    duration_sec = excluded.duration_sec,
+                    distance_m = excluded.distance_m,
+                    calories = CASE WHEN excluded.calories > 0 THEN excluded.calories ELSE health_workouts.calories END,
+                    avg_hr = CASE WHEN excluded.avg_hr > 0 THEN excluded.avg_hr ELSE health_workouts.avg_hr END,
+                    max_hr = CASE WHEN excluded.max_hr > 0 THEN excluded.max_hr ELSE health_workouts.max_hr END,
+                    raw_json = excluded.raw_json,
+                    updated_at = CURRENT_TIMESTAMP
                 """,
                 (sid, date_iso, start_hhmm, sport_type, name, duration_sec, distance_m, calories, avg_hr, max_hr, raw_str),
             ))

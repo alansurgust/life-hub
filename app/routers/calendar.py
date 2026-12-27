@@ -191,6 +191,7 @@ async def _sync_google_calendar_to_turso_impl(months: Optional[List[str]] = None
     if not gw_url:
         return {"ok": False, "error": "GWORKSPACE_WEBHOOK_URL not configured", "synced_count": 0, "pushed_count": 0}
 
+    allow_incremental = months is None
     today_vn = _get_vn_today()
     if not months:
         months = [
@@ -199,7 +200,50 @@ async def _sync_google_calendar_to_turso_impl(months: Optional[List[str]] = None
             _shift_month(today_vn.year, today_vn.month, 1),
         ]
 
-    # 1. Push any local events not yet synced to Google Calendar
+    # 0. Retry any pending remote deletes recorded when Google Calendar delete previously failed
+    def _load_pending_deletes() -> List[str]:
+        conn = get_db_connection()
+        try:
+            rows = conn.execute(
+                "SELECT record_uid FROM deleted_records WHERE table_name = 'calendar_events'"
+            ).fetchall()
+            return [str(r["record_uid"] or "").strip() for r in rows if str(r["record_uid"] or "").strip()]
+        except Exception:
+            return []
+        finally:
+            conn.close()
+
+    pending_delete_gids = await asyncio.to_thread(_load_pending_deletes)
+    cleared_delete_gids: List[str] = []
+    still_pending_delete_gids: set[str] = set()
+    for dgid in pending_delete_gids:
+        try:
+            dres = await _call_gworkspace({"action": "calendar_delete", "event_id": dgid})
+            if isinstance(dres, dict) and dres.get("ok"):
+                cleared_delete_gids.append(dgid)
+            else:
+                still_pending_delete_gids.add(dgid)
+        except Exception:
+            still_pending_delete_gids.add(dgid)
+
+    if cleared_delete_gids:
+        def _clear_pending_deletes() -> None:
+            conn = get_db_connection()
+            try:
+                for cg in cleared_delete_gids:
+                    conn.execute(
+                        "DELETE FROM deleted_records WHERE table_name = 'calendar_events' AND record_uid = ?",
+                        (cg,),
+                    )
+                conn.commit()
+            except Exception:
+                pass
+            finally:
+                conn.close()
+
+        await asyncio.to_thread(_clear_pending_deletes)
+
+    # 1. Push any local events not yet synced to Google Calendar (creates and dirty updates)
     pushed_count = 0
 
     def _load_pending_local():
@@ -218,19 +262,34 @@ async def _sync_google_calendar_to_turso_impl(months: Optional[List[str]] = None
         d_str = str(row["date"] or "")[:10]
         if len(d_str) != 10:
             continue
-        res = await _call_gworkspace({
-            "action": "calendar_create",
-            "title": row["title"],
-            "start": f"{d_str}T{st_t}:00+07:00",
-            "end": f"{d_str}T{en_t}:00+07:00",
-            "location": row["location"] or "",
-            "description": row["description"] or "",
-        })
-        if res.get("ok"):
-            ev = res.get("event") or {}
-            gid = str(ev.get("id") or "")
-            pushed_updates.append((gid, row["id"]))
-            pushed_count += 1
+        existing_gid = str(row.get("google_event_id") or "").strip()
+        if existing_gid:
+            res = await _call_gworkspace({
+                "action": "calendar_update",
+                "event_id": existing_gid,
+                "title": row["title"],
+                "start": f"{d_str}T{st_t}:00+07:00",
+                "end": f"{d_str}T{en_t}:00+07:00",
+                "location": row["location"] or "",
+                "description": row["description"] or "",
+            })
+            if isinstance(res, dict) and res.get("ok"):
+                pushed_updates.append((existing_gid, row["id"]))
+                pushed_count += 1
+        else:
+            res = await _call_gworkspace({
+                "action": "calendar_create",
+                "title": row["title"],
+                "start": f"{d_str}T{st_t}:00+07:00",
+                "end": f"{d_str}T{en_t}:00+07:00",
+                "location": row["location"] or "",
+                "description": row["description"] or "",
+            })
+            if isinstance(res, dict) and res.get("ok"):
+                ev = res.get("event") or {}
+                gid = str(ev.get("id") or "")
+                pushed_updates.append((gid, row["id"]))
+                pushed_count += 1
 
     if pushed_updates:
         def _mark_pushed() -> None:
@@ -277,8 +336,8 @@ async def _sync_google_calendar_to_turso_impl(months: Optional[List[str]] = None
         finally:
             conn.close()
 
-    sync_token = await asyncio.to_thread(_load_sync_token)
-    if sync_token:
+    sync_token = (await asyncio.to_thread(_load_sync_token)) if allow_incremental else ""
+    if allow_incremental and sync_token:
         inc_res = await _call_gworkspace({"action": "calendar_list", "syncToken": sync_token})
         err_str = str((inc_res or {}).get("error") or "") if isinstance(inc_res, dict) else ""
         status_code = int((inc_res or {}).get("status_code") or 0) if isinstance(inc_res, dict) else 0
@@ -292,7 +351,7 @@ async def _sync_google_calendar_to_turso_impl(months: Optional[List[str]] = None
             inc_stmts: List[tuple] = []
             for ev in inc_events:
                 gid = str(ev.get("id") or "").strip()
-                if not gid:
+                if not gid or gid in still_pending_delete_gids:
                     continue
                 if str(ev.get("status") or "").lower() == "cancelled":
                     deleted_gids.append(gid)
@@ -403,7 +462,7 @@ async def _sync_google_calendar_to_turso_impl(months: Optional[List[str]] = None
             st = str(ev.get("start") or "").strip()
             en = str(ev.get("end") or "").strip()
             date_part = st[:10]
-            if not gid or len(date_part) != 10:
+            if not gid or gid in still_pending_delete_gids or len(date_part) != 10:
                 continue
             row_id = f"gcal:{gid}||{st}"
             if row_id in remote_ids:
@@ -476,12 +535,6 @@ async def _sync_google_calendar_to_turso_impl(months: Optional[List[str]] = None
         if month_ok:
             _mark_month_synced(m_iso)
 
-        for res in results:
-            if isinstance(res, dict):
-                cand_tok = str(res.get("nextSyncToken") or res.get("syncToken") or "").strip()
-                if cand_tok:
-                    await asyncio.to_thread(_save_sync_token, cand_tok)
-
     now_str = _get_vn_now().strftime("%H:%M %d/%m/%Y")
     await asyncio.to_thread(lambda: _save_last_sync_value(now_str))
 
@@ -532,7 +585,7 @@ async def sync_google_calendar_upcoming(days: int = 3) -> Dict[str, Any]:
             st = str(ev.get("start") or "").strip()
             en = str(ev.get("end") or "").strip()
             date_part = st[:10]
-            if not gid or len(date_part) != 10:
+            if not gid or gid in still_pending_delete_gids or len(date_part) != 10:
                 continue
             row_id = f"gcal:{gid}||{st}"
             if row_id in seen:
@@ -884,6 +937,20 @@ async def update_calendar_event(event_id: str, payload: CalendarEventCreate):
             except Exception as exc:
                 logger.warning(f"[Calendar] Google Calendar update exception for {event_id} (gid={gid}): {exc}")
 
+    if gid and not google_synced:
+        def _mark_update_dirty() -> None:
+            conn = get_db_connection()
+            try:
+                conn.execute(
+                    "UPDATE calendar_events SET synced_to_google = 0, updated_at = CURRENT_TIMESTAMP WHERE id = ?",
+                    (event_id,),
+                )
+                conn.commit()
+            finally:
+                conn.close()
+
+        await asyncio.to_thread(_mark_update_dirty)
+
     from app.main import sync_manager
     sync_manager.broadcast({
         "event": "data_changed",
@@ -926,6 +993,22 @@ async def delete_calendar_event(event_id: str):
                     logger.warning(f"[Calendar] Google Calendar delete failed for {event_id} (gid={gid}): {err_msg}")
             except Exception as exc:
                 logger.warning(f"[Calendar] Google Calendar delete exception for {event_id} (gid={gid}): {exc}")
+
+    if gid and not google_deleted:
+        def _record_pending_delete() -> None:
+            conn = get_db_connection()
+            try:
+                conn.execute(
+                    "INSERT OR REPLACE INTO deleted_records (table_name, record_uid, deleted_at) VALUES ('calendar_events', ?, CURRENT_TIMESTAMP)",
+                    (gid,),
+                )
+                conn.commit()
+            except Exception:
+                pass
+            finally:
+                conn.close()
+
+        await asyncio.to_thread(_record_pending_delete)
 
     from app.main import sync_manager
     sync_manager.broadcast({

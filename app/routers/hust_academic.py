@@ -314,7 +314,11 @@ def compute_hust_summary(conn) -> Dict:
         else:
             blk_courses = [c for c in courses if c.get("module_group") == key]
 
-        done_tc = sum(int(c.get("credits") or 0) for c in blk_courses if c.get("status") == "completed")
+        done_tc = sum(
+            int(c.get("credits") or 0)
+            for c in blk_courses
+            if c.get("status") == "completed" and (c.get("grade_point") is None or float(c.get("grade_point") or 0) >= 1.0)
+        )
         prog_tc = sum(int(c.get("credits") or 0) for c in blk_courses if c.get("status") == "in_progress")
         block_progress.append({
             "key": key,
@@ -609,22 +613,34 @@ def simulate_hust_cpa(payload: HustSimulatePayload):
     try:
         ensure_hust_seeded(conn)
         rows = [dict(r) for r in conn.execute("SELECT code, credits, status, grade_point FROM hust_courses").fetchall()]
-        base_tc = sum(int(r["credits"] or 0) for r in rows if r["status"] == "completed" and int(r["credits"] or 0) > 0 and r["grade_point"] is not None)
-        base_pts = sum(int(r["credits"] or 0) * float(r["grade_point"] or 0) for r in rows if r["status"] == "completed" and int(r["credits"] or 0) > 0 and r["grade_point"] is not None)
+        completed_map = {
+            r["code"]: (int(r["credits"] or 0), float(r["grade_point"] or 0))
+            for r in rows
+            if r["status"] == "completed" and int(r["credits"] or 0) > 0 and r["grade_point"] is not None
+        }
+        base_tc = sum(tc for tc, _ in completed_map.values())
+        base_pts = sum(tc * gp for tc, gp in completed_map.values())
 
         sim_tc = 0
         sim_pts = 0.0
+        replaced_tc = 0
+        replaced_pts = 0.0
         course_tc_map = {r["code"]: int(r["credits"] or 0) for r in rows}
         for code, letter in (payload.grades or {}).items():
-            tc = course_tc_map.get(code.strip().upper(), 0)
+            code_u = code.strip().upper()
+            tc = course_tc_map.get(code_u, 0)
             gp = HUST_GRADE_MAP.get((letter or "").strip().upper())
             if tc > 0 and gp is not None:
                 sim_tc += tc
                 sim_pts += tc * gp
+                if code_u in completed_map:
+                    old_tc, old_gp = completed_map[code_u]
+                    replaced_tc += old_tc
+                    replaced_pts += old_tc * old_gp
 
         proj_term_gpa = round(sim_pts / sim_tc, 2) if sim_tc > 0 else None
-        total_tc = base_tc + sim_tc
-        proj_cpa = round((base_pts + sim_pts) / total_tc, 2) if total_tc > 0 else 0.0
+        total_tc = (base_tc - replaced_tc) + sim_tc
+        proj_cpa = round(((base_pts - replaced_pts) + sim_pts) / total_tc, 2) if total_tc > 0 else 0.0
         return {
             "simulated_credits": sim_tc,
             "projected_term_gpa": proj_term_gpa,
@@ -1081,6 +1097,7 @@ def delete_hust_exam(exam_id: int):
     conn = get_db_connection()
     try:
         conn.execute("DELETE FROM hust_exams WHERE id = ?", (exam_id,))
+        conn.execute("DELETE FROM calendar_events WHERE id = ?", (f"exam:{exam_id}",))
         conn.commit()
         return {"status": "success", "exams": _load_upcoming_hust_exams(conn)}
     finally:

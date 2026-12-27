@@ -1,17 +1,63 @@
 import asyncio
+from collections import OrderedDict
 import datetime
 import hmac
+import logging
+import threading
+import time
 from typing import Any, Dict
-from fastapi import APIRouter, HTTPException, Query, Request
+from fastapi import APIRouter, BackgroundTasks, HTTPException, Query, Request
 
+logger = logging.getLogger("life_hub.telegram")
 router = APIRouter()
 VN_TZ = datetime.timezone(datetime.timedelta(hours=7))
 
+_SEEN_UPDATES: OrderedDict = OrderedDict()
+_SEEN_UPDATES_LOCK = threading.Lock()
+_SEEN_UPDATES_MAX = 1024
+_SEEN_UPDATES_TTL_SEC = 600.0
+
+
+def _is_duplicate_update_id(update_id: Any) -> bool:
+    if update_id is None:
+        return False
+    uid = str(update_id)
+    now = time.monotonic()
+    with _SEEN_UPDATES_LOCK:
+        # Evict expired entries from the oldest end
+        while _SEEN_UPDATES:
+            oldest_k, oldest_ts = next(iter(_SEEN_UPDATES.items()))
+            if (now - oldest_ts) > _SEEN_UPDATES_TTL_SEC:
+                _SEEN_UPDATES.popitem(last=False)
+            else:
+                break
+        if uid in _SEEN_UPDATES:
+            return True
+        _SEEN_UPDATES[uid] = now
+        while len(_SEEN_UPDATES) > _SEEN_UPDATES_MAX:
+            _SEEN_UPDATES.popitem(last=False)
+        return False
+
+
+async def _process_telegram_update_bg(update: Dict[str, Any]) -> None:
+    try:
+        from app.ai.telegram_bot import handle_telegram_update
+        from app.main import sync_manager
+
+        mutated = await handle_telegram_update(update)
+        if mutated:
+            sync_manager.broadcast({
+                "event": "data_changed",
+                "source": "telegram_bot",
+                "timestamp": datetime.datetime.now(VN_TZ).isoformat(),
+            })
+    except Exception as exc:
+        logger.warning("[Telegram Webhook] Background update error: %s", exc)
+
 
 @router.post("/api/webhook/telegram")
-async def telegram_webhook(request: Request) -> Dict[str, Any]:
-    from app.ai.telegram_bot import get_webhook_secret, handle_telegram_update
-    from app.main import sync_manager
+async def telegram_webhook(request: Request, background_tasks: BackgroundTasks) -> Dict[str, Any]:
+    from app.ai.telegram_bot import get_webhook_secret
 
     secret = get_webhook_secret()
     if not secret:
@@ -27,13 +73,10 @@ async def telegram_webhook(request: Request) -> Dict[str, Any]:
     if not isinstance(update, dict):
         return {"ok": True}
 
-    mutated = await handle_telegram_update(update)
-    if mutated:
-        sync_manager.broadcast({
-            "event": "data_changed",
-            "source": "telegram_bot",
-            "timestamp": datetime.datetime.now(VN_TZ).isoformat(),
-        })
+    if _is_duplicate_update_id(update.get("update_id")):
+        return {"ok": True, "duplicate": True}
+
+    background_tasks.add_task(_process_telegram_update_bg, update)
     return {"ok": True}
 
 

@@ -18,12 +18,36 @@ logger = logging.getLogger("life_hub.llm_client")
 _CLIENT_LOCK = threading.Lock()
 _SHARED_ASYNC_CLIENTS: Dict[int, tuple] = {}
 _SHARED_SYNC_CLIENT: Optional[httpx.Client] = None
+_MODEL_COOLDOWN_UNTIL: Dict[str, float] = {}
+_MODEL_COOLDOWN_SEC = 60.0
 
 DEFAULT_OPENROUTER_MODELS = (
     "google/gemini-2.5-flash-lite",
     "openai/gpt-4o-mini",
     "google/gemini-2.5-flash",
 )
+
+
+def _mark_model_unhealthy(model: str) -> None:
+    if not model:
+        return
+    with _CLIENT_LOCK:
+        _MODEL_COOLDOWN_UNTIL[model] = time.monotonic() + _MODEL_COOLDOWN_SEC
+
+
+def _mark_model_healthy(model: str) -> None:
+    if not model:
+        return
+    with _CLIENT_LOCK:
+        _MODEL_COOLDOWN_UNTIL.pop(model, None)
+
+
+def _order_candidates_by_health(candidates: List[str]) -> List[str]:
+    now_m = time.monotonic()
+    with _CLIENT_LOCK:
+        healthy = [m for m in candidates if float(_MODEL_COOLDOWN_UNTIL.get(m) or 0.0) <= now_m]
+        cooled = [m for m in candidates if float(_MODEL_COOLDOWN_UNTIL.get(m) or 0.0) > now_m]
+    return healthy + cooled
 
 
 def _estimate_cost_usd(model: str, input_tokens: int, output_tokens: int) -> float:
@@ -215,13 +239,18 @@ def call_openrouter_json_sync(
     temperature: float = 0.4,
     max_tokens: int = 2048,
     json_mode: bool = True,
+    bypass_budget: bool = False,
 ) -> Dict[str, Any]:
     """Unified sync OpenRouter JSON call with connection pooling, updated fallbacks, max_tokens & telemetry."""
     key = (api_key or get_setting("OPENROUTER_API_KEY", "openrouter_api_key") or "").strip()
     if not key:
         raise RuntimeError("Thiếu OPENROUTER_API_KEY.")
+    if not bypass_budget:
+        exceeded, used_tok, budget_tok = check_daily_token_budget()
+        if exceeded:
+            raise RuntimeError(f"Đã chạm ngưỡng token AI trong ngày ({used_tok:,}/{budget_tok:,} tokens).")
 
-    candidates = _resolve_candidate_models(model)
+    candidates = _order_candidates_by_health(_resolve_candidate_models(model))
     client = _get_sync_client()
     last_err = ""
 
@@ -278,12 +307,15 @@ def call_openrouter_json_sync(
                     fallback_used=(idx > 0),
                 )
                 raw_text = (((body.get("choices") or [{}])[0]).get("message") or {}).get("content") or ""
+                _mark_model_healthy(target_model)
                 return _parse_json_lenient(raw_text)
 
             last_err = f"OpenRouter API lỗi HTTP {res.status_code}: {res.text[:200]}"
             if res.status_code in (401, 402, 403):
                 _log_ai_usage_safe(feature, target_model, latency_ms=latency_ms, success=False, error_text=last_err, fallback_used=(idx > 0))
                 raise RuntimeError(last_err)
+            if res.status_code >= 500:
+                _mark_model_unhealthy(target_model)
             if res.status_code == 429 and idx < len(candidates) - 1:
                 retry_after = float(res.headers.get("Retry-After") or 1.0)
                 time.sleep(min(max(retry_after, 0.4), 2.5))
@@ -291,6 +323,8 @@ def call_openrouter_json_sync(
         except RuntimeError:
             raise
         except Exception as e:
+            if isinstance(e, (httpx.TimeoutException, httpx.RequestError)):
+                _mark_model_unhealthy(target_model)
             last_err = f"OpenRouter error ({target_model}): {e}"
             logger.warning(f"[LLM] feature={feature} {last_err}, trying fallback...")
 
@@ -308,13 +342,18 @@ async def call_openrouter_json_async(
     temperature: float = 0.4,
     max_tokens: int = 2048,
     json_mode: bool = True,
+    bypass_budget: bool = False,
 ) -> Dict[str, Any]:
     """Unified async OpenRouter JSON call using shared httpx.AsyncClient with telemetry."""
     key = (api_key or get_setting("OPENROUTER_API_KEY", "openrouter_api_key") or "").strip()
     if not key:
         raise RuntimeError("Thiếu OPENROUTER_API_KEY.")
+    if not bypass_budget:
+        exceeded, used_tok, budget_tok = await asyncio.to_thread(check_daily_token_budget)
+        if exceeded:
+            raise RuntimeError(f"Đã chạm ngưỡng token AI trong ngày ({used_tok:,}/{budget_tok:,} tokens).")
 
-    candidates = _resolve_candidate_models(model)
+    candidates = _order_candidates_by_health(_resolve_candidate_models(model))
     client = _get_async_client()
     last_err = ""
 
@@ -372,12 +411,15 @@ async def call_openrouter_json_async(
                     fallback_used=(idx > 0),
                 )
                 raw_text = (((body.get("choices") or [{}])[0]).get("message") or {}).get("content") or ""
+                _mark_model_healthy(target_model)
                 return _parse_json_lenient(raw_text)
 
             last_err = f"OpenRouter API lỗi HTTP {res.status_code}: {res.text[:200]}"
             if res.status_code in (401, 402, 403):
                 await asyncio.to_thread(_log_ai_usage_safe, feature, target_model, latency_ms=latency_ms, success=False, error_text=last_err, fallback_used=(idx > 0))
                 raise RuntimeError(last_err)
+            if res.status_code >= 500:
+                _mark_model_unhealthy(target_model)
             if res.status_code == 429 and idx < len(candidates) - 1:
                 retry_after = float(res.headers.get("Retry-After") or 1.0)
                 await asyncio.sleep(min(max(retry_after, 0.4), 2.5))
@@ -385,6 +427,8 @@ async def call_openrouter_json_async(
         except RuntimeError:
             raise
         except Exception as e:
+            if isinstance(e, (httpx.TimeoutException, httpx.RequestError)):
+                _mark_model_unhealthy(target_model)
             last_err = f"OpenRouter error ({target_model}): {e}"
             logger.warning(f"[LLM] feature={feature} {last_err}, trying fallback...")
 
@@ -532,13 +576,19 @@ async def call_openrouter_vision_async(
     temperature: float = 0.2,
     max_tokens: int = 1024,
     json_mode: bool = False,
+    bypass_budget: bool = False,
 ) -> Any:
     """Shared async OpenRouter multimodal/vision helper with fallback, 401/402/403 fast-fail, 429 backoff & telemetry."""
     key = (api_key or get_setting("OPENROUTER_API_KEY", "openrouter_api_key") or "").strip()
     if not key:
         raise RuntimeError("Thiếu OPENROUTER_API_KEY.")
+    if not bypass_budget:
+        exceeded, used_tok, budget_tok = await asyncio.to_thread(check_daily_token_budget)
+        if exceeded:
+            raise RuntimeError(f"Đã chạm ngưỡng token AI trong ngày ({used_tok:,}/{budget_tok:,} tokens).")
 
-    candidates = list(models) if models else ["google/gemini-2.5-flash-lite", "openai/gpt-4o-mini", "google/gemini-2.5-flash"]
+    base_cands = list(models) if models else ["google/gemini-2.5-flash-lite", "openai/gpt-4o-mini", "google/gemini-2.5-flash"]
+    candidates = _order_candidates_by_health(base_cands)
     client = _get_async_client()
     last_err = ""
 

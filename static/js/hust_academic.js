@@ -137,7 +137,9 @@ function escHust(str) {
     .replace(/&/g, '&amp;')
     .replace(/</g, '&lt;')
     .replace(/>/g, '&gt;')
-    .replace(/"/g, '&quot;');
+    .replace(/"/g, '&quot;')
+    .replace(/'/g, '&#39;')
+    .replace(/\\/g, '&#92;');
 }
 
 async function loadHustAcademic() {
@@ -601,7 +603,7 @@ function renderHustCoursesTable() {
     const doneTc = items.filter(item => item.status === 'completed').reduce((acc, item) => acc + Number(item.credits || 0), 0);
     const isCollapsed = !q && hustCollapsedBlocks.has(grpKey);
     const headerRow = `
-      <tr onclick="toggleHustBlock('${escHust(grpKey)}')" class="bg-[#F2E4DC]/70 border-y border-[#BABDB2]/70 cursor-pointer hover:bg-[#F2E4DC] transition select-none">
+      <tr data-hust-block="${escHust(grpKey)}" onclick="toggleHustBlock(this.dataset.hustBlock)" class="bg-[#F2E4DC]/70 border-y border-[#BABDB2]/70 cursor-pointer hover:bg-[#F2E4DC] transition select-none">
         <td colspan="10" class="py-2 px-2.5 text-xs font-bold text-[#352116]">
           <div class="flex items-center justify-between gap-2">
             <span class="flex items-center gap-1.5">
@@ -670,7 +672,7 @@ function renderHustModulesTable() {
     const doneTc = items.filter(item => item.status === 'completed').reduce((acc, item) => acc + Number(item.credits || 0), 0);
     const isCollapsed = !q && hustCollapsedBlocks.has(modKey);
     htmlParts.push(`
-      <tr onclick="toggleHustBlock('${escHust(modKey)}')" class="bg-[#EEF1ED] border-y border-[#BABDB2]/70 cursor-pointer hover:bg-[#E2E8E0] transition select-none">
+      <tr data-hust-block="${escHust(modKey)}" onclick="toggleHustBlock(this.dataset.hustBlock)" class="bg-[#EEF1ED] border-y border-[#BABDB2]/70 cursor-pointer hover:bg-[#E2E8E0] transition select-none">
         <td colspan="10" class="py-2 px-2.5 text-xs font-bold text-[#3E5247]">
           <div class="flex items-center justify-between gap-2">
             <span class="flex items-center gap-1.5">

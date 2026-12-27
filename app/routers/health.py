@@ -249,10 +249,11 @@ async def upload_health_workout_track(
     sport_type: str = Form("Run"),
     name: str = Form(""),
 ):
-    raw_bytes = await file.read()
+    max_gpx_bytes = 10 * 1024 * 1024
+    raw_bytes = await file.read(max_gpx_bytes + 1)
     if not raw_bytes:
         raise HTTPException(status_code=400, detail="Uploaded GPX file is empty")
-    if len(raw_bytes) > 10 * 1024 * 1024:
+    if len(raw_bytes) > max_gpx_bytes:
         raise HTTPException(status_code=413, detail="GPX file too large (max 10MB)")
 
     try:
@@ -1300,8 +1301,7 @@ def _auto_tick_health_habits(conn, date_iso: str, merged_row: Dict[str, Any]) ->
 
         if should_tick:
             target_date = date_iso
-            is_wake_habit = ("wake" in n or "dậy" in n) and "6" in n
-            if "previous" in n or is_wake_habit:
+            if "previous" in n:
                 try:
                     d_obj = datetime.date.fromisoformat(date_iso)
                     if d_obj < _get_vn_today():
@@ -1638,11 +1638,12 @@ async def webhook_health(request: Request, background_tasks: BackgroundTasks):
         or bool(str(payload.get("wake_time") or payload.get("sleep_end") or "").strip())
     )
     sleep_date_explicit = str(payload.get("sleep_date") or "").strip()[:10]
+    explicit_split_flag = bool(payload.get("split_sleep"))
     should_split_sleep = (
         has_sleep_in
         and (
             (sleep_date_explicit and sleep_date_explicit != raw_date)
-            or (not sleep_date_explicit and raw_date == yesterday_vn and now_vn.hour >= 5)
+            or (explicit_split_flag and not sleep_date_explicit and raw_date == yesterday_vn and now_vn.hour >= 5)
         )
     )
 
@@ -2356,10 +2357,11 @@ async def import_health_metrics_bulk(
     file: UploadFile = File(...),
     password: str = Form(""),
 ):
-    raw_bytes = await file.read()
+    max_import_bytes = 60 * 1024 * 1024
+    raw_bytes = await file.read(max_import_bytes + 1)
     if not raw_bytes:
         raise HTTPException(status_code=400, detail="Empty file uploaded.")
-    if len(raw_bytes) > 60 * 1024 * 1024:
+    if len(raw_bytes) > max_import_bytes:
         raise HTTPException(status_code=413, detail="File too large (max 60MB).")
 
     fname = (file.filename or "").lower()
@@ -2435,10 +2437,11 @@ async def post_import_mifitness_zip(
     password: str = Form(""),
 ):
     from app.routers.mifitness_import import import_mifitness_zip
-    raw_bytes = await file.read()
+    max_import_bytes = 60 * 1024 * 1024
+    raw_bytes = await file.read(max_import_bytes + 1)
     if not raw_bytes:
         raise HTTPException(status_code=400, detail="Uploaded file is empty")
-    if len(raw_bytes) > 60 * 1024 * 1024:
+    if len(raw_bytes) > max_import_bytes:
         raise HTTPException(status_code=413, detail="File too large (max 60MB).")
     try:
         res = await asyncio.to_thread(import_mifitness_zip, raw_bytes, password)

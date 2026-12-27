@@ -1649,6 +1649,12 @@
 
   async function _pollDueWebReminders() {
     if (typeof document !== 'undefined' && document.visibilityState !== 'visible') return;
+    if (
+      (typeof document !== 'undefined' && document.documentElement.classList.contains('pin-prelocked')) ||
+      window.__appPinLocked
+    ) {
+      return;
+    }
     try {
       const res = await fetch('/api/reminders/due');
       if (!res.ok) return;

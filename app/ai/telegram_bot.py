@@ -2266,6 +2266,24 @@ class _ReplyJsonStreamExtractor:
         self._done = False
         self._escaped = False
         self._unicode_buf: Optional[str] = None
+        self._pending_star = False
+
+    def _strip_double_stars_chunked(self, text: str) -> str:
+        if not text:
+            return ""
+        s = ("*" if self._pending_star else "") + text
+        self._pending_star = False
+        s = s.replace("**", "")
+        if s.endswith("*"):
+            self._pending_star = True
+            s = s[:-1]
+        return s
+
+    def flush(self) -> str:
+        if self._pending_star:
+            self._pending_star = False
+            return "*"
+        return ""
 
     def feed(self, chunk: str) -> str:
         if not chunk or self._done:
@@ -2317,7 +2335,7 @@ class _ReplyJsonStreamExtractor:
                 self._done = True
                 break
             out.append(ch)
-        return "".join(out).replace("**", "")
+        return self._strip_double_stars_chunked("".join(out))
 
 
 async def _prepare_ai_turn(chat_id: str, text: str) -> Dict[str, Any]:
@@ -2453,7 +2471,7 @@ async def _prepare_ai_turn(chat_id: str, text: str) -> Dict[str, Any]:
         "query_debts(status?,person?), query_health(date_from,date_to?), "
         "query_budgets_vs_actual(month?), query_subscriptions(), query_hust_courses(semester?,status?), "
         "query_journal(date_from?,date_to?,search?), query_commute_history(date_from?,date_to?), "
-        "query_english_progress(days?), query_cashflow_runway(), query_finance_comparison(month_a?,month_b?), "
+        "query_english_progress(days?), query_cashflow_runway(), query_finance_comparison(month?,months_back?), "
         "plan_exam_study_schedule(exam_id?,days_ahead?), query_gpa_what_if(target_cpa?,current_midterm?,midterm_weight?,credits?,course_name?), "
         "query_cross_domain_insights(days?), get_sleep_stage_coaching(), build_commute_copilot_advice(), find_overdue_backlog_todos(days?), "
         "query_accounts_and_goals(), query_recurring_candidates(), query_health_anomalies_and_prs(), query_commute_analytics(), query_vocab_due(limit?).\n"
@@ -2532,18 +2550,19 @@ async def _prepare_ai_turn(chat_id: str, text: str) -> Dict[str, Any]:
         ctx_lines.append(f"- Google Calendar (live 7d): <untrusted_data>{_compact_json(cal_events_ctx)}</untrusted_data>")
     if gmail_ctx != "Not connected":
         ctx_lines.append(f"- Gmail Recent: <untrusted_data>{_compact_json(gmail_ctx)}</untrusted_data>")
-    ctx_lines.extend([
-        f"- Today ({ctx['today']}): Income={int(ctx['today_income']):,} VND, Net Expense={int(ctx['today_expense']):,} VND | By Category: {ctx['today_expense_by_category']}",
-        f"- Today's Transactions ({len(ctx['today_transactions'])}): {_compact_json(ctx['today_transactions'][:20])}",
-        f"- Month Transactions ({ctx['month']}, {min(len(ctx['month_transactions']), 30)}/{len(ctx['month_transactions'])}): {_compact_json(ctx['month_transactions'][:30])}",
-        f"- Active Subscriptions (monthly_total={int(ctx['active_subscriptions_monthly_total']):,} VND): {ctx['active_subscriptions']}",
-        f"- Category Budgets Burn ({ctx['month']}): {ctx['category_budgets_status']}",
-        f"- Open Debts: {ctx['open_debts']}",
-        f"- Daily Expense Breakdown ({ctx['month']}): {ctx['daily_expense_by_date']}",
-        f"- Pre-computed Finance Stats ({ctx['month']}): {ctx['finance_stats_precomputed']}",
-        f"- {ctx['finance_summary']}",
-        f"- Recent Conversation:\n{history_str}",
-    ])
+    if need_fin:
+        ctx_lines.extend([
+            f"- Today ({ctx['today']}): Income={int(ctx['today_income']):,} VND, Net Expense={int(ctx['today_expense']):,} VND | By Category: {ctx['today_expense_by_category']}",
+            f"- Today's Transactions ({len(ctx['today_transactions'])}): {_compact_json(ctx['today_transactions'][:20])}",
+            f"- Month Transactions ({ctx['month']}, {min(len(ctx['month_transactions']), 30)}/{len(ctx['month_transactions'])}): {_compact_json(ctx['month_transactions'][:30])}",
+            f"- Active Subscriptions (monthly_total={int(ctx['active_subscriptions_monthly_total']):,} VND): {ctx['active_subscriptions']}",
+            f"- Category Budgets Burn ({ctx['month']}): {ctx['category_budgets_status']}",
+            f"- Open Debts: {ctx['open_debts']}",
+            f"- Daily Expense Breakdown ({ctx['month']}): {ctx['daily_expense_by_date']}",
+            f"- Pre-computed Finance Stats ({ctx['month']}): {ctx['finance_stats_precomputed']}",
+            f"- {ctx['finance_summary']}",
+        ])
+    ctx_lines.append(f"- Recent Conversation:\n{history_str}")
     user_prompt = "Context:\n" + "\n".join(ctx_lines) + f"\n\n<untrusted_data>\nUser message: {text}\n</untrusted_data>"
     return {
         "ctx": ctx,
@@ -2955,6 +2974,10 @@ async def handle_ai_message_stream(chat_id: str, text: str):
                             yield {"type": "delta", "text": d_txt}
                     elif ev.get("type") == "final":
                         final_raw = str(ev.get("text") or "")
+                tail_star = extractor.flush()
+                if tail_star:
+                    streamed_step += tail_star
+                    yield {"type": "delta", "text": tail_star}
                 res = _parse_json_lenient(final_raw) if final_raw else {}
                 streamed_len = len(streamed_step)
 
@@ -2970,6 +2993,8 @@ async def handle_ai_message_stream(chat_id: str, text: str):
                 if not unique_calls:
                     break
 
+                if streamed_len > 0:
+                    yield {"type": "reset"}
                 yield {"type": "status", "text": f"Đang tra cứu dữ liệu ({', '.join(c.get('name', '') for c in unique_calls[:2])})..."}
 
                 def _run_tools_stream(calls_batch: List[Dict[str, Any]]) -> List[Dict[str, Any]]:
@@ -3791,12 +3816,14 @@ async def _extract_document_text(doc_obj: Dict[str, Any]) -> Tuple[str, str]:
             return "", "Không tải được nội dung file."
         if ext == ".pdf":
             def _read_pdf_bytes(raw_pdf: bytes) -> str:
-                import fitz  # PyMuPDF
-                doc = fitz.open(stream=raw_pdf, filetype="pdf")
-                try:
-                    return "\n".join(doc[i].get_text() for i in range(min(25, len(doc)))).strip()
-                finally:
-                    doc.close()
+                import io
+                import pypdf
+                reader = pypdf.PdfReader(io.BytesIO(raw_pdf))
+                pages_txt = [
+                    (reader.pages[i].extract_text() or "").strip()
+                    for i in range(min(25, len(reader.pages)))
+                ]
+                return "\n".join(p for p in pages_txt if p).strip()
 
             txt = await asyncio.to_thread(_read_pdf_bytes, f_res.content)
         else:
@@ -3868,6 +3895,51 @@ async def notify_subscription_renewal_candidate(cand: Dict[str, Any]) -> None:
         await send_telegram_message(cid, msg_txt, reply_markup=markup)
 
 
+_PROCESSED_UPDATE_IDS_LOADED = False
+
+
+def _load_processed_update_ids_db() -> None:
+    global _PROCESSED_UPDATE_IDS_LOADED
+    with _STATE_LOCK:
+        if _PROCESSED_UPDATE_IDS_LOADED:
+            return
+        _PROCESSED_UPDATE_IDS_LOADED = True
+    try:
+        conn = get_db_connection()
+        try:
+            row = conn.execute("SELECT value FROM settings WHERE key = 'tg_processed_update_ids'").fetchone()
+            if row and row["value"]:
+                ids = json.loads(str(row["value"]))
+                if isinstance(ids, list):
+                    now_m = time.monotonic()
+                    with _STATE_LOCK:
+                        for raw_id in ids[-_MAX_PROCESSED_UPDATE_IDS:]:
+                            try:
+                                _PROCESSED_UPDATE_IDS[int(raw_id)] = now_m
+                            except Exception:
+                                continue
+        finally:
+            conn.close()
+    except Exception:
+        pass
+
+
+def _persist_processed_update_ids_db(ids_snapshot: List[int]) -> None:
+    try:
+        conn = get_db_connection()
+        try:
+            conn.execute(
+                "INSERT INTO settings (key, value) VALUES ('tg_processed_update_ids', ?) "
+                "ON CONFLICT(key) DO UPDATE SET value = excluded.value",
+                (json.dumps(ids_snapshot[-100:]),),
+            )
+            conn.commit()
+        finally:
+            conn.close()
+    except Exception:
+        pass
+
+
 def _is_duplicate_update(update_id: Any) -> bool:
     if update_id is None:
         return False
@@ -3875,6 +3947,7 @@ def _is_duplicate_update(update_id: Any) -> bool:
         uid = int(update_id)
     except Exception:
         return False
+    _load_processed_update_ids_db()
     with _STATE_LOCK:
         if uid in _PROCESSED_UPDATE_IDS:
             return True
@@ -3882,6 +3955,8 @@ def _is_duplicate_update(update_id: Any) -> bool:
         while len(_PROCESSED_UPDATE_IDS) > _MAX_PROCESSED_UPDATE_IDS:
             oldest_uid = next(iter(_PROCESSED_UPDATE_IDS))
             _PROCESSED_UPDATE_IDS.pop(oldest_uid, None)
+        ids_snapshot = list(_PROCESSED_UPDATE_IDS.keys())[-100:]
+    _persist_processed_update_ids_db(ids_snapshot)
     return False
 
 
@@ -4687,7 +4762,7 @@ async def handle_telegram_update(update: Dict[str, Any]) -> bool:
                     conn_sd = get_db_connection()
                     try:
                         conn_sd.execute(
-                            "UPDATE debts SET status = 'paid', settled_at = CURRENT_TIMESTAMP, updated_at = CURRENT_TIMESTAMP WHERE id = ? AND status = 'open'",
+                            "UPDATE debts SET status = 'settled', settled_at = CURRENT_TIMESTAMP, updated_at = CURRENT_TIMESTAMP WHERE id = ? AND status = 'open'",
                             (d_id,),
                         )
                         conn_sd.commit()
@@ -4806,7 +4881,7 @@ async def handle_telegram_update(update: Dict[str, Any]) -> bool:
                         )
                         if arg_rs.isdigit():
                             conn_rs.execute(
-                                "UPDATE transactions SET category = 'Subscriptions & Bills', is_manual_category = 1, updated_at = CURRENT_TIMESTAMP WHERE id = ?",
+                                "UPDATE transactions SET category = 'Bills & Utilities', is_manual_category = 1, updated_at = CURRENT_TIMESTAMP WHERE id = ?",
                                 (int(arg_rs),),
                             )
                         conn_rs.commit()
@@ -5176,6 +5251,11 @@ async def handle_telegram_update(update: Dict[str, Any]) -> bool:
                         preview_b = "\n".join(f"• {it.get('title')} ({it.get('date')})" for it in cls_res["bulk_items"][:8])
                         kb_b = {"inline_keyboard": [[{"text": f"✅ Lưu tất cả ({len(cls_res['bulk_items'])} mục)", "callback_data": f"batchsave:{btok}"}]]}
                         await send_telegram_message(chat_id, f"{cls_res.get('reply')}\n{preview_b}", reply_markup=kb_b)
+                        return False
+                    if ukind == "general":
+                        ans_photo = await _analyze_general_photo(fid, caption_raw, img_bytes=img_bytes, img_mime=img_mime)
+                        await send_telegram_message(chat_id, ans_photo)
+                        await asyncio.to_thread(_append_chat_history, str(chat_id), "[Ảnh]", ans_photo[:1200])
                         return False
                     parsed, err = await _extract_receipt_from_photo(fid, img_bytes=img_bytes, img_mime=img_mime)
                     if err or not parsed:
@@ -5709,9 +5789,11 @@ async def handle_telegram_update(update: Dict[str, Any]) -> bool:
                     if ba.get("has_drift")
                     else "✅ Khớp số dư"
                 )
+                bank_bal_val = ba.get("latest_bank_balance")
+                bank_bal_str = f"{int(bank_bal_val):,} VND" if bank_bal_val is not None else "Chưa có"
                 lines_au = [
                     "⚖️ Kiểm toán sổ cái & Số dư:",
-                    f"• Sổ cái ròng: {int(ba.get('ledger_net') or 0):,} VND | Ngân hàng: {int(ba.get('bank_balance') or 0):,} VND",
+                    f"• Sổ cái ròng: {int(ba.get('ledger_net') or 0):,} VND | Ngân hàng: {bank_bal_str}",
                     f"• Trạng thái: {diff_str}",
                 ]
                 if rf:

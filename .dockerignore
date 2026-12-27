@@ -24,3 +24,13 @@ desktop_crash.txt
 launcher.cs
 FinAI*
 Finance*
+tests/
+.github/
+scripts/
+sample_data/
+*.md
+push_github.py
+*.gs
+.pytest_cache/
+.coverage
+htmlcov/

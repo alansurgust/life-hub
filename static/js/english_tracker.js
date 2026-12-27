@@ -1043,7 +1043,11 @@ async function startEnglishRecording() {
       }
       const audioEl = document.getElementById('engAudioPreview');
       if (audioEl) {
-        audioEl.src = URL.createObjectURL(blob);
+        if (engState.previewObjectUrl) {
+          try { URL.revokeObjectURL(engState.previewObjectUrl); } catch (_) {}
+        }
+        engState.previewObjectUrl = URL.createObjectURL(blob);
+        audioEl.src = engState.previewObjectUrl;
         audioEl.classList.remove('hidden');
       }
       submitRecordedAudio(blob, mime);
@@ -1203,7 +1207,11 @@ async function handleEnglishAudioUpload(event) {
   if (!file) return;
   const audioEl = document.getElementById('engAudioPreview');
   if (audioEl) {
-    audioEl.src = URL.createObjectURL(file);
+    if (engState.previewObjectUrl) {
+      try { URL.revokeObjectURL(engState.previewObjectUrl); } catch (_) {}
+    }
+    engState.previewObjectUrl = URL.createObjectURL(file);
+    audioEl.src = engState.previewObjectUrl;
     audioEl.classList.remove('hidden');
   }
   const timerEl = document.getElementById('engRecordTimer');

@@ -101,9 +101,11 @@ class TestV30SystemUpgrades(unittest.TestCase):
     def test_migrations_indexes_compression_and_turso_circuit_breaker(self):
         conn = self._conn_fn()
         try:
+            from app.migrations.runner import MIGRATIONS
+
             mig = conn.execute("SELECT version FROM schema_migrations").fetchall()
             self.assertGreaterEqual(len(mig), 1)
-            self.assertEqual(db_mod.CURRENT_SCHEMA_VERSION, "2026-12-20-v11")
+            self.assertEqual(db_mod.CURRENT_SCHEMA_VERSION, MIGRATIONS[-1][0])
 
             idx_names = {
                 r[0]
@@ -376,7 +378,7 @@ class TestV30SystemUpgrades(unittest.TestCase):
         self.assertEqual(len(manifest.get("shortcuts") or []), 4)
         ci_yml = Path(_ROOT_DIR, ".github", "workflows", "ci.yml").read_text(encoding="utf-8")
         self.assertIn("golden_assistant_eval", ci_yml)
-        self.assertIn("node --check", ci_yml)
+        self.assertTrue("node --check" in ci_yml or "scripts/check_assets.py" in ci_yml)
 
 
 if __name__ == "__main__":

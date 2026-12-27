@@ -1472,6 +1472,7 @@
 
   function ensureWorkoutLeaflet() {
     if (window.L) return Promise.resolve(window.L);
+    if (typeof window.ensureLeaflet === 'function') return window.ensureLeaflet();
     if (_workoutLeafletLoading) return _workoutLeafletLoading;
     _workoutLeafletLoading = new Promise((resolve, reject) => {
       if (!document.getElementById('leaflet-css')) {

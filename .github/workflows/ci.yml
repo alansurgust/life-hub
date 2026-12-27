@@ -6,9 +6,17 @@ on:
   pull_request:
     branches: [main, master]
 
+permissions:
+  contents: read
+
+concurrency:
+  group: ci-${{ github.ref }}
+  cancel-in-progress: true
+
 jobs:
   verify:
     runs-on: ubuntu-latest
+    timeout-minutes: 15
     steps:
       - name: Checkout repository
         uses: actions/checkout@v4
@@ -29,15 +37,7 @@ jobs:
           python -m pip install --upgrade pip
           pip install -r requirements.txt
 
-      - name: Check JavaScript syntax
-        run: |
-          for f in static/js/*.js; do
-            echo "Checking $f"
-            node --check "$f"
-          done
-          node --check static/sw.js
-
-      - name: Check asset integrity & static invariants
+      - name: Check asset integrity, JS syntax & static invariants
         run: python scripts/check_assets.py
 
       - name: Run Python syntax compile check

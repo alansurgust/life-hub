@@ -35,6 +35,10 @@ def prune_old_records(
         "deleted_records": 0,
         "location_points": 0,
         "reverse_geocode_cache": 0,
+        "ai_usage_logs": 0,
+        "ledger_audit_logs": 0,
+        "daily_activity_logs": 0,
+        "telegram_reminders": 0,
     }
 
     tasks = [
@@ -71,6 +75,26 @@ def prune_old_records(
         (
             "reverse_geocode_cache",
             "DELETE FROM reverse_geocode_cache WHERE updated_at < ?",
+            (cutoff_dt_str,),
+        ),
+        (
+            "ai_usage_logs",
+            "DELETE FROM ai_usage_logs WHERE created_at < ?",
+            (cutoff_dt_str,),
+        ),
+        (
+            "ledger_audit_logs",
+            "DELETE FROM ledger_audit_logs WHERE created_at < ?",
+            (cutoff_dt_str,),
+        ),
+        (
+            "daily_activity_logs",
+            "DELETE FROM daily_activity_logs WHERE date < ?",
+            (cutoff_date_iso,),
+        ),
+        (
+            "telegram_reminders",
+            "DELETE FROM telegram_reminders WHERE status != 'pending' AND created_at < ?",
             (cutoff_dt_str,),
         ),
     ]
@@ -123,9 +147,16 @@ def _parse_iso_dt(raw: Any) -> Optional[datetime.datetime]:
             return dt.astimezone(datetime.timezone.utc)
         except Exception:
             continue
-    for fmt in ("%Y-%m-%d %H:%M:%S", "%Y-%m-%d"):
+    for fmt in (
+        "%H:%M - %d/%m/%Y",
+        "%H:%M:%S - %d/%m/%Y",
+        "%d/%m/%Y %H:%M",
+        "%Y-%m-%d %H:%M:%S",
+        "%Y-%m-%d",
+    ):
         try:
-            dt = datetime.datetime.strptime(text[:19], fmt)
+            sample = text if ("/" in fmt) else text[:19]
+            dt = datetime.datetime.strptime(sample, fmt)
             return dt.replace(tzinfo=VN_TZ).astimezone(datetime.timezone.utc)
         except Exception:
             continue

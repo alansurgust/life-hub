@@ -42,18 +42,22 @@ def parse_raw_text_statement(raw_text: str, default_month: Optional[str] = None)
             flags=re.IGNORECASE,
         )
 
-        # Find amount candidates (preserving negative sign for debits)
+        # Find amount candidates (preserving negative sign for debits, skipping bare years 2020-2029)
         candidates = []
         for m in re.finditer(r'[-+]?\s*\d{1,3}(?:[.,]\d{3})+(?:[.,]\d{2})?|[-+]?\b\d{4,9}\b', amt_scan_line):
             cand = m.group().strip()
             val = parse_vietnamese_amount(cand)
-            if abs(val) >= 1000:
-                candidates.append((cand, val))
+            if abs(val) < 1000:
+                continue
+            if 2020 <= abs(val) <= 2029 and "," not in cand and "." not in cand:
+                continue
+            candidates.append((cand, val))
 
         if not candidates:
             continue
 
-        primary_cand, primary_signed = candidates[0]
+        preferred = [c for c in candidates if c[0].startswith(("+", "-")) or "," in c[0] or "." in c[0]]
+        primary_cand, primary_signed = preferred[0] if preferred else candidates[0]
         primary_amt = abs(primary_signed)
 
         lower = line.lower()
@@ -62,7 +66,10 @@ def parse_raw_text_statement(raw_text: str, default_month: Optional[str] = None)
         elif primary_cand.startswith('+'):
             is_income = True
         else:
-            is_income = any(k in lower for k in ['+', 'nhan tien', 'nhận tiền', 'gd co', 'ghi co', 'luong', 'lương', 'hoan tien']) and not any(k in lower for k in ['-', 'gd no', 'ghi no', 'thanh toan', 'chuyen tien'])
+            is_income = (
+                any(k in lower for k in ['nhan tien', 'nhận tiền', 'gd co', 'ghi co', 'luong', 'lương', 'hoan tien'])
+                or bool(re.search(r'(?:^|\s)\+\s*\d', lower))
+            ) and not any(k in lower for k in ['gd no', 'ghi no', 'thanh toan', 'chuyen tien'])
 
         # Clean description
         desc = amt_scan_line

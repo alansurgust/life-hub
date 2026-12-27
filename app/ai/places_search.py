@@ -3,6 +3,7 @@ import logging
 import math
 import os
 import re
+import threading
 import unicodedata
 from typing import Any, Dict, List, Optional, Tuple
 from urllib.parse import quote_plus
@@ -13,7 +14,35 @@ from app.database import get_db_connection
 
 logger = logging.getLogger("life_hub.places_search")
 
-NOMINATIM_HEADERS = {"User-Agent": "LifeHubOS/2.48 (personal assistant)"}
+NOMINATIM_HEADERS = {"User-Agent": "LifeHubOS/3.6 (personal assistant)"}
+_PLACES_CLIENT_LOCK = threading.Lock()
+_PLACES_ASYNC_CLIENTS: Dict[int, tuple] = {}
+
+
+def _get_places_client() -> httpx.AsyncClient:
+    try:
+        loop = asyncio.get_running_loop()
+        loop_id = id(loop)
+    except RuntimeError:
+        return httpx.AsyncClient(
+            timeout=httpx.Timeout(12.0, connect=6.0),
+            limits=httpx.Limits(max_connections=12, max_keepalive_connections=6),
+            headers=NOMINATIM_HEADERS,
+        )
+    with _PLACES_CLIENT_LOCK:
+        stale = [k for k, (lp, cl) in _PLACES_ASYNC_CLIENTS.items() if lp.is_closed() or cl.is_closed]
+        for k in stale:
+            _PLACES_ASYNC_CLIENTS.pop(k, None)
+        entry = _PLACES_ASYNC_CLIENTS.get(loop_id)
+        if entry is not None and entry[0] is loop and not entry[1].is_closed:
+            return entry[1]
+        client = httpx.AsyncClient(
+            timeout=httpx.Timeout(12.0, connect=6.0),
+            limits=httpx.Limits(max_connections=12, max_keepalive_connections=6),
+            headers=NOMINATIM_HEADERS,
+        )
+        _PLACES_ASYNC_CLIENTS[loop_id] = (loop, client)
+        return client
 
 
 def _haversine_m(lat1: float, lon1: float, lat2: float, lon2: float) -> float:
@@ -180,19 +209,20 @@ async def resolve_anchor_location(near_place: str = "") -> Dict[str, Any]:
         label = str(row["place_name"] or "").strip()
         if not label:
             try:
-                async with httpx.AsyncClient(timeout=8.0, headers=NOMINATIM_HEADERS) as client:
-                    r = await client.get(
-                        "https://nominatim.openstreetmap.org/reverse",
-                        params={"format": "json", "lat": lat, "lon": lon, "zoom": 16, "accept-language": "vi"},
-                    )
-                    if r.status_code == 200:
-                        addr = r.json().get("address") or {}
-                        parts = [
-                            addr.get("road") or addr.get("neighbourhood") or addr.get("quarter") or "",
-                            addr.get("suburb") or addr.get("city_district") or addr.get("town") or "",
-                            addr.get("city") or addr.get("state") or "",
-                        ]
-                        label = ", ".join(p for p in parts if p)
+                client = _get_places_client()
+                r = await client.get(
+                    "https://nominatim.openstreetmap.org/reverse",
+                    params={"format": "json", "lat": lat, "lon": lon, "zoom": 16, "accept-language": "vi"},
+                    timeout=8.0,
+                )
+                if r.status_code == 200:
+                    addr = r.json().get("address") or {}
+                    parts = [
+                        addr.get("road") or addr.get("neighbourhood") or addr.get("quarter") or "",
+                        addr.get("suburb") or addr.get("city_district") or addr.get("town") or "",
+                        addr.get("city") or addr.get("state") or "",
+                    ]
+                    label = ", ".join(p for p in parts if p)
             except Exception:
                 pass
         if not label:
@@ -231,28 +261,29 @@ async def resolve_anchor_location(near_place: str = "") -> Dict[str, Any]:
 
     # Geocode via Nominatim
     try:
-        async with httpx.AsyncClient(timeout=10.0, headers=NOMINATIM_HEADERS) as client:
-            r = await client.get(
-                "https://nominatim.openstreetmap.org/search",
-                params={
-                    "q": f"{near_place}, Việt Nam",
-                    "format": "json",
-                    "limit": 1,
-                    "countrycodes": "vn",
-                    "accept-language": "vi",
-                },
-            )
-            if r.status_code == 200 and r.json():
-                item = r.json()[0]
-                disp = str(item.get("display_name") or near_place).split(",")
-                short_label = ", ".join(p.strip() for p in disp[:3] if p.strip())
-                return {
-                    "ok": True,
-                    "lat": float(item["lat"]),
-                    "lon": float(item["lon"]),
-                    "label": short_label or near_place,
-                    "is_gps": False,
-                }
+        client = _get_places_client()
+        r = await client.get(
+            "https://nominatim.openstreetmap.org/search",
+            params={
+                "q": f"{near_place}, Việt Nam",
+                "format": "json",
+                "limit": 1,
+                "countrycodes": "vn",
+                "accept-language": "vi",
+            },
+            timeout=10.0,
+        )
+        if r.status_code == 200 and r.json():
+            item = r.json()[0]
+            disp = str(item.get("display_name") or near_place).split(",")
+            short_label = ", ".join(p.strip() for p in disp[:3] if p.strip())
+            return {
+                "ok": True,
+                "lat": float(item["lat"]),
+                "lon": float(item["lon"]),
+                "label": short_label or near_place,
+                "is_gps": False,
+            }
     except Exception as e:
         logger.warning(f"[Places] Geocode error for '{near_place}': {e}")
 
@@ -295,11 +326,11 @@ async def _search_google_places(what: str, lat: float, lon: float, radius_m: int
             }
         },
     }
-    async with httpx.AsyncClient(timeout=12.0) as client:
-        res = await client.post(url, headers=headers, json=body)
-        if res.status_code != 200:
-            raise RuntimeError(f"Google Places HTTP {res.status_code}")
-        places = res.json().get("places") or []
+    client = _get_places_client()
+    res = await client.post(url, headers=headers, json=body, timeout=12.0)
+    if res.status_code != 200:
+        raise RuntimeError(f"Google Places HTTP {res.status_code}")
+    places = res.json().get("places") or []
 
     out: List[Dict[str, Any]] = []
     for p in places:
@@ -342,25 +373,26 @@ async def _search_osm_places(what: str, lat: float, lon: float, radius_m: int) -
     )
 
     async def _call_nominatim():
-        async with httpx.AsyncClient(timeout=10.0, headers=NOMINATIM_HEADERS) as client:
-            r = await client.get(
-                "https://nominatim.openstreetmap.org/search",
-                params={
-                    "q": what,
-                    "format": "json",
-                    "bounded": 1,
-                    "viewbox": viewbox,
-                    "limit": 12,
-                    "addressdetails": 1,
-                    "accept-language": "vi",
-                },
-            )
-            return r.json() if r.status_code == 200 else []
+        client = _get_places_client()
+        r = await client.get(
+            "https://nominatim.openstreetmap.org/search",
+            params={
+                "q": what,
+                "format": "json",
+                "bounded": 1,
+                "viewbox": viewbox,
+                "limit": 12,
+                "addressdetails": 1,
+                "accept-language": "vi",
+            },
+            timeout=10.0,
+        )
+        return r.json() if r.status_code == 200 else []
 
     async def _call_overpass():
-        async with httpx.AsyncClient(timeout=12.0, headers=NOMINATIM_HEADERS) as client:
-            r = await client.post("https://overpass-api.de/api/interpreter", data={"data": overpass_q})
-            return (r.json().get("elements") or []) if r.status_code == 200 else []
+        client = _get_places_client()
+        r = await client.post("https://overpass-api.de/api/interpreter", data={"data": overpass_q}, timeout=12.0)
+        return (r.json().get("elements") or []) if r.status_code == 200 else []
 
     nom_res, ov_res = await asyncio.gather(_call_nominatim(), _call_overpass(), return_exceptions=True)
 

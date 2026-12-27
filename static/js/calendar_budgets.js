@@ -157,7 +157,13 @@ const calState = {
 };
 
 function _calEsc(s) {
-  return String(s || '').replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/"/g, '&quot;');
+  return String(s || '')
+    .replace(/&/g, '&amp;')
+    .replace(/</g, '&lt;')
+    .replace(/>/g, '&gt;')
+    .replace(/"/g, '&quot;')
+    .replace(/'/g, '&#39;')
+    .replace(/\\/g, '&#92;');
 }
 
 function _calShortTime(timeStr) {
@@ -488,7 +494,7 @@ function _renderXCalSearchResults() {
     box.innerHTML = matches.map((ev) => {
       const st = _calBadgeStyle(ev.source);
       return `
-        <button type="button" onclick="jumpToSearchResult('${_calEsc(ev.id)}', '${_calEsc(ev.date)}', event)" class="w-full text-left px-2.5 py-2 rounded-xl hover:bg-[#F2E4DC]/70 flex items-center justify-between gap-2 cursor-pointer transition">
+        <button type="button" data-xcal-ev-id="${_calEsc(ev.id)}" data-xcal-ev-date="${_calEsc(ev.date)}" onclick="jumpToSearchResult(this.dataset.xcalEvId, this.dataset.xcalEvDate, event)" class="w-full text-left px-2.5 py-2 rounded-xl hover:bg-[#F2E4DC]/70 flex items-center justify-between gap-2 cursor-pointer transition">
           <div class="min-w-0">
             <div class="text-xs font-semibold text-[#352116] truncate">${_calEsc(ev.title)}</div>
             <div class="text-[11px] text-[#6F7C6B] truncate tabular-nums">${_calEsc(_calFormatPrettyDate(ev.date))}${ev.time ? ' · ' + _calEsc(ev.time) : ''}</div>
@@ -564,8 +570,8 @@ function openCalEventPopover(evId, anchorEl, mouseEvent) {
 
   const gcalActions = ev.source === 'gcal' ? `
     <div class="flex items-center justify-end gap-2 pt-2">
-      <button type="button" onclick="closeCalEventPopover(); openEditCalendarEvent('${_calEsc(ev.id)}')" class="px-2.5 py-1 rounded-lg bg-[#F2E4DC]/70 hover:bg-[#F2E4DC] text-[11px] font-semibold text-[#352116] cursor-pointer">Edit</button>
-      <button type="button" onclick="closeCalEventPopover(); deleteCalendarEvent('${_calEsc(ev.id)}')" class="px-2.5 py-1 rounded-lg bg-[#FCEEED] hover:opacity-90 text-[11px] font-semibold text-[#C25E3A] cursor-pointer">Delete</button>
+      <button type="button" data-xcal-ev-id="${_calEsc(ev.id)}" onclick="closeCalEventPopover(); openEditCalendarEvent(this.dataset.xcalEvId)" class="px-2.5 py-1 rounded-lg bg-[#F2E4DC]/70 hover:bg-[#F2E4DC] text-[11px] font-semibold text-[#352116] cursor-pointer">Edit</button>
+      <button type="button" data-xcal-ev-id="${_calEsc(ev.id)}" onclick="closeCalEventPopover(); deleteCalendarEvent(this.dataset.xcalEvId)" class="px-2.5 py-1 rounded-lg bg-[#FCEEED] hover:opacity-90 text-[11px] font-semibold text-[#C25E3A] cursor-pointer">Delete</button>
     </div>
   ` : '';
 
@@ -662,9 +668,12 @@ document.addEventListener('keydown', (e) => {
   }
 });
 
+let _calLoadSeq = 0;
+
 async function loadCalendarMonth(monthOverride) {
   closeCalPopovers();
   if (monthOverride) calState.month = monthOverride;
+  const reqSeq = ++_calLoadSeq;
   const grid = document.getElementById('unifiedCalendarGrid');
   if (grid && !calState.events.length) {
     grid.innerHTML = Array.from({ length: 14 }).map(() => '<div class="h-14 rounded-xl skeleton"></div>').join('');
@@ -673,6 +682,7 @@ async function loadCalendarMonth(monthOverride) {
     const res = await fetch(`/api/calendar/month?month=${encodeURIComponent(calState.month)}`);
     if (!res.ok) throw new Error(`HTTP ${res.status}`);
     const data = await res.json();
+    if (reqSeq !== _calLoadSeq) return;
     calState.month = data.month || calState.month;
     calState.today = data.today || calState.today;
     calState.events = data.events || [];
@@ -760,7 +770,7 @@ function openCalDayMorePopover(dateIso, anchorEl, mouseEvent) {
     const rawShortT = _calShortTime(ev.time);
     const shortT = rawShortT === '00:00' ? '' : rawShortT;
     return `
-      <button type="button" onclick="openCalEventPopover('${_calEsc(ev.id)}', this, event)" class="w-full text-left bui-cal-chip ${st.buiChip} py-1.5 px-2.5 cursor-pointer" title="${_calEsc(ev.title)}">
+      <button type="button" data-xcal-ev-id="${_calEsc(ev.id)}" onclick="openCalEventPopover(this.dataset.xcalEvId, this, event)" class="w-full text-left bui-cal-chip ${st.buiChip} py-1.5 px-2.5 cursor-pointer" title="${_calEsc(ev.title)}">
         <span class="truncate font-semibold">${_calEsc(ev.title)}</span>
         ${shortT ? `<span class="bui-cal-chip-time tabular-nums">${_calEsc(shortT)}</span>` : ''}
       </button>
@@ -1094,7 +1104,7 @@ function renderXCalMonthView(grid, year, month, byDate, holidaysByDate) {
       const st = _calBadgeStyle(ev.source);
       const rawShortT = _calShortTime(ev.time);
       const shortT = rawShortT === '00:00' ? '' : rawShortT;
-      return `<button type="button" data-no-ripple="true" data-xcal-ev-id="${_calEsc(ev.id)}" onclick="openCalEventPopover('${_calEsc(ev.id)}', this, event)" class="bui-cal-chip shrink-0 px-1 sm:px-1.5 text-[11px] ${st.buiChip}" title="${_calEsc(ev.title)}"><span class="truncate block">${shortT ? `<strong class="hidden sm:inline mr-1 font-semibold tabular-nums">${_calEsc(shortT)}</strong>` : ''}${_calEsc(ev.title)}</span></button>`;
+      return `<button type="button" data-no-ripple="true" data-xcal-ev-id="${_calEsc(ev.id)}" onclick="openCalEventPopover(this.dataset.xcalEvId, this, event)" class="bui-cal-chip shrink-0 px-1 sm:px-1.5 text-[11px] ${st.buiChip}" title="${_calEsc(ev.title)}"><span class="truncate block">${shortT ? `<strong class="hidden sm:inline mr-1 font-semibold tabular-nums">${_calEsc(shortT)}</strong>` : ''}${_calEsc(ev.title)}</span></button>`;
     }).join('');
 
     const moreHtml = hiddenCount > 0
@@ -1222,7 +1232,7 @@ function renderXCalScheduleView(container, year, month, byDate, holidaysByDate) 
         const st = _calBadgeStyle(ev.source);
         const timeTxt = ev.time && !/^all day$/i.test(String(ev.time).trim()) ? ev.time : 'All day';
         return `
-          <button type="button" data-xcal-ev-id="${_calEsc(ev.id)}" onclick="openCalEventPopover('${_calEsc(ev.id)}', this, event)" class="w-full text-left flex items-center gap-3 py-2 px-2.5 rounded-xl hover:bg-[#F2E4DC]/55 dark:hover:bg-white/[0.06] transition cursor-pointer">
+          <button type="button" data-xcal-ev-id="${_calEsc(ev.id)}" onclick="openCalEventPopover(this.dataset.xcalEvId, this, event)" class="w-full text-left flex items-center gap-3 py-2 px-2.5 rounded-xl hover:bg-[#F2E4DC]/55 dark:hover:bg-white/[0.06] transition cursor-pointer">
             <span class="w-2.5 h-2.5 rounded-full shrink-0" style="background-color: ${st.accent}"></span>
             <span class="w-24 shrink-0 text-[11px] font-medium text-[#6F7C6B] dark:text-[#9CA39E] tabular-nums truncate">${_calEsc(timeTxt)}</span>
             <span class="flex-1 min-w-0 text-xs font-semibold text-[#352116] dark:text-[#F4F5F3] truncate">${_calEsc(ev.title)}${ev.location ? `<span class="font-normal text-[#6F7C6B] dark:text-[#9CA39E]"> · ${_calEsc(ev.location)}</span>` : ''}</span>
@@ -1316,7 +1326,7 @@ function renderXCalTimeColumnsView(container, numDays, filteredEvents, holidaysB
       const holBadges = hols.map(h => `<div class="truncate px-1.5 py-0.5 rounded-[5px] bg-[#007F73]/12 text-[#00574F] dark:bg-[#639278]/20 dark:text-[#A7D7B8] text-[11px] font-semibold">${_calEsc(h.name)}</div>`).join('');
       const evBadges = allDay.slice(0, 3).map((ev) => {
         const st = _calBadgeStyle(ev.source);
-        return `<button type="button" data-xcal-ev-id="${_calEsc(ev.id)}" onclick="openCalEventPopover('${_calEsc(ev.id)}', this, event)" class="w-full text-left truncate px-1.5 py-0.5 rounded-[5px] bui-cal-chip ${st.buiChip}">${_calEsc(ev.title)}</button>`;
+        return `<button type="button" data-xcal-ev-id="${_calEsc(ev.id)}" onclick="openCalEventPopover(this.dataset.xcalEvId, this, event)" class="w-full text-left truncate px-1.5 py-0.5 rounded-[5px] bui-cal-chip ${st.buiChip}">${_calEsc(ev.title)}</button>`;
       }).join('');
       const extra = allDay.length > 3
         ? `<button type="button" data-cal-more="1" onclick="openCalDayMorePopover('${day.iso}', this, event)" class="text-[11px] font-bold text-[#3E5247] dark:text-[#A7D7B8] px-1 cursor-pointer">+${allDay.length - 3} more</button>`
@@ -1358,7 +1368,7 @@ function renderXCalTimeColumnsView(container, numDays, filteredEvents, holidaysB
       const widthPct = 100 / p.columnCount;
       const shortT = _calShortTime(ev.time);
       return `
-        <button type="button" data-no-ripple="true" data-xcal-ev-id="${_calEsc(ev.id)}" onclick="openCalEventPopover('${_calEsc(ev.id)}', this, event)" class="xcal-timed-event ${st.buiChip}" style="top: ${topPx}px; height: ${heightPx}px; left: calc(${leftPct}% + 2px); width: calc(${widthPct}% - 4px); border-left-color: ${st.accent}; z-index: 15;" title="${_calEsc(ev.title)}">
+        <button type="button" data-no-ripple="true" data-xcal-ev-id="${_calEsc(ev.id)}" onclick="openCalEventPopover(this.dataset.xcalEvId, this, event)" class="xcal-timed-event ${st.buiChip}" style="top: ${topPx}px; height: ${heightPx}px; left: calc(${leftPct}% + 2px); width: calc(${widthPct}% - 4px); border-left-color: ${st.accent}; z-index: 15;" title="${_calEsc(ev.title)}">
           <div class="text-[11px] font-semibold leading-tight truncate">${_calEsc(ev.title)}</div>
           ${heightPx >= 36 && shortT ? `<div class="text-[11px] opacity-80 truncate tabular-nums">${_calEsc(ev.time)}</div>` : ''}
         </button>

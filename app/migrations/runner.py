@@ -92,19 +92,15 @@ def _m0011_v3_0_core(conn: Any) -> None:
 
 
 def _m0012_v3_6_ref_composite_unique(conn: Any) -> None:
-    """Replace single-column ref_no unique index with composite (ref_no, type, amount) index."""
+    """Replace single-column ref_no unique index with composite (ref_no, type, amount) index after deduplicating."""
+    from app.database import _ensure_trans_ref_no_unique_index
+
+    _ensure_trans_ref_no_unique_index(conn)
     cur = conn.cursor()
-    try:
-        cur.execute("DROP INDEX IF EXISTS idx_trans_ref_no_unique")
-    except Exception as exc:
-        logger.debug("DROP INDEX idx_trans_ref_no_unique failed: %s", exc)
-    try:
-        cur.execute(
-            "CREATE UNIQUE INDEX IF NOT EXISTS idx_trans_ref_type_amount_unique "
-            "ON transactions(ref_no, type, amount) WHERE ref_no IS NOT NULL AND ref_no != ''"
-        )
-    except Exception as exc:
-        logger.warning("Creating idx_trans_ref_type_amount_unique failed: %s", exc)
+    cur.execute(
+        "CREATE UNIQUE INDEX IF NOT EXISTS idx_trans_ref_type_amount_unique "
+        "ON transactions(ref_no, type, amount) WHERE ref_no IS NOT NULL AND ref_no != ''"
+    )
 
 
 MIGRATIONS: List[Tuple[str, str, Callable[[Any], None]]] = [

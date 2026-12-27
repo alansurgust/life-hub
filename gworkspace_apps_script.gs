@@ -1,13 +1,18 @@
 // Google Apps Script Web App for Life Hub OS (Calendar + Gmail Bridge)
 // Deploy as Web App: Execute as "Me", Who has access: "Anyone"
-// Set API_SECRET below to match GWORKSPACE_SECRET in Render Environment (optional but recommended).
+// REQUIRED: Set Script Property `API_SECRET` in Project Settings -> Script Properties
+// to match GWORKSPACE_SECRET in Render Environment (fails closed if unset).
 
-const API_SECRET = ""; // e.g. "my-super-secret-key"
+function _getExpectedSecret() {
+  const prop = PropertiesService.getScriptProperties().getProperty("API_SECRET");
+  return String(prop || "").trim();
+}
 
 function doPost(e) {
   try {
     const body = JSON.parse((e && e.postData && e.postData.contents) || "{}");
-    if (API_SECRET && body.secret !== API_SECRET) {
+    const expectedSecret = _getExpectedSecret();
+    if (!expectedSecret || String(body.secret || "") !== expectedSecret) {
       return _jsonOut({ ok: false, error: "Unauthorized" });
     }
 

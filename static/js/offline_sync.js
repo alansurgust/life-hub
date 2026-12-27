@@ -96,6 +96,13 @@
             body: item.body,
             credentials: 'same-origin',
           });
+          if (res.status === 401) {
+            if (typeof window.checkPinAuth === 'function') window.checkPinAuth();
+            break;
+          }
+          if (res.status === 408 || res.status === 429 || res.status >= 500) {
+            break;
+          }
           if (res.ok || res.status < 500) {
             await new Promise((resolve) => {
               const delTx = db.transaction(STORE, 'readwrite');
@@ -104,8 +111,6 @@
               delTx.onerror = () => resolve();
             });
             if (res.ok) flushed += 1;
-          } else {
-            break;
           }
         } catch (_) {
           break;
@@ -132,7 +137,11 @@
   async function offlineAwareFetch(url, options = {}) {
     const method = String((options && options.method) || 'GET').toUpperCase();
     try {
-      return await fetch(url, options);
+      const res = await fetch(url, options);
+      if (res && res.status === 401 && typeof window.checkPinAuth === 'function') {
+        window.checkPinAuth();
+      }
+      return res;
     } catch (err) {
       if (method !== 'GET' && method !== 'HEAD') {
         await enqueueOfflineRequest(
@@ -203,8 +212,10 @@
         _showSwUpdateBanner();
       }
     });
-    navigator.serviceWorker.getRegistration().then((reg) => {
-      if (!reg) return;
+    let _boundReg = null;
+    const _bindReg = (reg) => {
+      if (!reg || _boundReg === reg) return;
+      _boundReg = reg;
       if (reg.waiting && navigator.serviceWorker.controller) {
         _showSwUpdateBanner();
       }
@@ -224,7 +235,13 @@
         _lastSwCheckAt = now;
         reg.update().catch(() => {});
       });
+    };
+    navigator.serviceWorker.getRegistration().then((reg) => {
+      if (reg) _bindReg(reg);
     }).catch(() => {});
+    if (navigator.serviceWorker.ready && typeof navigator.serviceWorker.ready.then === 'function') {
+      navigator.serviceWorker.ready.then(_bindReg).catch(() => {});
+    }
   }
 
   window.enqueueOfflineRequest = enqueueOfflineRequest;

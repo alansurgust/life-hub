@@ -66,23 +66,39 @@ def parse_pdf_statement(content_bytes: bytes, default_month: Optional[str] = Non
         # Remove date part from block
         remainder = block[date_match.end():].strip()
 
-        # Find all amounts in the remainder (preserving negative-signed debits!)
+        # Extract ref_no and strip ref/account noise before scanning amounts
+        ref_m = re.search(r'\b(FT\d{6,}|MBVCB\.\d+|TRACE\s*\d+)\b', remainder, re.IGNORECASE)
+        ref_no = ref_m.group(1).strip() if ref_m else ""
+        amt_scan_remainder = re.sub(
+            r'\b(?:FT\d{6,}|MBVCB\.\d+|TRACE\s*\d+|TK\s*\d+)\b',
+            ' ',
+            remainder,
+            flags=re.IGNORECASE,
+        )
+
+        # Find all amounts in the remainder (preserving negative-signed debits, skipping bare years 2020-2029)
         amounts_found = []
-        for m in amount_regex.finditer(remainder):
+        for m in amount_regex.finditer(amt_scan_remainder):
             candidate = m.group()
             num = parse_vietnamese_amount(candidate)
-            if abs(num) >= 1000:
-                amounts_found.append((m.start(), m.end(), candidate, num))
+            if abs(num) < 1000:
+                continue
+            if 2020 <= abs(num) <= 2029 and "," not in candidate and "." not in candidate:
+                continue
+            amounts_found.append((m.start(), m.end(), candidate, num))
 
         if not amounts_found:
             continue
 
-        primary_signed = amounts_found[0][3]
+        # Prefer signed or thousand-separated amounts over bare integer codes
+        preferred = [a for a in amounts_found if a[2].startswith(("+", "-")) or "," in a[2] or "." in a[2]]
+        primary_tuple = preferred[0] if preferred else amounts_found[0]
+        primary_signed = primary_tuple[3]
         primary_amt = abs(primary_signed)
         balance = abs(amounts_found[-1][3]) if len(amounts_found) > 1 else None
 
         lower_block = block.lower()
-        first_cand = amounts_found[0][2].strip()
+        first_cand = primary_tuple[2].strip()
         if first_cand.startswith('-'):
             is_income = False
         elif first_cand.startswith('+'):
@@ -92,9 +108,6 @@ def parse_pdf_statement(content_bytes: bytes, default_month: Optional[str] = Non
                 'ghi có', 'gd có', 'nhan tien', 'nhận tiền', 'luong', 'lương',
                 'hoan tien', 'hoàn tiền', 'lai tiet kiem', 'credit'
             ]) and not any(w in lower_block for w in ['ghi nợ', 'gd nợ', 'debit'])
-
-        ref_m = re.search(r'\b(FT\d{6,}|MBVCB\.\d+|TRACE\s*\d+)\b', remainder, re.IGNORECASE)
-        ref_no = ref_m.group(1).strip() if ref_m else ""
 
         # Build clean description by stripping out the detected date and amounts
         desc_text = remainder

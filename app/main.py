@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import gc
 import os
 import sys
 import time
@@ -214,7 +215,7 @@ _CSP_HEADER = (
     "img-src 'self' data: blob: https:; "
     "font-src 'self' data:; "
     "connect-src 'self' ws: wss:; "
-    "frame-ancestors 'self'; base-uri 'self'; form-action 'self'"
+    "frame-ancestors 'none'; base-uri 'self'; form-action 'self'"
 )
 
 
@@ -241,6 +242,8 @@ async def no_stale_cache_middleware(request: Request, call_next):
     response.headers["X-Frame-Options"] = "DENY"
     response.headers["Referrer-Policy"] = "strict-origin-when-cross-origin"
     response.headers["Content-Security-Policy"] = _CSP_HEADER
+    if _is_https_request(request):
+        response.headers["Strict-Transport-Security"] = "max-age=31536000; includeSubDomains"
 
     if path.startswith("/api/"):
         access_logger.info(json.dumps({
@@ -456,8 +459,10 @@ async def pin_auth_middleware(request: Request, call_next):
         expected_host = (request.headers.get("x-forwarded-host") or request.headers.get("host") or "").split(",")[0].strip().lower()
         origin = (request.headers.get("origin") or "").strip()
         referer = (request.headers.get("referer") or "").strip()
+        if origin.lower() == "null":
+            return JSONResponse({"detail": "Cross-origin state-changing request rejected"}, status_code=403)
         req_host = ""
-        if origin and origin.lower() != "null":
+        if origin:
             req_host = urllib.parse.urlparse(origin).netloc.lower()
         elif referer:
             req_host = urllib.parse.urlparse(referer).netloc.lower()
@@ -533,6 +538,7 @@ def _evict_pin_fail_log(now_ts: float, window_sec: float) -> None:
 def _check_pin_rate_limit(client_ip: str, window_sec: float = 300.0, max_attempts: int = 5) -> None:
     global _PIN_GLOBAL_CACHE
     persist_reset = False
+    need_db_load = False
     with _PIN_RATE_LOCK:
         now_ts = time.monotonic()
         _evict_pin_fail_log(now_ts, window_sec)
@@ -541,8 +547,19 @@ def _check_pin_rate_limit(client_ip: str, window_sec: float = 300.0, max_attempt
             raise HTTPException(status_code=429, detail="Quá nhiều lần nhập sai PIN. Vui lòng thử lại sau 5 phút.")
         g_count, g_until = _PIN_GLOBAL_CACHE
         if g_count == 0 and g_until == 0.0:
-            g_count, g_until = _load_persisted_pin_lock_state()
-            _PIN_GLOBAL_CACHE = (g_count, g_until)
+            need_db_load = True
+
+    if need_db_load:
+        loaded_state = _load_persisted_pin_lock_state()
+        with _PIN_RATE_LOCK:
+            if _PIN_GLOBAL_CACHE == (0, 0.0):
+                _PIN_GLOBAL_CACHE = loaded_state
+            g_count, g_until = _PIN_GLOBAL_CACHE
+    else:
+        with _PIN_RATE_LOCK:
+            g_count, g_until = _PIN_GLOBAL_CACHE
+
+    with _PIN_RATE_LOCK:
         now_ep = time.time()
         if g_until > now_ep and g_count >= _GLOBAL_PIN_COOLDOWN_AFTER:
             raise HTTPException(status_code=429, detail="Hệ thống tạm khóa xác thực do quá nhiều lần thử sai. Vui lòng thử lại sau.")
@@ -627,12 +644,19 @@ class TodoToggleDelta(BaseModel):
     due_date: str
     status: Optional[str] = None # "completed" | "pending"
 
+MAX_WS_CONNECTIONS = 64
+WS_IDLE_TIMEOUT_SEC = 300.0
+
+
 class RealtimeSyncManager:
     def __init__(self):
         self.active_connections: list[WebSocket] = []
         self.loop = None
 
-    async def connect(self, websocket: WebSocket):
+    async def connect(self, websocket: WebSocket) -> bool:
+        if len(self.active_connections) >= MAX_WS_CONNECTIONS:
+            await websocket.close(code=4429, reason="Too many WebSocket connections")
+            return False
         await websocket.accept()
         self.active_connections.append(websocket)
         try:
@@ -640,6 +664,7 @@ class RealtimeSyncManager:
         except Exception:
             pass
         logger.info(f"[WS-Sync] Client connected. Total active: {len(self.active_connections)}")
+        return True
 
     def disconnect(self, websocket: WebSocket):
         if websocket in self.active_connections:
@@ -1076,10 +1101,15 @@ async def websocket_sync_endpoint(websocket: WebSocket):
         if pin and not _is_cookie_valid(websocket.cookies.get(PIN_COOKIE_NAME), pin):
             await websocket.close(code=4401)
             return
-    await sync_manager.connect(websocket)
+    if not await sync_manager.connect(websocket):
+        return
     try:
         while True:
-            data = await websocket.receive_text()
+            try:
+                data = await asyncio.wait_for(websocket.receive_text(), timeout=WS_IDLE_TIMEOUT_SEC)
+            except asyncio.TimeoutError:
+                await websocket.close(code=1000, reason="Idle timeout")
+                break
             if data == "ping":
                 await websocket.send_text("pong")
             else:
@@ -1092,6 +1122,8 @@ async def websocket_sync_endpoint(websocket: WebSocket):
     except WebSocketDisconnect:
         sync_manager.disconnect(websocket)
     except Exception:
+        sync_manager.disconnect(websocket)
+    finally:
         sync_manager.disconnect(websocket)
 
 @app.post("/api/sync/restore-gist")
@@ -2111,11 +2143,19 @@ async def upload_statement(
     Accepts PDF, Excel (.xlsx, .xls), or CSV bank statement file.
     Parses and auto-categorizes via AI rules + LLM fallback.
     """
-    content = await file.read()
+    buf = bytearray()
+    chunk_size = 1024 * 1024
+    while True:
+        chunk = await file.read(chunk_size)
+        if not chunk:
+            break
+        buf.extend(chunk)
+        if len(buf) > _MAX_STATEMENT_BYTES:
+            raise HTTPException(status_code=413, detail="Statement file exceeds 25MB limit.")
+    content = bytes(buf)
+    del buf
     if not content:
         raise HTTPException(status_code=400, detail="Uploaded statement file is empty.")
-    if len(content) > _MAX_STATEMENT_BYTES:
-        raise HTTPException(status_code=413, detail="Statement file exceeds 25MB limit.")
     orig_filename = (file.filename or "statement").strip() or "statement"
     filename = orig_filename.lower()
 
@@ -4318,8 +4358,17 @@ async def _ingest_sepay_transactions_locked(items: list[dict], source: str = "se
 async def sepay_webhook(request: Request):
     cfg = await asyncio.to_thread(_get_sepay_config)
     expected_key = cfg["webhook_key"]
-    if not expected_key and is_cloud_instance():
-        raise HTTPException(status_code=503, detail="SePay webhook secret is not configured")
+    if not expected_key:
+        peer = (request.client.host if (request.client and request.client.host) else "").strip().lower()
+        allow_local = (
+            not is_cloud_instance()
+            and (
+                os.environ.get("ALLOW_UNAUTH_LOCAL_WEBHOOK") == "1"
+                or peer in ("127.0.0.1", "::1", "localhost", "testclient")
+            )
+        )
+        if not allow_local:
+            raise HTTPException(status_code=503, detail="SePay webhook secret is not configured")
     if expected_key:
         auth_header = (request.headers.get("Authorization") or "").strip()
         provided = auth_header
@@ -4374,7 +4423,7 @@ async def _fetch_sepay_from_api(limit: int = 50, account_number: Optional[str] =
     txs = data.get("transactions") or []
     ingest_res = await ingest_sepay_transactions(txs, source="sepay_api")
 
-    now_str = get_vn_now().strftime("%H:%M - %d/%m/%Y")
+    now_str = get_vn_now().isoformat(timespec="seconds")
 
     def _save_last_sync():
         conn = get_db_connection()
@@ -4554,45 +4603,47 @@ def delete_statement(statement_id: int):
 
 @app.post("/api/seed-sample-data")
 def seed_sample_data():
-    """Generates realistic Vietnamese banking data across 3 consecutive months for testing."""
+    """Generates realistic Vietnamese banking data across 3 consecutive months for testing (local/dev only)."""
+    if is_cloud_instance() and os.environ.get("ALLOW_CLOUD_SEED_SAMPLE") != "1":
+        raise HTTPException(status_code=403, detail="Sample data seeding is disabled in cloud production")
     sample_records = [
         # Tháng 11/2026
-        {"date": "2026-11-01", "type": "income", "amount": 28000000, "category": "Lương & Thu nhập", "description": "CONG TY TECH VN TRA LUONG T10/2026", "raw": "VCB.10293.CONG TY TECH VN TRA LUONG T10/2026"},
-        {"date": "2026-11-02", "type": "expense", "amount": 6500000, "category": "Nhà ở & Sinh hoạt", "description": "TIEN NHA THANG 11 CHUNG CU ECOPARK", "raw": "MB.9381.TIEN NHA THANG 11 CHUNG CU ECOPARK"},
-        {"date": "2026-11-03", "type": "expense", "amount": 1250000, "category": "Hóa đơn & Tiện ích", "description": "TIEN DIEN EVN T10", "raw": "TT TIEN DIEN EVN T10 MA KH PE02001928"},
-        {"date": "2026-11-04", "type": "expense", "amount": 85000, "category": "Ăn uống", "description": "TT QR SHOPEEFOOD COM TAM", "raw": "TT QR SHOPEEFOOD COM TAM DEM 1029"},
-        {"date": "2026-11-05", "type": "expense", "amount": 55000, "category": "Ăn uống", "description": "HIGHLANDS COFFEE HO GUOM", "raw": "POS HIGHLANDS COFFEE HO GUOM 1289"},
-        {"date": "2026-11-06", "type": "expense", "amount": 420000, "category": "Mua sắm", "description": "WINMART+ THUC PHAM TUOI", "raw": "WINMART+ THUC PHAM TUOI SO GD 9182"},
-        {"date": "2026-11-07", "type": "expense", "amount": 75000, "category": "Di chuyển", "description": "GRAB RIDE DI LAM", "raw": "GRAB*VN*RIDE 918237"},
-        {"date": "2026-11-08", "type": "expense", "amount": 650000, "category": "Ăn uống", "description": "NHA HANG LAU HAIDILAO", "raw": "POS HAIDILAO HOTPOT VINCOM"},
-        {"date": "2026-11-10", "type": "expense", "amount": 260000, "category": "Giải trí & Du lịch", "description": "NETFLIX.COM MONTHLY SUB", "raw": "NETFLIX.COM LUXEMBOURG"},
-        {"date": "2026-11-12", "type": "expense", "amount": 500000, "category": "Di chuyển", "description": "PETROLIMEX DO XANG OTO", "raw": "PETROLIMEX CTY XANG DAU SO 1"},
-        {"date": "2026-11-14", "type": "expense", "amount": 1800000, "category": "Mua sắm", "description": "UNIQLO AO KHOAC VA SO MI", "raw": "UNIQLO VINCOM TRAN DUY HUNG"},
-        {"date": "2026-11-16", "type": "income", "amount": 3500000, "category": "Thưởng & Hoa hồng", "description": "THUONG DU AN KPI Q3", "raw": "CTY TECH VN THUONG DU AN KPI"},
-        {"date": "2026-11-18", "type": "expense", "amount": 350000, "category": "Sức khỏe & Y tế", "description": "PHARMACITY THUOC VA VITAMIN", "raw": "NHA THUOC PHARMACITY CHI NHANH 24"},
-        {"date": "2026-11-20", "type": "expense", "amount": 1200000, "category": "Giáo dục & Học tập", "description": "KHOA HOC TIENG ANH TOEIC", "raw": "CHUYEN KHOAN HOC PHI TIENG ANH"},
-        {"date": "2026-11-22", "type": "expense", "amount": 5000000, "category": "Đầu tư & Tiết kiệm", "description": "GUI TIET KIEM ONLINE KY HAN 6T", "raw": "VCB TIET KIEM TRUC TUYEN"},
-        {"date": "2026-11-24", "type": "expense", "amount": 250000, "category": "Hóa đơn & Tiện ích", "description": "INTERNET FPT TELECOM T11", "raw": "FPT TELECOM CUC THUE MA KH HNI128"},
-        {"date": "2026-11-26", "type": "expense", "amount": 95000, "category": "Ăn uống", "description": "PHUC LONG TEA & COFFEE", "raw": "PHUC LONG VINCOM NG CHI THANH"},
-        {"date": "2026-11-28", "type": "expense", "amount": 1500000, "category": "Gia đình & Cá nhân", "description": "BIEU BO ME TIEN TIEU VAT", "raw": "CHUYEN KHOAN BIEU BO ME"},
+        {"date": "2026-11-01", "type": "income", "amount": 28000000, "category": "Salary & Income", "description": "CONG TY TECH VN TRA LUONG T10/2026", "raw": "VCB.10293.CONG TY TECH VN TRA LUONG T10/2026"},
+        {"date": "2026-11-02", "type": "expense", "amount": 6500000, "category": "Bills & Utilities", "description": "TIEN NHA THANG 11 CHUNG CU ECOPARK", "raw": "MB.9381.TIEN NHA THANG 11 CHUNG CU ECOPARK"},
+        {"date": "2026-11-03", "type": "expense", "amount": 1250000, "category": "Bills & Utilities", "description": "TIEN DIEN EVN T10", "raw": "TT TIEN DIEN EVN T10 MA KH PE02001928"},
+        {"date": "2026-11-04", "type": "expense", "amount": 85000, "category": "Food", "description": "TT QR SHOPEEFOOD COM TAM", "raw": "TT QR SHOPEEFOOD COM TAM DEM 1029"},
+        {"date": "2026-11-05", "type": "expense", "amount": 55000, "category": "Beverage", "description": "HIGHLANDS COFFEE HO GUOM", "raw": "POS HIGHLANDS COFFEE HO GUOM 1289"},
+        {"date": "2026-11-06", "type": "expense", "amount": 420000, "category": "Shopping", "description": "WINMART+ THUC PHAM TUOI", "raw": "WINMART+ THUC PHAM TUOI SO GD 9182"},
+        {"date": "2026-11-07", "type": "expense", "amount": 75000, "category": "Transport", "description": "GRAB RIDE DI LAM", "raw": "GRAB*VN*RIDE 918237"},
+        {"date": "2026-11-08", "type": "expense", "amount": 650000, "category": "Food", "description": "NHA HANG LAU HAIDILAO", "raw": "POS HAIDILAO HOTPOT VINCOM"},
+        {"date": "2026-11-10", "type": "expense", "amount": 260000, "category": "Entertainment", "description": "NETFLIX.COM MONTHLY SUB", "raw": "NETFLIX.COM LUXEMBOURG"},
+        {"date": "2026-11-12", "type": "expense", "amount": 500000, "category": "Transport", "description": "PETROLIMEX DO XANG OTO", "raw": "PETROLIMEX CTY XANG DAU SO 1"},
+        {"date": "2026-11-14", "type": "expense", "amount": 1800000, "category": "Shopping", "description": "UNIQLO AO KHOAC VA SO MI", "raw": "UNIQLO VINCOM TRAN DUY HUNG"},
+        {"date": "2026-11-16", "type": "income", "amount": 3500000, "category": "Salary & Income", "description": "THUONG DU AN KPI Q3", "raw": "CTY TECH VN THUONG DU AN KPI"},
+        {"date": "2026-11-18", "type": "expense", "amount": 350000, "category": "Health", "description": "PHARMACITY THUOC VA VITAMIN", "raw": "NHA THUOC PHARMACITY CHI NHANH 24"},
+        {"date": "2026-11-20", "type": "expense", "amount": 1200000, "category": "Other", "description": "KHOA HOC TIENG ANH TOEIC", "raw": "CHUYEN KHOAN HOC PHI TIENG ANH"},
+        {"date": "2026-11-22", "type": "expense", "amount": 5000000, "category": "Invest & Savings", "description": "GUI TIET KIEM ONLINE KY HAN 6T", "raw": "VCB TIET KIEM TRUC TUYEN"},
+        {"date": "2026-11-24", "type": "expense", "amount": 250000, "category": "Bills & Utilities", "description": "INTERNET FPT TELECOM T11", "raw": "FPT TELECOM CUC THUE MA KH HNI128"},
+        {"date": "2026-11-26", "type": "expense", "amount": 95000, "category": "Beverage", "description": "PHUC LONG TEA & COFFEE", "raw": "PHUC LONG VINCOM NG CHI THANH"},
+        {"date": "2026-11-28", "type": "expense", "amount": 1500000, "category": "Other", "description": "BIEU BO ME TIEN TIEU VAT", "raw": "CHUYEN KHOAN BIEU BO ME"},
 
         # Tháng 10/2026
-        {"date": "2026-10-01", "type": "income", "amount": 27500000, "category": "Lương & Thu nhập", "description": "CONG TY TECH VN TRA LUONG T9/2026", "raw": "VCB.8812.CONG TY TECH VN TRA LUONG"},
-        {"date": "2026-10-02", "type": "expense", "amount": 6500000, "category": "Nhà ở & Sinh hoạt", "description": "TIEN NHA THANG 10 CHUNG CU ECOPARK", "raw": "MB.7712.TIEN NHA THANG 10"},
-        {"date": "2026-10-03", "type": "expense", "amount": 1180000, "category": "Hóa đơn & Tiện ích", "description": "TIEN DIEN EVN T9", "raw": "EVN HANOI TIEN DIEN SINH HOAT"},
-        {"date": "2026-10-06", "type": "expense", "amount": 2300000, "category": "Mua sắm", "description": "SHOPEE DON HANG DO GIA DUNG", "raw": "SHOPEEPAY THANH TOAN DON HANG 8291"},
-        {"date": "2026-10-10", "type": "expense", "amount": 1400000, "category": "Giải trí & Du lịch", "description": "CGV CINEMA VA AN TOI CUOI TUAN", "raw": "CGV VINCOM BA TRIEU VE XEM PHIM"},
-        {"date": "2026-10-15", "type": "expense", "amount": 800000, "category": "Di chuyển", "description": "XANH SM TAXI DI SAN BAY NOI BAI", "raw": "XANH SM CAR CHUYEN DI SAN BAY"},
-        {"date": "2026-10-20", "type": "expense", "amount": 1850000, "category": "Ăn uống", "description": "TIEC SINH NHAT BAN BE GOGI HOUSE", "raw": "GOGI HOUSE BBQ NGUYEN THAI HOC"},
-        {"date": "2026-10-25", "type": "expense", "amount": 6000000, "category": "Đầu tư & Tiết kiệm", "description": "MUA CHUNG KHOAN TCBS", "raw": "NAP TIEN VAO TK CHUNG KHOAN TCBS"},
+        {"date": "2026-10-01", "type": "income", "amount": 27500000, "category": "Salary & Income", "description": "CONG TY TECH VN TRA LUONG T9/2026", "raw": "VCB.8812.CONG TY TECH VN TRA LUONG"},
+        {"date": "2026-10-02", "type": "expense", "amount": 6500000, "category": "Bills & Utilities", "description": "TIEN NHA THANG 10 CHUNG CU ECOPARK", "raw": "MB.7712.TIEN NHA THANG 10"},
+        {"date": "2026-10-03", "type": "expense", "amount": 1180000, "category": "Bills & Utilities", "description": "TIEN DIEN EVN T9", "raw": "EVN HANOI TIEN DIEN SINH HOAT"},
+        {"date": "2026-10-06", "type": "expense", "amount": 2300000, "category": "Shopping", "description": "SHOPEE DON HANG DO GIA DUNG", "raw": "SHOPEEPAY THANH TOAN DON HANG 8291"},
+        {"date": "2026-10-10", "type": "expense", "amount": 1400000, "category": "Entertainment", "description": "CGV CINEMA VA AN TOI CUOI TUAN", "raw": "CGV VINCOM BA TRIEU VE XEM PHIM"},
+        {"date": "2026-10-15", "type": "expense", "amount": 800000, "category": "Transport", "description": "XANH SM TAXI DI SAN BAY NOI BAI", "raw": "XANH SM CAR CHUYEN DI SAN BAY"},
+        {"date": "2026-10-20", "type": "expense", "amount": 1850000, "category": "Food", "description": "TIEC SINH NHAT BAN BE GOGI HOUSE", "raw": "GOGI HOUSE BBQ NGUYEN THAI HOC"},
+        {"date": "2026-10-25", "type": "expense", "amount": 6000000, "category": "Invest & Savings", "description": "MUA CHUNG KHOAN TCBS", "raw": "NAP TIEN VAO TK CHUNG KHOAN TCBS"},
 
         # Tháng 09/2026
-        {"date": "2026-09-01", "type": "income", "amount": 27500000, "category": "Lương & Thu nhập", "description": "CONG TY TECH VN TRA LUONG T8/2026", "raw": "VCB.5543.LUONG THANG 8"},
-        {"date": "2026-09-02", "type": "expense", "amount": 6500000, "category": "Nhà ở & Sinh hoạt", "description": "TIEN NHA THANG 9 CHUNG CU ECOPARK", "raw": "MB.6621.TIEN NHA THANG 9"},
-        {"date": "2026-09-05", "type": "expense", "amount": 3200000, "category": "Giải trí & Du lịch", "description": "VE MAY BAY VIETJET DA NANG", "raw": "VIETJET AIR BOOKING RES 9182"},
-        {"date": "2026-09-12", "type": "expense", "amount": 1600000, "category": "Mua sắm", "description": "BACH HOA XANH THUC PHAM", "raw": "BHX SIEU THI THUC PHAM THANG 9"},
-        {"date": "2026-09-18", "type": "expense", "amount": 750000, "category": "Ăn uống", "description": "AN UONG CUOI TUAN QUAN NGON", "raw": "QUAN AN NGON 18 PHAN BOI CHAU"},
-        {"date": "2026-09-25", "type": "expense", "amount": 5000000, "category": "Đầu tư & Tiết kiệm", "description": "GUI TIET KIEM VCB 6 THANG", "raw": "VCB TIET KIEM ONLINE"},
+        {"date": "2026-09-01", "type": "income", "amount": 27500000, "category": "Salary & Income", "description": "CONG TY TECH VN TRA LUONG T8/2026", "raw": "VCB.5543.LUONG THANG 8"},
+        {"date": "2026-09-02", "type": "expense", "amount": 6500000, "category": "Bills & Utilities", "description": "TIEN NHA THANG 9 CHUNG CU ECOPARK", "raw": "MB.6621.TIEN NHA THANG 9"},
+        {"date": "2026-09-05", "type": "expense", "amount": 3200000, "category": "Entertainment", "description": "VE MAY BAY VIETJET DA NANG", "raw": "VIETJET AIR BOOKING RES 9182"},
+        {"date": "2026-09-12", "type": "expense", "amount": 1600000, "category": "Shopping", "description": "BACH HOA XANH THUC PHAM", "raw": "BHX SIEU THI THUC PHAM THANG 9"},
+        {"date": "2026-09-18", "type": "expense", "amount": 750000, "category": "Food", "description": "AN UONG CUOI TUAN QUAN NGON", "raw": "QUAN AN NGON 18 PHAN BOI CHAU"},
+        {"date": "2026-09-25", "type": "expense", "amount": 5000000, "category": "Invest & Savings", "description": "GUI TIET KIEM VCB 6 THANG", "raw": "VCB TIET KIEM ONLINE"},
     ]
 
     conn = get_db_connection()
@@ -6294,8 +6345,15 @@ async def upload_english_drive_endpoint(
 # =========================================================================
 
 def _export_gist_backup_data() -> Dict[str, Any]:
-    """Bounded export for Gist cold backups so Render stays well below 512 MB RAM."""
-    return export_sync_data(location_days=30, max_location_rows=5000)
+    """Bounded export for Gist cold backups (strips bulky re-derivable blobs) so Render stays well below 512 MB RAM."""
+    data = export_sync_data(location_days=30, max_location_rows=5000)
+    for hm in data.get("health_metrics") or []:
+        if isinstance(hm, dict) and hm.get("raw_json"):
+            hm["raw_json"] = ""
+    for hw in data.get("health_workouts") or []:
+        if isinstance(hw, dict) and hw.get("streams_json"):
+            hw["streams_json"] = ""
+    return data
 
 
 @app.get("/api/sync/export-data")
@@ -6414,7 +6472,15 @@ def export_sync_data(
         ai_reviews = _safe_fetch_all("ai_reviews")
         accounts = _safe_fetch_all("accounts")
         savings_goals = _safe_fetch_all("savings_goals")
-        todo_subtasks = _safe_fetch_all("todo_subtasks")
+        try:
+            c.execute("""
+                SELECT ts.*, t.title AS todo_title, t.due_date AS todo_due_date
+                FROM todo_subtasks ts
+                LEFT JOIN todos t ON ts.todo_id = t.id
+            """)
+            todo_subtasks = _filter_since([dict(r) for r in c.fetchall()])
+        except Exception:
+            todo_subtasks = _safe_fetch_all("todo_subtasks")
         focus_sessions = _safe_fetch_all("focus_sessions")
         extra_tables = export_extra_sync_tables(c, since=since_norm or None, ts_norm_fn=_norm_sync_ts)
 
@@ -6636,7 +6702,8 @@ def import_sync_data(payload: dict):
             ("SELECT table_name, record_uid FROM deleted_records", ()),
             (
                 "SELECT id, date, month, week, type, amount, category, description, raw_description, "
-                "COALESCE(note, '') AS note, ref_no, balance, is_manual_category, updated_at, created_at FROM transactions",
+                "COALESCE(note, '') AS note, COALESCE(receipt_url, '') AS receipt_url, "
+                "ref_no, balance, is_manual_category, updated_at, created_at FROM transactions",
                 (),
             ),
             (
@@ -6675,13 +6742,13 @@ def import_sync_data(payload: dict):
         active_local_habit_logs = {f"{row['name']}||{row['date']}" for row in pre_res[1]}
         del_records = {(row["table_name"], row["record_uid"]) for row in pre_res[2]}
 
-        tx_by_ref: Dict[str, Dict[str, Any]] = {}
+        tx_by_ref: Dict[str, List[Dict[str, Any]]] = {}
         tx_by_nat: Dict[Tuple[str, float, str, str, str], Dict[str, Any]] = {}
         for r in pre_res[3]:
             d = dict(r)
             rn = str(d.get("ref_no") or "").strip()
-            if rn and rn not in tx_by_ref:
-                tx_by_ref[rn] = d
+            if rn:
+                tx_by_ref.setdefault(rn, []).append(d)
             nat_k = (str(d.get("date") or ""), float(d.get("amount") or 0), str(d.get("type") or ""), str(d.get("description") or ""), rn)
             tx_by_nat.setdefault(nat_k, d)
 
@@ -6858,8 +6925,15 @@ def import_sync_data(payload: dict):
                         for nk in [k for k in tx_by_nat if k[:4] == (parts[0], amt_v, parts[2], parts[3])]:
                             tx_by_nat.pop(nk, None)
                             removed_any = True
-                        for rk in [k for k, v in tx_by_ref.items() if (str(v.get("date") or ""), float(v.get("amount") or 0), str(v.get("type") or ""), str(v.get("description") or "")) == (parts[0], amt_v, parts[2], parts[3])]:
-                            tx_by_ref.pop(rk, None)
+                        for rk in list(tx_by_ref.keys()):
+                            kept_refs = [
+                                v for v in tx_by_ref[rk]
+                                if (str(v.get("date") or ""), float(v.get("amount") or 0), str(v.get("type") or ""), str(v.get("description") or "")) != (parts[0], amt_v, parts[2], parts[3])
+                            ]
+                            if kept_refs:
+                                tx_by_ref[rk] = kept_refs
+                            else:
+                                tx_by_ref.pop(rk, None)
                         if removed_any:
                             changes_count += 1
                     except Exception:
@@ -6870,7 +6944,7 @@ def import_sync_data(payload: dict):
 
         write_stmts: List[Tuple[str, Tuple[Any, ...]]] = []
 
-        # 1. Transactions merge (with ref_no lookup first + normalized UTC LWW updated_at check + note preservation)
+        # 1. Transactions merge (composite ref_no + type + amount lookup + normalized UTC LWW updated_at + note/receipt_url preservation)
         for t in (payload.get("transactions") or []):
             t_ref = str(t.get("ref_no") or "").strip()
             t_date = str(t.get("date") or "")
@@ -6880,21 +6954,30 @@ def import_sync_data(payload: dict):
             trans_uid = f"{t_date}||{t.get('amount')}||{t_type}||{t_desc}"
             if ("transactions", trans_uid) in del_records or (t_ref and ("transactions", f"{trans_uid}||{t_ref}") in del_records):
                 continue
-            row = tx_by_ref.get(t_ref) if t_ref else None
+            row = None
+            if t_ref:
+                for cand in tx_by_ref.get(t_ref, []):
+                    cand_type = str(cand.get("type") or "")
+                    if abs(float(cand.get("amount") or 0) - t_amt) < 1.0 and (
+                        cand_type == t_type or cand_type == "transfer" or t_type == "transfer"
+                    ):
+                        row = cand
+                        break
             if not row:
                 row = tx_by_nat.get((t_date, t_amt, t_type, t_desc, t_ref))
             t_note = str(t.get("note") or "")
+            t_receipt = str(t.get("receipt_url") or "")
             if not row:
                 norm_up = _norm_sync_ts(t.get("updated_at") or t.get("created_at")) or utc_now
                 norm_cr = t.get("created_at") or utc_now
                 write_stmts.append((
                     """
-                    INSERT INTO transactions (date, month, week, type, amount, category, description, raw_description, note, ref_no, balance, is_manual_category, ai_confidence, updated_at, created_at)
-                    VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+                    INSERT INTO transactions (date, month, week, type, amount, category, description, raw_description, note, receipt_url, ref_no, balance, is_manual_category, ai_confidence, updated_at, created_at)
+                    VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
                     """,
                     (
                         t.get("date"), t.get("month"), t.get("week"), t.get("type"), t.get("amount"),
-                        t.get("category"), t.get("description"), t.get("raw_description"), t_note, t.get("ref_no"),
+                        t.get("category"), t.get("description"), t.get("raw_description"), t_note, t_receipt, t.get("ref_no"),
                         t.get("balance"), t.get("is_manual_category", 1), t.get("ai_confidence", 1.0),
                         norm_up, norm_cr,
                     ),
@@ -6903,12 +6986,12 @@ def import_sync_data(payload: dict):
                     "id": -1, "date": t_date, "month": t.get("month"), "week": t.get("week"),
                     "type": t_type, "amount": t_amt, "category": t.get("category"),
                     "description": t_desc, "raw_description": t.get("raw_description"),
-                    "note": t_note, "ref_no": t_ref, "balance": t.get("balance"),
+                    "note": t_note, "receipt_url": t_receipt, "ref_no": t_ref, "balance": t.get("balance"),
                     "is_manual_category": t.get("is_manual_category", 1),
                     "updated_at": norm_up, "created_at": norm_cr,
                 }
                 if t_ref:
-                    tx_by_ref[t_ref] = placeholder
+                    tx_by_ref.setdefault(t_ref, []).append(placeholder)
                 tx_by_nat[(t_date, t_amt, t_type, t_desc, t_ref)] = placeholder
                 changes_count += 1
             else:
@@ -6932,6 +7015,9 @@ def import_sync_data(payload: dict):
                     inc_note = t.get("note")
                     loc_note = row.get("note") or ""
                     new_note = inc_note if (inc_note is not None and (str(inc_note).strip() or not str(loc_note).strip())) else loc_note
+                    inc_receipt = t.get("receipt_url")
+                    loc_receipt = row.get("receipt_url") or ""
+                    new_receipt = inc_receipt if (inc_receipt is not None and (str(inc_receipt).strip() or not str(loc_receipt).strip())) else loc_receipt
                     try:
                         new_amount = float(t.get("amount")) if t.get("amount") is not None else float(row["amount"] or 0)
                     except (TypeError, ValueError):
@@ -6944,15 +7030,15 @@ def import_sync_data(payload: dict):
                     new_created = inc_created or row["created_at"]
                     if (new_cat != row["category"] or new_manual != row["is_manual_category"] or
                         new_desc != row["description"] or new_raw != row["raw_description"] or
-                        new_note != loc_note or new_amount != float(row["amount"] or 0) or
+                        new_note != loc_note or new_receipt != loc_receipt or new_amount != float(row["amount"] or 0) or
                         new_type != row["type"] or new_date != row["date"] or new_created != row["created_at"]):
                         write_stmts.append((
                             """
                             UPDATE transactions
-                            SET date = ?, month = ?, week = ?, type = ?, amount = ?, category = ?, description = ?, raw_description = ?, note = ?, balance = ?, is_manual_category = ?, created_at = ?, updated_at = ?
+                            SET date = ?, month = ?, week = ?, type = ?, amount = ?, category = ?, description = ?, raw_description = ?, note = ?, receipt_url = ?, balance = ?, is_manual_category = ?, created_at = ?, updated_at = ?
                             WHERE id = ?
                             """,
-                            (new_date, new_month, new_week, new_type, new_amount, new_cat, new_desc, new_raw, new_note, new_bal, new_manual, new_created, rem_up, row["id"]),
+                            (new_date, new_month, new_week, new_type, new_amount, new_cat, new_desc, new_raw, new_note, new_receipt, new_bal, new_manual, new_created, rem_up, row["id"]),
                         ))
                         changes_count += 1
                 elif t.get("is_manual_category") == 1 and (row["category"] != t.get("category") or row["is_manual_category"] == 0):
@@ -6965,6 +7051,12 @@ def import_sync_data(payload: dict):
                     write_stmts.append((
                         "UPDATE transactions SET note = ?, updated_at = ? WHERE id = ?",
                         (t_note, rem_up or utc_now, row["id"]),
+                    ))
+                    changes_count += 1
+                elif t_receipt.strip() and not str(row.get("receipt_url") or "").strip():
+                    write_stmts.append((
+                        "UPDATE transactions SET receipt_url = ?, updated_at = ? WHERE id = ?",
+                        (t_receipt, rem_up or utc_now, row["id"]),
                     ))
                     changes_count += 1
 
@@ -7196,19 +7288,25 @@ def import_sync_data(payload: dict):
                 continue
             row = eng_vocab_by_id.get(ev_id)
             rem_up = _norm_sync_ts(ev.get("updated_at") or ev.get("created_at"))
+            sm2_interval = int(ev.get("sm2_interval") if ev.get("sm2_interval") is not None else (ev.get("review_interval") or 1))
+            sm2_ease = float(ev.get("sm2_ease") if ev.get("sm2_ease") is not None else 2.5)
+            sm2_reps = int(ev.get("sm2_reps") or 0)
+            sm2_next = str(ev.get("sm2_next_review") or ev.get("next_review_date") or "")
             if not row:
                 write_stmts.append((
                     """
                     INSERT INTO english_vocab (
                         id, word, phonetic, meaning, example, context,
-                        session_id, date_added, status, next_review_date, review_interval, created_at, updated_at
-                    ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+                        session_id, date_added, status, next_review_date, review_interval,
+                        sm2_interval, sm2_ease, sm2_reps, sm2_next_review, created_at, updated_at
+                    ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
                     """,
                     (
                         ev_id, ev.get("word"), ev.get("phonetic", ""), ev.get("meaning", ""),
                         ev.get("example", ""), ev.get("context", ""), ev.get("session_id"),
                         ev.get("date_added"), ev.get("status", "new"),
-                        ev.get("next_review_date") or "", int(ev.get("review_interval") or 1),
+                        ev.get("next_review_date") or sm2_next, int(ev.get("review_interval") or sm2_interval),
+                        sm2_interval, sm2_ease, sm2_reps, sm2_next,
                         ev.get("created_at") or utc_now,
                         rem_up or utc_now,
                     ),
@@ -7222,14 +7320,16 @@ def import_sync_data(payload: dict):
                         """
                         UPDATE english_vocab SET
                             word = ?, phonetic = ?, meaning = ?, example = ?, context = ?,
-                            session_id = ?, date_added = ?, status = ?, next_review_date = ?, review_interval = ?, updated_at = ?
+                            session_id = ?, date_added = ?, status = ?, next_review_date = ?, review_interval = ?,
+                            sm2_interval = ?, sm2_ease = ?, sm2_reps = ?, sm2_next_review = ?, updated_at = ?
                         WHERE id = ?
                         """,
                         (
                             ev.get("word"), ev.get("phonetic", ""), ev.get("meaning", ""),
                             ev.get("example", ""), ev.get("context", ""), ev.get("session_id"),
                             ev.get("date_added"), ev.get("status", "new"),
-                            ev.get("next_review_date") or "", int(ev.get("review_interval") or 1),
+                            ev.get("next_review_date") or sm2_next, int(ev.get("review_interval") or sm2_interval),
+                            sm2_interval, sm2_ease, sm2_reps, sm2_next,
                             rem_up, ev_id,
                         ),
                     ))
@@ -7469,68 +7569,102 @@ def import_sync_data(payload: dict):
                 ))
                 changes_count += 1
 
-        # 12. HUST Profile & Courses & Exams
-        for hp in (payload.get("hust_profile") or []):
-            write_stmts.append((
-                """
-                INSERT INTO hust_profile (
-                    id, program_name, cohort, current_semester, selected_module, target_cpa, total_required_credits,
-                    student_name, student_id, class_name, school_name, student_email, admission_year, high_school, hometown
-                )
-                VALUES (1, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
-                ON CONFLICT(id) DO UPDATE SET
-                    program_name = excluded.program_name, cohort = excluded.cohort,
-                    current_semester = excluded.current_semester, selected_module = excluded.selected_module,
-                    target_cpa = excluded.target_cpa, total_required_credits = excluded.total_required_credits,
-                    student_name = CASE WHEN excluded.student_name != '' THEN excluded.student_name ELSE hust_profile.student_name END,
-                    student_id = CASE WHEN excluded.student_id != '' THEN excluded.student_id ELSE hust_profile.student_id END,
-                    class_name = CASE WHEN excluded.class_name != '' THEN excluded.class_name ELSE hust_profile.class_name END,
-                    school_name = CASE WHEN excluded.school_name != '' THEN excluded.school_name ELSE hust_profile.school_name END,
-                    student_email = CASE WHEN excluded.student_email != '' THEN excluded.student_email ELSE hust_profile.student_email END,
-                    admission_year = CASE WHEN excluded.admission_year != '' THEN excluded.admission_year ELSE hust_profile.admission_year END,
-                    high_school = CASE WHEN excluded.high_school != '' THEN excluded.high_school ELSE hust_profile.high_school END,
-                    hometown = CASE WHEN excluded.hometown != '' THEN excluded.hometown ELSE hust_profile.hometown END
-                """,
-                (
-                    str(hp.get("program_name") or "Kỹ thuật Cơ điện tử 2025 (K70 - Cử nhân)"),
-                    str(hp.get("cohort") or "K70"),
-                    str(hp.get("current_semester") or "20261"),
-                    str(hp.get("selected_module") or "MOD1"),
-                    float(hp.get("target_cpa") or 3.20),
-                    int(hp.get("total_required_credits") or 132),
-                    str(hp.get("student_name") or ""), str(hp.get("student_id") or ""),
-                    str(hp.get("class_name") or ""), str(hp.get("school_name") or ""),
-                    str(hp.get("student_email") or ""), str(hp.get("admission_year") or ""),
-                    str(hp.get("high_school") or ""), str(hp.get("hometown") or ""),
-                ),
-            ))
+        # 12. HUST Profile & Courses & Exams (with updated_at LWW checks)
+        inc_hp = payload.get("hust_profile") or []
+        if inc_hp:
+            loc_hp_up = ""
+            try:
+                hp_row = c.execute("SELECT updated_at FROM hust_profile WHERE id = 1").fetchone()
+                if hp_row and hp_row[0]:
+                    loc_hp_up = _norm_sync_ts(hp_row[0])
+            except Exception:
+                pass
+            for hp in inc_hp:
+                rem_hp_up = _norm_sync_ts(hp.get("updated_at"))
+                if rem_hp_up and loc_hp_up and rem_hp_up <= loc_hp_up:
+                    continue
+                eff_hp_up = rem_hp_up or utc_now
+                write_stmts.append((
+                    """
+                    INSERT INTO hust_profile (
+                        id, program_name, cohort, current_semester, selected_module, target_cpa, total_required_credits,
+                        student_name, student_id, class_name, school_name, student_email, admission_year, high_school, hometown, updated_at
+                    )
+                    VALUES (1, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+                    ON CONFLICT(id) DO UPDATE SET
+                        program_name = excluded.program_name, cohort = excluded.cohort,
+                        current_semester = excluded.current_semester, selected_module = excluded.selected_module,
+                        target_cpa = excluded.target_cpa, total_required_credits = excluded.total_required_credits,
+                        student_name = CASE WHEN excluded.student_name != '' THEN excluded.student_name ELSE hust_profile.student_name END,
+                        student_id = CASE WHEN excluded.student_id != '' THEN excluded.student_id ELSE hust_profile.student_id END,
+                        class_name = CASE WHEN excluded.class_name != '' THEN excluded.class_name ELSE hust_profile.class_name END,
+                        school_name = CASE WHEN excluded.school_name != '' THEN excluded.school_name ELSE hust_profile.school_name END,
+                        student_email = CASE WHEN excluded.student_email != '' THEN excluded.student_email ELSE hust_profile.student_email END,
+                        admission_year = CASE WHEN excluded.admission_year != '' THEN excluded.admission_year ELSE hust_profile.admission_year END,
+                        high_school = CASE WHEN excluded.high_school != '' THEN excluded.high_school ELSE hust_profile.high_school END,
+                        hometown = CASE WHEN excluded.hometown != '' THEN excluded.hometown ELSE hust_profile.hometown END,
+                        updated_at = excluded.updated_at
+                    """,
+                    (
+                        str(hp.get("program_name") or "Kỹ thuật Cơ điện tử 2025 (K70 - Cử nhân)"),
+                        str(hp.get("cohort") or "K70"),
+                        str(hp.get("current_semester") or "20261"),
+                        str(hp.get("selected_module") or "MOD1"),
+                        float(hp.get("target_cpa") or 3.20),
+                        int(hp.get("total_required_credits") or 132),
+                        str(hp.get("student_name") or ""), str(hp.get("student_id") or ""),
+                        str(hp.get("class_name") or ""), str(hp.get("school_name") or ""),
+                        str(hp.get("student_email") or ""), str(hp.get("admission_year") or ""),
+                        str(hp.get("high_school") or ""), str(hp.get("hometown") or ""),
+                        eff_hp_up,
+                    ),
+                ))
+                loc_hp_up = eff_hp_up
+                changes_count += 1
 
-        for hc in (payload.get("hust_courses") or []):
-            hc_code = str(hc.get("code") or "").strip()
-            if not hc_code:
-                continue
-            write_stmts.append((
-                """
-                INSERT INTO hust_courses (
-                    code, name, credits, module_group, module_tags, recommended_term, is_elective,
-                    status, semester, qt_score, exam_score, letter_grade, grade_point, class_code, schedule_info, notes
-                ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
-                ON CONFLICT(code) DO UPDATE SET
-                    status = excluded.status, semester = excluded.semester,
-                    qt_score = excluded.qt_score, exam_score = excluded.exam_score,
-                    letter_grade = excluded.letter_grade, grade_point = excluded.grade_point,
-                    class_code = excluded.class_code, schedule_info = excluded.schedule_info, notes = excluded.notes
-                """,
-                (
-                    hc_code, str(hc.get("name") or hc_code), int(hc.get("credits") or 0),
-                    str(hc.get("module_group") or "CSCLN"), str(hc.get("module_tags") or ""),
-                    int(hc.get("recommended_term") or 1), int(hc.get("is_elective") or 0),
-                    str(hc.get("status") or "planned"), str(hc.get("semester") or ""),
-                    hc.get("qt_score"), hc.get("exam_score"),
-                    str(hc.get("letter_grade") or ""), hc.get("grade_point"),
-                    str(hc.get("class_code") or ""), str(hc.get("schedule_info") or ""), str(hc.get("notes") or ""),
-                ),
-            ))
+        inc_hc = payload.get("hust_courses") or []
+        if inc_hc:
+            existing_hc_up: Dict[str, str] = {}
+            try:
+                for r in c.execute("SELECT code, COALESCE(updated_at, '') FROM hust_courses").fetchall():
+                    existing_hc_up[str(r[0] or "")] = _norm_sync_ts(r[1])
+            except Exception:
+                pass
+            for hc in inc_hc:
+                hc_code = str(hc.get("code") or "").strip()
+                if not hc_code:
+                    continue
+                rem_hc_up = _norm_sync_ts(hc.get("updated_at"))
+                loc_hc_up = existing_hc_up.get(hc_code, "")
+                if hc_code in existing_hc_up and rem_hc_up and loc_hc_up and rem_hc_up <= loc_hc_up:
+                    continue
+                eff_hc_up = rem_hc_up or utc_now
+                write_stmts.append((
+                    """
+                    INSERT INTO hust_courses (
+                        code, name, credits, module_group, module_tags, recommended_term, is_elective,
+                        status, semester, qt_score, exam_score, letter_grade, grade_point, class_code, schedule_info, notes, updated_at
+                    ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+                    ON CONFLICT(code) DO UPDATE SET
+                        status = excluded.status, semester = excluded.semester,
+                        qt_score = excluded.qt_score, exam_score = excluded.exam_score,
+                        letter_grade = excluded.letter_grade, grade_point = excluded.grade_point,
+                        class_code = excluded.class_code, schedule_info = excluded.schedule_info, notes = excluded.notes,
+                        updated_at = excluded.updated_at
+                    """,
+                    (
+                        hc_code, str(hc.get("name") or hc_code), int(hc.get("credits") or 0),
+                        str(hc.get("module_group") or "CSCLN"), str(hc.get("module_tags") or ""),
+                        int(hc.get("recommended_term") or 1), int(hc.get("is_elective") or 0),
+                        str(hc.get("status") or "planned"), str(hc.get("semester") or ""),
+                        hc.get("qt_score"), hc.get("exam_score"),
+                        str(hc.get("letter_grade") or ""), hc.get("grade_point"),
+                        str(hc.get("class_code") or ""), str(hc.get("schedule_info") or ""), str(hc.get("notes") or ""),
+                        eff_hc_up,
+                    ),
+                ))
+                existing_hc_up[hc_code] = eff_hc_up
+                changes_count += 1
 
         for he in (payload.get("hust_exams") or []):
             he_name = str(he.get("course_name") or "").strip()
@@ -7677,6 +7811,78 @@ def import_sync_data(payload: dict):
         if write_stmts:
             exec_chunked_batch(conn, write_stmts, chunk_size=75)
 
+        # 16. Todo Subtasks merge (resolve parent todo_id via natural key (title, due_date) after todos flush)
+        incoming_subtasks = payload.get("todo_subtasks") or []
+        if incoming_subtasks:
+            try:
+                src_todo_key_by_id: Dict[int, Tuple[str, str]] = {}
+                for t_item in (payload.get("todos") or []):
+                    if t_item.get("id") is not None and t_item.get("title"):
+                        try:
+                            src_todo_key_by_id[int(t_item["id"])] = (
+                                str(t_item.get("title") or ""),
+                                str(t_item.get("due_date") or ""),
+                            )
+                        except (TypeError, ValueError):
+                            pass
+                local_todo_id_by_key = {
+                    (str(r["title"] or ""), str(r["due_date"] or "")): int(r["id"])
+                    for r in c.execute("SELECT id, title, due_date FROM todos").fetchall()
+                }
+                existing_subtasks: Dict[Tuple[int, str], Dict[str, Any]] = {
+                    (int(r["todo_id"]), str(r["title"] or "")): dict(r)
+                    for r in c.execute(
+                        "SELECT id, todo_id, title, done, sort_order, COALESCE(updated_at, '') AS updated_at FROM todo_subtasks"
+                    ).fetchall()
+                }
+                subtask_stmts: List[Tuple[str, Tuple[Any, ...]]] = []
+                for st in incoming_subtasks:
+                    st_title = str(st.get("title") or "").strip()
+                    if not st_title:
+                        continue
+                    parent_key = None
+                    if st.get("todo_title"):
+                        parent_key = (str(st.get("todo_title") or ""), str(st.get("todo_due_date") or ""))
+                    elif st.get("todo_id") is not None:
+                        try:
+                            parent_key = src_todo_key_by_id.get(int(st["todo_id"]))
+                        except (TypeError, ValueError):
+                            parent_key = None
+                    target_todo_id = local_todo_id_by_key.get(parent_key) if parent_key else None
+                    if not target_todo_id:
+                        continue
+                    st_done = 1 if st.get("done") else 0
+                    st_order = int(st.get("sort_order") or 0)
+                    rem_up = _norm_sync_ts(st.get("updated_at") or st.get("created_at")) or utc_now
+                    ex_st = existing_subtasks.get((target_todo_id, st_title))
+                    if not ex_st:
+                        subtask_stmts.append((
+                            """
+                            INSERT INTO todo_subtasks (todo_id, title, done, sort_order, created_at, updated_at)
+                            VALUES (?, ?, ?, ?, ?, ?)
+                            """,
+                            (target_todo_id, st_title, st_done, st_order, st.get("created_at") or utc_now, rem_up),
+                        ))
+                        existing_subtasks[(target_todo_id, st_title)] = {
+                            "id": -1, "todo_id": target_todo_id, "title": st_title,
+                            "done": st_done, "sort_order": st_order, "updated_at": rem_up,
+                        }
+                        changes_count += 1
+                    elif ex_st["id"] != -1:
+                        loc_up = _norm_sync_ts(ex_st.get("updated_at"))
+                        if rem_up and loc_up and rem_up <= loc_up:
+                            continue
+                        if int(ex_st.get("done") or 0) != st_done or int(ex_st.get("sort_order") or 0) != st_order:
+                            subtask_stmts.append((
+                                "UPDATE todo_subtasks SET done = ?, sort_order = ?, updated_at = ? WHERE id = ?",
+                                (st_done, st_order, rem_up, ex_st["id"]),
+                            ))
+                            changes_count += 1
+                if subtask_stmts:
+                    exec_chunked_batch(conn, subtask_stmts, chunk_size=75)
+            except Exception as _st_exc:
+                logger.debug("Todo subtasks sync import skipped: %s", _st_exc)
+
         changes_count += import_extra_sync_tables(conn, payload)
         changes_count += import_v3_sync_tables(conn, payload)
         changes_count += _import_ai_intelligence_sync_tables(conn, payload, utc_now)
@@ -7696,6 +7902,7 @@ def import_sync_data(payload: dict):
         return {"success": True, "message": "Sync data imported successfully", "changes_count": changes_count}
     finally:
         conn.close()
+        gc.collect()
 
 @app.post("/api/sync/push")
 def push_to_cloud(payload: dict = None):
@@ -7731,7 +7938,7 @@ def push_to_cloud(payload: dict = None):
         conn = get_db_connection()
         try:
             c = conn.cursor()
-            now_str = get_vn_now().strftime("%H:%M - %d/%m/%Y")
+            now_str = get_vn_now().isoformat(timespec="seconds")
             c.execute("INSERT OR REPLACE INTO settings (key, value) VALUES ('cloud_run_url', ?)", (cloud_url,))
             c.execute("INSERT OR REPLACE INTO settings (key, value) VALUES ('last_cloud_sync', ?)", (now_str,))
             conn.commit()
@@ -7791,7 +7998,7 @@ def pull_from_cloud(payload: dict = None):
         conn = get_db_connection()
         try:
             c = conn.cursor()
-            now_str = get_vn_now().strftime("%H:%M - %d/%m/%Y")
+            now_str = get_vn_now().isoformat(timespec="seconds")
             c.execute("INSERT OR REPLACE INTO settings (key, value) VALUES ('cloud_run_url', ?)", (cloud_url,))
             c.execute("INSERT OR REPLACE INTO settings (key, value) VALUES ('last_cloud_sync', ?)", (now_str,))
             conn.commit()
@@ -7892,7 +8099,7 @@ def trigger_cloud_sync(payload: dict = None):
         conn = get_db_connection()
         try:
             c = conn.cursor()
-            now_str = get_vn_now().strftime("%H:%M - %d/%m/%Y")
+            now_str = get_vn_now().isoformat(timespec="seconds")
             c.execute("INSERT OR REPLACE INTO settings (key, value) VALUES ('cloud_run_url', ?)", (cloud_url,))
             c.execute("INSERT OR REPLACE INTO settings (key, value) VALUES ('last_cloud_sync', ?)", (now_str,))
             conn.commit()

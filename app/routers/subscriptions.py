@@ -685,6 +685,7 @@ def get_subscriptions():
     active_items = [x for x in items if (x.get("status") or "active") == "active"]
     monthly_cost = 0.0
     expiring_soon = 0
+    overdue_count = 0
     for x in active_items:
         amt = float(x.get("amount") or 0)
         cyc = (x.get("billing_cycle") or "monthly").lower()
@@ -698,8 +699,11 @@ def get_subscriptions():
             monthly_cost += amt
         try:
             ed = datetime.date.fromisoformat(str(x.get("end_date") or "")[:10])
-            if (ed - today).days <= 7:
+            days_left = (ed - today).days
+            if 0 <= days_left <= 7:
                 expiring_soon += 1
+            elif days_left < 0:
+                overdue_count += 1
         except Exception:
             pass
 
@@ -710,6 +714,7 @@ def get_subscriptions():
             "monthly_cost": round(monthly_cost),
             "yearly_cost": round(monthly_cost * 12),
             "expiring_soon": expiring_soon,
+            "overdue_count": overdue_count,
         },
     }
 
@@ -727,6 +732,8 @@ def create_subscription(payload: SubscriptionPayload):
         raise HTTPException(status_code=400, detail="Invalid billing_cycle; expected monthly, yearly, quarterly, or weekly")
     st_date = _validate_iso_date(payload.start_date, "start_date")
     en_date = _validate_iso_date(payload.end_date, "end_date")
+    if en_date < st_date:
+        raise HTTPException(status_code=400, detail="end_date must be on or after start_date")
     sub_status = (payload.status or "active").strip().lower()
     if sub_status not in VALID_SUB_STATUSES:
         raise HTTPException(status_code=400, detail="Invalid status; expected active, paused, or cancelled")
@@ -775,6 +782,8 @@ def update_subscription(sub_id: int, payload: SubscriptionPayload):
         raise HTTPException(status_code=400, detail="Invalid billing_cycle; expected monthly, yearly, quarterly, or weekly")
     st_date = _validate_iso_date(payload.start_date, "start_date")
     en_date = _validate_iso_date(payload.end_date, "end_date")
+    if en_date < st_date:
+        raise HTTPException(status_code=400, detail="end_date must be on or after start_date")
     sub_status = (payload.status or "active").strip().lower()
     if sub_status not in VALID_SUB_STATUSES:
         raise HTTPException(status_code=400, detail="Invalid status; expected active, paused, or cancelled")
@@ -782,9 +791,14 @@ def update_subscription(sub_id: int, payload: SubscriptionPayload):
     conn = get_db_connection()
     try:
         c = conn.cursor()
-        c.execute("SELECT id FROM subscriptions WHERE id = ?", (sub_id,))
-        if not c.fetchone():
+        existing = c.execute("SELECT name, start_date FROM subscriptions WHERE id = ?", (sub_id,)).fetchone()
+        if not existing:
             raise HTTPException(status_code=404, detail="Subscription not found")
+        old_uid = f"{existing['name']}||{existing['start_date']}"
+        new_uid = f"{name}||{st_date}"
+        if old_uid != new_uid:
+            c.execute("INSERT OR REPLACE INTO deleted_records (table_name, record_uid) VALUES ('subscriptions', ?)", (old_uid,))
+            c.execute("DELETE FROM deleted_records WHERE table_name = 'subscriptions' AND record_uid = ?", (new_uid,))
         c.execute(
             """
             UPDATE subscriptions SET

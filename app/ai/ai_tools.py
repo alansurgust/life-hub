@@ -2064,7 +2064,7 @@ def execute_ai_tool_calls(conn: Any, tool_calls: List[Dict[str, Any]], today_iso
         "query_cashflow_runway": lambda _a: query_cashflow_runway(conn),
         "query_finance_comparison": lambda a: query_finance_comparison(
             conn,
-            month=str(a.get("month") or today_iso[:7]),
+            month=str(a.get("month") or a.get("month_a") or today_iso[:7]),
             months_back=int(a.get("months_back") or 3),
         ),
         "plan_exam_study_schedule": lambda a: plan_exam_study_schedule(

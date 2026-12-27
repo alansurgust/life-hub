@@ -159,8 +159,30 @@ def list_accounts():
             "FROM accounts ORDER BY is_default DESC, id ASC"
         ).fetchall()
         accounts = _rows_to_dicts(cur, rows)
-        total_balance = round(sum(float(a.get("balance") or 0) for a in accounts), 2)
-        return {"status": "ok", "accounts": accounts, "total_balance": total_balance}
+        fx_map = dict(_FALLBACK_FX_RATES)
+        try:
+            fx_rows = cur.execute("SELECT currency, rate_to_vnd FROM fx_rates").fetchall()
+            for r in fx_rows:
+                code = str(r[0] or "").upper()
+                rate = float(r[1] or 0)
+                if code and rate > 0:
+                    fx_map[code] = rate
+        except Exception:
+            pass
+        balances_by_currency: Dict[str, float] = {}
+        total_balance_vnd = 0.0
+        for a in accounts:
+            cur_code = str(a.get("currency") or "VND").strip().upper() or "VND"
+            bal = float(a.get("balance") or 0)
+            balances_by_currency[cur_code] = round(balances_by_currency.get(cur_code, 0.0) + bal, 2)
+            rate = fx_map.get(cur_code, 1.0)
+            total_balance_vnd += bal * rate
+        return {
+            "status": "ok",
+            "accounts": accounts,
+            "total_balance": round(total_balance_vnd, 2),
+            "balances_by_currency": balances_by_currency,
+        }
     finally:
         conn.close()
 
@@ -212,8 +234,17 @@ def update_account(account_id: int, payload: AccountUpdatePayload):
         updates: List[str] = []
         params: List[Any] = []
         if payload.name is not None:
+            clean_name = payload.name.strip()
+            if not clean_name:
+                raise HTTPException(status_code=400, detail="Account name cannot be empty")
+            dup = cur.execute(
+                "SELECT id FROM accounts WHERE LOWER(name) = LOWER(?) AND id != ?",
+                (clean_name, account_id),
+            ).fetchone()
+            if dup:
+                raise HTTPException(status_code=409, detail="Account name already exists")
             updates.append("name = ?")
-            params.append(payload.name.strip())
+            params.append(clean_name)
         if payload.type is not None:
             updates.append("type = ?")
             params.append(payload.type.strip().lower())
@@ -249,9 +280,15 @@ def delete_account(account_id: int):
     conn = _open_conn()
     try:
         cur = conn.cursor()
-        cur.execute("DELETE FROM accounts WHERE id = ?", (account_id,))
-        if cur.rowcount == 0:
+        exists = cur.execute("SELECT id FROM accounts WHERE id = ?", (account_id,)).fetchone()
+        if not exists:
             raise HTTPException(status_code=404, detail="Account not found")
+        for tbl in ("savings_goals", "transactions"):
+            try:
+                cur.execute(f"UPDATE {tbl} SET account_id = NULL WHERE account_id = ?", (account_id,))
+            except Exception:
+                pass
+        cur.execute("DELETE FROM accounts WHERE id = ?", (account_id,))
         conn.commit()
         return {"status": "ok", "deleted_id": account_id}
     finally:
@@ -335,8 +372,11 @@ def update_savings_goal(goal_id: int, payload: SavingsGoalUpdatePayload):
         updates: List[str] = []
         params: List[Any] = []
         if payload.name is not None:
+            clean_goal_name = payload.name.strip()
+            if not clean_goal_name:
+                raise HTTPException(status_code=400, detail="Savings goal name cannot be empty")
             updates.append("name = ?")
-            params.append(payload.name.strip())
+            params.append(clean_goal_name)
         if payload.target_amount is not None:
             updates.append("target_amount = ?")
             params.append(float(payload.target_amount))
@@ -472,7 +512,7 @@ def run_ledger_audit(payload: Optional[AuditLedgerPayload] = None):
 # ---------------------------------------------------------------------------
 
 
-def _detect_receipt_mime(content: bytes, filename: str, content_type: str) -> Optional[str]:
+def _detect_receipt_mime(content: bytes, filename: str = "", content_type: str = "") -> Optional[str]:
     if content.startswith(b"\x89PNG\r\n\x1a\n"):
         return "image/png"
     if content.startswith(b"\xff\xd8\xff"):
@@ -483,20 +523,7 @@ def _detect_receipt_mime(content: bytes, filename: str, content_type: str) -> Op
         return "image/webp"
     if content.startswith(b"%PDF-"):
         return "application/pdf"
-
-    ctype = (content_type or "").split(";")[0].strip().lower()
-    ext = os.path.splitext((filename or "").strip().lower())[1]
-    if ctype in _ALLOWED_RECEIPT_MIMES and (not ext or ext in _ALLOWED_RECEIPT_EXTS):
-        return ctype
-    ext_to_mime = {
-        ".png": "image/png",
-        ".jpg": "image/jpeg",
-        ".jpeg": "image/jpeg",
-        ".webp": "image/webp",
-        ".gif": "image/gif",
-        ".pdf": "application/pdf",
-    }
-    return ext_to_mime.get(ext)
+    return None
 
 
 @router.post("/api/transactions/{tx_id}/receipt")
@@ -571,61 +598,76 @@ async def get_transaction_receipt(tx_id: int):
 
 
 @router.get("/api/finance/fx-rates")
-def get_fx_rates(refresh: bool = Query(default=False)):
+async def get_fx_rates(refresh: bool = Query(default=False)):
     if not refresh:
         cached = _db.cache_get("fx_rates:vnd")
         if cached is not None:
             return cached
 
-    rates = dict(_FALLBACK_FX_RATES)
-    source = "fallback"
+    def _load_db_rates() -> tuple[Dict[str, float], str]:
+        db_rates = dict(_FALLBACK_FX_RATES)
+        db_source = "fallback"
+        conn = _open_conn()
+        try:
+            rows = conn.cursor().execute("SELECT currency, rate_to_vnd, source FROM fx_rates").fetchall()
+            if rows:
+                for r in rows:
+                    db_rates[str(r[0]).upper()] = float(r[1])
+                db_source = str(rows[0][2] or "cached_db")
+        except Exception:
+            pass
+        finally:
+            conn.close()
+        return db_rates, db_source
 
-    conn = _open_conn()
-    try:
-        cur = conn.cursor()
-        if not refresh:
-            try:
-                rows = cur.execute("SELECT currency, rate_to_vnd, source FROM fx_rates").fetchall()
-                if rows:
-                    for r in rows:
-                        rates[str(r[0]).upper()] = float(r[1])
-                    source = str(rows[0][2] or "cached_db")
-            except Exception:
-                pass
+    rates, source = await asyncio.to_thread(_load_db_rates)
 
-        if refresh:
-            try:
-                resp = httpx.get("https://open.er-api.com/v6/latest/USD", timeout=3.0)
-                if resp.status_code == 200:
-                    data = resp.json()
-                    usd_rates = data.get("rates") or {}
-                    vnd_per_usd = float(usd_rates.get("VND") or 0)
-                    if vnd_per_usd > 0:
-                        rates["VND"] = 1.0
-                        rates["USD"] = round(vnd_per_usd, 2)
-                        for code in ("EUR", "GBP", "JPY", "SGD"):
-                            per_usd = float(usd_rates.get(code) or 0)
-                            if per_usd > 0:
-                                rates[code] = round(vnd_per_usd / per_usd, 2)
-                        source = "open.er-api.com"
-                        now_str = _now_vn_str()
-                        for code, val in rates.items():
-                            cur.execute(
-                                """
-                                INSERT INTO fx_rates (currency, rate_to_vnd, source, updated_at)
-                                VALUES (?, ?, ?, ?)
-                                ON CONFLICT(currency) DO UPDATE SET
-                                    rate_to_vnd = excluded.rate_to_vnd,
-                                    source = excluded.source,
-                                    updated_at = excluded.updated_at
-                                """,
-                                (code, val, source, now_str),
-                            )
-                        conn.commit()
-            except Exception as exc:
-                logger.debug("FX refresh fell back cleanly: %s", exc)
-    finally:
-        conn.close()
+    if refresh:
+        fetched_rates: Optional[Dict[str, float]] = None
+        try:
+            async with httpx.AsyncClient(timeout=3.0) as client:
+                resp = await client.get("https://open.er-api.com/v6/latest/USD")
+            if resp.status_code == 200:
+                data = resp.json()
+                usd_rates = data.get("rates") or {}
+                vnd_per_usd = float(usd_rates.get("VND") or 0)
+                if vnd_per_usd > 0:
+                    fetched_rates = dict(rates)
+                    fetched_rates["VND"] = 1.0
+                    fetched_rates["USD"] = round(vnd_per_usd, 2)
+                    for code in ("EUR", "GBP", "JPY", "SGD"):
+                        per_usd = float(usd_rates.get(code) or 0)
+                        if per_usd > 0:
+                            fetched_rates[code] = round(vnd_per_usd / per_usd, 2)
+        except Exception as exc:
+            logger.debug("FX refresh fell back cleanly: %s", exc)
+
+        if fetched_rates is not None:
+            rates = fetched_rates
+            source = "open.er-api.com"
+            now_str = _now_vn_str()
+
+            def _save_fx_rates() -> None:
+                conn = _open_conn()
+                try:
+                    cur = conn.cursor()
+                    for code, val in rates.items():
+                        cur.execute(
+                            """
+                            INSERT INTO fx_rates (currency, rate_to_vnd, source, updated_at)
+                            VALUES (?, ?, ?, ?)
+                            ON CONFLICT(currency) DO UPDATE SET
+                                rate_to_vnd = excluded.rate_to_vnd,
+                                source = excluded.source,
+                                updated_at = excluded.updated_at
+                            """,
+                            (code, val, source, now_str),
+                        )
+                    conn.commit()
+                finally:
+                    conn.close()
+
+            await asyncio.to_thread(_save_fx_rates)
 
     result = {
         "status": "ok",

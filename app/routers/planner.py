@@ -44,6 +44,10 @@ def get_notes(
         conn.close()
 
 
+def _note_tombstone_uid(note_id: int, title: str) -> str:
+    return f"id:{int(note_id)}||{(title or '').strip()}"
+
+
 @router.post("/api/notes")
 def create_note(item: NoteCreate) -> Dict[str, Any]:
     title = (item.title or "").strip()
@@ -52,7 +56,6 @@ def create_note(item: NoteCreate) -> Dict[str, Any]:
     conn = get_db_connection()
     try:
         c = conn.cursor()
-        c.execute("DELETE FROM deleted_records WHERE table_name = 'notes' AND record_uid = ?", (title,))
         c.execute(
             """
             INSERT INTO notes (title, content, category, is_pinned, color, updated_at)
@@ -61,6 +64,10 @@ def create_note(item: NoteCreate) -> Dict[str, Any]:
             (title, item.content or "", item.category or "Ý tưởng", item.is_pinned or 0, item.color or "#FFFDF9"),
         )
         new_id = c.lastrowid
+        c.execute(
+            "DELETE FROM deleted_records WHERE table_name = 'notes' AND record_uid IN (?, ?)",
+            (_note_tombstone_uid(new_id, title), title),
+        )
         conn.commit()
         c.execute("SELECT * FROM notes WHERE id = ?", (new_id,))
         created = dict(c.fetchone())
@@ -97,8 +104,14 @@ def update_note(note_id: int, item: NoteUpdate) -> Dict[str, Any]:
                 raise HTTPException(status_code=400, detail="Tiêu đề ghi chú không được để trống")
             raw_updates["title"] = clean_title
             if clean_title != existing["title"]:
-                c.execute("INSERT OR REPLACE INTO deleted_records (table_name, record_uid) VALUES ('notes', ?)", (existing["title"],))
-                c.execute("DELETE FROM deleted_records WHERE table_name = 'notes' AND record_uid = ?", (clean_title,))
+                c.execute(
+                    "INSERT OR REPLACE INTO deleted_records (table_name, record_uid) VALUES ('notes', ?)",
+                    (_note_tombstone_uid(note_id, existing["title"]),),
+                )
+                c.execute(
+                    "DELETE FROM deleted_records WHERE table_name = 'notes' AND record_uid IN (?, ?)",
+                    (_note_tombstone_uid(note_id, clean_title), clean_title),
+                )
 
         updates: List[str] = []
         params: List[Any] = []
@@ -170,7 +183,10 @@ def delete_note(note_id: int) -> Dict[str, Any]:
         row = c.fetchone()
         if not row:
             raise HTTPException(status_code=404, detail="Không tìm thấy ghi chú")
-        c.execute("INSERT OR REPLACE INTO deleted_records (table_name, record_uid) VALUES ('notes', ?)", (row["title"],))
+        c.execute(
+            "INSERT OR REPLACE INTO deleted_records (table_name, record_uid) VALUES ('notes', ?)",
+            (_note_tombstone_uid(note_id, row["title"]),),
+        )
         c.execute("DELETE FROM notes WHERE id = ?", (note_id,))
         conn.commit()
     finally:

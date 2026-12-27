@@ -23,6 +23,19 @@ _PENDING_ROUTE_QUERIES: Dict[str, Dict[str, Any]] = {}
 _LAST_ROUTE_TOKEN_BY_CHAT: Dict[str, str] = {}
 PENDING_TTL_SEC = 600.0
 _LAST_ROUTE_DB_SWEEP_AT = 0.0
+_ROUTE_HTTP_CLIENT: Optional[httpx.Client] = None
+
+
+def _get_route_http_client() -> httpx.Client:
+    global _ROUTE_HTTP_CLIENT
+    with _ROUTE_LOCK:
+        if _ROUTE_HTTP_CLIENT is None or _ROUTE_HTTP_CLIENT.is_closed:
+            _ROUTE_HTTP_CLIENT = httpx.Client(
+                timeout=httpx.Timeout(12.0, connect=5.0),
+                limits=httpx.Limits(max_connections=10, max_keepalive_connections=5),
+                headers={"User-Agent": "LifeHubOS/3.6 (route planner)"},
+            )
+        return _ROUTE_HTTP_CLIENT
 
 MODE_LABELS: Dict[str, str] = {
     "bus": "Xe buýt",
@@ -504,19 +517,20 @@ def resolve_place_location(query_text: str) -> Optional[Dict[str, Any]]:
     if tomtom_key:
         try:
             url = f"https://api.tomtom.com/search/2/search/{quote_plus(q)}.json"
-            with httpx.Client(timeout=5.0) as client:
-                r = client.get(
-                    url,
-                    params={
-                        "countrySet": "VN",
-                        "lat": 21.0285,
-                        "lon": 105.8542,
-                        "radius": 45000,
-                        "limit": 1,
-                        "language": "vi-VN",
-                        "key": tomtom_key,
-                    },
-                )
+            client = _get_route_http_client()
+            r = client.get(
+                url,
+                params={
+                    "countrySet": "VN",
+                    "lat": 21.0285,
+                    "lon": 105.8542,
+                    "radius": 45000,
+                    "limit": 1,
+                    "language": "vi-VN",
+                    "key": tomtom_key,
+                },
+                timeout=5.0,
+            )
             if r.status_code == 200:
                 results = r.json().get("results") or []
                 if results:
@@ -532,18 +546,19 @@ def resolve_place_location(query_text: str) -> Optional[Dict[str, Any]]:
 
     try:
         search_q = q if "hà nội" in q_low or "ha noi" in q_low or "hanoi" in q_low else f"{q}, Hà Nội"
-        with httpx.Client(timeout=5.0, headers={"User-Agent": "LifeHubOS/2.71 (route planner)"}) as client:
-            r = client.get(
-                "https://nominatim.openstreetmap.org/search",
-                params={
-                    "q": search_q,
-                    "format": "json",
-                    "limit": 1,
-                    "countrycodes": "vn",
-                    "accept-language": "vi",
-                    "viewbox": "105.5,21.4,106.1,20.7",
-                },
-            )
+        client = _get_route_http_client()
+        r = client.get(
+            "https://nominatim.openstreetmap.org/search",
+            params={
+                "q": search_q,
+                "format": "json",
+                "limit": 1,
+                "countrycodes": "vn",
+                "accept-language": "vi",
+                "viewbox": "105.5,21.4,106.1,20.7",
+            },
+            timeout=5.0,
+        )
         if r.status_code == 200:
             arr = r.json()
             if isinstance(arr, list) and arr:
@@ -561,8 +576,12 @@ def create_pending_route(chat_id: str, text: str) -> Dict[str, Any]:
     if not parsed:
         return {"ok": False, "reply_text": "Mình chưa tách được điểm đi và điểm đến. Ví dụ: Đi từ Bách Khoa đến Hồ Gươm bằng xe buýt."}
 
-    origin = resolve_place_location(parsed["origin_raw"])
-    dest = resolve_place_location(parsed["dest_raw"])
+    from concurrent.futures import ThreadPoolExecutor
+    with ThreadPoolExecutor(max_workers=2) as pool:
+        fut_orig = pool.submit(resolve_place_location, parsed["origin_raw"])
+        fut_dest = pool.submit(resolve_place_location, parsed["dest_raw"])
+        origin = fut_orig.result()
+        dest = fut_dest.result()
     if not origin or not dest:
         missing = []
         if not origin:
@@ -736,8 +755,8 @@ def _query_overpass_bus_around(lat: float, lon: float, radius_m: int = 750) -> T
     routes: Dict[str, Dict[str, Any]] = {}
     rel_ids: Dict[str, str] = {}
     try:
-        with httpx.Client(timeout=12.0) as client:
-            r = client.post("https://overpass-api.de/api/interpreter", data={"data": q})
+        client = _get_route_http_client()
+        r = client.post("https://overpass-api.de/api/interpreter", data={"data": q}, timeout=12.0)
         if r.status_code != 200:
             with _ROUTE_LOCK:
                 _OVERPASS_AROUND_CACHE[grid_key] = (now_m, {}, {})
@@ -804,8 +823,8 @@ def find_hanoi_bus_routes_overpass(lat1: float, lon1: float, lat2: float, lon2: 
             try:
                 id_list = ",".join(set(cand_rels))
                 q2 = f'[out:json][timeout:10];rel(id:{id_list});out body;node(r)["highway"="bus_stop"];out body;'
-                with httpx.Client(timeout=12.0) as client:
-                    r2 = client.post("https://overpass-api.de/api/interpreter", data={"data": q2})
+                client = _get_route_http_client()
+                r2 = client.post("https://overpass-api.de/api/interpreter", data={"data": q2}, timeout=12.0)
                 if r2.status_code == 200:
                     els = r2.json().get("elements") or []
                     node_map = {int(e["id"]): e for e in els if e.get("type") == "node"}
@@ -843,11 +862,12 @@ def _query_road_route(lat1: float, lon1: float, lat2: float, lon2: float, mode: 
         tt_mode = "bus" if mode == "bus" else ("motorcycle" if mode == "motorbike" else "car")
         try:
             url = f"https://api.tomtom.com/routing/1/calculateRoute/{lat1},{lon1}:{lat2},{lon2}/json"
-            with httpx.Client(timeout=6.0) as client:
-                r = client.get(
-                    url,
-                    params={"traffic": "true", "travelMode": tt_mode, "routeType": "fastest", "key": tomtom_key},
-                )
+            client = _get_route_http_client()
+            r = client.get(
+                url,
+                params={"traffic": "true", "travelMode": tt_mode, "routeType": "fastest", "key": tomtom_key},
+                timeout=6.0,
+            )
             if r.status_code == 200:
                 routes = r.json().get("routes") or []
                 if routes:
@@ -863,8 +883,8 @@ def _query_road_route(lat1: float, lon1: float, lat2: float, lon2: float, mode: 
 
     try:
         url = f"https://router.project-osrm.org/route/v1/driving/{lon1},{lat1};{lon2},{lat2}"
-        with httpx.Client(timeout=5.0) as client:
-            r = client.get(url, params={"overview": "false"})
+        client = _get_route_http_client()
+        r = client.get(url, params={"overview": "false"}, timeout=5.0)
         if r.status_code == 200:
             routes = r.json().get("routes") or []
             if routes:

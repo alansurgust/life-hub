@@ -7,10 +7,17 @@ import io
 import ipaddress
 import json
 import logging
+import re
+import socket
 from urllib.parse import urlparse
 import xml.etree.ElementTree as ET
 import zipfile
 from typing import Any, Dict, List, Optional, Tuple, Union
+
+try:
+    from defusedxml import ElementTree as _DEFUSED_ET
+except Exception:
+    _DEFUSED_ET = None
 
 import httpx
 from app.database import get_db_connection
@@ -18,6 +25,8 @@ from app.database import get_db_connection
 logger = logging.getLogger("life_hub.mifitness")
 VN_TZ = datetime.timezone(datetime.timedelta(hours=7))
 _MAX_UNCOMPRESSED_ZIP_BYTES = 200 * 1024 * 1024
+_MAX_GPX_BYTES = 5 * 1024 * 1024
+_UNSAFE_XML_DECL_RE = re.compile(rb"<!\s*(?:DOCTYPE|ENTITY)\b", re.IGNORECASE)
 
 _SPORT_MAP: Dict[str, Tuple[str, str]] = {
     "outdoor_running": ("Run", "Outdoor Run"),
@@ -79,6 +88,17 @@ def _safe_float(val: Any, default: float = 0.0) -> float:
         return default
 
 
+def _is_non_public_ip(ip_obj: Union[ipaddress.IPv4Address, ipaddress.IPv6Address]) -> bool:
+    return bool(
+        ip_obj.is_private
+        or ip_obj.is_loopback
+        or ip_obj.is_link_local
+        or ip_obj.is_reserved
+        or ip_obj.is_multicast
+        or ip_obj.is_unspecified
+    )
+
+
 def _is_safe_public_url(url: str) -> bool:
     try:
         parsed = urlparse(str(url).strip())
@@ -89,23 +109,57 @@ def _is_safe_public_url(url: str) -> bool:
             return False
         try:
             ip = ipaddress.ip_address(host)
-            if ip.is_private or ip.is_loopback or ip.is_link_local or ip.is_reserved or ip.is_multicast:
-                return False
+            return not _is_non_public_ip(ip)
         except ValueError:
             pass
+        port = parsed.port or (443 if parsed.scheme == "https" else 80)
+        infos = socket.getaddrinfo(host, port, type=socket.SOCK_STREAM)
+        if not infos:
+            return False
+        for info in infos:
+            sockaddr = info[4]
+            if not sockaddr:
+                return False
+            resolved_ip = ipaddress.ip_address(sockaddr[0])
+            if _is_non_public_ip(resolved_ip):
+                return False
         return True
     except Exception:
         return False
+
+
+def _parse_gpx_xml_safe(raw_bytes: bytes) -> ET.Element:
+    if _DEFUSED_ET is not None:
+        return _DEFUSED_ET.fromstring(raw_bytes)
+    if _UNSAFE_XML_DECL_RE.search(raw_bytes):
+        raise ValueError("Unsafe XML declaration rejected")
+    return ET.fromstring(raw_bytes)
 
 
 def _fetch_and_parse_gpx(url: str, max_points: int = 280) -> List[List[float]]:
     if not _is_safe_public_url(url):
         return []
     try:
-        r = httpx.get(str(url).strip(), timeout=8.0, follow_redirects=False)
-        if r.status_code != 200 or not r.text:
+        chunks = bytearray()
+        with httpx.stream("GET", str(url).strip(), timeout=8.0, follow_redirects=False) as r:
+            if r.status_code != 200:
+                return []
+            content_len = r.headers.get("content-length")
+            if content_len:
+                try:
+                    if int(content_len) > _MAX_GPX_BYTES:
+                        return []
+                except ValueError:
+                    pass
+            for chunk in r.iter_bytes(chunk_size=65536):
+                if not chunk:
+                    continue
+                if len(chunks) + len(chunk) > _MAX_GPX_BYTES:
+                    return []
+                chunks.extend(chunk)
+        if not chunks:
             return []
-        root = ET.fromstring(r.text)
+        root = _parse_gpx_xml_safe(bytes(chunks))
         pts: List[List[float]] = []
         for el in root.iter():
             if el.tag.endswith("trkpt"):

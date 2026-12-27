@@ -7,7 +7,7 @@ import os
 import re
 import unicodedata
 import xml.etree.ElementTree as ET
-from typing import Any, Dict, List
+from typing import Any, Dict, List, Tuple
 from urllib.parse import quote_plus
 
 import httpx

@@ -3128,9 +3128,20 @@ function _initJournalCalmUI() {
   }
 }
 
+let _journalLoadSeq = 0;
+
 async function loadJournal(date) {
   _initJournalCalmUI();
-  lifeState.currentJournalDate = date || _localDateIso(new Date());
+  const nextDate = date || _localDateIso(new Date());
+  if (_journalAutoSaveTimer) {
+    clearTimeout(_journalAutoSaveTimer);
+    _journalAutoSaveTimer = null;
+    if (lifeState.currentJournalDate && lifeState.currentJournalDate !== nextDate) {
+      await saveCurrentJournal({ silent: true, skipReload: true });
+    }
+  }
+  lifeState.currentJournalDate = nextDate;
+  const loadSeq = ++_journalLoadSeq;
   const dateInput = document.getElementById('journalDateInput');
   if (dateInput) dateInput.value = lifeState.currentJournalDate;
 
@@ -3142,8 +3153,10 @@ async function loadJournal(date) {
   }
 
   try {
-    const res = await fetch(`/api/journal?date=${lifeState.currentJournalDate}`);
+    const res = await fetch(`/api/journal?date=${encodeURIComponent(lifeState.currentJournalDate)}`);
+    if (!res.ok) throw new Error(`HTTP ${res.status}`);
     const data = await res.json();
+    if (loadSeq !== _journalLoadSeq) return;
     const entry = data.entry;
 
     const titleElem = document.getElementById('journalTitleInput');
@@ -3190,11 +3203,13 @@ function setJournalMood(mood, opts = {}) {
 
 async function saveCurrentJournal(opts = {}) {
   clearTimeout(_journalAutoSaveTimer);
+  _journalAutoSaveTimer = null;
   const saveStatus = document.getElementById('journalSaveStatus');
   if (saveStatus) saveStatus.textContent = 'Saving...';
 
+  const targetDate = opts.date || lifeState.currentJournalDate;
   const payload = {
-    date: lifeState.currentJournalDate,
+    date: targetDate,
     title: document.getElementById('journalTitleInput')?.value.trim() || '',
     mood: lifeState.currentJournalMood,
     gratitude: document.getElementById('journalGratitudeInput')?.value.trim() || '',
@@ -3211,16 +3226,18 @@ async function saveCurrentJournal(opts = {}) {
     if (!res.ok) throw new Error('Failed to save journal');
     if (!opts.silent) showToast('Journal saved!', 'success');
 
-    if (saveStatus) {
+    if (saveStatus && lifeState.currentJournalDate === targetDate) {
       const now = new Date();
       saveStatus.textContent = `Saved ${String(now.getHours()).padStart(2, '0')}:${String(now.getMinutes()).padStart(2, '0')}`;
     }
 
-    loadJournalHistory();
+    if (!opts.skipReload) {
+      loadJournalHistory();
 
-    const todayStr = getLocalTodayIso();
-    if (lifeState.currentJournalDate === todayStr) {
-      loadDashboard();
+      const todayStr = getLocalTodayIso();
+      if (targetDate === todayStr) {
+        loadDashboard();
+      }
     }
     if (window.scheduleAutoSync) window.scheduleAutoSync();
   } catch (err) {
@@ -3350,6 +3367,7 @@ function setPomoMode(mode) {
     clearInterval(lifeState.pomoTimerId);
     lifeState.pomoIsRunning = false;
   }
+  lifeState.pomoEndAt = null;
 
   const modeDurations = {
     focus: (Number(lifeState.pomoDurationMin) || 25) * 60,
@@ -3390,11 +3408,16 @@ function clearActivePomoTask() {
 function togglePomodoro() {
   if (lifeState.pomoIsRunning) {
     clearInterval(lifeState.pomoTimerId);
+    if (lifeState.pomoEndAt) {
+      lifeState.pomoTimeLeft = Math.max(0, Math.ceil((lifeState.pomoEndAt - Date.now()) / 1000));
+    }
+    lifeState.pomoEndAt = null;
     lifeState.pomoIsRunning = false;
     updatePomoUI();
   } else {
     lifeState.pomoIsRunning = true;
-    lifeState.pomoTimerId = setInterval(tickPomodoro, 1000);
+    lifeState.pomoEndAt = Date.now() + Math.max(0, Number(lifeState.pomoTimeLeft) || 0) * 1000;
+    lifeState.pomoTimerId = setInterval(tickPomodoro, 500);
     updatePomoUI();
   }
 }
@@ -3402,16 +3425,31 @@ function togglePomodoro() {
 function resetPomodoro() {
   clearInterval(lifeState.pomoTimerId);
   lifeState.pomoIsRunning = false;
+  lifeState.pomoEndAt = null;
   const modeDurations = { focus: (Number(lifeState.pomoDurationMin) || 25) * 60, short: 5 * 60, long: 15 * 60 };
   lifeState.pomoTimeLeft = modeDurations[lifeState.pomoMode] || 25 * 60;
   updatePomoUI();
 }
 
+if (typeof document !== 'undefined' && !window.__lhPomoVisBound) {
+  window.__lhPomoVisBound = true;
+  document.addEventListener('visibilitychange', () => {
+    if (document.visibilityState === 'visible' && lifeState.pomoIsRunning) {
+      tickPomodoro();
+    }
+  });
+}
+
 async function tickPomodoro() {
-  if (lifeState.pomoTimeLeft > 0) {
-    lifeState.pomoTimeLeft--;
+  const remaining = lifeState.pomoEndAt
+    ? Math.max(0, Math.ceil((lifeState.pomoEndAt - Date.now()) / 1000))
+    : Math.max(0, (Number(lifeState.pomoTimeLeft) || 0) - 1);
+  if (remaining > 0) {
+    lifeState.pomoTimeLeft = remaining;
     updatePomoUI();
   } else {
+    lifeState.pomoTimeLeft = 0;
+    lifeState.pomoEndAt = null;
     clearInterval(lifeState.pomoTimerId);
     lifeState.pomoIsRunning = false;
     playPomodoroChime();
@@ -3625,9 +3663,13 @@ function enhanceSelectElement(selectEl) {
   wrapper.dataset.targetId = selectEl.id || '';
 
   // Trigger
+  const menuId = selectEl.id ? `${selectEl.id}_listbox` : `lh_listbox_${Math.random().toString(36).slice(2, 8)}`;
   const trigger = document.createElement('button');
   trigger.type = 'button';
   trigger.className = `custom-dropdown-trigger ${isFullWidth ? 'w-full' : ''}`;
+  trigger.setAttribute('aria-haspopup', 'listbox');
+  trigger.setAttribute('aria-expanded', 'false');
+  trigger.setAttribute('aria-controls', menuId);
   
   const labelSpan = document.createElement('span');
   labelSpan.className = 'custom-dropdown-label flex items-center gap-1.5 truncate text-left';
@@ -3641,7 +3683,10 @@ function enhanceSelectElement(selectEl) {
 
   // Popup Menu
   const menu = document.createElement('div');
+  menu.id = menuId;
   menu.className = 'custom-dropdown-menu hidden';
+  menu.setAttribute('role', 'listbox');
+  menu.tabIndex = -1;
   if (isFullWidth) menu.style.minWidth = '100%';
 
   function getOptionFormattedHtml(opt) {
@@ -3671,7 +3716,10 @@ function enhanceSelectElement(selectEl) {
     options.forEach(opt => {
       const item = document.createElement('div');
       item.className = 'custom-dropdown-item';
+      item.setAttribute('role', 'option');
+      item.tabIndex = -1;
       const isSelected = opt.value === selectedVal || (!selectedVal && opt === options[0]);
+      item.setAttribute('aria-selected', isSelected ? 'true' : 'false');
       if (isSelected) {
         item.classList.add('selected');
         selectedOpt = opt;
@@ -3680,16 +3728,19 @@ function enhanceSelectElement(selectEl) {
       const formattedHtml = getOptionFormattedHtml(opt);
       item.innerHTML = `<span>${formattedHtml}</span>${isSelected ? '<span class="text-xs text-[#6F7C6B] font-bold">✓</span>' : ''}`;
 
-      item.addEventListener('click', (e) => {
-        e.stopPropagation();
+      const chooseOption = () => {
         selectEl.value = opt.value;
         labelSpan.innerHTML = formattedHtml;
         closeAllCustomDropdowns();
         selectEl.dispatchEvent(new Event('change', { bubbles: true }));
-        if (typeof selectEl.onchange === 'function') {
-          selectEl.onchange();
-        }
         renderOptions();
+        trigger.focus();
+      };
+      item._chooseOption = chooseOption;
+
+      item.addEventListener('click', (e) => {
+        e.stopPropagation();
+        chooseOption();
       });
 
       menu.appendChild(item);
@@ -3732,27 +3783,75 @@ function enhanceSelectElement(selectEl) {
     }
   } catch (e) {}
 
+  const openMenu = (focusSelected = false) => {
+    renderOptions();
+    const rect = trigger.getBoundingClientRect();
+    const spaceBelow = window.innerHeight - rect.bottom;
+    if (spaceBelow < 220 && rect.top > 220) {
+      menu.classList.add('open-up');
+    } else {
+      menu.classList.remove('open-up');
+    }
+    if (rect.left + 220 > window.innerWidth) {
+      menu.classList.add('align-right');
+    } else {
+      menu.classList.remove('align-right');
+    }
+    menu.classList.remove('hidden');
+    trigger.classList.add('active');
+    trigger.setAttribute('aria-expanded', 'true');
+    chevron.style.transform = 'rotate(180deg)';
+    if (focusSelected) {
+      const target = menu.querySelector('.custom-dropdown-item.selected') || menu.querySelector('.custom-dropdown-item');
+      if (target) target.focus();
+    }
+  };
+
   trigger.addEventListener('click', (e) => {
     e.stopPropagation();
     const isHidden = menu.classList.contains('hidden');
     closeAllCustomDropdowns();
-    if (isHidden) {
-      renderOptions();
-      const rect = trigger.getBoundingClientRect();
-      const spaceBelow = window.innerHeight - rect.bottom;
-      if (spaceBelow < 220 && rect.top > 220) {
-        menu.classList.add('open-up');
-      } else {
-        menu.classList.remove('open-up');
+    if (isHidden) openMenu(false);
+  });
+
+  trigger.addEventListener('keydown', (e) => {
+    if (e.key === 'ArrowDown' || e.key === 'ArrowUp' || e.key === 'Enter' || e.key === ' ') {
+      e.preventDefault();
+      const isHidden = menu.classList.contains('hidden');
+      if (isHidden) {
+        closeAllCustomDropdowns();
+        openMenu(true);
       }
-      if (rect.left + 220 > window.innerWidth) {
-        menu.classList.add('align-right');
-      } else {
-        menu.classList.remove('align-right');
-      }
-      menu.classList.remove('hidden');
-      trigger.classList.add('active');
-      chevron.style.transform = 'rotate(180deg)';
+    } else if (e.key === 'Escape') {
+      closeAllCustomDropdowns();
+    }
+  });
+
+  menu.addEventListener('keydown', (e) => {
+    const items = Array.from(menu.querySelectorAll('.custom-dropdown-item'));
+    if (!items.length) return;
+    const idx = items.indexOf(document.activeElement);
+    if (e.key === 'ArrowDown') {
+      e.preventDefault();
+      items[(idx + 1) % items.length].focus();
+    } else if (e.key === 'ArrowUp') {
+      e.preventDefault();
+      items[(idx - 1 + items.length) % items.length].focus();
+    } else if (e.key === 'Home') {
+      e.preventDefault();
+      items[0].focus();
+    } else if (e.key === 'End') {
+      e.preventDefault();
+      items[items.length - 1].focus();
+    } else if (e.key === 'Enter' || e.key === ' ') {
+      e.preventDefault();
+      const active = items[idx >= 0 ? idx : 0];
+      if (active && typeof active._chooseOption === 'function') active._chooseOption();
+    } else if (e.key === 'Escape') {
+      e.preventDefault();
+      e.stopPropagation();
+      closeAllCustomDropdowns();
+      trigger.focus();
     }
   });
 
@@ -3780,6 +3879,7 @@ function closeAllCustomDropdowns() {
   document.querySelectorAll('.custom-dropdown-menu').forEach(m => m.classList.add('hidden'));
   document.querySelectorAll('.custom-dropdown-trigger').forEach(t => {
     t.classList.remove('active');
+    t.setAttribute('aria-expanded', 'false');
     const chev = t.querySelector('span:last-child');
     if (chev) chev.style.transform = 'rotate(0deg)';
   });

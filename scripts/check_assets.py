@@ -50,6 +50,21 @@ def check_sub_11px(static_root: pathlib.Path) -> list[str]:
         hits = pat.findall(p.read_text(encoding="utf-8"))
         if hits:
             errs.append(f"{p.relative_to(ROOT)} has {len(hits)} sub-11px class(es): {sorted(set(hits))}")
+
+    css_path = static_root / "css" / "style.css"
+    if css_path.exists():
+        css_no_comments = re.sub(r"/\*.*?\*/", "", css_path.read_text(encoding="utf-8"), flags=re.S)
+        px_pat = re.compile(r"font-size\s*:\s*(\d+(?:\.\d+)?)px\b", re.I)
+        rem_pat = re.compile(r"font-size\s*:\s*(\d*(?:\.\d+)?)rem\b", re.I)
+        bad_css: list[str] = []
+        for m in px_pat.finditer(css_no_comments):
+            if float(m.group(1)) < 11.0:
+                bad_css.append(f"{m.group(1)}px")
+        for m in rem_pat.finditer(css_no_comments):
+            if float(m.group(1)) * 16.0 < 10.99:
+                bad_css.append(f"{m.group(1)}rem")
+        if bad_css:
+            errs.append(f"{css_path.relative_to(ROOT)} has {len(bad_css)} sub-11px font-size declaration(s): {sorted(set(bad_css))}")
     return errs
 
 

@@ -1341,7 +1341,9 @@ class TestLifeHubCore(unittest.TestCase):
                 return True
 
             telegram_bot._PROCESSED_UPDATE_IDS.clear()
+            telegram_bot._PROCESSED_UPDATE_IDS_LOADED = False
             with (
+                patch.object(telegram_bot, "get_db_connection", side_effect=lambda: _NoClose(conn)),
                 patch.object(telegram_bot, "_get_allowed_chat_ids", return_value=["999"]),
                 patch.object(telegram_bot, "send_telegram_message", side_effect=_fake_send),
             ):
