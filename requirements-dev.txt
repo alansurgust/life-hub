@@ -4,4 +4,4 @@
 
 playwright>=1.48.0,<2.0.0
 pip-audit>=2.7.3,<3.0.0
-coverage>=7.6.0,<8.0.0
+coverage>=7.18.0,<8.0.0
