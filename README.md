@@ -1,39 +1,32 @@
-# FinAI - Ứng Dụng Desktop Thống Kê Chi Tiêu Thông Minh & AI 📊🤖
+# Life Hub OS
 
-Ứng dụng **Desktop** chạy trực tiếp trên máy tính Windows, tích hợp **Trí tuệ nhân tạo (AI)** giúp bạn tự động trích xuất sao kê ngân hàng từng tháng, tự động phân loại danh mục chi tiêu, và hiển thị biểu đồ thống kê theo tuần, tháng và biểu đồ tròn (Pie Chart).
+Personal all-in-one Life Operating System built with **FastAPI + Uvicorn**, **SQLite / Turso Cloud (LibSQL)**, **Vanilla JS/CSS + Tailwind PWA**, and an integrated **AI Assistant (`Tiểu Cường`)** across Web Drawer and Telegram Bot.
 
----
+## Core Modules
+- **Finance & Budgets:** Bank statement parsers (`.xlsx`, `.xls`, `.pdf`, `.txt`), SePay real-time webhook & catch-up sync, 3-tier AI categorization, category budgets, debts, subscriptions, receipts, and ledger integrity audit.
+- **Unified Calendar & Productivity:** Day/Week/Month/Year/Schedule calendar, Google Workspace bridge, Tasks + Subtasks, Focus/Pomodoro sessions, and 53-week Habits tracker.
+- **Health, Routes, Academic & Learning:** Mi Fitness / Health Connect / Strava workout & sleep sync, GPS route & commute hotspot tracker, HUST GPA/CPA & exam countdown, English speaking + SM-2 vocabulary tracker, and Daily Journal.
+- **PWA & Sync:** Offline mutation queue (`IndexedDB` + Service Worker SWR cache), WebSocket real-time sync (`/ws/sync`), PIN lock middleware, and encrypted Google Drive / GitHub Gist backups.
 
-## 🖥️ Cách Mở Ứng Dụng Desktop
+## Local Quickstart
+```powershell
+pip install -r requirements.txt
+uvicorn app.main:app --reload --port 8000
+```
+Configure secrets in `.env` (never committed; excluded by `.gitignore`), e.g. `TURSO_DATABASE_URL`, `TURSO_AUTH_TOKEN`, `APP_PIN`, `OPENROUTER_API_KEY`, `GEMINI_API_KEY`, `TELEGRAM_BOT_TOKEN`, `SEPAY_WEBHOOK_API_KEY`.
 
-Trong thư mục `ai_expense_tracker`:
+## Docker / Render Deployment
+```bash
+docker build -t life-hub-os .
+docker run -p 8080:8080 -v lifehub_data:/data --env-file .env life-hub-os
+```
+The container runs as non-root `appuser` with read-only `/app`, writable `/data`, graceful `SIGTERM` shutdown, and built-in Python `/api/health` `HEALTHCHECK`.
 
-* **Cách 1 (Mở cửa sổ Desktop chuẩn):** Nhấp đúp chuột vào file **`FinAI_Desktop.vbs`** (Mở cửa sổ app trực tiếp, không hiện màn hình đen console).
-* **Cách 2 (Mở có nhật ký kiểm tra):** Nhấp đúp chuột vào file **`Chay_App_Desktop.bat`**.
-
-> 💡 Ứng dụng chạy như một phần mềm Windows độc lập (Native Window), có biểu tượng thanh taskbar riêng, thu nhỏ/phóng to/đóng như các app desktop thông thường.
-
----
-
-## 🛠️ Bộ Xử Lý Sao Kê Excel Đã Nâng Cấp Toàn Diện
-
-Bộ bóc tách file Excel đã được tối ưu hóa đặc biệt cho các ngân hàng tại Việt Nam:
-
-1. **Bỏ qua phần tiêu đề đầu trang:** Tự động nhận diện và bỏ qua 20-30 dòng thông tin ngân hàng, chi nhánh, chủ tài khoản để tìm đúng bảng giao dịch.
-2. **Hỗ trợ định dạng đa dạng:**
-   * File Excel hiện đại `.xlsx`.
-   * File Excel cũ `.xls` (chuẩn nhị phân BIFF8).
-   * File sao kê dạng bảng HTML nhưng lưu đuôi `.xls` (rất phổ biến khi xuất từ Vietcombank, MBBank).
-3. **Cơ chế Quét Thông Minh (Pattern-based Fallback):**
-   * Ngay cả khi các cột tiêu đề bị gộp ô (merged cells) hoặc đặt tên không theo chuẩn, hệ thống tự động quét tìm các hàng có chứa **Ngày** và **Số tiền** để bóc tách chính xác 100% giao dịch.
-4. **Nhận diện chính xác cột tiền:** Đã khắc phục lỗi nhầm lẫn giữa *Số tham chiếu* và *Số tiền*, nhận diện chuẩn xác Số tiền ghi nợ (Chi) và Số tiền ghi có (Thu).
-
----
-
-## ✨ Các Tính Năng Chính
-
-* **Phân loại AI 3 lớp:** Học từ người dùng khi đổi danh mục -> Bộ từ điển tiếng Việt 50+ thương hiệu -> Gọi Google Gemini / OpenAI cho các trường hợp đặc biệt.
-* **Biểu đồ tròn (Pie / Donut Chart):** Tỷ lệ % chi tiêu vào các danh mục. Click vào từng lát biểu đồ để lọc ngay danh sách giao dịch.
-* **Biểu đồ theo tuần:** Chia tháng thành Tuần 1, Tuần 2, Tuần 3, Tuần 4.
-* **Biểu đồ xu hướng tháng:** So sánh Thu vs Chi và tích lũy ròng.
-* **Bảng giao dịch:** Lọc theo tháng, loại, tìm kiếm từ khóa, đổi danh mục nhanh, xuất CSV.
+## Quality & Pre-commit Gate
+```powershell
+pip install -r requirements.txt -r requirements-dev.txt
+py scripts/check_assets.py
+py -m compileall -q app tests
+$env:SKIP_INITIAL_SEED="1"; $env:TURSO_DATABASE_URL=""; $env:TURSO_AUTH_TOKEN=""; py -m unittest discover -s tests -p "test_*.py" -v
+$env:SKIP_INITIAL_SEED="1"; $env:TURSO_DATABASE_URL=""; $env:TURSO_AUTH_TOKEN=""; py -m tests.evals.golden_assistant_eval
+```

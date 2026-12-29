@@ -148,9 +148,42 @@ class TestV30SystemUpgrades(unittest.TestCase):
         finally:
             conn.close()
 
+        class _DummyResp:
+            status_code = 401
+            text = "mocked offline"
+
+            def json(self):
+                return {"detail": "mocked offline"}
+
+        class _DummyAsyncClient:
+            def __init__(self, *args, **kwargs):
+                pass
+
+            async def __aenter__(self):
+                return self
+
+            async def __aexit__(self, *args):
+                return False
+
+            async def post(self, *args, **kwargs):
+                return _DummyResp()
+
+            async def get(self, *args, **kwargs):
+                return _DummyResp()
+
+        import httpx as _httpx
+
         with ExitStack() as stack:
             self._patch_all_dbs(stack)
             stack.enter_context(patch.object(main_mod, "_sync_auth_headers", return_value={}))
+            stack.enter_context(patch.object(_httpx, "AsyncClient", _DummyAsyncClient))
+            stack.enter_context(
+                patch.dict(
+                    os.environ,
+                    {"CLOUD_SYNC_URL": "", "GITHUB_TOKEN": "", "GITHUB_GIST_ID": ""},
+                    clear=False,
+                )
+            )
             client = TestClient(main_mod.app)
 
             trig = client.post("/api/sync/trigger", json={})

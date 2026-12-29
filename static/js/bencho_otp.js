@@ -218,10 +218,20 @@
       state.okEl.style.scale = String(mix(0.92, 1, okAlpha));
     };
 
+    const _isOverlayVisible = () => {
+      if (typeof document === 'undefined' || document.hidden) return false;
+      const ov = document.getElementById('pinLockOverlay');
+      return !ov || !ov.classList.contains('hidden');
+    };
+
     const wake = () => {
-      if (state.rafId) return;
+      if (state.rafId || !_isOverlayVisible()) return;
       let prev = 0;
       const tick = (t) => {
+        if (!_isOverlayVisible()) {
+          state.rafId = 0;
+          return;
+        }
         const dt = prev ? clamp((t - prev) / 16.67, 0, 2.5) : 1;
         prev = t;
         const still = isReducedMotion();
@@ -254,6 +264,15 @@
       };
       state.rafId = requestAnimationFrame(tick);
     };
+
+    if (typeof document !== 'undefined' && !window.__lhPinOtpVisBound) {
+      window.__lhPinOtpVisBound = true;
+      document.addEventListener('visibilitychange', () => {
+        if (document.visibilityState === 'visible' && _inst && _inst.wake) {
+          _inst.wake();
+        }
+      });
+    }
 
     const clearTimers = () => {
       state.timers.forEach((id) => window.clearTimeout(id));

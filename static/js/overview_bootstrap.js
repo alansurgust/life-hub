@@ -43,7 +43,9 @@
         const isLoadingText = /đang tải|loading/i.test(orig);
         el.textContent = (succeeded && orig && !isLoadingText) ? orig : '—';
       }
-      el.dataset.lhHydrated = '1';
+      if (succeeded) {
+        el.dataset.lhHydrated = '1';
+      }
     });
   }
 

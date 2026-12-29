@@ -474,6 +474,22 @@ def assess_with_openrouter(
     return res
 
 
+_GROQ_CLIENT_LOCK = threading.Lock()
+_GROQ_SYNC_CLIENT: Any = None
+
+
+def _get_groq_sync_client():
+    global _GROQ_SYNC_CLIENT
+    import httpx
+    with _GROQ_CLIENT_LOCK:
+        if _GROQ_SYNC_CLIENT is None or _GROQ_SYNC_CLIENT.is_closed:
+            _GROQ_SYNC_CLIENT = httpx.Client(
+                timeout=httpx.Timeout(45.0, connect=10.0),
+                limits=httpx.Limits(max_connections=10, max_keepalive_connections=5),
+            )
+        return _GROQ_SYNC_CLIENT
+
+
 def analyze_audio_with_groq(audio_path: str, groq_api_key: str) -> Dict[str, Any]:
     """
     Uses Groq's ultra-fast `whisper-large-v3-turbo` with word timestamps (~1-2s for 5 min audio, 0MB local RAM).
@@ -482,25 +498,39 @@ def analyze_audio_with_groq(audio_path: str, groq_api_key: str) -> Dict[str, Any
     import httpx
 
     fname = os.path.basename(audio_path) or "recording.webm"
+    client = _get_groq_sync_client()
     res = None
-    for attempt in range(2):
-        with open(audio_path, "rb") as f:
-            res = httpx.post(
-                "https://api.groq.com/openai/v1/audio/transcriptions",
-                headers={"Authorization": f"Bearer {groq_api_key}"},
-                files={"file": (fname, f, "application/octet-stream")},
-                data={
-                    "model": "whisper-large-v3-turbo",
-                    "language": "en",
-                    "response_format": "verbose_json",
-                    "timestamp_granularities[]": ["word", "segment"],
-                },
-                timeout=45.0,
-            )
-        if res.status_code == 429 and attempt == 0:
+    last_exc: Optional[Exception] = None
+    for attempt in range(3):
+        try:
+            with open(audio_path, "rb") as f:
+                res = client.post(
+                    "https://api.groq.com/openai/v1/audio/transcriptions",
+                    headers={"Authorization": f"Bearer {groq_api_key}"},
+                    files={"file": (fname, f, "application/octet-stream")},
+                    data={
+                        "model": "whisper-large-v3-turbo",
+                        "language": "en",
+                        "response_format": "verbose_json",
+                        "timestamp_granularities[]": ["word", "segment"],
+                    },
+                    timeout=45.0,
+                )
+        except (httpx.TimeoutException, httpx.RequestError) as ex:
+            last_exc = ex
+            if attempt < 2:
+                time.sleep(1.0 * (attempt + 1))
+                continue
+            raise RuntimeError(f"Groq Whisper network error: {ex}") from ex
+        if res.status_code == 429 and attempt < 2:
             time.sleep(min(max(float(res.headers.get("Retry-After") or 1.0), 0.5), 3.0))
             continue
+        if res.status_code >= 500 and attempt < 2:
+            time.sleep(1.0 * (attempt + 1))
+            continue
         break
+    if res is None:
+        raise RuntimeError(f"Groq Whisper failed: {last_exc}")
     if res.status_code != 200:
         raise RuntimeError(f"Groq Whisper API lỗi HTTP {res.status_code}: {res.text[:200]}")
 

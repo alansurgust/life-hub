@@ -930,23 +930,37 @@ def list_focus_sessions(limit: int = Query(default=30, ge=1, le=200)):
         conn.close()
 
 
+_ALLOWED_FOCUS_MODES = {"focus", "pomodoro", "short_break", "long_break"}
+_ALLOWED_FOCUS_STATUSES = {"completed", "cancelled", "interrupted"}
+
+
 @router.post("/api/focus/sessions")
 def create_focus_session(payload: FocusSessionPayload):
-    now_str = _now_vn_str()
+    now_dt = datetime.datetime.now(VN_TZ)
+    end_str = now_dt.strftime("%Y-%m-%d %H:%M:%S")
+    start_str = (now_dt - datetime.timedelta(minutes=int(payload.duration_minutes))).strftime("%Y-%m-%d %H:%M:%S")
     mode = (payload.mode or "focus").strip().lower()
+    if mode not in _ALLOWED_FOCUS_MODES:
+        raise HTTPException(status_code=400, detail=f"Invalid focus mode: {mode}")
     status = (payload.status or "completed").strip().lower()
+    if status not in _ALLOWED_FOCUS_STATUSES:
+        raise HTTPException(status_code=400, detail=f"Invalid focus status: {status}")
     conn = _open_conn()
     try:
         cur = conn.cursor()
+        if payload.todo_id is not None:
+            todo_exists = cur.execute("SELECT id FROM todos WHERE id = ?", (payload.todo_id,)).fetchone()
+            if not todo_exists:
+                raise HTTPException(status_code=404, detail="Todo not found")
         cur.execute(
             """
             INSERT INTO focus_sessions (todo_id, duration_minutes, mode, status, started_at, ended_at)
             VALUES (?, ?, ?, ?, ?, ?)
             """,
-            (payload.todo_id, int(payload.duration_minutes), mode, status, now_str, now_str),
+            (payload.todo_id, int(payload.duration_minutes), mode, status, start_str, end_str),
         )
         sess_id = cur.lastrowid
-        if payload.todo_id is not None and mode == "focus" and status == "completed":
+        if payload.todo_id is not None and mode in ("focus", "pomodoro") and status == "completed":
             try:
                 cur.execute(
                     "UPDATE todos SET pomodoro_done = COALESCE(pomodoro_done, 0) + 1 WHERE id = ?",
@@ -985,16 +999,21 @@ _DIFF_TABLES = (
 @router.get("/api/backup/preview-diff")
 def preview_backup_diff(include_remote: bool = Query(default=False)):
     conn = _open_conn()
-    local_counts: Dict[str, int] = {}
+    local_counts: Dict[str, int] = {tbl: 0 for tbl in _DIFF_TABLES}
     last_sync_at = ""
     try:
         cur = conn.cursor()
-        for tbl in _DIFF_TABLES:
-            try:
-                r = cur.execute(f"SELECT COUNT(*) FROM {tbl}").fetchone()
-                local_counts[tbl] = int(r[0] or 0) if r else 0
-            except Exception:
-                local_counts[tbl] = 0
+        union_sql = " UNION ALL ".join(f"SELECT '{tbl}' AS tbl, COUNT(*) AS cnt FROM {tbl}" for tbl in _DIFF_TABLES)
+        try:
+            for r in cur.execute(union_sql).fetchall():
+                local_counts[str(r[0])] = int(r[1] or 0)
+        except Exception:
+            for tbl in _DIFF_TABLES:
+                try:
+                    r = cur.execute(f"SELECT COUNT(*) FROM {tbl}").fetchone()
+                    local_counts[tbl] = int(r[0] or 0) if r else 0
+                except Exception:
+                    local_counts[tbl] = 0
         try:
             s_row = cur.execute("SELECT value FROM settings WHERE key = 'last_gist_backup_at'").fetchone()
             if s_row and s_row[0]:

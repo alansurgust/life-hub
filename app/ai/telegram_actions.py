@@ -608,7 +608,8 @@ def _execute_bot_actions(
                 c.execute("DELETE FROM deleted_records WHERE table_name = 'habit_logs' AND record_uid = ?", (f"{hid}||{today_str}",))
                 c.execute("INSERT OR IGNORE INTO habit_logs (habit_id, date, status) VALUES (?, ?, 1)", (hid, today_str))
                 if c.rowcount > 0:
-                    c.execute("UPDATE habits SET streak = streak + 1, best_streak = MAX(best_streak, streak + 1), updated_at = CURRENT_TIMESTAMP WHERE id = ?", (hid,))
+                    from app.ai.daily_journal import recompute_habit_streak
+                    recompute_habit_streak(conn, hid, today_str)
                     mutated = True
                     notes_out.append(f"Checked in habit #{hid}")
                     _push_undo({"op": "uncheck_habit", "id": hid, "date": today_str, "label": f"Thói quen #{hid}"})
@@ -634,7 +635,8 @@ def _execute_bot_actions(
                     continue
                 c.execute("DELETE FROM habit_logs WHERE habit_id = ? AND date = ?", (int(hid), today_str))
                 if c.rowcount > 0:
-                    c.execute("UPDATE habits SET streak = MAX(0, streak - 1), updated_at = CURRENT_TIMESTAMP WHERE id = ?", (int(hid),))
+                    from app.ai.daily_journal import recompute_habit_streak
+                    recompute_habit_streak(conn, int(hid), today_str)
                     mutated = True
                     notes_out.append(f"Đã bỏ tick thói quen #{int(hid)}")
 
@@ -872,15 +874,30 @@ def _execute_bot_actions(
                         amt_candidates.append(float(act["amount"]))
                     except Exception:
                         pass
-                for num_tok in re.findall(r"\b(\d{1,3}(?:[.,]\d{3})+|\d+)\b", user_text or ""):
+                u_txt = user_text or ""
+                for m_num in re.finditer(r"(?<!#)\b(\d{1,3}(?:[.,]\d{3})+|\d+(?:[.,]\d+)?)\s*(k|nghìn|nghin|ngàn|ngan|tr|triệu|trieu|đ|vnd)?\b", u_txt, re.IGNORECASE):
+                    raw_n, unit_n = m_num.group(1), (m_num.group(2) or "").lower()
                     try:
-                        clean_num = float(num_tok.replace(".", "").replace(",", ""))
+                        if unit_n in ("k", "nghìn", "nghin", "ngàn", "ngan"):
+                            amt_candidates.append(float(raw_n.replace(",", ".")) * 1000.0)
+                        elif unit_n in ("tr", "triệu", "trieu"):
+                            amt_candidates.append(float(raw_n.replace(",", ".")) * 1_000_000.0)
+                        else:
+                            clean_num = float(raw_n.replace(".", "").replace(",", ""))
+                            if clean_num >= 1000:
+                                amt_candidates.append(clean_num)
+                            elif 10 <= clean_num < 1000 and "." not in raw_n and "," not in raw_n:
+                                prefix_ctx = u_txt[max(0, m_num.start() - 12):m_num.start()].lower()
+                                suffix_ctx = u_txt[m_num.end():m_num.end() + 8].lower()
+                                is_date_time_id = (
+                                    bool(re.search(r"(?:#|id|ngày|ngay|tháng|thang|năm|nam|lúc|luc|từ|tu|đến|den|số|so)\s*$", prefix_ctx))
+                                    or prefix_ctx.endswith(("/", ":", "-"))
+                                    or bool(re.match(r"^\s*(?:h\b|giờ|gio|phút|phut|/|:\d|%)", suffix_ctx))
+                                )
+                                if not is_date_time_id:
+                                    amt_candidates.append(clean_num * 1000.0)
                     except Exception:
                         continue
-                    if 1 <= clean_num <= 999:
-                        amt_candidates.append(clean_num * 1000.0)
-                    elif clean_num >= 1000:
-                        amt_candidates.append(clean_num)
 
                 target_tx = None
                 if tx_id is not None:
@@ -1145,20 +1162,27 @@ def _execute_bot_actions(
                     ex_tx = c.execute("SELECT * FROM transactions WHERE id = ?", (existing_tx_id,)).fetchone()
                     if ex_tx:
                         old_tx_snap = dict(ex_tx)
-                        c.execute(
-                            "UPDATE transactions SET amount = ?, category = ?, note = ?, is_manual_category = 1, updated_at = CURRENT_TIMESTAMP WHERE id = ?",
-                            (my_share, g_cat, split_note[:300], int(ex_tx["id"])),
-                        )
+                        if my_share > 0:
+                            c.execute(
+                                "UPDATE transactions SET amount = ?, category = ?, note = ?, is_manual_category = 1, updated_at = CURRENT_TIMESTAMP WHERE id = ?",
+                                (my_share, g_cat, split_note[:300], int(ex_tx["id"])),
+                            )
+                        else:
+                            c.execute(
+                                "UPDATE transactions SET category = 'Refund / Excluded', note = ?, is_manual_category = 1, updated_at = CURRENT_TIMESTAMP WHERE id = ?",
+                                (split_note[:300], int(ex_tx["id"])),
+                            )
                         created_tx_id = int(ex_tx["id"])
                 if old_tx_snap is None and my_share > 0:
                     g_month = g_date[:7]
                     g_dt = datetime.date.fromisoformat(g_date)
                     iso_y, iso_w, _ = g_dt.isocalendar()
                     g_week = f"{iso_y}-W{iso_w:02d}"
+                    now_hms = datetime.datetime.now(_tb.VN_TZ).strftime("%H:%M:%S")
                     c.execute(
                         "INSERT INTO transactions (date, month, week, type, amount, category, description, raw_description, note, ai_confidence, is_manual_category, created_at, updated_at) "
                         "VALUES (?, ?, ?, 'expense', ?, ?, ?, ?, ?, 1.0, 1, ?, CURRENT_TIMESTAMP)",
-                        (g_date, g_month, g_week, my_share, g_cat, g_desc, g_desc, split_note[:300], f"{g_date} 12:00:00"),
+                        (g_date, g_month, g_week, my_share, g_cat, g_desc, g_desc, split_note[:300], f"{g_date} {now_hms}"),
                     )
                     if c.lastrowid:
                         created_tx_id = int(c.lastrowid)

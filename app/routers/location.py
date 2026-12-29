@@ -421,7 +421,55 @@ def _filter_and_classify_points(points: List[Dict[str, Any]]) -> Tuple[List[Dict
     return cleaned, segments
 
 
-def compute_day_route_summary(conn, date_iso: str, snapped: bool = False) -> Dict[str, Any]:
+def _fetch_osrm_snapped_polyline(date_iso: str, points: List[Dict[str, Any]]) -> List[List[float]]:
+    if len(points) < 2:
+        return []
+    dedup_pts: List[Dict[str, Any]] = []
+    for p in points:
+        lat_f, lon_f = float(p["lat"]), float(p["lon"])
+        if not dedup_pts:
+            dedup_pts.append(p)
+            continue
+        prev = dedup_pts[-1]
+        if abs(lat_f - float(prev["lat"])) >= 0.00014 or abs(lon_f - float(prev["lon"])) >= 0.00014:
+            dedup_pts.append(p)
+    if len(dedup_pts) > 80:
+        step = max(1, len(dedup_pts) // 80)
+        sampled_pts = dedup_pts[::step]
+        if sampled_pts[-1] is not dedup_pts[-1]:
+            sampled_pts.append(dedup_pts[-1])
+        dedup_pts = sampled_pts[:80]
+
+    cache_key = (date_iso, len(dedup_pts), int(points[-1]["tst"]))
+    snap_cached = cache_get(f"osrm_snap:{cache_key}")
+    if isinstance(snap_cached, list):
+        return snap_cached
+    if len(dedup_pts) < 2:
+        return []
+
+    coords = ";".join(f"{float(p['lon']):.5f},{float(p['lat']):.5f}" for p in dedup_pts)
+    radiuses = ";".join("45" for _ in dedup_pts)
+    snapped_coords: List[List[float]] = []
+    try:
+        r = httpx.get(
+            f"https://router.project-osrm.org/match/v1/driving/{coords}",
+            params={"overview": "simplified", "geometries": "geojson", "tidy": "true", "radiuses": radiuses},
+            timeout=3.5,
+        )
+        if r.status_code == 200:
+            matchings = r.json().get("matchings") or []
+            for m in matchings:
+                geom = (m.get("geometry") or {}).get("coordinates") or []
+                for lon_v, lat_v in geom:
+                    snapped_coords.append([round(float(lat_v), 6), round(float(lon_v), 6)])
+    except Exception:
+        snapped_coords = []
+    if snapped_coords:
+        cache_set(f"osrm_snap:{cache_key}", snapped_coords, ttl_sec=600.0)
+    return snapped_coords
+
+
+def compute_day_route_summary(conn, date_iso: str, snapped: bool = False, resolve_geocodes: bool = True) -> Dict[str, Any]:
     rows = conn.execute(
         "SELECT tst, date, time, lat, lon, acc, alt, vel, batt, tid, device, trigger, place_name "
         "FROM location_points WHERE date = ? ORDER BY tst ASC, id ASC",
@@ -430,55 +478,11 @@ def compute_day_route_summary(conn, date_iso: str, snapped: bool = False) -> Dic
     raw_points = [dict(r) for r in rows]
     places = _ensure_default_places(conn) if raw_points else []
     points, segments = _filter_and_classify_points(raw_points)
-    summary = _compute_day_from_points(conn, date_iso, points, places, include_overnight=True)
+    summary = _compute_day_from_points(conn, date_iso, points, places, include_overnight=True, resolve_geocodes=resolve_geocodes)
     summary["segments"] = segments
     summary["raw_point_count"] = len(raw_points)
     if snapped and len(points) >= 2:
-        # Optional lightweight OSRM road-snapping cache hook (deduped, bounded to 80 pts)
-        dedup_pts: List[Dict[str, Any]] = []
-        for p in points:
-            lat_f, lon_f = float(p["lat"]), float(p["lon"])
-            if not dedup_pts:
-                dedup_pts.append(p)
-                continue
-            prev = dedup_pts[-1]
-            # ~15m threshold (0.00014 deg ~ 15m) to avoid OSRM HTTP 400 on duplicate/stationary points
-            if abs(lat_f - float(prev["lat"])) >= 0.00014 or abs(lon_f - float(prev["lon"])) >= 0.00014:
-                dedup_pts.append(p)
-        if len(dedup_pts) > 80:
-            step = max(1, len(dedup_pts) // 80)
-            sampled_pts = dedup_pts[::step]
-            if sampled_pts[-1] is not dedup_pts[-1]:
-                sampled_pts.append(dedup_pts[-1])
-            dedup_pts = sampled_pts[:80]
-
-        cache_key = (date_iso, len(dedup_pts), int(points[-1]["tst"]))
-        snap_cached = cache_get(f"osrm_snap:{cache_key}")
-        if isinstance(snap_cached, list):
-            summary["snapped_polyline"] = snap_cached
-        elif len(dedup_pts) >= 2:
-            coords = ";".join(f"{float(p['lon']):.5f},{float(p['lat']):.5f}" for p in dedup_pts)
-            radiuses = ";".join("45" for _ in dedup_pts)
-            snapped_coords: List[List[float]] = []
-            try:
-                r = httpx.get(
-                    f"https://router.project-osrm.org/match/v1/driving/{coords}",
-                    params={"overview": "simplified", "geometries": "geojson", "tidy": "true", "radiuses": radiuses},
-                    timeout=3.5,
-                )
-                if r.status_code == 200:
-                    matchings = r.json().get("matchings") or []
-                    for m in matchings:
-                        geom = (m.get("geometry") or {}).get("coordinates") or []
-                        for lon_v, lat_v in geom:
-                            snapped_coords.append([round(float(lat_v), 6), round(float(lon_v), 6)])
-            except Exception:
-                snapped_coords = []
-            if snapped_coords:
-                cache_set(f"osrm_snap:{cache_key}", snapped_coords, ttl_sec=600.0)
-            summary["snapped_polyline"] = snapped_coords
-        else:
-            summary["snapped_polyline"] = []
+        summary["snapped_polyline"] = _fetch_osrm_snapped_polyline(date_iso, points)
     return summary
 
 
@@ -489,11 +493,31 @@ class SavedPlaceCreate(BaseModel):
     radius_m: int = 150
 
 
-def _run_commute_hook_sync(point_dict: Dict[str, Any], dt_vn: datetime.datetime) -> Dict[str, Any]:
+def _run_commute_hook_batch_sync(points_sorted: List[Dict[str, Any]]) -> Dict[str, Any]:
     conn = get_db_connection()
+    last_res: Dict[str, Any] = {}
     try:
         from app.routers.commute import process_location_point_for_commute
-        return process_location_point_for_commute(conn, point_dict, now_vn=dt_vn)
+        for p in points_sorted:
+            res = process_location_point_for_commute(
+                conn,
+                {
+                    "tst": p["tst"],
+                    "date": p["date"],
+                    "time": p["time"],
+                    "lat": p["lat"],
+                    "lon": p["lon"],
+                    "acc": p["acc"],
+                    "vel": p["vel"],
+                },
+                now_vn=p["dt_vn"],
+            )
+            if isinstance(res, dict):
+                if res.get("auto_completed"):
+                    return res
+                if res.get("suggest_alight") or not last_res.get("suggest_alight"):
+                    last_res = res
+        return last_res
     finally:
         conn.close()
 
@@ -577,25 +601,13 @@ async def owntracks_webhook(request: Request):
 
     await asyncio.to_thread(_persist_location_points)
 
-    latest = max(parsed_pts, key=lambda p: p["tst"])
+    sorted_pts = sorted(parsed_pts, key=lambda p: p["tst"])
+    latest = sorted_pts[-1]
     date_iso = latest["date"]
-    dt_vn = latest["dt_vn"]
 
     commute_res: Dict[str, Any] = {}
     try:
-        commute_res = await asyncio.to_thread(
-            _run_commute_hook_sync,
-            {
-                "tst": latest["tst"],
-                "date": date_iso,
-                "time": latest["time"],
-                "lat": latest["lat"],
-                "lon": latest["lon"],
-                "acc": latest["acc"],
-                "vel": latest["vel"],
-            },
-            dt_vn,
-        )
+        commute_res = await asyncio.to_thread(_run_commute_hook_batch_sync, sorted_pts)
     except Exception as ce:
         logger.debug(f"[OwnTracks -> Commute] Hook error: {ce}")
 
@@ -633,14 +645,91 @@ async def owntracks_webhook(request: Request):
     return []
 
 
+def _enrich_day_summary_outside_db(summary: Dict[str, Any], date_iso: str, snapped: bool) -> Dict[str, Any]:
+    """Run external Nominatim & OSRM HTTP calls with no DB connection held open, then persist any new geocode cache entries."""
+    new_cache_entries: List[Tuple[str, str, str]] = []
+    stops = summary.get("stops") or []
+    unnamed_stops = [s for s in stops if not s.get("is_named")]
+    if unnamed_stops:
+        db_cache: Dict[Tuple[str, str], str] = {}
+        conn_r = get_db_connection()
+        try:
+            for s in unnamed_stops:
+                key = (round(float(s["lat"]), 4), round(float(s["lon"]), 4))
+                lat_k, lon_k = f"{key[0]:.4f}", f"{key[1]:.4f}"
+                if _reverse_cache_get(key) is None:
+                    try:
+                        row = conn_r.execute(
+                            "SELECT place_name FROM reverse_geocode_cache WHERE lat_key = ? AND lon_key = ?",
+                            (lat_k, lon_k),
+                        ).fetchone()
+                        if row and row["place_name"]:
+                            db_cache[(lat_k, lon_k)] = str(row["place_name"])
+                            _reverse_cache_put(key, str(row["place_name"]))
+                    except Exception:
+                        pass
+        finally:
+            conn_r.close()
+
+        budget = 5
+        for s in unnamed_stops:
+            lat_f, lon_f = float(s["lat"]), float(s["lon"])
+            key = (round(lat_f, 4), round(lon_f, 4))
+            lat_k, lon_k = f"{key[0]:.4f}", f"{key[1]:.4f}"
+            resolved = _reverse_cache_get(key) or db_cache.get((lat_k, lon_k)) or ""
+            if not resolved and budget > 0:
+                budget -= 1
+                try:
+                    r = httpx.get(
+                        "https://nominatim.openstreetmap.org/reverse",
+                        params={"format": "json", "lat": lat_f, "lon": lon_f, "zoom": 17, "accept-language": "vi"},
+                        headers={"User-Agent": "LifeHubOS/3.7 (personal route tracker)"},
+                        timeout=2.5,
+                    )
+                    if r.status_code == 200:
+                        clean = _extract_nominatim_label(r.json())
+                        if clean:
+                            resolved = clean
+                            _reverse_cache_put(key, clean)
+                            new_cache_entries.append((lat_k, lon_k, clean))
+                except Exception:
+                    pass
+            if resolved and not resolved.startswith(f"{lat_f:.4f}"):
+                s["place_name"] = f"Overnight • {resolved}" if s.get("is_overnight") else resolved
+
+    if new_cache_entries:
+        conn_w = get_db_connection()
+        try:
+            for lat_k, lon_k, clean in new_cache_entries:
+                try:
+                    conn_w.execute(
+                        "INSERT OR REPLACE INTO reverse_geocode_cache (lat_key, lon_key, place_name, updated_at) VALUES (?, ?, ?, CURRENT_TIMESTAMP)",
+                        (lat_k, lon_k, clean),
+                    )
+                except Exception:
+                    pass
+            conn_w.commit()
+        finally:
+            conn_w.close()
+
+    if snapped and len(summary.get("points") or []) >= 2:
+        summary["snapped_polyline"] = _fetch_osrm_snapped_polyline(date_iso, summary["points"])
+    return summary
+
+
 @router.get("/api/location/day")
 def get_location_day(date: Optional[str] = Query(None), snapped: int = Query(0, ge=0, le=1)):
     date_iso = (date or "").strip()[:10] or _get_vn_today().isoformat()
+    try:
+        datetime.date.fromisoformat(date_iso)
+    except Exception:
+        raise HTTPException(status_code=400, detail="Valid date (YYYY-MM-DD) required")
     conn = get_db_connection()
     try:
-        return compute_day_route_summary(conn, date_iso, snapped=bool(snapped))
+        summary = compute_day_route_summary(conn, date_iso, snapped=False, resolve_geocodes=False)
     finally:
         conn.close()
+    return _enrich_day_summary_outside_db(summary, date_iso, snapped=bool(snapped))
 
 
 @router.get("/api/location/day/{date_str}")
@@ -652,9 +741,10 @@ def get_location_day_by_path(date_str: str, snapped: int = Query(0, ge=0, le=1))
         raise HTTPException(status_code=400, detail="Valid date (YYYY-MM-DD) required")
     conn = get_db_connection()
     try:
-        return compute_day_route_summary(conn, date_iso, snapped=bool(snapped))
+        summary = compute_day_route_summary(conn, date_iso, snapped=False, resolve_geocodes=False)
     finally:
         conn.close()
+    return _enrich_day_summary_outside_db(summary, date_iso, snapped=bool(snapped))
 
 
 @router.get("/api/location/stats")
@@ -701,7 +791,7 @@ def get_location_stats(days: int = Query(14, ge=1, le=60)):
 
 
 @router.get("/api/location/setup")
-def get_location_setup():
+def get_location_setup(include_secret: bool = Query(False)):
     base_url = os.environ.get("PUBLIC_BASE_URL", "https://surgust.io.vn").strip().rstrip("/")
     secret = get_or_create_owntracks_secret()
     conn = get_db_connection()
@@ -712,7 +802,8 @@ def get_location_setup():
     return {
         "webhook_url": f"{base_url}/api/webhook/location",
         "auth_header": "X-OwnTracks-Secret",
-        "secret": secret,
+        "secret": secret if include_secret else "<SET_X_OWNTRACKS_SECRET>",
+        "secret_configured": bool(secret),
         "places": places,
     }
 
@@ -827,8 +918,9 @@ def get_location_place_time(days: int = Query(7, ge=1, le=30)):
             label = p_name or "Di chuyển / Nơi khác"
             if prev_r is not None:
                 dt = max(0, int(r["tst"]) - int(prev_r["tst"]))
-                if dt <= 12 * 3600:
-                    prev_label = prev_r["_label"]
+                prev_label = prev_r["_label"]
+                max_gap = 1800 if prev_label == "Di chuyển / Nơi khác" else (12 * 3600)
+                if dt <= max_gap:
                     totals_sec[prev_label] = totals_sec.get(prev_label, 0) + dt
             prev_r = {"tst": int(r["tst"]), "_label": label}
 

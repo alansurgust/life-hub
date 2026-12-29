@@ -225,15 +225,17 @@ def query_notes_memories_tool(
     fts_ok = False
     if q_raw and not cat_clean:
         try:
-            fts_q = " OR ".join(f'"{tok}"' for tok in re.findall(r"[^\W_]{2,}", q_raw)[:5])
-            if fts_q:
+            toks = re.findall(r"[^\W_]{2,}", q_raw)[:5]
+            if toks:
+                # Prefer strict AND match first so unaccented Vietnamese queries don't short-circuit on noisy OR hits
+                fts_and = " AND ".join(f'"{tok}"' for tok in toks)
                 notes = [
                     dict(r)
                     for r in conn.execute(
                         "SELECT n.id, n.title, n.content, n.category, n.is_pinned, n.updated_at "
                         "FROM notes_fts f JOIN notes n ON n.id = f.rowid "
                         "WHERE notes_fts MATCH ? ORDER BY n.is_pinned DESC, n.id DESC LIMIT 20",
-                        (fts_q,),
+                        (fts_and,),
                     ).fetchall()
                 ]
                 fts_ok = len(notes) > 0

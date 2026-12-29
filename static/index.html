@@ -8,6 +8,7 @@
   <link rel="shortcut icon" href="/static/Finance_500k.ico?v=3">
   
   <!-- Apple Web App & PWA Support -->
+  <meta name="mobile-web-app-capable" content="yes">
   <meta name="apple-mobile-web-app-capable" content="yes">
   <meta name="apple-mobile-web-app-status-bar-style" content="default">
   <meta name="apple-mobile-web-app-title" content="Life Hub">
@@ -50,8 +51,8 @@
     }
   </script>
   <script src="/static/vendor/lucide.min.js"></script>
-  <link rel="preload" as="style" href="/static/css/style.css?v=3.7.1">
-  <link rel="stylesheet" href="/static/css/style.css?v=3.7.1">
+  <link rel="preload" as="style" href="/static/css/style.css?v=3.8.0">
+  <link rel="stylesheet" href="/static/css/style.css?v=3.8.0">
   <style>
     /* Video-Matched Dark Mode base & Zero-Flash PIN Prelock */
     html.warm-dark body { background-color: #0F1110 !important; color: #F4F5F3 !important; }
@@ -94,6 +95,7 @@
   </script>
 </head>
 <body class="bg-[#ECEAE4] dark:bg-[#0F1110] text-[#111312] dark:text-[#F4F5F3] h-screen h-[100dvh] min-h-[100dvh] overflow-hidden antialiased font-sans selection:bg-[#526F5D] selection:text-white">
+  <a href="#mainScrollArea" class="sr-only focus:not-sr-only focus:fixed focus:top-2 focus:left-2 focus:z-[1500] focus:px-3 focus:py-2 focus:rounded-xl focus:bg-[#526F5D] focus:text-white focus:text-xs focus:font-semibold">Skip to main content</a>
 
   <!-- ================= APP WRAPPER WITH LEFT SIDEBAR ================= -->
   <div class="flex h-screen h-[100dvh] overflow-hidden bg-[#ECEAE4] dark:bg-[#0F1110]">
@@ -1852,7 +1854,7 @@
     </section>
 
     <!-- ================= SECTION: HUST ACADEMIC ================= -->
-    <section id="section-study" class="space-y-6 hidden">
+    <section id="section-study" lang="vi" class="space-y-6 hidden">
       <!-- KPI Cards -->
       <div id="hustKpiGrid" class="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-3"></div>
 
@@ -2045,7 +2047,7 @@
     </section>
 
     <!-- ================= SECTION 4: JOURNAL ================= -->
-    <section id="section-journal" class="space-y-5 hidden">
+    <section id="section-journal" lang="vi" class="space-y-5 hidden">
       <!-- VIEW: JOURNAL -->
       <div id="notebookJournalView" class="space-y-5">
 
@@ -2124,7 +2126,7 @@
   </div>
 
   <!-- ================= RIGHT-SIDE AI ASSISTANT DRAWER ================= -->
-  <aside id="aiChatDrawer" class="ai-chat-drawer material-chrome" aria-label="AI Assistant" aria-hidden="true" inert>
+  <aside id="aiChatDrawer" lang="vi" class="ai-chat-drawer material-chrome" aria-label="AI Assistant" aria-hidden="true" inert>
     <div class="shrink-0 flex items-center justify-between gap-2 px-4 py-3 border-b border-black/[0.06] dark:border-white/[0.08]">
       <div class="flex items-center gap-2.5 min-w-0">
         <div class="w-9 h-9 rounded-xl border border-black/[0.08] dark:border-white/[0.1] bg-[#FFFFFF] flex items-center justify-center shrink-0 overflow-hidden ai-static-eye-cube" aria-hidden="true">
@@ -2180,14 +2182,14 @@
 </div>
 
   <!-- ================= SETTINGS MODAL (Segmented Apple Settings Sheet) ================= -->
-  <div id="settingsModal" role="dialog" aria-modal="true" class="hidden fixed inset-0 z-[1100] flex items-end md:items-center justify-center apple-modal-backdrop p-0 md:p-4 modal-overlay-animate">
+  <div id="settingsModal" role="dialog" aria-modal="true" aria-labelledby="settingsModalTitle" class="hidden fixed inset-0 z-[1100] flex items-end md:items-center justify-center apple-modal-backdrop p-0 md:p-4 modal-overlay-animate">
     <div class="bg-[#FFF9F6] rounded-t-[24px] md:rounded-[22px] max-w-lg w-full p-5 sm:p-6 shadow-2xl border border-black/[0.08] dark:border-white/[0.1] relative space-y-4 modal-dialog-content modal-content-animate modal-dialog-bottomsheet max-h-[90vh] flex flex-col"><div class="sheet-handle md:hidden"></div>
       <div class="flex items-center justify-between border-b border-black/[0.06] dark:border-white/[0.08] pb-3 shrink-0">
         <div class="flex items-center gap-2.5">
           <div class="w-8 h-8 rounded-xl bg-[#F4F3EF] dark:bg-white/[0.06] text-[#111312] dark:text-[#F4F5F3] flex items-center justify-center">
             <i data-lucide="settings" class="w-4 h-4"></i>
           </div>
-          <h3 class="font-semibold text-base text-[#111312] dark:text-[#F4F5F3] tracking-tight">Settings</h3>
+          <h3 id="settingsModalTitle" class="font-semibold text-base text-[#111312] dark:text-[#F4F5F3] tracking-tight">Settings</h3>
         </div>
         <button type="button" onclick="closeSettingsModal()" aria-label="Close Settings" class="w-7 h-7 rounded-full flex items-center justify-center text-[#6E726E] hover:text-[#111312] hover:bg-black/[0.05] dark:hover:bg-white/[0.08] transition cursor-pointer">
           <i data-lucide="x" class="w-4 h-4"></i>
@@ -2371,14 +2373,14 @@
   </div>
 
   <!-- ================= ADD TRANSACTION MODAL ================= -->
-  <div id="addTransactionModal" role="dialog" aria-modal="true" class="hidden fixed inset-0 z-[1100] flex items-end sm:items-center justify-center apple-modal-backdrop p-0 sm:p-4 modal-overlay-animate">
+  <div id="addTransactionModal" role="dialog" aria-modal="true" aria-labelledby="addTxModalTitle" class="hidden fixed inset-0 z-[1100] flex items-end sm:items-center justify-center apple-modal-backdrop p-0 sm:p-4 modal-overlay-animate">
     <div class="bg-[#FFF9F6] rounded-t-[24px] sm:rounded-[22px] max-w-md w-full p-5 sm:p-6 shadow-2xl border border-black/[0.08] dark:border-white/[0.1] relative space-y-4 modal-dialog-content modal-content-animate modal-dialog-bottomsheet"><div class="sheet-handle md:hidden"></div>
       <div class="flex items-center justify-between border-b border-black/[0.06] dark:border-white/[0.08] pb-3">
         <div class="flex items-center gap-2">
           <div class="w-8 h-8 rounded-xl bg-[#F4F3EF] dark:bg-white/[0.08] text-[#111312] dark:text-[#F4F5F3] flex items-center justify-center">
             <i data-lucide="plus" class="w-4 h-4"></i>
           </div>
-          <h3 class="font-semibold text-base text-[#111312] dark:text-[#F4F5F3] tracking-tight">Add Manual Transaction</h3>
+          <h3 id="addTxModalTitle" class="font-semibold text-base text-[#111312] dark:text-[#F4F5F3] tracking-tight">Add Manual Transaction</h3>
         </div>
         <button type="button" onclick="closeAddTransactionModal()" aria-label="Close" class="w-7 h-7 rounded-full flex items-center justify-center text-[#6E726E] hover:text-[#111312] dark:hover:text-[#F4F5F3] hover:bg-black/[0.05] dark:hover:bg-white/[0.1] transition cursor-pointer">
           <i data-lucide="x" class="w-4 h-4"></i>
@@ -2438,7 +2440,7 @@
   </div>
 
   <!-- ================= TO-DO MODAL (CREATE / EDIT) ================= -->
-  <div id="todoModal" role="dialog" aria-modal="true" class="hidden fixed inset-0 z-[1100] flex items-end sm:items-center justify-center apple-modal-backdrop p-0 sm:p-4 modal-overlay-animate">
+  <div id="todoModal" role="dialog" aria-modal="true" aria-labelledby="todoModalHeader" class="hidden fixed inset-0 z-[1100] flex items-end sm:items-center justify-center apple-modal-backdrop p-0 sm:p-4 modal-overlay-animate">
     <div class="bg-[#FFF9F6] rounded-t-[24px] sm:rounded-[22px] max-w-md w-full p-5 sm:p-6 shadow-2xl border border-black/[0.08] dark:border-white/[0.1] relative space-y-4 modal-dialog-content modal-content-animate modal-dialog-bottomsheet"><div class="sheet-handle md:hidden"></div>
       <div class="flex items-center justify-between border-b border-black/[0.06] dark:border-white/[0.08] pb-3">
         <div class="flex items-center gap-2">
@@ -2517,7 +2519,7 @@
   </div>
 
   <!-- ================= HABIT MODAL (CREATE / EDIT) ================= -->
-  <div id="habitModal" role="dialog" aria-modal="true" class="hidden fixed inset-0 z-[1100] flex items-end sm:items-center justify-center apple-modal-backdrop p-0 sm:p-4 modal-overlay-animate">
+  <div id="habitModal" role="dialog" aria-modal="true" aria-labelledby="habitModalHeader" class="hidden fixed inset-0 z-[1100] flex items-end sm:items-center justify-center apple-modal-backdrop p-0 sm:p-4 modal-overlay-animate">
     <div class="bg-[#FFF9F6] rounded-t-[24px] sm:rounded-[22px] max-w-lg w-full p-5 sm:p-6 shadow-2xl border border-black/[0.08] dark:border-white/[0.1] relative space-y-4 modal-dialog-content modal-content-animate modal-dialog-bottomsheet"><div class="sheet-handle md:hidden"></div>
       <div class="flex items-center justify-between border-b border-black/[0.06] dark:border-white/[0.08] pb-3">
         <div class="flex items-center gap-2">
@@ -2586,7 +2588,7 @@
   </div>
 
   <!-- ================= ENGLISH TRACKER MODALS ================= -->
-  <div id="englishSessionModal" role="dialog" aria-modal="true" class="hidden fixed inset-0 z-[1100] apple-modal-backdrop flex items-end sm:items-center justify-center p-0 sm:p-4 overflow-y-auto modal-overlay-animate">
+  <div id="englishSessionModal" role="dialog" aria-modal="true" aria-labelledby="engSessionModalTitle" class="hidden fixed inset-0 z-[1100] apple-modal-backdrop flex items-end sm:items-center justify-center p-0 sm:p-4 overflow-y-auto modal-overlay-animate">
     <div class="w-full max-w-lg bg-[#FFF9F6] border border-black/[0.08] dark:border-white/[0.1] rounded-t-[24px] sm:rounded-[22px] p-5 sm:p-6 shadow-2xl space-y-4 my-auto modal-dialog-content modal-content-animate modal-dialog-bottomsheet"><div class="sheet-handle md:hidden"></div>
       <div class="flex items-center justify-between border-b border-black/[0.06] dark:border-white/[0.08] pb-3">
         <h3 id="engSessionModalTitle" class="text-base font-semibold text-[#111312] dark:text-[#F4F5F3] tracking-tight">Log Speaking Session</h3>
@@ -2648,7 +2650,7 @@
     </div>
   </div>
 
-  <div id="englishVocabModal" role="dialog" aria-modal="true" class="hidden fixed inset-0 z-[1100] apple-modal-backdrop flex items-end sm:items-center justify-center p-0 sm:p-4 overflow-y-auto modal-overlay-animate">
+  <div id="englishVocabModal" role="dialog" aria-modal="true" aria-labelledby="engVocabModalTitle" class="hidden fixed inset-0 z-[1100] apple-modal-backdrop flex items-end sm:items-center justify-center p-0 sm:p-4 overflow-y-auto modal-overlay-animate">
     <div class="w-full max-w-md bg-[#FFF9F6] border border-black/[0.08] dark:border-white/[0.1] rounded-t-[24px] sm:rounded-[22px] p-5 sm:p-6 shadow-2xl space-y-4 my-auto modal-dialog-content modal-content-animate modal-dialog-bottomsheet"><div class="sheet-handle md:hidden"></div>
       <div class="flex items-center justify-between border-b border-black/[0.06] dark:border-white/[0.08] pb-3">
         <h3 id="engVocabModalTitle" class="text-base font-semibold text-[#111312] dark:text-[#F4F5F3] tracking-tight">Add Vocabulary</h3>
@@ -2687,7 +2689,7 @@
   </div>
 
   <!-- ================= SUBSCRIPTION MODAL ================= -->
-  <div id="subscriptionModal" role="dialog" aria-modal="true" class="hidden fixed inset-0 z-[1100] apple-modal-backdrop flex items-end sm:items-center justify-center p-0 sm:p-4 modal-overlay-animate">
+  <div id="subscriptionModal" role="dialog" aria-modal="true" aria-labelledby="subModalTitle" class="hidden fixed inset-0 z-[1100] apple-modal-backdrop flex items-end sm:items-center justify-center p-0 sm:p-4 modal-overlay-animate">
     <div class="bg-[#FFF9F6] border border-black/[0.08] dark:border-white/[0.1] rounded-t-[24px] sm:rounded-[22px] w-full max-w-md p-5 sm:p-6 shadow-2xl space-y-4 modal-dialog-content modal-content-animate modal-dialog-bottomsheet"><div class="sheet-handle md:hidden"></div>
       <div class="flex items-center justify-between border-b border-black/[0.06] dark:border-white/[0.08] pb-3">
         <h3 id="subModalTitle" class="text-base font-semibold text-[#111312] dark:text-[#F4F5F3] tracking-tight">Add Subscription</h3>
@@ -2748,7 +2750,7 @@
   </div>
 
   <!-- Renew Subscription Modal (with Date & New Amount) -->
-  <div id="subRenewModal" role="dialog" aria-modal="true" class="hidden fixed inset-0 z-[1100] apple-modal-backdrop flex items-end sm:items-center justify-center p-0 sm:p-4 modal-overlay-animate">
+  <div id="subRenewModal" role="dialog" aria-modal="true" aria-labelledby="subRenewTitle" class="hidden fixed inset-0 z-[1100] apple-modal-backdrop flex items-end sm:items-center justify-center p-0 sm:p-4 modal-overlay-animate">
     <div class="bg-[#FFF9F6] border border-black/[0.08] dark:border-white/[0.1] rounded-t-[24px] sm:rounded-[22px] w-full max-w-sm p-5 sm:p-6 shadow-2xl space-y-4 modal-dialog-content modal-content-animate modal-dialog-bottomsheet"><div class="sheet-handle md:hidden"></div>
       <div class="flex items-center justify-between border-b border-black/[0.06] dark:border-white/[0.08] pb-3">
         <h3 id="subRenewTitle" class="text-base font-semibold text-[#111312] dark:text-[#F4F5F3] tracking-tight">Renew Subscription</h3>
@@ -2863,7 +2865,7 @@
   </div>
 
   <!-- Calendar Event Modal -->
-  <div id="calendarEventModal" role="dialog" aria-modal="true" class="hidden fixed inset-0 z-[1100] apple-modal-backdrop flex items-end sm:items-center justify-center p-0 sm:p-4 modal-overlay-animate">
+  <div id="calendarEventModal" role="dialog" aria-modal="true" aria-labelledby="calEvModalTitle" class="hidden fixed inset-0 z-[1100] apple-modal-backdrop flex items-end sm:items-center justify-center p-0 sm:p-4 modal-overlay-animate">
     <div class="bg-[#FFF9F6] w-full max-w-md rounded-t-[24px] sm:rounded-[22px] border border-black/[0.08] dark:border-white/[0.1] shadow-2xl p-5 sm:p-6 space-y-4 modal-dialog-content modal-content-animate modal-dialog-bottomsheet"><div class="sheet-handle md:hidden"></div>
       <div class="flex items-center justify-between border-b border-black/[0.06] dark:border-white/[0.08] pb-3">
         <h3 id="calEvModalTitle" class="text-base font-semibold text-[#111312] dark:text-[#F4F5F3] tracking-tight">Add Google Calendar Event</h3>
@@ -2910,7 +2912,7 @@
   </div>
 
   <!-- HUST Course Edit Modal -->
-  <div id="hustCourseModal" role="dialog" aria-modal="true" class="hidden fixed inset-0 z-[1100] apple-modal-backdrop flex items-end sm:items-center justify-center p-0 sm:p-4 modal-overlay-animate">
+  <div id="hustCourseModal" role="dialog" aria-modal="true" aria-labelledby="hustEditCourseHeader" class="hidden fixed inset-0 z-[1100] apple-modal-backdrop flex items-end sm:items-center justify-center p-0 sm:p-4 modal-overlay-animate">
     <div class="bg-[#FFF9F6] border border-black/[0.08] dark:border-white/[0.1] rounded-t-[24px] sm:rounded-[22px] w-full max-w-md p-5 sm:p-6 shadow-2xl space-y-3 modal-dialog-content modal-content-animate modal-dialog-bottomsheet"><div class="sheet-handle md:hidden"></div>
       <div class="flex items-center justify-between border-b border-black/[0.06] dark:border-white/[0.08] pb-3">
         <h3 id="hustEditCourseHeader" class="text-sm font-semibold text-[#111312] dark:text-[#F4F5F3] tracking-tight">Cập nhật học phần</h3>
@@ -2991,22 +2993,22 @@
   <div id="toastContainer" role="status" aria-live="polite" class="fixed top-4 left-1/2 -translate-x-1/2 z-[1200] flex flex-col items-center gap-2 pointer-events-none w-[calc(100vw-2rem)] max-w-sm"></div>
 
   <!-- Application Logic -->
-  <script src="/static/js/offline_sync.js?v=3.7.1"></script>
-  <script src="/static/js/context_meter.js?v=3.7.1"></script>
-  <script src="/static/js/bencho_otp.js?v=3.7.1"></script>
-  <script src="/static/js/app.js?v=3.7.1"></script>
-  <script src="/static/js/shadcn_ui.js?v=3.7.1"></script>
-  <script src="/static/js/life_hub.js?v=3.7.1"></script>
-  <script src="/static/js/realtime_sync.js?v=3.7.1"></script>
-  <script src="/static/js/calendar_budgets.js?v=3.7.1"></script>
-  <script src="/static/js/hust_academic.js?v=3.7.1"></script>
-  <script src="/static/js/location_tracker.js?v=3.7.1"></script>
-  <script src="/static/js/exam_countdown.js?v=3.7.1"></script>
-  <script src="/static/js/health_sync.js?v=3.7.1"></script>
-  <script src="/static/js/english_tracker.js?v=3.7.1"></script>
-  <script src="/static/js/system_health.js?v=3.7.1"></script>
-  <script src="/static/js/overview_bootstrap.js?v=3.7.1"></script>
-  <script src="/static/js/ai_chat_drawer.js?v=3.7.1"></script>
+  <script src="/static/js/offline_sync.js?v=3.8.0"></script>
+  <script src="/static/js/context_meter.js?v=3.8.0"></script>
+  <script src="/static/js/bencho_otp.js?v=3.8.0"></script>
+  <script src="/static/js/app.js?v=3.8.0"></script>
+  <script src="/static/js/shadcn_ui.js?v=3.8.0"></script>
+  <script src="/static/js/life_hub.js?v=3.8.0"></script>
+  <script src="/static/js/realtime_sync.js?v=3.8.0"></script>
+  <script src="/static/js/calendar_budgets.js?v=3.8.0"></script>
+  <script src="/static/js/hust_academic.js?v=3.8.0"></script>
+  <script src="/static/js/location_tracker.js?v=3.8.0"></script>
+  <script src="/static/js/exam_countdown.js?v=3.8.0"></script>
+  <script src="/static/js/health_sync.js?v=3.8.0"></script>
+  <script src="/static/js/english_tracker.js?v=3.8.0"></script>
+  <script src="/static/js/system_health.js?v=3.8.0"></script>
+  <script src="/static/js/overview_bootstrap.js?v=3.8.0"></script>
+  <script src="/static/js/ai_chat_drawer.js?v=3.8.0"></script>
   <script>
     if ('serviceWorker' in navigator) {
       window.addEventListener('load', () => {

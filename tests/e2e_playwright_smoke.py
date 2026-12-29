@@ -36,11 +36,23 @@ def run_smoke(base_url: str, strict: bool = False) -> int:
             raise
         page = browser.new_page(viewport={"width": 1280, "height": 800})
         errors = []
+        console_errors = []
         page.on("pageerror", lambda err: errors.append(str(err)))
+        page.on("console", lambda msg: console_errors.append(msg.text) if msg.type == "error" else None)
 
         page.goto(base_url, wait_until="networkidle", timeout=20000)
         assert page.locator("#pageTitle").is_visible(), "Missing #pageTitle"
         assert page.locator("#aiChatToggleBtn").is_visible(), "Missing #aiChatToggleBtn"
+
+        # Verify Light/Dark theme toggle contract
+        if page.locator("#headerThemeToggleBtn").is_visible():
+            was_dark = page.evaluate("document.documentElement.classList.contains('dark')")
+            page.locator("#headerThemeToggleBtn").click()
+            page.wait_for_timeout(150)
+            is_dark = page.evaluate("document.documentElement.classList.contains('dark')")
+            assert is_dark != was_dark, "Theme toggle did not flip html.dark class"
+            page.locator("#headerThemeToggleBtn").click()
+            page.wait_for_timeout(150)
 
         # Verify tab switch & Spotlight Ctrl+K
         page.locator("#navTabFinance").click()
@@ -52,18 +64,21 @@ def run_smoke(base_url: str, strict: bool = False) -> int:
         page.keyboard.press("Escape")
         assert page.locator("#scCommandOverlay").is_hidden(), "Escape did not close Spotlight"
 
-        # Verify AI drawer toggle & mobile 5-slot nav
+        # Verify AI drawer toggle & mobile 5-slot nav + 375px horizontal overflow guard
         page.locator("#aiChatToggleBtn").click()
         assert page.locator("#aiChatDrawer").is_visible(), "AI drawer failed to open"
         page.keyboard.press("Escape")
 
-        page.set_viewport_size({"width": 390, "height": 844})
+        page.set_viewport_size({"width": 375, "height": 812})
+        page.wait_for_timeout(200)
+        overflow = page.evaluate("document.documentElement.scrollWidth > window.innerWidth + 1")
+        assert not overflow, "Horizontal overflow detected at 375px mobile viewport"
         page.locator("#mobileNav_more").click()
         assert page.locator("#mobileMoreNavSheet").is_visible(), "Mobile More sheet invisible"
 
         browser.close()
-        if errors:
-            raise AssertionError(f"Browser page errors: {errors}")
+        if errors or console_errors:
+            raise AssertionError(f"Browser errors={errors}, console_errors={console_errors}")
 
     print(f"Playwright E2E Smoke PASSED on {base_url}")
     return 0

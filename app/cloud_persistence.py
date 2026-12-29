@@ -316,19 +316,30 @@ def cancel_gist_backup() -> None:
             _push_timer = None
 
 
+def close_gist_client() -> None:
+    """Close shared httpx client cleanly during graceful shutdown."""
+    try:
+        _GIST_HTTP_CLIENT.close()
+    except Exception:
+        pass
+
+
 def schedule_gist_backup(export_fn, delay_sec: float = 2.0, force: bool = False):
     """Debounced background backup to Gist that works from ANY thread (sync FastAPI threadpool, async loop, or background task)."""
+    if not force and _is_turso_active():
+        with _timer_lock:
+            last_ts = _last_gist_save_ts
+        if last_ts > 0:
+            elapsed = time.monotonic() - last_ts
+            if elapsed < TURSO_GIST_COLD_COOLDOWN_SEC:
+                logger.debug("[Gist-Storage] Skipping scheduled cold backup during Turso cooldown (%.0fs elapsed).", elapsed)
+                return
+
     token = get_token()
     gist_id = get_gist_id()
     if not token or not gist_id:
         logger.debug("[Gist-Storage] Cannot schedule backup: token or GIST_ID missing.")
         return
-
-    if not force and _is_turso_active() and _last_gist_save_ts > 0:
-        elapsed = time.monotonic() - _last_gist_save_ts
-        if elapsed < TURSO_GIST_COLD_COOLDOWN_SEC:
-            logger.debug("[Gist-Storage] Skipping scheduled cold backup during Turso cooldown (%.0fs elapsed).", elapsed)
-            return
 
     global _push_timer, _schedule_gen
     with _timer_lock:

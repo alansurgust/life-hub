@@ -88,7 +88,7 @@ def compute_system_health(conn: Any = None) -> Dict[str, Any]:
         settings_sql = (
             "SELECT key, value FROM settings WHERE key IN ("
             "'schema_version', 'sepay_last_sync', 'sepay_api_token', "
-            "'sepay_account_number', 'tomtom_api_key'"
+            "'sepay_account_number', 'tomtom_api_key', 'ai_daily_token_budget'"
             ")"
         )
         loc_sql = "SELECT tst, date, time, place_name, batt FROM location_points ORDER BY tst DESC LIMIT 1"
@@ -226,7 +226,7 @@ def compute_system_health(conn: Any = None) -> Dict[str, Any]:
                 cnt_row = _safe_fetchone(conn, f"SELECT COUNT(*) FROM {tbl}")
                 row_counts[tbl] = int(cnt_row[0] or 0) if cnt_row is not None else 0
 
-        # AI usage stats (safe on minimal DBs without ai_usage_logs)
+        # AI usage stats (VN_TZ day boundary converted to UTC; safe on minimal DBs without ai_usage_logs)
         ai_usage: Dict[str, Any] = {
             "today_tokens": 0,
             "budget_tokens": 0,
@@ -235,13 +235,17 @@ def compute_system_health(conn: Any = None) -> Dict[str, Any]:
             "fallback_rate": 0.0,
         }
         try:
-            b_row = _safe_fetchone(conn, "SELECT value FROM settings WHERE key = 'ai_daily_token_budget'")
-            if b_row and str(b_row[0] or "").strip():
-                ai_usage["budget_tokens"] = max(0, int(float(b_row[0])))
+            raw_budget = settings_map.get("ai_daily_token_budget", "")
+            if raw_budget:
+                ai_usage["budget_tokens"] = max(0, int(float(raw_budget)))
         except Exception:
             pass
         try:
-            today_utc_prefix = datetime.datetime.now(datetime.timezone.utc).date().isoformat()
+            start_vn_utc = (
+                datetime.datetime(today_vn.year, today_vn.month, today_vn.day, 0, 0, 0, tzinfo=VN_TZ)
+                .astimezone(datetime.timezone.utc)
+                .strftime("%Y-%m-%d %H:%M:%S")
+            )
             u_row = _safe_fetchone(
                 conn,
                 """
@@ -253,7 +257,7 @@ def compute_system_health(conn: Any = None) -> Dict[str, Any]:
                 FROM ai_usage_logs
                 WHERE created_at >= ?
                 """,
-                (f"{today_utc_prefix} 00:00:00",),
+                (start_vn_utc,),
             )
             if u_row is not None:
                 calls_cnt = int(u_row[0] or 0)

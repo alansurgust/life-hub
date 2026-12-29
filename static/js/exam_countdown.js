@@ -1,10 +1,13 @@
 // HUST Exam Countdown Widget for Overview (section-dashboard)
 (function () {
   function escHtml(s) {
-    return String(s || '')
+    if (typeof window.escapeHtml === 'function') return window.escapeHtml(s);
+    return String(s ?? '')
       .replace(/&/g, '&amp;')
       .replace(/</g, '&lt;')
-      .replace(/>/g, '&gt;');
+      .replace(/>/g, '&gt;')
+      .replace(/"/g, '&quot;')
+      .replace(/'/g, '&#39;');
   }
 
   window.loadExamCountdown = async function () {
@@ -57,13 +60,13 @@
           }
           const titleClean = String(ex.title || '').replace(/^📝\s*Thi\s*CK:\s*/i, '');
           return `
-            <div onclick="switchLifeTab('study')" class="w-full flex items-center justify-between gap-2 p-2.5 rounded-2xl bg-[#F4F3EF] hover:bg-[#EAE8E2] text-xs cursor-pointer transition">
+            <button type="button" onclick="switchLifeTab('study')" class="w-full text-left flex items-center justify-between gap-2 p-2.5 rounded-2xl bg-[#F4F3EF] hover:bg-[#EAE8E2] text-xs cursor-pointer transition">
               <div class="flex-1 min-w-0">
                 <div class="font-bold text-[#352116] leading-snug break-words">${escHtml(titleClean)}${typeTag}</div>
                 <div class="text-[11px] text-[#6F7C6B] leading-snug break-words mt-0.5">${escHtml(dShort)}${timeStr}${loc}</div>
               </div>
               <span class="px-2.5 py-0.5 rounded-full ${badgeCls} font-bold text-[11px] shrink-0 whitespace-nowrap">${daysTxt}</span>
-            </div>
+            </button>
           `;
         })
         .join('');

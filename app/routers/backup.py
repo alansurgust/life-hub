@@ -5,11 +5,15 @@ import base64
 import datetime
 import hashlib
 import hmac
+import ipaddress
 import json
 import logging
 import os
 import secrets
+import socket
 import sys
+from urllib.parse import urlparse
+import weakref
 from typing import Any, Callable, Dict, Tuple
 
 import httpx
@@ -23,6 +27,50 @@ router = APIRouter()
 VN_TZ = datetime.timezone(datetime.timedelta(hours=7))
 MAGIC_HEADER = b"LHENC1"
 MAGIC_HEADER_V2 = b"LHENC2"
+_NIGHTLY_BACKUP_LOCKS: "weakref.WeakKeyDictionary[asyncio.AbstractEventLoop, asyncio.Lock]" = weakref.WeakKeyDictionary()
+
+
+def _get_nightly_backup_lock() -> asyncio.Lock:
+    loop = asyncio.get_running_loop()
+    lock = _NIGHTLY_BACKUP_LOCKS.get(loop)
+    if lock is None:
+        lock = asyncio.Lock()
+        _NIGHTLY_BACKUP_LOCKS[loop] = lock
+    return lock
+
+
+def _is_safe_webhook_url(url: str) -> bool:
+    try:
+        parsed = urlparse(str(url or "").strip())
+        if parsed.scheme not in ("https", "http"):
+            return False
+        host = (parsed.hostname or "").strip().lower()
+        if not host or host in ("localhost", "127.0.0.1", "::1") or host.endswith(".local"):
+            return False
+        def _blocked(ip_obj) -> bool:
+            return bool(
+                ip_obj.is_private
+                or ip_obj.is_loopback
+                or ip_obj.is_link_local
+                or ip_obj.is_reserved
+                or ip_obj.is_multicast
+                or ip_obj.is_unspecified
+            )
+        try:
+            return not _blocked(ipaddress.ip_address(host))
+        except ValueError:
+            pass
+        port = parsed.port or (443 if parsed.scheme == "https" else 80)
+        infos = socket.getaddrinfo(host, port, type=socket.SOCK_STREAM)
+        if not infos:
+            return False
+        for info in infos:
+            sockaddr = info[4]
+            if not sockaddr or _blocked(ipaddress.ip_address(sockaddr[0])):
+                return False
+        return True
+    except Exception:
+        return False
 
 try:
     from cryptography.hazmat.primitives.ciphers.aead import AESGCM as _AESGCM
@@ -146,6 +194,8 @@ async def run_encrypted_gdrive_backup(export_fn: Callable[[], Dict[str, Any]]) -
     webhook = await asyncio.to_thread(_resolve_gdrive_webhook)
     if not webhook:
         return {"ok": False, "error": "GDRIVE_WEBHOOK_URL not configured"}
+    if not await asyncio.to_thread(_is_safe_webhook_url, webhook):
+        return {"ok": False, "error": "GDRIVE_WEBHOOK_URL failed SSRF safety check"}
 
     data_dict = await asyncio.to_thread(export_fn)
     try:
@@ -209,27 +259,28 @@ async def check_and_run_nightly_backup(export_fn: Callable[[], Dict[str, Any]]) 
     if not (now_vn.hour == 2 and now_vn.minute <= 55):
         return False
 
-    today_iso = now_vn.date().isoformat()
+    async with _get_nightly_backup_lock():
+        today_iso = now_vn.date().isoformat()
 
-    def _should_skip() -> bool:
-        if not _resolve_gdrive_webhook():
+        def _should_skip() -> bool:
+            if not _resolve_gdrive_webhook():
+                return True
+            conn = get_db_connection()
+            try:
+                row = conn.execute("SELECT value FROM settings WHERE key = 'last_gdrive_backup_date'").fetchone()
+                return bool(row and str(row["value"] or "").strip() == today_iso)
+            finally:
+                conn.close()
+
+        if await asyncio.to_thread(_should_skip):
+            return False
+
+        res = await run_encrypted_gdrive_backup(export_fn)
+        if res.get("ok"):
+            logger.info(f"[NightlyBackup] Encrypted backup uploaded to Google Drive: {res.get('filename')}")
             return True
-        conn = get_db_connection()
-        try:
-            row = conn.execute("SELECT value FROM settings WHERE key = 'last_gdrive_backup_date'").fetchone()
-            return bool(row and str(row["value"] or "").strip() == today_iso)
-        finally:
-            conn.close()
-
-    if await asyncio.to_thread(_should_skip):
+        logger.warning(f"[NightlyBackup] Failed: {res.get('error')}")
         return False
-
-    res = await run_encrypted_gdrive_backup(export_fn)
-    if res.get("ok"):
-        logger.info(f"[NightlyBackup] Encrypted backup uploaded to Google Drive: {res.get('filename')}")
-        return True
-    logger.warning(f"[NightlyBackup] Failed: {res.get('error')}")
-    return False
 
 
 @router.get("/api/backup/status")

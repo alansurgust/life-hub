@@ -704,6 +704,8 @@
         const inp = document.getElementById('aiChatInput');
         if (inp) inp.focus();
       }, 220);
+    } else {
+      _stopVoiceRecording(true);
     }
     _syncChartsAfterResize();
   };
@@ -1103,16 +1105,34 @@
     }
   }
 
+  function _stopVoiceRecording(discard = true) {
+    if (_voiceMediaRecorder) {
+      try {
+        if (discard) _voiceMediaRecorder.onstop = null;
+        if (_voiceMediaRecorder.state !== 'inactive') _voiceMediaRecorder.stop();
+      } catch (_) {}
+      if (discard) _voiceMediaRecorder = null;
+    }
+    if (_voiceSpeechRec) {
+      try { _voiceSpeechRec.abort ? _voiceSpeechRec.abort() : _voiceSpeechRec.stop(); } catch (_) {}
+      _voiceSpeechRec = null;
+    }
+    if (discard && _voiceMediaStream) {
+      try { _voiceMediaStream.getTracks().forEach((tr) => tr.stop()); } catch (_) {}
+      _voiceMediaStream = null;
+    }
+    _setMicBtnRecording(false);
+  }
+
+  if (typeof window !== 'undefined' && !window.__lhAiVoiceCleanupBound) {
+    window.__lhAiVoiceCleanupBound = true;
+    window.addEventListener('pagehide', () => _stopVoiceRecording(true));
+  }
+
   window.toggleAiVoiceInput = async function () {
     if (_sending) return;
     if (_voiceRecording) {
-      if (_voiceMediaRecorder && _voiceMediaRecorder.state !== 'inactive') {
-        _voiceMediaRecorder.stop();
-      }
-      if (_voiceSpeechRec) {
-        try { _voiceSpeechRec.stop(); } catch (_) {}
-      }
-      _setMicBtnRecording(false);
+      _stopVoiceRecording(false);
       return;
     }
 

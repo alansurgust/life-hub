@@ -1,3 +1,16 @@
+## v3.8.0 (Round 2 Deep System Audit — 100 Additional Improvements `#101`–`#200` — 2026-12-29)
+- **Domain 1 — Core Backend, DB/Turso, Sync & Security (`#101`–`#120`):**
+  - Replaced missing `fitz` with `pypdf.PdfReader` in Web AI PDF chat (`#101`), returned `404` on missing habit in `toggle_habit_log` (`#102`), fixed `categorize_pending` fallback to `'Other'` (`#104`), allowed `'in_progress'` in `update_todo` (`#105`), added `_csv_safe_cell()` CSV formula-injection guard (`#107`), capped `decompress_json_blob()` against zip bombs (`#112`), and hardened Turso/sync/auth edge cases.
+- **Domain 2 — API Routers & Domain Validation (`#121`–`#140`):**
+  - Cleared `deleted_records` tombstones on `save_journal` (`#122`), masked secrets in `/api/health-metrics/setup` (`#124`), enforced `end_time > start_time` (`400`) on calendar events (`#134`), validated HUST course weight sum `== 100` (`400`) (`#137`), and hardened location, commute, subscriptions, strava, and planner routers.
+- **Domain 3 — AI Assistant, Telegram Bot & Parsers (`#141`–`#160`):**
+  - Added `_wrap_untrusted()` prompt-injection fencing (`#141`), fixed ISO week-year calculation across year boundaries (`2026-12-31` -> `isocalendar()`) (`#143`), hardened `parse_vietnamese_amount()` against trailing bank notes like `"50,000 VND - ATM"` (`#146`), guarded `is_place_search_query()` against past-tense queries (`#159`), and hardened parsers & briefings.
+- **Domain 4 — Frontend JS, Timezone & PWA State (`#161`–`#180`):**
+  - Eliminated `new Date().toISOString()` UTC date drift in `life_hub.js` (`#161`) and unified local VN date formatting, hardened modal/drawer focus & state cleanup, improved offline sync retry/backoff, and fixed edge-case rendering across `app.js`, `calendar_budgets.js`, `health_sync.js`, `english_tracker.js`, `hust_academic.js`, and `location_tracker.js`.
+- **Domain 5 — CSS/UX, Print/Dark Mode, Docker, CI & QA (`#181`–`#200`):**
+  - Added `color-scheme: light/dark` on `:root`/`html.dark`, removed 7 dead `#ID` selectors & 4 obsolete `-webkit-overflow-scrolling` rules, hardened `@media print` (hiding modals/overlays/FAB + `print-color-adjust: exact`), fixed `.bui-cal-popover` width (`min(302px, calc(100vw - 24px))`), and added `scrollbar-gutter: stable` on `#mainScrollArea`.
+  - Slimmed `Dockerfile` (removed `curl` apt layer, switched `HEALTHCHECK` to Python `urllib.request`, added `PYTHONUNBUFFERED=1`, `PYTHONDONTWRITEBYTECODE=1`, `--limit-concurrency 64`), added `.github/dependabot.yml`, `pyproject.toml` (`ruff`), `workflow_dispatch` + `pip-audit` in `ci.yml`, manifest/static/duplicate-ID checks in `scripts/check_assets.py`, updated `README.md` & `AGENTS.md`, added boundary security tests (`413`, expired cookie, `Referer` CSRF, concurrent WAL), eliminated live HTTP calls in sync trigger tests, and expanded `e2e_playwright_smoke.py`.
+
 ## v3.7.1 (Post-Release Verification Hotfixes — 2026-12-27)
 - **AI Streaming Budget & Circuit-Breaker Parity (`app/ai/llm_client.py`):** Aligned streaming LLM calls with the same token-budget and circuit-breaker checks used by non-streaming calls.
 - **Dark-OS Light Mode & Frontend JS Guards (`static/index.html`, `static/js/calendar_budgets.js`, `static/js/app.js`, `static/js/offline_sync.js`):**

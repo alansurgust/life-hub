@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import gc
 import os
+import re
 import sys
 import time
 import uuid
@@ -135,8 +136,14 @@ async def _app_lifespan(fastapi_app: FastAPI):
                     pass
                 _cloud_push_timer = None
         try:
-            from app.cloud_persistence import cancel_gist_backup
+            from app.cloud_persistence import cancel_gist_backup, close_gist_client
             cancel_gist_backup()
+            close_gist_client()
+        except Exception:
+            pass
+        try:
+            from app.turso_client import _SHARED_HTTP_CLIENT
+            _SHARED_HTTP_CLIENT.close()
         except Exception:
             pass
         for t in list(_BACKGROUND_TASKS):
@@ -985,105 +992,110 @@ async def _on_startup_tasks():
                     await asyncio.sleep(30)
                     tick = 0
                     while True:
-                        from app.ai.telegram_bot import (
-                            check_and_send_subscription_reminders,
-                            check_and_send_daily_briefings,
-                            check_and_send_birthday_reminders,
-                            check_and_send_vocab_review,
-                            check_and_send_weekly_digest,
-                            check_and_send_important_gmail,
-                            check_and_send_debt_reminders,
-                            check_and_send_quick_reminders,
-                            check_and_send_calendar_reminders,
-                        )
-                        from app.routers.budgets import check_and_send_budget_alerts
-                        from app.routers.backup import check_and_run_nightly_backup
-                        from app.ai.daily_journal import check_and_run_midday_journal
-
-                        async def _nightly_backup_job():
-                            snapshot_holder: Dict[str, Any] = {}
-
-                            def _cached_export() -> Dict[str, Any]:
-                                if "data" not in snapshot_holder:
-                                    snapshot_holder["data"] = _export_gist_backup_data()
-                                return snapshot_holder["data"]
-
-                            ran_nightly = await check_and_run_nightly_backup(_cached_export)
-                            if ran_nightly and is_turso_enabled():
-                                from app.cloud_persistence import save_data_to_gist_sync
-                                snap = snapshot_holder.get("data") or await asyncio.to_thread(_export_gist_backup_data)
-                                await asyncio.to_thread(save_data_to_gist_sync, snap)
-
-                        async def _sepay_catchup_job():
-                            def _has_sepay_token() -> bool:
-                                if os.environ.get("SEPAY_API_TOKEN", "").strip():
-                                    return True
-                                vals = _load_settings_keys(("sepay_api_token",))
-                                return bool((vals.get("sepay_api_token") or "").strip())
-
-                            if await asyncio.to_thread(_has_sepay_token):
-                                await _fetch_sepay_from_api(limit=20)
-
-                        light_jobs = [
-                            _run_worker_job("sub_reminders", check_and_send_subscription_reminders(), timeout_sec=30.0),
-                            _run_worker_job("daily_briefings", check_and_send_daily_briefings(), timeout_sec=45.0),
-                            _run_worker_job("birthday_reminders", check_and_send_birthday_reminders(), timeout_sec=30.0),
-                            _run_worker_job("budget_alerts", check_and_send_budget_alerts(), timeout_sec=30.0),
-                            _run_worker_job("quick_reminders", check_and_send_quick_reminders(), timeout_sec=25.0),
-                            _run_worker_job("vocab_review", check_and_send_vocab_review(), timeout_sec=25.0),
-                            _run_worker_job("weekly_digest", check_and_send_weekly_digest(), timeout_sec=45.0),
-                            _run_worker_job("debt_reminders", check_and_send_debt_reminders(), timeout_sec=25.0),
-                            _run_worker_job("midday_journal", check_and_run_midday_journal(), timeout_sec=60.0),
-                        ]
-
-                        if tick % 3 == 1:
-                            light_jobs.append(_run_worker_job("important_gmail", check_and_send_important_gmail(dry_run=False), timeout_sec=45.0))
-                        if tick % 3 == 2:
-                            light_jobs.append(_run_worker_job("sepay_catchup", _sepay_catchup_job(), timeout_sec=45.0))
-
                         try:
-                            from app.ai import telegram_briefings as _tg_briefings
-                            _periodic_review_fn = getattr(_tg_briefings, "check_and_send_periodic_ai_review", None)
-                            if callable(_periodic_review_fn):
-                                light_jobs.append(_run_worker_job("periodic_ai_review", _periodic_review_fn(), timeout_sec=60.0))
-                            if tick % 12 == 5:
-                                _stale_fn = getattr(_tg_briefings, "check_and_send_sync_staleness_alert", None)
-                                if callable(_stale_fn):
-                                    light_jobs.append(_run_worker_job("sync_staleness_alert", _stale_fn(), timeout_sec=30.0))
-                            if tick % 6 == 4:
-                                _audit_fn = getattr(_tg_briefings, "check_and_send_daily_data_audit", None)
-                                if callable(_audit_fn):
-                                    light_jobs.append(_run_worker_job("daily_data_audit", _audit_fn(), timeout_sec=45.0))
-                        except Exception as _exc:
-                            logger.debug("Optional telegram briefing jobs skipped: %s", _exc)
+                            from app.ai.telegram_bot import (
+                                check_and_send_subscription_reminders,
+                                check_and_send_daily_briefings,
+                                check_and_send_birthday_reminders,
+                                check_and_send_vocab_review,
+                                check_and_send_weekly_digest,
+                                check_and_send_important_gmail,
+                                check_and_send_debt_reminders,
+                                check_and_send_quick_reminders,
+                                check_and_send_calendar_reminders,
+                            )
+                            from app.routers.budgets import check_and_send_budget_alerts
+                            from app.routers.backup import check_and_run_nightly_backup
+                            from app.ai.daily_journal import check_and_run_midday_journal
 
-                        await asyncio.gather(*light_jobs, return_exceptions=True)
+                            async def _nightly_backup_job():
+                                snapshot_holder: Dict[str, Any] = {}
 
-                        # Run heavy memory-intensive jobs sequentially to stay well under Render 512 MB limit
-                        if os.environ.get("GWORKSPACE_WEBHOOK_URL", "").strip():
-                            if tick % 12 == 2:
-                                from app.routers.calendar import sync_google_calendar_to_turso
-                                await _run_worker_job("calendar_full_sync", sync_google_calendar_to_turso(), timeout_sec=60.0)
-                            else:
-                                from app.routers.calendar import sync_google_calendar_upcoming
-                                await _run_worker_job("calendar_upcoming_sync", sync_google_calendar_upcoming(3), timeout_sec=45.0)
-                            await _run_worker_job("calendar_reminders", check_and_send_calendar_reminders(), timeout_sec=30.0)
+                                def _cached_export() -> Dict[str, Any]:
+                                    if "data" not in snapshot_holder:
+                                        snapshot_holder["data"] = _export_gist_backup_data()
+                                    return snapshot_holder["data"]
 
-                        if tick % 6 == 3:
-                            async def _strava_job():
-                                from app.routers.strava_sync import is_strava_configured, sync_strava_workouts
-                                if is_strava_configured():
-                                    await asyncio.to_thread(sync_strava_workouts, per_page=20)
+                                ran_nightly = await check_and_run_nightly_backup(_cached_export)
+                                if ran_nightly and is_turso_enabled():
+                                    from app.cloud_persistence import save_data_to_gist_sync
+                                    snap = snapshot_holder.get("data") or await asyncio.to_thread(_export_gist_backup_data)
+                                    await asyncio.to_thread(save_data_to_gist_sync, snap)
 
-                            await _run_worker_job("strava_sync", _strava_job(), timeout_sec=45.0)
+                            async def _sepay_catchup_job():
+                                def _has_sepay_token() -> bool:
+                                    if os.environ.get("SEPAY_API_TOKEN", "").strip():
+                                        return True
+                                    vals = _load_settings_keys(("sepay_api_token",))
+                                    return bool((vals.get("sepay_api_token") or "").strip())
 
-                        if tick > 0 and tick % 144 == 0:
-                            from app.maintenance import prune_old_records
-                            await _run_worker_job("db_retention_prune", asyncio.to_thread(prune_old_records), timeout_sec=60.0)
+                                if await asyncio.to_thread(_has_sepay_token):
+                                    await _fetch_sepay_from_api(limit=20)
 
-                        await _run_worker_job("nightly_backup", _nightly_backup_job(), timeout_sec=90.0)
-                        import gc as _gc_worker
-                        _gc_worker.collect()
+                            light_jobs = [
+                                _run_worker_job("sub_reminders", check_and_send_subscription_reminders(), timeout_sec=30.0),
+                                _run_worker_job("daily_briefings", check_and_send_daily_briefings(), timeout_sec=45.0),
+                                _run_worker_job("birthday_reminders", check_and_send_birthday_reminders(), timeout_sec=30.0),
+                                _run_worker_job("budget_alerts", check_and_send_budget_alerts(), timeout_sec=30.0),
+                                _run_worker_job("quick_reminders", check_and_send_quick_reminders(), timeout_sec=25.0),
+                                _run_worker_job("vocab_review", check_and_send_vocab_review(), timeout_sec=25.0),
+                                _run_worker_job("weekly_digest", check_and_send_weekly_digest(), timeout_sec=45.0),
+                                _run_worker_job("debt_reminders", check_and_send_debt_reminders(), timeout_sec=25.0),
+                                _run_worker_job("midday_journal", check_and_run_midday_journal(), timeout_sec=60.0),
+                            ]
+
+                            if tick % 3 == 1:
+                                light_jobs.append(_run_worker_job("important_gmail", check_and_send_important_gmail(dry_run=False), timeout_sec=45.0))
+                            if tick % 3 == 2:
+                                light_jobs.append(_run_worker_job("sepay_catchup", _sepay_catchup_job(), timeout_sec=45.0))
+
+                            try:
+                                from app.ai import telegram_briefings as _tg_briefings
+                                _periodic_review_fn = getattr(_tg_briefings, "check_and_send_periodic_ai_review", None)
+                                if callable(_periodic_review_fn):
+                                    light_jobs.append(_run_worker_job("periodic_ai_review", _periodic_review_fn(), timeout_sec=60.0))
+                                if tick % 12 == 5:
+                                    _stale_fn = getattr(_tg_briefings, "check_and_send_sync_staleness_alert", None)
+                                    if callable(_stale_fn):
+                                        light_jobs.append(_run_worker_job("sync_staleness_alert", _stale_fn(), timeout_sec=30.0))
+                                if tick % 6 == 4:
+                                    _audit_fn = getattr(_tg_briefings, "check_and_send_daily_data_audit", None)
+                                    if callable(_audit_fn):
+                                        light_jobs.append(_run_worker_job("daily_data_audit", _audit_fn(), timeout_sec=45.0))
+                            except Exception as _exc:
+                                logger.debug("Optional telegram briefing jobs skipped: %s", _exc)
+
+                            await asyncio.gather(*light_jobs, return_exceptions=True)
+
+                            # Run heavy memory-intensive jobs sequentially to stay well under Render 512 MB limit
+                            if os.environ.get("GWORKSPACE_WEBHOOK_URL", "").strip():
+                                if tick % 12 == 2:
+                                    from app.routers.calendar import sync_google_calendar_to_turso
+                                    await _run_worker_job("calendar_full_sync", sync_google_calendar_to_turso(), timeout_sec=60.0)
+                                else:
+                                    from app.routers.calendar import sync_google_calendar_upcoming
+                                    await _run_worker_job("calendar_upcoming_sync", sync_google_calendar_upcoming(3), timeout_sec=45.0)
+                                await _run_worker_job("calendar_reminders", check_and_send_calendar_reminders(), timeout_sec=30.0)
+
+                            if tick % 6 == 3:
+                                async def _strava_job():
+                                    from app.routers.strava_sync import is_strava_configured, sync_strava_workouts
+                                    if is_strava_configured():
+                                        await asyncio.to_thread(sync_strava_workouts, per_page=20)
+
+                                await _run_worker_job("strava_sync", _strava_job(), timeout_sec=45.0)
+
+                            if tick > 0 and tick % 144 == 0:
+                                from app.maintenance import prune_old_records
+                                await _run_worker_job("db_retention_prune", asyncio.to_thread(prune_old_records), timeout_sec=60.0)
+
+                            await _run_worker_job("nightly_backup", _nightly_backup_job(), timeout_sec=90.0)
+                            gc.collect()
+                        except asyncio.CancelledError:
+                            raise
+                        except Exception as _rw_err:
+                            logger.exception(f"[ReminderWorker] Unhandled loop error on tick {tick}: {_rw_err}")
+                            record_worker_heartbeat("reminder_worker_loop", ok=False, error=str(_rw_err))
 
                         tick += 1
                         await asyncio.sleep(300)
@@ -1567,10 +1579,11 @@ def get_stats_weekly(month: Optional[str] = Query(None)):
             })
 
         c.execute("""
-            SELECT date, type, amount
+            SELECT date, type, amount, category
             FROM transactions
             WHERE month = ?
         """, (month,))
+        week_refunds = [0.0 for _ in buckets]
         for r in c.fetchall():
             try:
                 day_num = int(str(r["date"]).split("-")[2])
@@ -1580,11 +1593,19 @@ def get_stats_weekly(month: Optional[str] = Query(None)):
             if w_idx is None:
                 continue
             amt = float(r["amount"] or 0)
+            cat = str(r["category"] or "")
             if r["type"] == "expense":
                 buckets[w_idx]["expense"] += amt
             elif r["type"] == "income":
-                buckets[w_idx]["income"] += amt
+                if cat == "Refund / Excluded":
+                    week_refunds[w_idx] += amt
+                else:
+                    buckets[w_idx]["income"] += amt
             buckets[w_idx]["count"] += 1
+
+        for idx, b in enumerate(buckets):
+            if week_refunds[idx] > 0:
+                b["expense"] = max(0.0, b["expense"] - week_refunds[idx])
 
         cache_set(cache_key, buckets, ttl_sec=5.0)
         return buckets
@@ -1809,6 +1830,7 @@ def create_transaction(item: TransactionCreate):
     finally:
         conn.close()
 
+    cache_invalidate("stats:")
     learn_user_rule(item.description, item.category)
     if tx_type in ("expense", "income") and new_id and sync_manager.loop and sync_manager.loop.is_running():
         try:
@@ -1866,6 +1888,7 @@ def update_transaction(trans_id: int, item: TransactionUpdate):
     finally:
         conn.close()
 
+    cache_invalidate("stats:")
     # Automatically learn from user category correction
     if item.category and item.category != current["category"]:
         learn_user_rule(new_desc, item.category)
@@ -1894,6 +1917,7 @@ def update_transaction_note(trans_id: int, payload: TransactionNoteUpdate):
         conn.commit()
     finally:
         conn.close()
+    cache_invalidate("stats:")
     sync_manager.broadcast({"event": "data_changed", "tab": "finance", "action": "update", "id": trans_id, "timestamp": datetime.datetime.now().isoformat()})
     return {"status": "success", "id": trans_id, "note": clean_note}
 
@@ -1921,6 +1945,7 @@ def update_transaction_description(tx_id: int, payload: TransactionDescriptionUp
         conn.commit()
     finally:
         conn.close()
+    cache_invalidate("stats:")
     sync_manager.broadcast({"event": "data_changed", "tab": "finance", "action": "update", "id": tx_id, "timestamp": datetime.datetime.now().isoformat()})
     return {"status": "ok", "id": tx_id, "description": clean_desc}
 
@@ -1966,6 +1991,7 @@ def update_transaction_category(trans_id: int, payload: CategoryUpdate):
     finally:
         conn.close()
 
+    cache_invalidate("stats:")
     # Learn user rule
     desc = updated_row.get("description") or updated_row.get("raw_description") or ""
     learn_user_rule(desc, new_category)
@@ -1986,7 +2012,8 @@ def update_transaction_category(trans_id: int, payload: CategoryUpdate):
 def get_transaction_columns(
     month: Optional[str] = Query(None),
     type: Optional[str] = Query(None),
-    search: Optional[str] = Query(None)
+    search: Optional[str] = Query(None),
+    limit: int = Query(500, ge=1, le=2000),
 ):
     """
     Returns transactions organized into 3 columns:
@@ -1994,6 +2021,7 @@ def get_transaction_columns(
     2. 'unclassified' (Chưa phân loại): (is_manual_category = 0 AND (ai_confidence < 0.65 OR category = 'Chưa phân loại'))
     3. 'other' (Khác): category = 'Khác' AND (is_manual_category = 1 OR ai_confidence >= 0.65)
     """
+    safe_limit = max(1, min(int(limit or 500), 2000))
     conn = get_db_connection()
     c = conn.cursor()
 
@@ -2024,13 +2052,18 @@ def get_transaction_columns(
         LEFT JOIN categories c ON t.category = c.name
         {filter_sql}
         ORDER BY t.date DESC, t.id DESC
+        LIMIT ?
     """
 
     try:
-        c.execute(select_clause, base_params)
+        c.execute(select_clause, base_params + [safe_limit + 1])
         all_rows = [dict(r) for r in c.fetchall()]
     finally:
         conn.close()
+
+    truncated = len(all_rows) > safe_limit
+    if truncated:
+        all_rows = all_rows[:safe_limit]
 
     categorized_items = []
     unclassified_items = []
@@ -2054,6 +2087,7 @@ def get_transaction_columns(
         "categorized": categorized_items,
         "unclassified": unclassified_items,
         "other": other_items,
+        "truncated": truncated,
         "stats": {
             "categorized_count": len(categorized_items),
             "categorized_amount": cat_total,
@@ -2079,12 +2113,29 @@ def delete_transaction(trans_id: int):
         conn.commit()
     finally:
         conn.close()
+    cache_invalidate("stats:")
     sync_manager.broadcast({"event": "data_changed", "tab": "finance", "action": "delete", "id": trans_id, "timestamp": datetime.datetime.now().isoformat()})
     return {"status": "success", "message": "Transaction deleted successfully"}
 
 # ----------------- UPLOAD & STATEMENT INGESTION APIS -----------------
 
 _MAX_STATEMENT_BYTES = 25 * 1024 * 1024
+
+
+async def _read_upload_bounded(file: UploadFile, max_bytes: int, limit_msg: str) -> bytes:
+    """Stream an UploadFile in 1MB chunks and abort with HTTP 413 as soon as max_bytes is exceeded."""
+    buf = bytearray()
+    chunk_size = 1024 * 1024
+    while True:
+        chunk = await file.read(chunk_size)
+        if not chunk:
+            break
+        buf.extend(chunk)
+        if len(buf) > max_bytes:
+            raise HTTPException(status_code=413, detail=limit_msg)
+    content = bytes(buf)
+    del buf
+    return content
 
 
 def _parse_statement_bytes(content: bytes, filename: str, statement_month: Optional[str]) -> list:
@@ -2143,17 +2194,7 @@ async def upload_statement(
     Accepts PDF, Excel (.xlsx, .xls), or CSV bank statement file.
     Parses and auto-categorizes via AI rules + LLM fallback.
     """
-    buf = bytearray()
-    chunk_size = 1024 * 1024
-    while True:
-        chunk = await file.read(chunk_size)
-        if not chunk:
-            break
-        buf.extend(chunk)
-        if len(buf) > _MAX_STATEMENT_BYTES:
-            raise HTTPException(status_code=413, detail="Statement file exceeds 25MB limit.")
-    content = bytes(buf)
-    del buf
+    content = await _read_upload_bounded(file, _MAX_STATEMENT_BYTES, "Statement file exceeds 25MB limit.")
     if not content:
         raise HTTPException(status_code=400, detail="Uploaded statement file is empty.")
     orig_filename = (file.filename or "statement").strip() or "statement"
@@ -2479,7 +2520,8 @@ async def categorize_pending():
             c.execute("""
                 SELECT id, description, raw_description, amount, type, category, is_manual_category
                 FROM transactions
-                WHERE is_manual_category = 0 AND (category = 'Khác' OR ai_confidence < 0.75)
+                WHERE is_manual_category = 0
+                  AND (category IN ('Other', 'Khác', 'Uncategorized', 'Chưa phân loại') OR ai_confidence < 0.75)
                 LIMIT 50
             """)
             return [dict(r) for r in c.fetchall()]
@@ -2649,15 +2691,18 @@ def get_web_ai_chat_history(limit: int = 30):
 
 @app.delete("/api/ai/chat/history")
 def clear_web_ai_chat_history():
+    chat_ids = _get_unified_chat_ids()
     conn = get_db_connection()
     try:
-        conn.execute("DELETE FROM telegram_chat_history WHERE chat_id = ?", (WEB_AI_CHAT_ID,))
+        placeholders = ",".join("?" for _ in chat_ids)
+        conn.execute(f"DELETE FROM telegram_chat_history WHERE chat_id IN ({placeholders})", tuple(chat_ids))
         conn.commit()
     finally:
         conn.close()
     try:
         from app.ai.telegram_bot import _CHAT_HISTORY
-        _CHAT_HISTORY.pop(WEB_AI_CHAT_ID, None)
+        for cid in chat_ids:
+            _CHAT_HISTORY.pop(cid, None)
     except Exception:
         pass
     return {"status": "cleared"}
@@ -3026,7 +3071,11 @@ def update_ai_persona(payload: AiPersonaPayload):
 
 @app.get("/api/ai/usage")
 def get_ai_usage_stats():
-    today_utc = datetime.datetime.now(datetime.timezone.utc).date().isoformat()
+    start_vn_utc = (
+        datetime.datetime.combine(get_vn_today(), datetime.time.min, tzinfo=VN_TZ)
+        .astimezone(datetime.timezone.utc)
+        .strftime("%Y-%m-%d %H:%M:%S")
+    )
     conn = get_db_connection()
     try:
         budget_tokens = 0
@@ -3050,9 +3099,9 @@ def get_ai_usage_stats():
                     COALESCE(AVG(latency_ms), 0) AS avg_lat,
                     COALESCE(SUM(fallback_used), 0) AS fb_cnt
                 FROM ai_usage_logs
-                WHERE substr(created_at, 1, 10) = ?
+                WHERE created_at >= ?
                 """,
-                (today_utc,),
+                (start_vn_utc,),
             ).fetchone()
             if row_agg:
                 in_tok = int(row_agg["in_tok"] or 0)
@@ -3078,11 +3127,11 @@ def get_ai_usage_stats():
                     COALESCE(SUM(input_tokens + output_tokens), 0) AS total_tokens,
                     COALESCE(AVG(latency_ms), 0) AS avg_latency_ms
                 FROM ai_usage_logs
-                WHERE substr(created_at, 1, 10) = ?
+                WHERE created_at >= ?
                 GROUP BY feature
                 ORDER BY total_tokens DESC
                 """,
-                (today_utc,),
+                (start_vn_utc,),
             ).fetchall()
             by_feature = [
                 {
@@ -3142,11 +3191,9 @@ async def post_web_ai_chat_voice(
 ):
     text = (transcript or "").strip()
     if file is not None:
-        audio_bytes = await file.read()
+        audio_bytes = await _read_upload_bounded(file, 15 * 1024 * 1024, "Audio file exceeds 15MB limit")
         if not audio_bytes and not text:
             raise HTTPException(status_code=400, detail="Empty audio upload")
-        if len(audio_bytes) > 15 * 1024 * 1024:
-            raise HTTPException(status_code=413, detail="Audio file exceeds 15MB limit")
         if audio_bytes and not text:
             from app.ai import voice_stt as _vstt
             transcribe_fn = getattr(_vstt, "transcribe_audio_bytes", None)
@@ -3595,11 +3642,9 @@ async def post_web_ai_chat_upload(
     VALID_FINANCE_CATEGORIES = _tb.VALID_FINANCE_CATEGORIES
     parse_vietnamese_date = _tb.parse_vietnamese_date
 
-    raw = await file.read()
+    raw = await _read_upload_bounded(file, 10 * 1024 * 1024, "File exceeds 10MB")
     if not raw:
         raise HTTPException(status_code=400, detail="Empty upload")
-    if len(raw) > 10 * 1024 * 1024:
-        raise HTTPException(status_code=400, detail="File exceeds 10MB")
 
     fname = (file.filename or "upload").strip()
     ctype = (file.content_type or "").lower()
@@ -3695,12 +3740,12 @@ async def post_web_ai_chat_upload(
     if ext in (".txt", ".md", ".csv", ".pdf"):
         def _extract_upload_doc_text() -> str:
             if ext == ".pdf":
-                import fitz
-                doc = fitz.open(stream=raw, filetype="pdf")
-                try:
-                    return "\n".join(doc[i].get_text() for i in range(min(25, len(doc)))).strip()
-                finally:
-                    doc.close()
+                from pypdf import PdfReader
+                reader = PdfReader(io.BytesIO(raw))
+                return "\n".join(
+                    (reader.pages[i].extract_text() or "")
+                    for i in range(min(25, len(reader.pages)))
+                ).strip()
             return raw.decode("utf-8", errors="ignore").strip()
 
         txt = await asyncio.to_thread(_extract_upload_doc_text)
@@ -3757,14 +3802,34 @@ async def post_web_ai_undo():
     from app.ai.telegram_actions import execute_undo_ops
 
     tok = _LAST_UNDO_BY_CHAT.pop(WEB_AI_CHAT_ID, None)
-    if not tok:
-        return {"ok": False, "reply": "Không có thao tác gần đây để hoàn tác."}
-    ops = _PENDING_UNDO.pop(tok, None)
-    if ops is None:
+    ops = _PENDING_UNDO.pop(tok, None) if tok else None
+    if ops is None and tok:
         db_p = await asyncio.to_thread(_pop_pending_action_db, tok, "undo_ops")
         ops = (db_p or {}).get("ops") if isinstance(db_p, dict) else None
+    if ops is None and not tok:
+        def _pop_latest_undo_from_db():
+            conn = get_db_connection()
+            try:
+                row = conn.execute(
+                    "SELECT token, payload_json FROM pending_actions "
+                    "WHERE kind = 'undo_ops' AND chat_id = ? AND expires_at > ? "
+                    "ORDER BY created_at DESC, rowid DESC LIMIT 1",
+                    (WEB_AI_CHAT_ID, time.time()),
+                ).fetchone()
+                if not row:
+                    return None
+                conn.execute("DELETE FROM pending_actions WHERE token = ?", (row["token"],))
+                conn.commit()
+                obj = json.loads(row["payload_json"] or "{}")
+                return obj.get("ops") if isinstance(obj, dict) else None
+            except Exception:
+                return None
+            finally:
+                conn.close()
+
+        ops = await asyncio.to_thread(_pop_latest_undo_from_db)
     if not ops:
-        return {"ok": False, "reply": "Phiên hoàn tác đã hết hạn."}
+        return {"ok": False, "reply": "Không có thao tác gần đây để hoàn tác."}
     msg = await asyncio.to_thread(execute_undo_ops, ops)
     cache_invalidate("stats:")
     sync_manager.broadcast({
@@ -4527,13 +4592,12 @@ def get_settings():
 def update_settings(payload: SettingsUpdate, request: Request):
     conn = get_db_connection()
     updates = payload.dict(exclude_unset=True)
-    secret_fields = {"gemini_api_key", "openai_api_key", "sepay_api_token", "sepay_webhook_api_key", "app_pin"}
     try:
         c = conn.cursor()
         for k, v in updates.items():
             if v is None:
                 continue
-            if k in secret_fields and str(v).strip() == "":
+            if is_secret_setting_key(k) and str(v).strip() == "":
                 continue
             val_to_store = _hash_pin(str(v).strip()) if k == "app_pin" else str(v).strip()
             c.execute("INSERT INTO settings (key, value) VALUES (?, ?) ON CONFLICT(key) DO UPDATE SET value = excluded.value", (k, val_to_store))
@@ -4684,6 +4748,12 @@ def seed_sample_data():
 
 # ----------------- CSV EXPORT -----------------
 
+def _csv_safe_cell(val: Any) -> Any:
+    if isinstance(val, str) and val and val[0] in ("=", "+", "-", "@", "\t", "\r"):
+        return "'" + val
+    return val
+
+
 @app.get("/api/export/csv")
 def export_csv(month: Optional[str] = Query(None)):
     conn = get_db_connection()
@@ -4706,13 +4776,24 @@ def export_csv(month: Optional[str] = Query(None)):
     writer = csv.writer(output)
     writer.writerow(["Ngày", "Tháng", "Tuần", "Loại", "Số tiền (VND)", "Danh mục", "Mô tả", "Nội dung gốc", "Mã GD"])
     for r in rows:
-        writer.writerow([r["date"], r["month"], r["week"], "Thu nhập" if r["type"] == "income" else "Chi tiêu", r["amount"], r["category"], r["description"], r["raw_description"], r["ref_no"]])
+        writer.writerow([
+            _csv_safe_cell(r["date"]),
+            _csv_safe_cell(r["month"]),
+            _csv_safe_cell(r["week"]),
+            "Thu nhập" if r["type"] == "income" else ("Chuyển khoản" if r["type"] == "transfer" else "Chi tiêu"),
+            r["amount"],
+            _csv_safe_cell(r["category"]),
+            _csv_safe_cell(r["description"]),
+            _csv_safe_cell(r["raw_description"]),
+            _csv_safe_cell(r["ref_no"]),
+        ])
 
+    safe_month = re.sub(r"[^A-Za-z0-9_-]", "", str(month or "all")) or "all"
     output.seek(0)
     return StreamingResponse(
         iter([output.getvalue().encode('utf-8-sig')]),
         media_type="text/csv",
-        headers={"Content-Disposition": f"attachment; filename=bao_cao_chi_tieu_{month or 'all'}.csv"}
+        headers={"Content-Disposition": f"attachment; filename=bao_cao_chi_tieu_{safe_month}.csv"}
     )
 
 # =========================================================================
@@ -4955,71 +5036,83 @@ def get_dashboard_summary():
 
 
 @app.post("/api/dashboard/weekly-review")
-def generate_weekly_ai_review():
+async def generate_weekly_ai_review():
     """Generates a 1-tap 7-day summary across Finance, Habits/Tasks, and English Speaking."""
-    conn = get_db_connection()
-    try:
-        c = conn.cursor()
-        today = get_vn_today()
-        today_str = today.isoformat()
-        start_7d = (today - datetime.timedelta(days=6)).isoformat()
-        prev_7d_start = (today - datetime.timedelta(days=13)).isoformat()
-        prev_7d_end = (today - datetime.timedelta(days=7)).isoformat()
+    def _load_weekly_metrics():
+        conn = get_db_connection()
+        try:
+            c = conn.cursor()
+            today = get_vn_today()
+            today_str = today.isoformat()
+            start_7d = (today - datetime.timedelta(days=6)).isoformat()
+            prev_7d_start = (today - datetime.timedelta(days=13)).isoformat()
+            prev_7d_end = (today - datetime.timedelta(days=7)).isoformat()
 
-        stmts = [
-            (
-                "SELECT "
-                "COALESCE(SUM(CASE WHEN type = 'expense' THEN amount ELSE 0 END), 0), "
-                "COALESCE(SUM(CASE WHEN type = 'income' AND category != 'Refund / Excluded' THEN amount ELSE 0 END), 0), "
-                "COALESCE(SUM(CASE WHEN type = 'income' AND category = 'Refund / Excluded' THEN amount ELSE 0 END), 0) "
-                "FROM transactions WHERE date >= ? AND date <= ?",
-                (start_7d, today_str),
-            ),
-            (
-                "SELECT category, COALESCE(SUM(amount), 0) AS total "
-                "FROM transactions WHERE date >= ? AND date <= ? AND type = 'expense' "
-                "GROUP BY category ORDER BY total DESC LIMIT 3",
-                (start_7d, today_str),
-            ),
-            ("SELECT COUNT(*) FROM habits", ()),
-            ("SELECT COUNT(*) FROM habit_logs WHERE date >= ? AND date <= ? AND status = 1", (start_7d, today_str)),
-            (
-                "SELECT "
-                "SUM(CASE WHEN status = 'completed' AND (CASE WHEN completed_at IS NOT NULL THEN date(completed_at, '+7 hours') ELSE due_date END) BETWEEN ? AND ? THEN 1 ELSE 0 END), "
-                "SUM(CASE WHEN status != 'completed' THEN 1 ELSE 0 END) "
-                "FROM todos",
-                (start_7d, today_str),
-            ),
-            ("SELECT date, pronunciation, vocabulary, grammar, fluency FROM english_sessions WHERE date >= ? AND date <= ?", (prev_7d_start, today_str)),
-        ]
+            stmts = [
+                (
+                    "SELECT "
+                    "COALESCE(SUM(CASE WHEN type = 'expense' THEN amount ELSE 0 END), 0), "
+                    "COALESCE(SUM(CASE WHEN type = 'income' AND category != 'Refund / Excluded' THEN amount ELSE 0 END), 0), "
+                    "COALESCE(SUM(CASE WHEN type = 'income' AND category = 'Refund / Excluded' THEN amount ELSE 0 END), 0) "
+                    "FROM transactions WHERE date >= ? AND date <= ?",
+                    (start_7d, today_str),
+                ),
+                (
+                    "SELECT category, COALESCE(SUM(amount), 0) AS total "
+                    "FROM transactions WHERE date >= ? AND date <= ? AND type = 'expense' "
+                    "GROUP BY category ORDER BY total DESC LIMIT 3",
+                    (start_7d, today_str),
+                ),
+                ("SELECT COUNT(*) FROM habits", ()),
+                ("SELECT COUNT(*) FROM habit_logs WHERE date >= ? AND date <= ? AND status = 1", (start_7d, today_str)),
+                (
+                    "SELECT "
+                    "SUM(CASE WHEN status = 'completed' AND (CASE WHEN completed_at IS NOT NULL THEN date(completed_at, '+7 hours') ELSE due_date END) BETWEEN ? AND ? THEN 1 ELSE 0 END), "
+                    "SUM(CASE WHEN status != 'completed' THEN 1 ELSE 0 END) "
+                    "FROM todos",
+                    (start_7d, today_str),
+                ),
+                ("SELECT date, pronunciation, vocabulary, grammar, fluency FROM english_sessions WHERE date >= ? AND date <= ?", (prev_7d_start, today_str)),
+            ]
 
-        if hasattr(conn, "execute_batch_results"):
-            res_sets = conn.execute_batch_results(stmts)
-        else:
-            res_sets = [c.execute(sql, p).fetchall() for sql, p in stmts]
+            if hasattr(conn, "execute_batch_results"):
+                res_sets = conn.execute_batch_results(stmts)
+            else:
+                res_sets = [c.execute(sql, p).fetchall() for sql, p in stmts]
 
-        tx_row = res_sets[0][0] if res_sets[0] else (0, 0, 0)
-        raw_expense_7d = float(tx_row[0] or 0)
-        income_7d = float(tx_row[1] or 0)
-        refund_7d = float(tx_row[2] or 0)
-        expense_7d = max(0.0, raw_expense_7d - refund_7d)
-        top_cats = [{"category": r["category"], "total": float(r["total"] or 0)} for r in res_sets[1]]
+            tx_row = res_sets[0][0] if res_sets[0] else (0, 0, 0)
+            raw_expense_7d = float(tx_row[0] or 0)
+            income_7d = float(tx_row[1] or 0)
+            refund_7d = float(tx_row[2] or 0)
+            expense_7d = max(0.0, raw_expense_7d - refund_7d)
+            top_cats = [{"category": r["category"], "total": float(r["total"] or 0)} for r in res_sets[1]]
 
-        total_habits = int(res_sets[2][0][0] or 0) if res_sets[2] else 0
-        habit_checkins_7d = int(res_sets[3][0][0] or 0) if res_sets[3] else 0
-        habit_rate_7d = round((habit_checkins_7d / (total_habits * 7)) * 100) if total_habits > 0 else 0
+            total_habits = int(res_sets[2][0][0] or 0) if res_sets[2] else 0
+            habit_checkins_7d = int(res_sets[3][0][0] or 0) if res_sets[3] else 0
+            habit_rate_7d = round((habit_checkins_7d / (total_habits * 7)) * 100) if total_habits > 0 else 0
 
-        todo_row = res_sets[4][0] if res_sets[4] else (0, 0)
-        tasks_done_7d = int(todo_row[0] or 0)
-        tasks_pending = int(todo_row[1] or 0)
+            todo_row = res_sets[4][0] if res_sets[4] else (0, 0)
+            tasks_done_7d = int(todo_row[0] or 0)
+            tasks_pending = int(todo_row[1] or 0)
 
-        sp_rows = [r for r in res_sets[5] if str(r["date"] or "") >= start_7d]
-        sp_prev = [r for r in res_sets[5] if str(r["date"] or "") <= prev_7d_end]
-        speaking_sessions_7d = len(sp_rows)
-        speaking_avg_7d = round(sum((float(r["pronunciation"] or 0) + float(r["vocabulary"] or 0) + float(r["grammar"] or 0) + float(r["fluency"] or 0)) / 4.0 for r in sp_rows) / speaking_sessions_7d, 1) if speaking_sessions_7d else 0.0
-        speaking_avg_prev_7d = round(sum((float(r["pronunciation"] or 0) + float(r["vocabulary"] or 0) + float(r["grammar"] or 0) + float(r["fluency"] or 0)) / 4.0 for r in sp_prev) / len(sp_prev), 1) if sp_prev else 0.0
-    finally:
-        conn.close()
+            sp_rows = [r for r in res_sets[5] if str(r["date"] or "") >= start_7d]
+            sp_prev = [r for r in res_sets[5] if str(r["date"] or "") <= prev_7d_end]
+            speaking_sessions_7d = len(sp_rows)
+            speaking_avg_7d = round(sum((float(r["pronunciation"] or 0) + float(r["vocabulary"] or 0) + float(r["grammar"] or 0) + float(r["fluency"] or 0)) / 4.0 for r in sp_rows) / speaking_sessions_7d, 1) if speaking_sessions_7d else 0.0
+            speaking_avg_prev_7d = round(sum((float(r["pronunciation"] or 0) + float(r["vocabulary"] or 0) + float(r["grammar"] or 0) + float(r["fluency"] or 0)) / 4.0 for r in sp_prev) / len(sp_prev), 1) if sp_prev else 0.0
+            return (
+                start_7d, today_str, income_7d, expense_7d, top_cats,
+                habit_checkins_7d, habit_rate_7d, tasks_done_7d, tasks_pending,
+                speaking_sessions_7d, speaking_avg_7d, speaking_avg_prev_7d,
+            )
+        finally:
+            conn.close()
+
+    (
+        start_7d, today_str, income_7d, expense_7d, top_cats,
+        habit_checkins_7d, habit_rate_7d, tasks_done_7d, tasks_pending,
+        speaking_sessions_7d, speaking_avg_7d, speaking_avg_prev_7d,
+    ) = await asyncio.to_thread(_load_weekly_metrics)
 
     top_cat_str = ", ".join(f"{x['category']} ({int(x['total']):,} VND)" for x in top_cats) if top_cats else "None"
     metrics = {
@@ -5045,7 +5138,8 @@ def generate_weekly_ai_review():
         "source": "summary",
     }
 
-    openrouter_key = os.environ.get("OPENROUTER_API_KEY", "").strip()
+    from app.config import get_setting
+    openrouter_key = await asyncio.to_thread(get_setting, "OPENROUTER_API_KEY", "openrouter_api_key", "")
     if not openrouter_key:
         return {"review": fallback, "metrics": metrics}
 
@@ -5063,7 +5157,7 @@ def generate_weekly_ai_review():
             f"Habits & Tasks: habit_checkins={habit_checkins_7d} ({habit_rate_7d}%), tasks_done={tasks_done_7d}, tasks_pending={tasks_pending}\n"
             f"Speaking: sessions_7d={speaking_sessions_7d}, avg_7d={speaking_avg_7d}/10, prev_avg_7d={speaking_avg_prev_7d}/10"
         )
-        ai_res = _call_openrouter_json(sys_p, usr_p, api_key=openrouter_key)
+        ai_res = await asyncio.to_thread(_call_openrouter_json, sys_p, usr_p, openrouter_key)
         review = {
             "headline": str(ai_res.get("headline") or fallback["headline"]).strip(),
             "finance": str(ai_res.get("finance") or fallback["finance"]).strip(),
@@ -5205,6 +5299,12 @@ def create_todo(item: TodoCreate):
     sync_manager.broadcast({"event": "data_changed", "tab": "todos", "action": "create", "timestamp": datetime.datetime.now().isoformat()})
     return created
 
+_ALLOWED_TODO_UPDATE_COLS = frozenset({
+    "title", "description", "due_date", "priority", "status", "category",
+    "pomodoro_est", "pomodoro_done", "recurrence",
+})
+
+
 @app.put("/api/todos/{todo_id}")
 def update_todo(todo_id: int, item: TodoUpdate):
     payload = item.dict(exclude_unset=True)
@@ -5212,7 +5312,7 @@ def update_todo(todo_id: int, item: TodoUpdate):
         raise HTTPException(status_code=400, detail="Tiêu đề không được để trống")
     if "priority" in payload and payload["priority"] not in ("urgent", "high", "normal", "low"):
         raise HTTPException(status_code=400, detail="Priority không hợp lệ")
-    if "status" in payload and payload["status"] not in ("pending", "completed"):
+    if "status" in payload and payload["status"] not in ("pending", "in_progress", "completed"):
         raise HTTPException(status_code=400, detail="Status không hợp lệ")
     if "recurrence" in payload and payload["recurrence"] not in ("none", "daily", "weekly", "monthly"):
         raise HTTPException(status_code=400, detail="Recurrence không hợp lệ")
@@ -5237,6 +5337,8 @@ def update_todo(todo_id: int, item: TodoUpdate):
         params = []
         transitioned_completed = False
         for field, val in payload.items():
+            if field not in _ALLOWED_TODO_UPDATE_COLS:
+                continue
             if val is None and field in ("title", "due_date", "priority", "status", "category", "recurrence", "pomodoro_est", "pomodoro_done"):
                 continue
             updates.append(f"{field} = ?")
@@ -5338,12 +5440,16 @@ def clear_completed_todos():
         c = conn.cursor()
         c.execute("SELECT title, due_date FROM todos WHERE status = 'completed'")
         rows = c.fetchall()
-        for row in rows:
-            uid = f"{row['title']}||{row['due_date']}"
-            c.execute("INSERT OR REPLACE INTO deleted_records (table_name, record_uid) VALUES ('todos', ?)", (uid,))
-        c.execute("DELETE FROM todos WHERE status = 'completed'")
+        stmts: List[Tuple[str, Tuple[Any, ...]]] = [
+            (
+                "INSERT OR REPLACE INTO deleted_records (table_name, record_uid, deleted_at) VALUES ('todos', ?, CURRENT_TIMESTAMP)",
+                (f"{row['title']}||{row['due_date']}",),
+            )
+            for row in rows
+        ]
+        stmts.append(("DELETE FROM todos WHERE status = 'completed'", ()))
+        exec_chunked_batch(conn, stmts, chunk_size=75)
         deleted = len(rows)
-        conn.commit()
     finally:
         conn.close()
     sync_manager.broadcast({"event": "data_changed", "tab": "todos", "action": "clear", "deleted_count": deleted, "timestamp": datetime.datetime.now().isoformat()})
@@ -5690,7 +5796,9 @@ def toggle_habit_log(habit_id: int, date: Optional[str] = None):
 
         c.execute("SELECT name FROM habits WHERE id = ?", (habit_id,))
         h_row = c.fetchone()
-        h_name = h_row["name"] if h_row else str(habit_id)
+        if not h_row:
+            raise HTTPException(status_code=404, detail="Không tìm thấy thói quen")
+        h_name = h_row["name"]
         log_uid = f"{h_name}||{target_date}"
 
         c.execute("SELECT id FROM habit_logs WHERE habit_id = ? AND date = ?", (habit_id, target_date))
@@ -5736,6 +5844,9 @@ def toggle_habit_log(habit_id: int, date: Optional[str] = None):
     })
     return {"success": True, "habit_id": habit_id, "is_done": is_done, "streak": streak, "best_streak": best_streak}
 
+_ALLOWED_HABIT_UPDATE_COLS = frozenset({"name", "icon", "color", "target_days"})
+
+
 @app.put("/api/habits/{habit_id}")
 def update_habit(habit_id: int, item: HabitUpdate):
     conn = get_db_connection()
@@ -5753,7 +5864,7 @@ def update_habit(habit_id: int, item: HabitUpdate):
         updates = []
         params = []
         for f, v in item.dict(exclude_unset=True).items():
-            if v is not None:
+            if v is not None and f in _ALLOWED_HABIT_UPDATE_COLS:
                 updates.append(f"{f} = ?")
                 params.append(v)
 
@@ -6251,11 +6362,9 @@ async def assess_speaking_endpoint(
             detail="Chưa cấu hình OPENROUTER_API_KEY hoặc GEMINI_API_KEY trong biến môi trường Render hoặc Cài đặt."
         )
 
-    audio_bytes = await file.read()
+    audio_bytes = await _read_upload_bounded(file, 25 * 1024 * 1024, "File ghi âm vượt quá giới hạn 25MB.")
     if not audio_bytes:
         raise HTTPException(status_code=400, detail="File ghi âm bị rỗng.")
-    if len(audio_bytes) > 25 * 1024 * 1024:
-        raise HTTPException(status_code=413, detail="File ghi âm vượt quá giới hạn 25MB.")
 
     orig_name = (file.filename or "recording.webm").strip()
     _, ext = os.path.splitext(orig_name)
@@ -6325,11 +6434,9 @@ async def upload_english_drive_endpoint(
     if not gdrive_webhook:
         raise HTTPException(status_code=400, detail="Chưa cấu hình GDRIVE_WEBHOOK_URL trong Render Environment.")
 
-    audio_bytes = await file.read()
+    audio_bytes = await _read_upload_bounded(file, 25 * 1024 * 1024, "File ghi âm vượt quá giới hạn 25MB.")
     if not audio_bytes:
         raise HTTPException(status_code=400, detail="File ghi âm bị rỗng.")
-    if len(audio_bytes) > 25 * 1024 * 1024:
-        raise HTTPException(status_code=413, detail="File ghi âm vượt quá giới hạn 25MB.")
 
     return await asyncio.to_thread(
         upload_audio_to_gdrive,
@@ -7887,11 +7994,11 @@ def import_sync_data(payload: dict):
         changes_count += import_v3_sync_tables(conn, payload)
         changes_count += _import_ai_intelligence_sync_tables(conn, payload, utc_now)
 
-        migrate_categories_to_english(conn)
-        ensure_opening_balance(conn)
-        ensure_initial_subscriptions(conn)
-        conn.commit()
         if changes_count > 0:
+            migrate_categories_to_english(conn)
+            ensure_opening_balance(conn)
+            ensure_initial_subscriptions(conn)
+            conn.commit()
             if is_cloud_instance():
                 try:
                     from app.cloud_persistence import schedule_gist_backup

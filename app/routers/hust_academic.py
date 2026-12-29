@@ -502,6 +502,9 @@ def update_hust_course(course_id: int, payload: HustCourseUpdate):
         raise HTTPException(status_code=400, detail="qt_weight must be between 0 and 100")
     if payload.ck_weight is not None and (not math.isfinite(payload.ck_weight) or payload.ck_weight < 0 or payload.ck_weight > 100):
         raise HTTPException(status_code=400, detail="ck_weight must be between 0 and 100")
+    if payload.qt_weight is not None and payload.ck_weight is not None:
+        if abs(float(payload.qt_weight) + float(payload.ck_weight) - 100.0) > 1e-6:
+            raise HTTPException(status_code=400, detail="qt_weight + ck_weight must equal 100")
 
     conn = get_db_connection()
     try:
@@ -1113,26 +1116,43 @@ def import_hust_sis_csv(payload: Dict[str, Any] = Body(...)):
     delimiter = "\t" if "\t" in raw_csv.splitlines()[0] else ","
     reader = csv.DictReader(io.StringIO(raw_csv), delimiter=delimiter)
 
+    def _parse_sis_score(raw_s: str) -> Optional[float]:
+        s_clean = (raw_s or "").strip().replace(",", ".")
+        if not s_clean:
+            return None
+        try:
+            v = float(s_clean)
+            if math.isfinite(v) and 0.0 <= v <= 10.0:
+                return round(v, 2)
+        except Exception:
+            pass
+        return None
+
     updated = 0
     inserted = 0
     exams_added = 0
+    row_count = 0
     conn = get_db_connection()
     try:
         ensure_hust_seeded(conn)
         cur = conn.cursor()
         for row in reader:
+            row_count += 1
+            if row_count > 500:
+                break
             norm = {(k or "").strip().lower(): (v or "").strip() for k, v in row.items() if k}
             code = (norm.get("code") or norm.get("course_code") or norm.get("mã hp") or norm.get("ma hp") or "").upper()
             if not code:
                 continue
             name = norm.get("name") or norm.get("course_name") or norm.get("tên hp") or norm.get("ten hp") or code
             semester = norm.get("semester") or norm.get("học kỳ") or norm.get("hoc ky") or ""
-            letter = (norm.get("letter_grade") or norm.get("grade") or norm.get("điểm chữ") or norm.get("diem chu") or "").upper()
-            gp = HUST_GRADE_MAP.get(letter)
+            raw_letter = (norm.get("letter_grade") or norm.get("grade") or norm.get("điểm chữ") or norm.get("diem chu") or "").upper()
+            letter = raw_letter if raw_letter in HUST_GRADE_MAP else ""
+            gp = HUST_GRADE_MAP.get(letter) if letter else None
             qt_raw = norm.get("qt_score") or norm.get("qt") or norm.get("điểm qt") or ""
             ex_raw = norm.get("exam_score") or norm.get("ck") or norm.get("điểm thi") or ""
-            qt_val = float(qt_raw) if qt_raw and qt_raw.replace(".", "", 1).isdigit() else None
-            ex_val = float(ex_raw) if ex_raw and ex_raw.replace(".", "", 1).isdigit() else None
+            qt_val = _parse_sis_score(qt_raw)
+            ex_val = _parse_sis_score(ex_raw)
             class_code = norm.get("class_code") or norm.get("mã lớp") or ""
             schedule_info = norm.get("schedule_info") or norm.get("lịch học") or ""
 

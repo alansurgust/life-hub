@@ -277,10 +277,13 @@
     }
   }
 
+  let _routesLoadSeq = 0;
+
   window.loadRoutesDay = async function (dateStr) {
     const input = document.getElementById('routesDateInput');
     const targetDate = (dateStr || (input && input.value) || currentRouteDate || getTodayIsoVN()).slice(0, 10);
     currentRouteDate = targetDate;
+    const reqSeq = ++_routesLoadSeq;
     if (input) input.value = targetDate;
 
     const stopsList = document.getElementById('routesStopsList');
@@ -292,6 +295,7 @@
       const res = await fetch(`/api/location/day?date=${encodeURIComponent(targetDate)}`);
       if (!res.ok) throw new Error(`HTTP ${res.status}`);
       const data = await res.json();
+      if (reqSeq !== _routesLoadSeq) return;
 
       const kmEl = document.getElementById('routesKpiDayKm');
       const metaEl = document.getElementById('routesKpiDayMeta');

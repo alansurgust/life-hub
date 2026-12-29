@@ -1062,12 +1062,18 @@ async def check_and_send_weekly_digest() -> int:
     if now_vn.weekday() != 6 or not (20 * 60 <= now_vn.hour * 60 + now_vn.minute < 21 * 60):
         return 0
     today_iso = now_vn.date().isoformat()
+    iso_y, iso_w, _ = now_vn.date().isocalendar()
+    week_key = f"{iso_y}-W{iso_w:02d}"
 
     def _check_and_build_weekly():
         conn = get_db_connection()
         try:
             row = conn.execute("SELECT value FROM settings WHERE key = 'tg_last_weekly_digest'").fetchone()
             if row and str(row["value"] or "").strip() == today_iso:
+                return ""
+            # Skip duplicate weekly digest if Sunday Periodic AI Review already sent for this ISO week
+            row_pr = conn.execute("SELECT value FROM settings WHERE key = 'tg_last_periodic_review_weekly'").fetchone()
+            if row_pr and str(row_pr["value"] or "").strip() == week_key:
                 return ""
         finally:
             conn.close()
@@ -1733,18 +1739,7 @@ async def check_and_send_system_alerts(cooldown_sec: float = 21600.0) -> int:
                 pass
 
             if not alerts:
-                # Safe local checks (48h webhook staleness + AI error spike + balance drift)
-                try:
-                    h_row = conn.execute("SELECT MAX(updated_at) AS last_h FROM health_metrics").fetchone()
-                    if h_row and h_row["last_h"]:
-                        dt_h = datetime.datetime.fromisoformat(str(h_row["last_h"]).replace("Z", "+00:00"))
-                        if dt_h.tzinfo is None:
-                            dt_h = dt_h.replace(tzinfo=datetime.timezone.utc)
-                        age_h = (datetime.datetime.now(datetime.timezone.utc) - dt_h).total_seconds()
-                        if age_h > 48 * 3600:
-                            alerts.append(f"Health sync đã dừng >{int(age_h // 3600)}h (cập nhật cuối: {str(h_row['last_h'])[:16]}).")
-                except Exception:
-                    pass
+                # Safe local checks (AI error spike; health staleness is handled once/24h by check_and_send_sync_staleness_alert)
                 try:
                     err_row = conn.execute(
                         "SELECT COUNT(*) FROM ai_usage_logs WHERE success = 0 AND created_at >= datetime('now', '-24 hours')"

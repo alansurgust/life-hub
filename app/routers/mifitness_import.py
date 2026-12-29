@@ -883,6 +883,16 @@ def import_mifitness_zip(
                             (strava_id, date, start_time, sport_type, name, duration_sec, distance_m,
                              calories, avg_hr, max_hr, source, raw_json, updated_at)
                             VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'mi_fitness', ?, CURRENT_TIMESTAMP)
+                            ON CONFLICT(strava_id) DO UPDATE SET
+                                sport_type = excluded.sport_type,
+                                name = excluded.name,
+                                duration_sec = excluded.duration_sec,
+                                distance_m = excluded.distance_m,
+                                calories = excluded.calories,
+                                avg_hr = excluded.avg_hr,
+                                max_hr = excluded.max_hr,
+                                raw_json = excluded.raw_json,
+                                updated_at = CURRENT_TIMESTAMP
                             """,
                             (
                                 sid,
@@ -898,6 +908,7 @@ def import_mifitness_zip(
                                 w["raw_json"],
                             ),
                         ))
+                        by_strava_id[sid] = w
                         workouts_inserted += 1
 
             _run_batch(workout_stmts)

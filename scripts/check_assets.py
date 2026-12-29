@@ -3,10 +3,12 @@
 from __future__ import annotations
 
 import ast
+import json
 import pathlib
 import re
 import subprocess
 import sys
+from collections import Counter
 
 ROOT = pathlib.Path(__file__).resolve().parent.parent
 
@@ -99,6 +101,39 @@ def check_node_syntax(js_files: list[pathlib.Path], sw_path: pathlib.Path) -> li
     return errs
 
 
+def check_manifest_assets(static_root: pathlib.Path) -> list[str]:
+    errs: list[str] = []
+    manifest_path = static_root / "manifest.json"
+    if not manifest_path.exists():
+        return ["static/manifest.json missing"]
+    try:
+        data = json.loads(manifest_path.read_text(encoding="utf-8"))
+    except Exception as exc:
+        return [f"static/manifest.json invalid JSON: {exc}"]
+    for icon in data.get("icons") or []:
+        raw_src = str(icon.get("src") or "").split("?", 1)[0].lstrip("/")
+        if raw_src and not (ROOT / raw_src).exists():
+            errs.append(f"static/manifest.json icon missing on disk: {raw_src}")
+    return errs
+
+
+def check_static_files_exist(sw_js: str) -> list[str]:
+    errs: list[str] = []
+    for m in re.finditer(r"['\"](/static/[^'\"?]+)(?:\?[^'\"]*)?['\"]", sw_js):
+        rel = m.group(1).lstrip("/")
+        if not (ROOT / rel).exists():
+            errs.append(f"static/sw.js references missing file on disk: {rel}")
+    return errs
+
+
+def check_unique_dom_ids(index_html: str) -> list[str]:
+    ids = re.findall(r'\bid="([^"]+)"', index_html)
+    dups = sorted(k for k, v in Counter(ids).items() if v > 1)
+    if dups:
+        return [f"static/index.html has duplicate DOM id(s): {dups}"]
+    return []
+
+
 def main() -> int:
     version = (ROOT / "VERSION").read_text(encoding="utf-8").strip()
     index_html = (ROOT / "static" / "index.html").read_text(encoding="utf-8")
@@ -114,6 +149,9 @@ def main() -> int:
     errors.extend(check_sub_11px(ROOT / "static"))
     errors.extend(check_no_sync_db_in_async(ROOT / "app"))
     errors.extend(check_node_syntax(js_files, sw_path))
+    errors.extend(check_manifest_assets(ROOT / "static"))
+    errors.extend(check_static_files_exist(sw_js))
+    errors.extend(check_unique_dom_ids(index_html))
 
     if errors:
         print(f"check_assets FAILED ({len(errors)} error(s)):")

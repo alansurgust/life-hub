@@ -57,11 +57,14 @@ def _conn_factory(db_path: str):
 
 class TestP0Regressions(unittest.TestCase):
     def setUp(self):
-        self._tmp = tempfile.TemporaryDirectory()
+        self._tmp = tempfile.TemporaryDirectory(ignore_cleanup_errors=True)
         self._db_path = _make_isolated_db(self._tmp.name)
         self._conn_fn = _conn_factory(self._db_path)
 
     def tearDown(self):
+        import gc
+
+        gc.collect()
         self._tmp.cleanup()
 
     def test_p0_11_turso_atomic_and_chunked_batch(self):

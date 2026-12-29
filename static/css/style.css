@@ -4,6 +4,7 @@
    ========================================================================== */
 
 :root {
+  color-scheme: light;
   /* Reference Video Palette (Light Mode — Warm Stone #ECEAE4 + Pure #FFFFFF Cards + Forest #526F5D) */
   --soft-bg: #ECEAE4;                  /* Warm Porcelain Stone Canvas */
   --soft-panel-bg: transparent;        /* Open Canvas — No Right Wrapper Box */
@@ -118,6 +119,7 @@
 
 html.warm-dark,
 html.dark {
+  color-scheme: dark;
   /* Dark Mode — Organic Obsidian Charcoal + Elevated Cards + Muted Forest Sage */
   --soft-bg: #0F1110;
   --soft-panel-bg: transparent;
@@ -303,6 +305,7 @@ html.dark .bg-\[\#F7F6F2\] {
 /* System Dark-Mode Fallback (prevents bright flash before JS theme init unless light is forced) */
 @media (prefers-color-scheme: dark) {
   html:not(.light):not([data-theme="light"]):not(.warm-dark):not(.dark) {
+    color-scheme: dark;
     --soft-bg: #0F1110;
     --soft-sidebar: #0F1110;
     --soft-surface: #181B19;
@@ -884,7 +887,6 @@ html, body {
   overflow: hidden !important;
   touch-action: pan-y;
   overscroll-behavior: none;
-  -webkit-overflow-scrolling: touch;
 }
 
 #mainScrollArea {
@@ -896,7 +898,6 @@ html, body {
   touch-action: pan-y;
   overscroll-behavior-y: contain;
   overscroll-behavior-x: none;
-  -webkit-overflow-scrolling: touch;
 }
 
 .app-top-header {
@@ -928,13 +929,7 @@ html, body {
     padding-top: max(env(safe-area-inset-top, 0px), 8px) !important;
     padding-bottom: 6px !important;
   }
-  .app-top-header #headerDashboardControls,
-  .app-top-header #headerTodosControls,
-  .app-top-header #headerHabitsControls,
-  .app-top-header #headerJournalControls,
-  .app-top-header #headerNotesControls,
-  .app-top-header #mobilePomoHeaderBtn,
-  .app-top-header #reloadBtn {
+  .app-top-header #headerTodosControls {
     display: none !important;
   }
   #mainScrollArea {
@@ -989,7 +984,6 @@ html, body {
 }
 
 .mobile-flat-nav__scroll {
-  -webkit-overflow-scrolling: touch;
   scrollbar-width: none;
   -webkit-mask-image: linear-gradient(to right, transparent 0, #000 16px, #000 calc(100% - 16px), transparent 100%);
   mask-image: linear-gradient(to right, transparent 0, #000 16px, #000 calc(100% - 16px), transparent 100%);
@@ -1033,6 +1027,7 @@ html.dark .mobile-flat-nav__item[aria-selected="true"] {
 @media (min-width: 768px) {
   #mainScrollArea {
     padding-bottom: 0 !important;
+    scrollbar-gutter: stable;
   }
   #mobileBottomNav,
   .mobile-flat-nav,
@@ -1056,7 +1051,6 @@ html.dark .mobile-flat-nav__item[aria-selected="true"] {
   max-height: 88dvh;
   overflow-y: auto;
   overscroll-behavior: contain;
-  -webkit-overflow-scrolling: touch;
 }
 
 /* Kanban Column Responsive Height */
@@ -1156,7 +1150,6 @@ html.dark .mobile-flat-nav__item[aria-selected="true"] {
     display: flex !important;
     flex-direction: column !important;
   }
-  body.calendar-locked-view #calendarSplitLayout,
   body.calendar-locked-view #xcalShell {
     flex: 1 1 0% !important;
     min-height: 0 !important;
@@ -1268,7 +1261,7 @@ html.dark .bui-chip-emerald { background-color: var(--cat-mint-bg); color: var(-
 .bui-cal-popover {
   position: fixed;
   z-index: var(--z-popover);
-  width: 302px;
+  width: min(302px, calc(100vw - 24px));
   max-width: calc(100vw - 24px);
   border-radius: var(--r-card);
   border: 0.5px solid var(--soft-border-strong);
@@ -2499,7 +2492,8 @@ html.dark .ai-static-eye-pupil {
     border-width: 0;
     box-shadow: var(--soft-shadow-md);
     transform: translateX(16px);
-    transition: width 280ms cubic-bezier(0.32, 0.72, 0, 1), margin 280ms cubic-bezier(0.32, 0.72, 0, 1), opacity 200ms ease, transform 280ms cubic-bezier(0.32, 0.72, 0, 1);
+    will-change: transform, opacity;
+    transition: width 240ms cubic-bezier(0.32, 0.72, 0, 1), margin 240ms cubic-bezier(0.32, 0.72, 0, 1), opacity 180ms ease, transform 240ms cubic-bezier(0.32, 0.72, 0, 1);
     flex-shrink: 0;
   }
   .ai-chat-drawer.is-open {
@@ -3857,9 +3851,9 @@ html.dark .bencho-sb-stub {
   border-radius: 9px;
   background-color: var(--soft-surface);
   box-shadow: 0 1px 3px rgba(17, 19, 18, 0.08), 0 0 0 0.5px var(--soft-border);
-  transition: transform 0.28s cubic-bezier(0.32, 0.72, 0, 1), width 0.28s cubic-bezier(0.32, 0.72, 0, 1), height 0.28s cubic-bezier(0.32, 0.72, 0, 1), opacity 0.16s ease;
+  transition: transform 0.24s cubic-bezier(0.32, 0.72, 0, 1), width 0.24s cubic-bezier(0.32, 0.72, 0, 1), opacity 0.16s ease;
   pointer-events: none;
-  will-change: transform, width;
+  will-change: transform;
 }
 
 html.warm-dark .apple-seg-indicator,
@@ -4092,8 +4086,17 @@ button.apple-inset-row:hover {
   #toastContainer,
   #swUpdateBanner,
   .xcal-bottom-dock,
+  .xcal-fab,
+  .sc-cmd-overlay,
+  .apple-modal-backdrop,
+  #pinLockOverlay,
   button.no-print {
     display: none !important;
+  }
+
+  * {
+    print-color-adjust: exact;
+    -webkit-print-color-adjust: exact;
   }
 
   .apple-inset-group,

@@ -1,5 +1,6 @@
 import logging
 import re
+import threading
 import time
 from typing import Any, Dict, List, Optional, Tuple
 
@@ -9,8 +10,22 @@ from app.core.bounded_state import bounded_set
 
 logger = logging.getLogger("life_hub.hanoi_bus")
 
+_BUS_CACHE_LOCK = threading.Lock()
 _BUS_STOPS_CACHE: Dict[str, Tuple[float, List[str]]] = {}
 _BUS_CACHE_TTL_SEC = 86400.0  # 24h
+_BUS_HTTP_CLIENT: Optional[httpx.Client] = None
+
+
+def _get_bus_http_client() -> httpx.Client:
+    global _BUS_HTTP_CLIENT
+    with _BUS_CACHE_LOCK:
+        if _BUS_HTTP_CLIENT is None or _BUS_HTTP_CLIENT.is_closed:
+            _BUS_HTTP_CLIENT = httpx.Client(
+                timeout=httpx.Timeout(8.0, connect=4.0),
+                limits=httpx.Limits(max_connections=8, max_keepalive_connections=4),
+                headers={"User-Agent": "LifeHubOS/3.7 (hanoi bus lookup)"},
+            )
+        return _BUS_HTTP_CLIENT
 
 HANOI_BUS_DIRECTORY: Dict[str, Dict[str, Any]] = {
     "E01": {
@@ -513,7 +528,8 @@ def fetch_bus_route_stops_overpass(bus_line: str) -> List[str]:
     if not line:
         return []
     now_m = time.monotonic()
-    cached = _BUS_STOPS_CACHE.get(line)
+    with _BUS_CACHE_LOCK:
+        cached = _BUS_STOPS_CACHE.get(line)
     if cached:
         # Negative-cache empty results for only 5 min (300s) instead of 24h
         ttl = _BUS_CACHE_TTL_SEC if cached[1] else 300.0
@@ -529,8 +545,8 @@ def fetch_bus_route_stops_overpass(bus_line: str) -> List[str]:
         f'out body;'
     )
     try:
-        with httpx.Client(timeout=8.0) as client:
-            r = client.post("https://overpass-api.de/api/interpreter", data={"data": q})
+        client = _get_bus_http_client()
+        r = client.post("https://overpass-api.de/api/interpreter", data={"data": q}, timeout=8.0)
         if r.status_code == 200:
             els = r.json().get("elements") or []
             seen = set()
@@ -544,15 +560,16 @@ def fetch_bus_route_stops_overpass(bus_line: str) -> List[str]:
                             break
     except Exception as e:
         logger.debug(f"[HanoiBus] Overpass lookup skipped for {line}: {e}")
-    bounded_set(
-        _BUS_STOPS_CACHE,
-        line,
-        (now_m, stops),
-        max_items=64,
-        ttl_sec=_BUS_CACHE_TTL_SEC,
-        ts_getter=lambda v: v[0] if isinstance(v, tuple) and v else None,
-        now=now_m,
-    )
+    with _BUS_CACHE_LOCK:
+        bounded_set(
+            _BUS_STOPS_CACHE,
+            line,
+            (now_m, stops),
+            max_items=64,
+            ttl_sec=_BUS_CACHE_TTL_SEC,
+            ts_getter=lambda v: v[0] if isinstance(v, tuple) and v else None,
+            now=now_m,
+        )
     return list(stops)
 
 

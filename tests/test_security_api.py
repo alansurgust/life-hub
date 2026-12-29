@@ -223,6 +223,64 @@ class TestSecurityAndApi(unittest.TestCase):
         finally:
             conn.close()
 
+    def test_security_boundaries_413_expired_cookie_referer_csrf_and_concurrent_wal(self):
+        import hashlib
+        import hmac
+        from concurrent.futures import ThreadPoolExecutor
+
+        client = TestClient(main_mod.app)
+        secret = "unit-test-secret"
+        main_mod._PIN_FAIL_LOG.clear()
+
+        with (
+            patch.object(main_mod, "get_db_connection", side_effect=self._conn_fn),
+            patch.dict(os.environ, {"APP_PIN": "2468", "APP_SESSION_SECRET": secret}, clear=False),
+        ):
+            # 1. Expired PIN session cookie must be rejected with 401
+            expired_exp = str(int(time.time()) - 120)
+            sig = hmac.new(secret.encode("utf-8"), f"pin:{expired_exp}".encode("utf-8"), hashlib.sha256).hexdigest()
+            r_exp = client.get("/api/settings", cookies={main_mod.PIN_COOKIE_NAME: f"{expired_exp}.{sig}"})
+            self.assertEqual(r_exp.status_code, 401, r_exp.text)
+
+            # 2. Cross-origin Referer on cookie-authenticated POST must be blocked with 403
+            r_login = client.post("/api/auth/login", json={"pin": "2468"})
+            self.assertEqual(r_login.status_code, 200)
+            valid_cookie = r_login.cookies.get(main_mod.PIN_COOKIE_NAME)
+            r_csrf = client.post(
+                "/api/todos",
+                json={"title": "CSRF test"},
+                cookies={main_mod.PIN_COOKIE_NAME: valid_cookie},
+                headers={"Referer": "https://evil.example/phish"},
+            )
+            self.assertEqual(r_csrf.status_code, 403, r_csrf.text)
+
+            # 3. Oversized statement upload (> _MAX_STATEMENT_BYTES) returns 413
+            with patch.object(main_mod, "_MAX_STATEMENT_BYTES", 64):
+                r_big = client.post(
+                    "/api/upload/statement",
+                    files={"file": ("big.txt", b"A" * 128, "text/plain")},
+                    cookies={main_mod.PIN_COOKIE_NAME: valid_cookie},
+                )
+                self.assertEqual(r_big.status_code, 413, r_big.text)
+
+        # 4. Concurrent SQLite WAL writes via ThreadPoolExecutor succeed cleanly
+        def _write_todo(idx: int) -> bool:
+            c = self._conn_fn()
+            try:
+                c.execute("PRAGMA busy_timeout = 5000")
+                c.execute(
+                    "INSERT INTO todos (title, due_date, status, priority) VALUES (?, '2026-12-27', 'pending', 'normal')",
+                    (f"Concurrent {idx}",),
+                )
+                c.commit()
+                return True
+            finally:
+                c.close()
+
+        with ThreadPoolExecutor(max_workers=6) as pool:
+            results = list(pool.map(_write_todo, range(6)))
+        self.assertEqual(results, [True] * 6)
+
 
 if __name__ == "__main__":
     unittest.main()

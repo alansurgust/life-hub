@@ -669,42 +669,50 @@ async def register_telegram_webhook() -> Dict[str, Any]:
         return {"ok": False, "error": str(e)}
 
 
+def _wrap_untrusted(text: Any) -> str:
+    """Safely wrap external/untrusted text so embedded tags cannot break out of <untrusted_data>."""
+    safe = str(text or "").replace("</untrusted_data>", "&lt;/untrusted_data&gt;")
+    return f"<untrusted_data>\n{safe}\n</untrusted_data>"
+
+
 def _build_today_summary() -> str:
     today = _get_vn_today()
     today_str = today.isoformat()
     month_str = today.strftime("%Y-%m")
     conn = get_db_connection()
-    c = conn.cursor()
+    try:
+        c = conn.cursor()
 
-    c.execute(
-        "SELECT COALESCE(SUM(amount), 0) FROM transactions WHERE month = ? AND type = 'income' AND category != 'Refund / Excluded'",
-        (month_str,),
-    )
-    inc = float(c.fetchone()[0] or 0)
-    c.execute(
-        "SELECT COALESCE(SUM(amount), 0) FROM transactions WHERE month = ? AND type = 'income' AND category = 'Refund / Excluded'",
-        (month_str,),
-    )
-    ref = float(c.fetchone()[0] or 0)
-    c.execute(
-        "SELECT COALESCE(SUM(amount), 0) FROM transactions WHERE month = ? AND type = 'expense'",
-        (month_str,),
-    )
-    raw_exp = float(c.fetchone()[0] or 0)
-    exp = max(0.0, raw_exp - ref)
-    net = inc + ref - raw_exp
+        c.execute(
+            "SELECT COALESCE(SUM(amount), 0) FROM transactions WHERE month = ? AND type = 'income' AND category != 'Refund / Excluded'",
+            (month_str,),
+        )
+        inc = float(c.fetchone()[0] or 0)
+        c.execute(
+            "SELECT COALESCE(SUM(amount), 0) FROM transactions WHERE month = ? AND type = 'income' AND category = 'Refund / Excluded'",
+            (month_str,),
+        )
+        ref = float(c.fetchone()[0] or 0)
+        c.execute(
+            "SELECT COALESCE(SUM(amount), 0) FROM transactions WHERE month = ? AND type = 'expense'",
+            (month_str,),
+        )
+        raw_exp = float(c.fetchone()[0] or 0)
+        exp = max(0.0, raw_exp - ref)
+        net = inc + ref - raw_exp
 
-    c.execute("SELECT COUNT(*) FROM todos WHERE status != 'completed'")
-    pending_todos = int(c.fetchone()[0] or 0)
+        c.execute("SELECT COUNT(*) FROM todos WHERE status != 'completed'")
+        pending_todos = int(c.fetchone()[0] or 0)
 
-    c.execute("SELECT COUNT(*) FROM habits")
-    total_habits = int(c.fetchone()[0] or 0)
-    c.execute("SELECT COUNT(DISTINCT habit_id) FROM habit_logs WHERE date = ? AND status = 1", (today_str,))
-    done_habits = int(c.fetchone()[0] or 0)
+        c.execute("SELECT COUNT(*) FROM habits")
+        total_habits = int(c.fetchone()[0] or 0)
+        c.execute("SELECT COUNT(DISTINCT habit_id) FROM habit_logs WHERE date = ? AND status = 1", (today_str,))
+        done_habits = int(c.fetchone()[0] or 0)
 
-    c.execute("SELECT COUNT(*) FROM english_sessions WHERE date = ?", (today_str,))
-    sp_today = int(c.fetchone()[0] or 0)
-    conn.close()
+        c.execute("SELECT COUNT(*) FROM english_sessions WHERE date = ?", (today_str,))
+        sp_today = int(c.fetchone()[0] or 0)
+    finally:
+        conn.close()
 
     return (
         f"Life Hub OS - {today.strftime('%d/%m/%Y')}\n\n"
@@ -721,19 +729,21 @@ def _build_today_summary() -> str:
 
 def _build_tasks_list() -> str:
     conn = get_db_connection()
-    c = conn.cursor()
-    c.execute(
-        """
-        SELECT id, title, due_date, priority
-        FROM todos
-        WHERE status != 'completed'
-        ORDER BY CASE priority WHEN 'urgent' THEN 1 WHEN 'high' THEN 2 WHEN 'normal' THEN 3 ELSE 4 END,
-                 due_date ASC, id ASC
-        LIMIT 10
-        """
-    )
-    rows = c.fetchall()
-    conn.close()
+    try:
+        c = conn.cursor()
+        c.execute(
+            """
+            SELECT id, title, due_date, priority
+            FROM todos
+            WHERE status != 'completed'
+            ORDER BY CASE priority WHEN 'urgent' THEN 1 WHEN 'high' THEN 2 WHEN 'normal' THEN 3 ELSE 4 END,
+                     due_date ASC, id ASC
+            LIMIT 10
+            """
+        )
+        rows = c.fetchall()
+    finally:
+        conn.close()
     if not rows:
         return "All clear! No pending tasks right now."
     lines = ["Pending Tasks:"]
@@ -746,18 +756,20 @@ def _build_tasks_list() -> str:
 def _build_habits_list() -> str:
     today_str = _get_vn_today().isoformat()
     conn = get_db_connection()
-    c = conn.cursor()
-    c.execute(
-        """
-        SELECT h.id, h.name, h.streak,
-               (SELECT COUNT(*) FROM habit_logs hl WHERE hl.habit_id = h.id AND hl.date = ? AND hl.status = 1) AS done
-        FROM habits h
-        ORDER BY h.id ASC
-        """,
-        (today_str,),
-    )
-    rows = c.fetchall()
-    conn.close()
+    try:
+        c = conn.cursor()
+        c.execute(
+            """
+            SELECT h.id, h.name, h.streak,
+                   (SELECT COUNT(*) FROM habit_logs hl WHERE hl.habit_id = h.id AND hl.date = ? AND hl.status = 1) AS done
+            FROM habits h
+            ORDER BY h.id ASC
+            """,
+            (today_str,),
+        )
+        rows = c.fetchall()
+    finally:
+        conn.close()
     if not rows:
         return "No habits configured yet."
     lines = [f"Habits ({today_str}):"]
@@ -813,36 +825,38 @@ def _build_finance_summary() -> str:
     today = _get_vn_today()
     month_str = today.strftime("%Y-%m")
     conn = get_db_connection()
-    c = conn.cursor()
-    c.execute(
-        "SELECT COALESCE(SUM(amount), 0) FROM transactions WHERE month = ? AND type = 'income' AND category != 'Refund / Excluded'",
-        (month_str,),
-    )
-    inc = float(c.fetchone()[0] or 0)
-    c.execute(
-        "SELECT COALESCE(SUM(amount), 0) FROM transactions WHERE month = ? AND type = 'income' AND category = 'Refund / Excluded'",
-        (month_str,),
-    )
-    ref = float(c.fetchone()[0] or 0)
-    c.execute(
-        "SELECT COALESCE(SUM(amount), 0) FROM transactions WHERE month = ? AND type = 'expense'",
-        (month_str,),
-    )
-    raw_exp = float(c.fetchone()[0] or 0)
-    exp = max(0.0, raw_exp - ref)
-    net = inc + ref - raw_exp
+    try:
+        c = conn.cursor()
+        c.execute(
+            "SELECT COALESCE(SUM(amount), 0) FROM transactions WHERE month = ? AND type = 'income' AND category != 'Refund / Excluded'",
+            (month_str,),
+        )
+        inc = float(c.fetchone()[0] or 0)
+        c.execute(
+            "SELECT COALESCE(SUM(amount), 0) FROM transactions WHERE month = ? AND type = 'income' AND category = 'Refund / Excluded'",
+            (month_str,),
+        )
+        ref = float(c.fetchone()[0] or 0)
+        c.execute(
+            "SELECT COALESCE(SUM(amount), 0) FROM transactions WHERE month = ? AND type = 'expense'",
+            (month_str,),
+        )
+        raw_exp = float(c.fetchone()[0] or 0)
+        exp = max(0.0, raw_exp - ref)
+        net = inc + ref - raw_exp
 
-    c.execute(
-        """
-        SELECT category, COALESCE(SUM(amount), 0) AS total
-        FROM transactions
-        WHERE month = ? AND type = 'expense'
-        GROUP BY category ORDER BY total DESC LIMIT 3
-        """,
-        (month_str,),
-    )
-    top_cats = c.fetchall()
-    conn.close()
+        c.execute(
+            """
+            SELECT category, COALESCE(SUM(amount), 0) AS total
+            FROM transactions
+            WHERE month = ? AND type = 'expense'
+            GROUP BY category ORDER BY total DESC LIMIT 3
+            """,
+            (month_str,),
+        )
+        top_cats = c.fetchall()
+    finally:
+        conn.close()
 
     lines = [
         f"Finance ({month_str}):",
@@ -890,7 +904,19 @@ def _fmt_minutes_hhmm(mins: int) -> str:
 
 
 _WEATHER_LOCK = threading.Lock()
-_WEATHER_CACHE: Dict[str, Any] = {"ts": 0.0, "data": {}}
+_WEATHER_CACHE: Dict[str, Any] = {"ts": 0.0, "fail_until": 0.0, "data": {}}
+_WEATHER_SYNC_CLIENT: Optional[httpx.Client] = None
+
+
+def _get_weather_http_client() -> httpx.Client:
+    global _WEATHER_SYNC_CLIENT
+    with _WEATHER_LOCK:
+        if _WEATHER_SYNC_CLIENT is None or _WEATHER_SYNC_CLIENT.is_closed:
+            _WEATHER_SYNC_CLIENT = httpx.Client(
+                timeout=httpx.Timeout(4.0, connect=2.5),
+                limits=httpx.Limits(max_connections=4, max_keepalive_connections=2),
+            )
+        return _WEATHER_SYNC_CLIENT
 _WMO_WEATHER_VI: Dict[int, str] = {
     0: "Trời quang",
     1: "Ít mây",
@@ -911,25 +937,28 @@ _WMO_WEATHER_VI: Dict[int, str] = {
 }
 
 
-def _fetch_hanoi_weather_cached() -> Dict[str, Any]:
-    """Fetch current + 2-day Hanoi (HUST) weather via Open-Meteo with 30-min cache."""
+def _fetch_hanoi_weather_cached(allow_network: bool = True) -> Dict[str, Any]:
+    """Fetch current + 2-day Hanoi (HUST) weather via Open-Meteo with 30-min cache & 5-min error cooldown."""
     now_mono = time.monotonic()
     with _WEATHER_LOCK:
         if _WEATHER_CACHE["data"] and (now_mono - float(_WEATHER_CACHE["ts"])) < 1800.0:
             return dict(_WEATHER_CACHE["data"])
+        if (not allow_network) or float(_WEATHER_CACHE.get("fail_until") or 0.0) > now_mono:
+            return dict(_WEATHER_CACHE["data"]) if _WEATHER_CACHE["data"] else {}
     try:
-        with httpx.Client(timeout=4.0) as client:
-            r = client.get(
-                "https://api.open-meteo.com/v1/forecast",
-                params={
-                    "latitude": 21.0045,
-                    "longitude": 105.8431,
-                    "current": "temperature_2m,relative_humidity_2m,apparent_temperature,precipitation,weather_code,wind_speed_10m",
-                    "daily": "temperature_2m_max,temperature_2m_min,precipitation_probability_max",
-                    "timezone": "Asia/Bangkok",
-                    "forecast_days": 2,
-                },
-            )
+        client = _get_weather_http_client()
+        r = client.get(
+            "https://api.open-meteo.com/v1/forecast",
+            params={
+                "latitude": 21.0045,
+                "longitude": 105.8431,
+                "current": "temperature_2m,relative_humidity_2m,apparent_temperature,precipitation,weather_code,wind_speed_10m",
+                "daily": "temperature_2m_max,temperature_2m_min,precipitation_probability_max",
+                "timezone": "Asia/Bangkok",
+                "forecast_days": 2,
+            },
+            timeout=4.0,
+        )
         if r.status_code == 200:
             js = r.json()
             cur = js.get("current") or {}
@@ -956,11 +985,13 @@ def _fetch_hanoi_weather_cached() -> Dict[str, Any]:
             }
             with _WEATHER_LOCK:
                 _WEATHER_CACHE["ts"] = now_mono
+                _WEATHER_CACHE["fail_until"] = 0.0
                 _WEATHER_CACHE["data"] = data
             return dict(data)
     except Exception:
         pass
     with _WEATHER_LOCK:
+        _WEATHER_CACHE["fail_until"] = now_mono + 300.0
         return dict(_WEATHER_CACHE["data"]) if _WEATHER_CACHE["data"] else {}
 
 
@@ -1136,6 +1167,14 @@ def _is_broad_intent(user_text: str) -> bool:
 
 
 def _load_ai_context(user_text: str = "", history_text: str = "") -> Dict[str, Any]:
+    conn = get_db_connection()
+    try:
+        return _load_ai_context_with_conn(conn, user_text=user_text, history_text=history_text)
+    finally:
+        conn.close()
+
+
+def _load_ai_context_with_conn(conn: Any, user_text: str = "", history_text: str = "") -> Dict[str, Any]:
     today = _get_vn_today()
     today_str = today.isoformat()
     month_str = today.strftime("%Y-%m")
@@ -1162,7 +1201,6 @@ def _load_ai_context(user_text: str = "", history_text: str = "") -> Dict[str, A
         load_commute = _has_commute_intent(combined_hist)
         load_tasks = _has_tasks_intent(combined_hist)
 
-    conn = get_db_connection()
     c = conn.cursor()
 
     from app.database import cache_get, cache_set, is_turso_enabled
@@ -1887,7 +1925,10 @@ def _load_ai_context(user_text: str = "", history_text: str = "") -> Dict[str, A
         wake_hour=max(7, min(22, now_vn_dt.hour)),
         sleep_hour=23,
     )
-    weather_today = _fetch_hanoi_weather_cached()
+    need_weather = load_all or load_health or load_commute or any(
+        k in text_clean.lower() for k in ("thời tiết", "thoi tiet", "mưa", "mua", "nắng", "nang", "nhiệt độ", "nhiet do", "weather", "áo mưa", "ao mua")
+    )
+    weather_today = _fetch_hanoi_weather_cached(allow_network=need_weather)
 
     user_profile_facts: List[Dict[str, Any]] = []
     try:
@@ -1924,8 +1965,6 @@ def _load_ai_context(user_text: str = "", history_text: str = "") -> Dict[str, A
                 accounts_goals_summary = ag_res
         except Exception:
             accounts_goals_summary = {}
-
-    conn.close()
 
     return {
         "today": today_str,
@@ -2502,9 +2541,9 @@ async def _prepare_ai_turn(chat_id: str, text: str) -> Dict[str, Any]:
         f"- Today Remaining Free Slots: {ctx['today_free_slots']}",
     ]
     if ctx.get("user_profile_facts"):
-        ctx_lines.append(f"- Durable User Profile Facts: <untrusted_data>{_compact_json(ctx['user_profile_facts'])}</untrusted_data>")
+        ctx_lines.append(f"- Durable User Profile Facts: {_wrap_untrusted(_compact_json(ctx['user_profile_facts']))}")
     if ctx.get("entity_aliases"):
-        ctx_lines.append(f"- Known Entity Aliases: <untrusted_data>{_compact_json(ctx['entity_aliases'])}</untrusted_data>")
+        ctx_lines.append(f"- Known Entity Aliases: {_wrap_untrusted(_compact_json(ctx['entity_aliases']))}")
     if isinstance(ctx.get("accounts_goals_summary"), dict) and ctx["accounts_goals_summary"]:
         ctx_lines.append(f"- Accounts & Savings Goals: {_compact_json(ctx['accounts_goals_summary'])}")
     if ctx["completed_todos_today"] or ctx["todos"] or ctx["habits"]:
@@ -2545,11 +2584,11 @@ async def _prepare_ai_turn(chat_id: str, text: str) -> Dict[str, Any]:
             f"- Student Profile (HUST): {ctx['hust_profile']}",
         ])
     if ctx["notes"]:
-        ctx_lines.append(f"- Personal/Health/Family Notes: <untrusted_data>{_compact_json(ctx['notes'])}</untrusted_data>")
+        ctx_lines.append(f"- Personal/Health/Family Notes: {_wrap_untrusted(_compact_json(ctx['notes']))}")
     if cal_events_ctx != "Not connected":
-        ctx_lines.append(f"- Google Calendar (live 7d): <untrusted_data>{_compact_json(cal_events_ctx)}</untrusted_data>")
+        ctx_lines.append(f"- Google Calendar (live 7d): {_wrap_untrusted(_compact_json(cal_events_ctx))}")
     if gmail_ctx != "Not connected":
-        ctx_lines.append(f"- Gmail Recent: <untrusted_data>{_compact_json(gmail_ctx)}</untrusted_data>")
+        ctx_lines.append(f"- Gmail Recent: {_wrap_untrusted(_compact_json(gmail_ctx))}")
     if need_fin:
         ctx_lines.extend([
             f"- Today ({ctx['today']}): Income={int(ctx['today_income']):,} VND, Net Expense={int(ctx['today_expense']):,} VND | By Category: {ctx['today_expense_by_category']}",
@@ -2563,7 +2602,7 @@ async def _prepare_ai_turn(chat_id: str, text: str) -> Dict[str, Any]:
             f"- {ctx['finance_summary']}",
         ])
     ctx_lines.append(f"- Recent Conversation:\n{history_str}")
-    user_prompt = "Context:\n" + "\n".join(ctx_lines) + f"\n\n<untrusted_data>\nUser message: {text}\n</untrusted_data>"
+    user_prompt = "Context:\n" + "\n".join(ctx_lines) + "\n\n" + _wrap_untrusted(f"User message: {text}")
     return {
         "ctx": ctx,
         "history": history,
@@ -4172,13 +4211,15 @@ async def handle_telegram_update(update: Dict[str, Any]) -> bool:
                     ).fetchone()
                     if is_toggle and exists:
                         c.execute("DELETE FROM habit_logs WHERE habit_id = ? AND date = ?", (hid, today_str))
-                        c.execute("UPDATE habits SET streak = MAX(0, streak - 1), updated_at = CURRENT_TIMESTAMP WHERE id = ?", (hid,))
+                        from app.ai.daily_journal import recompute_habit_streak
+                        recompute_habit_streak(conn, hid, today_str)
                         done_flag = False
                     elif not exists:
                         c.execute("DELETE FROM deleted_records WHERE table_name = 'habit_logs' AND record_uid = ?", (f"{hid}||{today_str}",))
                         c.execute("INSERT OR IGNORE INTO habit_logs (habit_id, date, status) VALUES (?, ?, 1)", (hid, today_str))
                         if c.rowcount > 0:
-                            c.execute("UPDATE habits SET streak = streak + 1, best_streak = MAX(best_streak, streak + 1), updated_at = CURRENT_TIMESTAMP WHERE id = ?", (hid,))
+                            from app.ai.daily_journal import recompute_habit_streak
+                            recompute_habit_streak(conn, hid, today_str)
                         done_flag = True
                     conn.commit()
                     return h_n, done_flag
@@ -5162,15 +5203,30 @@ async def handle_telegram_update(update: Dict[str, Any]) -> bool:
                         _RECENT_ALBUMS.pop(k, None)
                     if mgid in _RECENT_ALBUMS:
                         return False
-                    buf = _ALBUM_BUFFERS.setdefault(mgid, {"items": [], "caption": caption_raw, "leader": True})
+                    buf = _ALBUM_BUFFERS.setdefault(
+                        mgid,
+                        {"items": [], "caption": caption_raw, "leader": True, "started_at": now_m_alb, "last_at": now_m_alb},
+                    )
                     is_leader = len(buf["items"]) == 0
                     buf["items"].append(fid)
+                    buf["last_at"] = now_m_alb
                     if caption_raw and not buf.get("caption"):
                         buf["caption"] = caption_raw
                 if not is_leader:
                     return False
                 try:
-                    await asyncio.sleep(0.9)
+                    # Debounced wait: initial 1.5s, extend 0.6s after each new photo up to 3.0s max
+                    await asyncio.sleep(1.5)
+                    while True:
+                        with _STATE_LOCK:
+                            cur_buf = _ALBUM_BUFFERS.get(mgid)
+                            if not cur_buf:
+                                break
+                            elapsed = time.monotonic() - float(cur_buf.get("started_at") or now_m_alb)
+                            quiet = time.monotonic() - float(cur_buf.get("last_at") or now_m_alb)
+                        if elapsed >= 3.0 or quiet >= 0.6:
+                            break
+                        await asyncio.sleep(min(0.6 - quiet, 3.0 - elapsed))
                 finally:
                     with _STATE_LOCK:
                         album_data = _ALBUM_BUFFERS.pop(mgid, None) or buf
@@ -5319,7 +5375,8 @@ async def handle_telegram_update(update: Dict[str, Any]) -> bool:
                 return False
             fname = str(doc_obj.get("file_name") or "tài liệu")
             q_doc = caption_raw or f"Hãy tóm tắt ngắn gọn nội dung chính của tài liệu {fname} này và trích xuất các mốc thời gian/hạn chót/lịch thi quan trọng nếu có."
-            text = f"{reply_ctx_prefix}[Nội dung file {fname}]:\n{doc_txt}\n\nYêu cầu: {q_doc}"
+            safe_doc_txt = doc_txt.replace("</untrusted_data>", "&lt;/untrusted_data&gt;")
+            text = f"{reply_ctx_prefix}[Nội dung file {fname}]:\n{safe_doc_txt}\n\nYêu cầu: {q_doc}"
             reply_ctx_prefix = ""
         else:
             voice_obj = msg.get("voice") or msg.get("audio")

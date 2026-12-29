@@ -405,8 +405,8 @@ let lifeState = {
   todoStats: null,
   habits: [],
   lastHabitData: null,
-  habitSelectedMonth: new Date().toISOString().slice(0, 7), // YYYY-MM
-  currentJournalDate: new Date().toISOString().split('T')[0],
+  habitSelectedMonth: (typeof getLocalTodayIso === 'function' ? getLocalTodayIso() : new Date().toLocaleDateString('en-CA')).slice(0, 7), // YYYY-MM
+  currentJournalDate: (typeof getLocalTodayIso === 'function' ? getLocalTodayIso() : new Date().toLocaleDateString('en-CA')),
   currentJournalMood: 'good',
   notes: [],
   notesCategory: 'all',
@@ -1776,7 +1776,7 @@ async function quickAddTodoFromDash() {
     title: title,
     priority: 'normal',
     category: 'Cá nhân',
-    due_date: new Date().toISOString().split('T')[0],
+    due_date: getLocalTodayIso(),
     pomodoro_est: 1
   };
 
@@ -2390,7 +2390,7 @@ async function saveTodoModalAction() {
   const payload = {
     title,
     description: desc || '',
-    due_date: due || new Date().toISOString().split('T')[0],
+    due_date: due || getLocalTodayIso(),
     priority,
     category,
     recurrence,
@@ -2512,7 +2512,7 @@ function renderHabits(data) {
   const habits = data.habits || [];
   const daysInMonth = data.days_in_month || 30;
   const firstWeekday = data.first_weekday || 0;
-  const todayStr = data.today_str || new Date().toISOString().split('T')[0];
+  const todayStr = data.today_str || getLocalTodayIso();
 
   // Update Month Dropdown Header & Menu
   const mLabel = document.getElementById('habitMonthDropdownLabel');
@@ -4300,19 +4300,40 @@ function closeSubscriptionModal() {
   else document.getElementById('subscriptionModal')?.classList.add('hidden');
 }
 
+let _savingSubscription = false;
 async function saveSubscription(event) {
   event.preventDefault();
+  if (_savingSubscription) return;
   const id = document.getElementById('subIdInput').value.trim();
+  const name = document.getElementById('subNameInput').value.trim();
+  const amount = Number(document.getElementById('subAmountInput').value || 0);
+  const startDate = document.getElementById('subStartInput').value;
+  const endDate = document.getElementById('subEndInput').value;
+  if (!name) {
+    showToast('Please enter a subscription name', 'error');
+    return;
+  }
+  if (!Number.isFinite(amount) || amount < 0) {
+    showToast('Amount must be 0 or greater', 'error');
+    return;
+  }
+  if (startDate && endDate && endDate < startDate) {
+    showToast('End date must be on or after start date', 'error');
+    return;
+  }
   const payload = {
-    name: document.getElementById('subNameInput').value.trim(),
-    amount: Number(document.getElementById('subAmountInput').value || 0),
+    name,
+    amount,
     billing_cycle: document.getElementById('subCycleInput').value,
-    start_date: document.getElementById('subStartInput').value,
-    end_date: document.getElementById('subEndInput').value,
+    start_date: startDate,
+    end_date: endDate,
     status: document.getElementById('subStatusInput').value,
     notes: document.getElementById('subNotesInput').value.trim(),
     category: 'Bills & Utilities',
   };
+  const submitBtn = event.target?.querySelector?.('button[type="submit"]');
+  _savingSubscription = true;
+  if (submitBtn) submitBtn.disabled = true;
   try {
     const res = await fetch(id ? `/api/subscriptions/${id}` : '/api/subscriptions', {
       method: id ? 'PUT' : 'POST',
@@ -4323,8 +4344,12 @@ async function saveSubscription(event) {
     closeSubscriptionModal();
     showToast(id ? 'Subscription updated!' : 'Subscription added!', 'success');
     await loadSubscriptions();
+    if (typeof window.scheduleAutoSync === 'function') window.scheduleAutoSync();
   } catch (err) {
     showToast(err.message, 'error');
+  } finally {
+    _savingSubscription = false;
+    if (submitBtn) submitBtn.disabled = false;
   }
 }
 
@@ -4353,8 +4378,10 @@ function closeRenewSubscriptionModal() {
   else document.getElementById('subRenewModal')?.classList.add('hidden');
 }
 
+let _renewingSubscription = false;
 async function submitRenewSubscription(event) {
   event.preventDefault();
+  if (_renewingSubscription) return;
   const id = document.getElementById('subRenewIdInput')?.value;
   if (!id) return;
   const payload = {
@@ -4362,6 +4389,9 @@ async function submitRenewSubscription(event) {
     amount: Number(document.getElementById('subRenewAmountInput')?.value || 0),
     note: (document.getElementById('subRenewNoteInput')?.value || '').trim(),
   };
+  const submitBtn = event.target?.querySelector?.('button[type="submit"]');
+  _renewingSubscription = true;
+  if (submitBtn) submitBtn.disabled = true;
   try {
     const res = await fetch(`/api/subscriptions/${id}/renew`, {
       method: 'POST',
@@ -4374,17 +4404,31 @@ async function submitRenewSubscription(event) {
     const r = data.renewal || {};
     showToast(`Renewed "${r.name || 'Plan'}" until ${_formatSubDate(r.end_date)}`, 'success');
     await loadSubscriptions();
+    if (typeof window.scheduleAutoSync === 'function') window.scheduleAutoSync();
   } catch (err) {
     showToast(err.message, 'error');
+  } finally {
+    _renewingSubscription = false;
+    if (submitBtn) submitBtn.disabled = false;
   }
 }
 
 async function deleteSubscriptionRenewal(renewalId) {
+  if (typeof window.openConfirmDialog === 'function') {
+    const ok = await window.openConfirmDialog({
+      title: 'Delete Renewal Record',
+      message: 'Delete this subscription renewal record?',
+      confirmText: 'Delete',
+      danger: true,
+    });
+    if (!ok) return;
+  }
   try {
     const res = await fetch(`/api/subscriptions/renewals/${renewalId}`, { method: 'DELETE' });
     if (!res.ok) throw new Error('Failed to delete renewal record');
     showToast('Renewal record deleted', 'success');
     await loadSubscriptions();
+    if (typeof window.scheduleAutoSync === 'function') window.scheduleAutoSync();
   } catch (err) {
     showToast(err.message, 'error');
   }

@@ -63,7 +63,8 @@
     el.dataset.rollPrev = text;
 
     // Right-to-left place stability + 55ms left-to-right stagger pop-in
-    if (changedPlaces.length && typeof el.animate === 'function') {
+    const reducedMotion = typeof window.isReducedMotionPreferred === 'function' && window.isReducedMotionPreferred();
+    if (!reducedMotion && changedPlaces.length && typeof el.animate === 'function') {
       const offsetY = up ? '0.18em' : '-0.18em';
       changedPlaces.forEach(({ el: digitEl, order }) => {
         if (typeof digitEl.animate !== 'function') return;
@@ -198,11 +199,13 @@
       const colorById = Object.fromEntries(items.map((it) => [it.id, it.color]));
       const labelById = Object.fromEntries(items.map((it) => [it.id, it.label]));
       trackHtml = `<div class="ctx-grid"${waveAttr} aria-hidden="true">`;
+      const reducedMotion = typeof window.isReducedMotionPreferred === 'function' && window.isReducedMotionPreferred();
       dotOwners.forEach((ownerId, idx) => {
         if (ownerId) {
-          const delay = triggerWave ? Math.round((idx / TOTAL_DOTS) * 180) : 0;
+          const animateDot = triggerWave && !reducedMotion;
+          const delay = animateDot ? Math.round((idx / TOTAL_DOTS) * 180) : 0;
           const styleStr = `--dot-color:${colorById[ownerId]};${delay ? `animation-delay:${delay}ms;` : ''}`;
-          trackHtml += `<i class="ctx-dot${triggerWave ? ' ctx-dot-pop' : ''}" data-kind="${_esc(ownerId)}" title="${_esc(labelById[ownerId])}" style="${styleStr}"></i>`;
+          trackHtml += `<i class="ctx-dot${animateDot ? ' ctx-dot-pop' : ''}" data-kind="${_esc(ownerId)}" title="${_esc(labelById[ownerId])}" style="${styleStr}"></i>`;
         } else {
           trackHtml += `<i class="ctx-dot"></i>`;
         }

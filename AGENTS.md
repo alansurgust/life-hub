@@ -8,8 +8,10 @@ Mọi thay đổi mã nguồn, sửa lỗi hoặc thêm tính năng được qu�
    - **MINOR (`x.Y.0`):** Thêm tính năng mới, module/tab mới, biểu đồ mới, cơ chế sync mới.
    - **MAJOR (`X.0.0`):** Đại tu kiến trúc hoặc thay đổi mô hình hệ thống cốt lõi.
 2. **Kiểm tra trước khi commit (Pre-commit Gate):**
-   - Kiểm tra cú pháp JS: `Get-ChildItem "D:\life hub\static\js\*.js" | ForEach-Object { node --check $_.FullName }`
-   - Chạy toàn bộ unit tests: `$env:SKIP_INITIAL_SEED="1"; python -m unittest discover -s "D:\life hub\tests" -p "test_*.py" -v`
+   - Kiểm tra asset integrity, cú pháp JS & static invariants: `py scripts/check_assets.py`
+   - Kiểm tra cú pháp Python: `py -m compileall -q app tests`
+   - Chạy toàn bộ unit tests (cô lập DB/Turso): `$env:SKIP_INITIAL_SEED="1"; $env:TURSO_DATABASE_URL=""; $env:TURSO_AUTH_TOKEN=""; py -m unittest discover -s "D:\life hub\tests" -p "test_*.py" -v`
+   - Chạy Golden Assistant Eval: `$env:SKIP_INITIAL_SEED="1"; $env:TURSO_DATABASE_URL=""; $env:TURSO_AUTH_TOKEN=""; py -m tests.evals.golden_assistant_eval`
 3. **Commit & Tag trên Git:**
    - Cập nhật file `VERSION` (và `VERSION_INFO.md` khi phát hành phiên bản mới).
    - Thực hiện `git add`, `git commit -m "<type>: <mô tả>"` (chỉ push hoặc gắn tag `vX.Y.Z` khi người dùng yêu cầu).

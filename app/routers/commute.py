@@ -834,15 +834,21 @@ def process_location_point_for_commute(
         delay_min = 0.0
         map_eta = 0.0
         last_q = float(_cache_get(_TRAFFIC_THROTTLE_CACHE, session_id, 0.0) or 0.0)
+        tomtom_key = _get_tomtom_api_key(conn) if (dest and (tst - last_q) >= 180) else ""
+        # Release any active read transaction before external HTTP traffic/geocode calls
+        try:
+            conn.commit()
+        except Exception:
+            pass
         if dest and (tst - last_q) >= 180:
             _cache_put(_TRAFFIC_THROTTLE_CACHE, session_id, float(tst))
-            t_res = query_route_traffic(lat, lon, float(dest["lat"]), float(dest["lon"]), mode="bus", tomtom_key=_get_tomtom_api_key(conn))
+            t_res = query_route_traffic(lat, lon, float(dest["lat"]), float(dest["lon"]), mode="bus", tomtom_key=tomtom_key)
             delay_min = float(t_res.get("traffic_delay_min") or 0.0)
             map_eta = float(t_res.get("duration_min") or 0.0)
             if t_res.get("provider") == "tomtom" and t_res.get("traffic_level") in ("jam", "heavy"):
                 traffic_level = str(t_res["traffic_level"])
 
-        road_name = _reverse_road_name(lat, lon, conn=conn) if traffic_level in ("jam", "heavy") else ""
+        road_name = _reverse_road_name(lat, lon, conn=None) if traffic_level in ("jam", "heavy") else ""
         conn.execute(
             """
             INSERT INTO commute_samples (
@@ -1406,7 +1412,17 @@ def get_commute_copilot_summary(conn, now_vn: Optional[datetime.datetime] = None
     upcoming.sort(key=lambda x: (x["date"], x["start_time"]))
     next_event = upcoming[0] if upcoming else None
 
-    eta_info = compute_commute_eta(conn, now_vn=now)
+    inferred_direction: Optional[str] = None
+    if next_event:
+        ev_text = f"{next_event.get('title') or ''} {next_event.get('location') or ''}".lower()
+        if next_event.get("source") == "exam" or any(
+            k in ev_text for k in ("hust", "bách khoa", "bach khoa", "d3-", "d5-", "d6-", "d7-", "d8-", "d9-", "tc-", "c1-", "c2-")
+        ):
+            inferred_direction = "home_to_hust"
+        elif any(k in ev_text for k in ("về nhà", "home", "ở nhà")):
+            inferred_direction = "hust_to_home"
+
+    eta_info = compute_commute_eta(conn, target_direction=inferred_direction, now_vn=now)
     est_travel_min = int(eta_info.get("total_eta_min") or 35)
     buffer_min = 10
     recommended_departure = None

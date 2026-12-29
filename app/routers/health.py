@@ -299,6 +299,7 @@ async def upload_health_workout_track(
             conn.close()
 
     await asyncio.to_thread(_save_gpx_workout)
+    invalidate_health_summary_cache()
     return {
         "status": "ok",
         "strava_id": sid,
@@ -467,7 +468,7 @@ def compute_health_personal_records(conn) -> Dict[str, Any]:
         top_day = max(step_rows, key=lambda x: int(x["steps"] or 0))
         best_day_steps = {"date": top_day["date"], "steps": int(top_day["steps"] or 0)}
 
-        # Rolling 7-day calendar window
+        # Rolling 7-day calendar window via O(N) two-pointer sliding window
         parsed_steps = []
         for sr in step_rows:
             try:
@@ -476,11 +477,16 @@ def compute_health_personal_records(conn) -> Dict[str, Any]:
                 continue
         best_w_sum = 0
         best_w_end = ""
-        for i, (d_end, _) in enumerate(parsed_steps):
+        left = 0
+        running_sum = 0
+        for right, (d_end, st_val) in enumerate(parsed_steps):
+            running_sum += st_val
             w_start = d_end - datetime.timedelta(days=6)
-            w_sum = sum(st for d_cur, st in parsed_steps if w_start <= d_cur <= d_end)
-            if w_sum > best_w_sum:
-                best_w_sum = w_sum
+            while left <= right and parsed_steps[left][0] < w_start:
+                running_sum -= parsed_steps[left][1]
+                left += 1
+            if running_sum > best_w_sum:
+                best_w_sum = running_sum
                 best_w_end = d_end.isoformat()
         if best_w_sum > 0:
             best_week_steps = {"end_date": best_w_end, "steps": best_w_sum}
@@ -1948,7 +1954,7 @@ async def post_doctor_review(date: Optional[str] = Query(None)):
 
 
 @router.get("/api/health-metrics/setup")
-def get_health_setup(request: Request):
+def get_health_setup(request: Request, include_secret: bool = Query(False)):
     secret = get_or_create_health_secret()
     base = str(request.base_url).rstrip("/")
     if "localhost" in base or "127.0.0.1" in base:
@@ -1959,7 +1965,8 @@ def get_health_setup(request: Request):
     return {
         "webhook_url": webhook_url,
         "auth_header": "X-Health-Secret",
-        "secret": secret,
+        "secret": secret if include_secret else "<SET_X_HEALTH_SECRET>",
+        "secret_configured": bool(secret),
         "sample_payload": {
             "date": _get_vn_today().isoformat(),
             "steps": 8500,
@@ -2404,17 +2411,96 @@ async def import_health_metrics_bulk(
         ins = 0
         fl = 0
         st_bf = 0
+        if not day_records:
+            return ins, fl, st_bf
         conn = get_db_connection()
         try:
+            norm_dates = sorted({_normalize_date(rec.get("date")) for rec in day_records if rec.get("date")})
+            existing_map: Dict[str, Dict[str, Any]] = {}
+            if norm_dates:
+                ex_rows = conn.execute(
+                    "SELECT date, steps, sleep_minutes, bed_time, wake_time, resting_hr, avg_hr, "
+                    "active_calories, distance_km, sleep_stages, source FROM health_metrics "
+                    "WHERE date >= ? AND date <= ?",
+                    (norm_dates[0], norm_dates[-1]),
+                ).fetchall()
+                existing_map = {str(r["date"]): dict(r) for r in ex_rows}
+
+            batch_stmts: List[Tuple[str, Tuple[Any, ...]]] = []
             for rec in day_records:
-                status, st_added = merge_health_metrics_fill_missing(conn, rec)
-                if status == "inserted":
+                d_iso = _normalize_date(rec.get("date"))
+                ex = existing_map.get(d_iso)
+                incoming_stages = _parse_sleep_stages(rec)
+                has_inc_stages = bool(incoming_stages.get("segments")) or any(
+                    int(incoming_stages.get(k) or 0) > 0 for k in ("deep", "light", "rem", "awake")
+                )
+                if ex is None:
+                    stages_json = json.dumps(incoming_stages, ensure_ascii=False) if has_inc_stages else ""
+                    batch_stmts.append((
+                        """
+                        INSERT INTO health_metrics (
+                            date, steps, sleep_minutes, bed_time, wake_time,
+                            resting_hr, avg_hr, active_calories, distance_km,
+                            sleep_stages, source, updated_at
+                        ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, CURRENT_TIMESTAMP)
+                        ON CONFLICT(date) DO UPDATE SET
+                            steps = CASE WHEN health_metrics.steps <= 0 THEN excluded.steps ELSE health_metrics.steps END,
+                            sleep_minutes = CASE WHEN health_metrics.sleep_minutes <= 0 THEN excluded.sleep_minutes ELSE health_metrics.sleep_minutes END,
+                            updated_at = CURRENT_TIMESTAMP
+                        """,
+                        (
+                            d_iso,
+                            int(_parse_int(rec.get("steps")) or 0),
+                            int(_parse_int(rec.get("sleep_minutes")) or 0),
+                            _parse_hhmm(rec.get("bed_time")),
+                            _parse_hhmm(rec.get("wake_time")),
+                            int(_parse_int(rec.get("resting_hr")) or 0),
+                            int(_parse_int(rec.get("avg_hr")) or 0),
+                            round(float(_parse_float(rec.get("active_calories")) or 0.0), 2),
+                            round(float(_parse_float(rec.get("distance_km")) or 0.0), 2),
+                            stages_json,
+                            str(rec.get("source") or "mi_fitness_export"),
+                        ),
+                    ))
                     ins += 1
-                elif status == "filled":
-                    fl += 1
-                if st_added:
-                    st_bf += 1
-            conn.commit()
+                    if has_inc_stages:
+                        st_bf += 1
+                else:
+                    ex_stages = _decode_sleep_stages(ex.get("sleep_stages"))
+                    ex_has_segs = bool(ex_stages.get("segments"))
+                    updates: Dict[str, Any] = {}
+                    for k in ("steps", "sleep_minutes", "resting_hr", "avg_hr"):
+                        new_v = _parse_int(rec.get(k))
+                        if int(ex.get(k) or 0) <= 0 and new_v and new_v > 0:
+                            updates[k] = new_v
+                    for k in ("active_calories", "distance_km"):
+                        new_f = _parse_float(rec.get(k))
+                        if float(ex.get(k) or 0.0) <= 0.0 and new_f and new_f > 0.0:
+                            updates[k] = round(new_f, 2)
+                    for k in ("bed_time", "wake_time"):
+                        new_s = _parse_hhmm(rec.get(k))
+                        if not str(ex.get(k) or "").strip() and new_s:
+                            updates[k] = new_s
+                    if not ex_has_segs and has_inc_stages:
+                        merged_st = {
+                            "deep": int(incoming_stages.get("deep") or ex_stages.get("deep") or 0),
+                            "light": int(incoming_stages.get("light") or ex_stages.get("light") or 0),
+                            "rem": int(incoming_stages.get("rem") or ex_stages.get("rem") or 0),
+                            "awake": int(incoming_stages.get("awake") or ex_stages.get("awake") or 0),
+                            "segments": incoming_stages.get("segments") or [],
+                        }
+                        updates["sleep_stages"] = json.dumps(merged_st, ensure_ascii=False)
+                        st_bf += 1
+                    if updates:
+                        set_clause = ", ".join(f"{col} = ?" for col in updates)
+                        batch_stmts.append((
+                            f"UPDATE health_metrics SET {set_clause}, updated_at = CURRENT_TIMESTAMP WHERE date = ?",
+                            tuple(updates.values()) + (d_iso,),
+                        ))
+                        fl += 1
+            if batch_stmts:
+                from app.core.sync_helpers import exec_chunked_batch
+                exec_chunked_batch(conn, batch_stmts, chunk_size=50)
             return ins, fl, st_bf
         finally:
             conn.close()

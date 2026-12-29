@@ -279,6 +279,7 @@ async def transcribe_audio_bytes(
     recent_history: Optional[List[Tuple[str, str]]] = None,
     duration_sec: int = 0,
     skip_llm_refine: bool = True,
+    language: str = "vi",
 ) -> Tuple[str, str]:
     """Transcribe raw audio bytes via Groq Whisper and apply deterministic /addstt rules."""
     if not audio_bytes:
@@ -326,6 +327,8 @@ async def transcribe_audio_bytes(
                 "prompt": whisper_prompt,
                 "response_format": "json",
             }
+            if language:
+                form_data["language"] = language
             whisper_res = await client.post(
                 "https://api.groq.com/openai/v1/audio/transcriptions",
                 headers={"Authorization": f"Bearer {groq_key}"},

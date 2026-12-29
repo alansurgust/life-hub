@@ -10,6 +10,7 @@ from typing import Any, Dict, List, Optional, Tuple
 import httpx
 
 from app.config import get_setting, invalidate_setting_cache
+from app.crypto_utils import decrypt_secret, encrypt_secret
 from app.database import get_db_connection
 
 logger = logging.getLogger("life_hub.strava")
@@ -28,7 +29,7 @@ def _get_strava_credentials() -> Tuple[str, str, str]:
     try:
         row = conn.execute("SELECT value FROM settings WHERE key = 'strava_refresh_token'").fetchone()
         if row and str(row["value"] or "").strip():
-            refresh_token = str(row["value"]).strip()
+            refresh_token = decrypt_secret(str(row["value"]).strip()).strip()
     except Exception:
         pass
     finally:
@@ -71,7 +72,7 @@ def get_strava_access_token(force_refresh: bool = False) -> Tuple[str, Optional[
                     "SELECT key, value FROM settings WHERE key IN ('strava_access_token', 'strava_token_expires_at')"
                 ).fetchall()
                 kv = {str(r["key"]): str(r["value"] or "") for r in rows}
-                db_tok = kv.get("strava_access_token", "").strip()
+                db_tok = decrypt_secret(kv.get("strava_access_token", "").strip()).strip()
                 db_exp = int(float(kv.get("strava_token_expires_at") or 0))
                 if db_tok and db_exp > (now + 120):
                     _TOKEN_CACHE["access_token"] = db_tok
@@ -115,9 +116,9 @@ def get_strava_access_token(force_refresh: bool = False) -> Tuple[str, Optional[
             conn = get_db_connection()
             try:
                 for k, v in (
-                    ("strava_access_token", access_tok),
+                    ("strava_access_token", encrypt_secret(access_tok)),
                     ("strava_token_expires_at", str(expires_at)),
-                    ("strava_refresh_token", new_refresh),
+                    ("strava_refresh_token", encrypt_secret(new_refresh)),
                 ):
                     conn.execute(
                         "INSERT INTO settings (key, value) VALUES (?, ?) ON CONFLICT(key) DO UPDATE SET value = excluded.value",

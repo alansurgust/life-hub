@@ -33,7 +33,7 @@ def _get_gcal_sync_lock() -> asyncio.Lock:
     return lock
 
 
-def _validate_date_and_times(date_raw: str, start_raw: str, end_raw: str) -> tuple[str, str, str]:
+def _validate_date_and_times(date_raw: str, start_raw: str, end_raw: str, all_day: bool = False) -> tuple[str, str, str]:
     date_str = (date_raw or "").strip()[:10]
     try:
         datetime.date.fromisoformat(date_str)
@@ -43,6 +43,8 @@ def _validate_date_and_times(date_raw: str, start_raw: str, end_raw: str) -> tup
     en = (end_raw or "10:00").strip()[:5]
     if not _HHMM_RE.match(st) or not _HHMM_RE.match(en):
         raise HTTPException(status_code=400, detail="Invalid time format; expected HH:MM")
+    if not all_day and en <= st:
+        raise HTTPException(status_code=400, detail="end_time must be after start_time")
     return date_str, st, en
 
 
@@ -576,61 +578,78 @@ async def sync_google_calendar_upcoming(days: int = 3) -> Dict[str, Any]:
 
     remote_events = res.get("events") or []
     now_str = now_vn.strftime("%H:%M %d/%m/%Y")
+    start_date_iso = now_vn.date().isoformat()
+    end_date_iso = (now_vn + datetime.timedelta(days=days)).date().isoformat()
 
     def _upsert_upcoming() -> int:
-        stmts = []
-        seen = set()
-        for ev in remote_events:
-            gid = str(ev.get("id") or "").strip()
-            st = str(ev.get("start") or "").strip()
-            en = str(ev.get("end") or "").strip()
-            date_part = st[:10]
-            if not gid or gid in still_pending_delete_gids or len(date_part) != 10:
-                continue
-            row_id = f"gcal:{gid}||{st}"
-            if row_id in seen:
-                continue
-            seen.add(row_id)
-            all_day = 1 if ev.get("all_day") else 0
-            stmts.append((
-                """
-                INSERT INTO calendar_events (
-                    id, google_event_id, date, start_time, end_time, all_day,
-                    title, location, description, synced_to_google, updated_at
-                ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, 1, CURRENT_TIMESTAMP)
-                ON CONFLICT(id) DO UPDATE SET
-                    google_event_id = excluded.google_event_id,
-                    date = excluded.date,
-                    start_time = excluded.start_time,
-                    end_time = excluded.end_time,
-                    all_day = excluded.all_day,
-                    title = excluded.title,
-                    location = excluded.location,
-                    description = excluded.description,
-                    synced_to_google = 1,
-                    updated_at = CURRENT_TIMESTAMP
-                """,
-                (
-                    row_id, gid, date_part,
-                    "00:00" if all_day else (st[11:16] if len(st) >= 16 and "T" in st else "00:00"),
-                    "23:59" if all_day else (en[11:16] if len(en) >= 16 and "T" in en else "23:59"),
-                    all_day,
-                    str(ev.get("title") or "Event"),
-                    str(ev.get("location") or "").strip(),
-                    str(ev.get("description") or "").strip(),
-                ),
-            ))
-        stmts.append((
-            "INSERT INTO settings (key, value) VALUES ('last_gcal_sync', ?) ON CONFLICT(key) DO UPDATE SET value = excluded.value",
-            (now_str,),
-        ))
         conn = get_db_connection()
         try:
+            try:
+                del_rows = conn.execute(
+                    "SELECT record_uid FROM deleted_records WHERE table_name = 'calendar_events'"
+                ).fetchall()
+                pending_del_gids = {str(r["record_uid"] or "").strip() for r in del_rows if str(r["record_uid"] or "").strip()}
+            except Exception:
+                pending_del_gids = set()
+
+            stmts = []
+            seen = set()
+            for ev in remote_events:
+                gid = str(ev.get("id") or "").strip()
+                st = str(ev.get("start") or "").strip()
+                en = str(ev.get("end") or "").strip()
+                date_part = st[:10]
+                if not gid or gid in pending_del_gids or len(date_part) != 10:
+                    continue
+                row_id = f"gcal:{gid}||{st}"
+                if row_id in seen:
+                    continue
+                seen.add(row_id)
+                all_day = 1 if ev.get("all_day") else 0
+                stmts.append((
+                    """
+                    INSERT INTO calendar_events (
+                        id, google_event_id, date, start_time, end_time, all_day,
+                        title, location, description, synced_to_google, updated_at
+                    ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, 1, CURRENT_TIMESTAMP)
+                    ON CONFLICT(id) DO UPDATE SET
+                        google_event_id = excluded.google_event_id,
+                        date = excluded.date,
+                        start_time = excluded.start_time,
+                        end_time = excluded.end_time,
+                        all_day = excluded.all_day,
+                        title = excluded.title,
+                        location = excluded.location,
+                        description = excluded.description,
+                        synced_to_google = 1,
+                        updated_at = CURRENT_TIMESTAMP
+                    """,
+                    (
+                        row_id, gid, date_part,
+                        "00:00" if all_day else (st[11:16] if len(st) >= 16 and "T" in st else "00:00"),
+                        "23:59" if all_day else (en[11:16] if len(en) >= 16 and "T" in en else "23:59"),
+                        all_day,
+                        str(ev.get("title") or "Event"),
+                        str(ev.get("location") or "").strip(),
+                        str(ev.get("description") or "").strip(),
+                    ),
+                ))
+            existing_window = conn.execute(
+                "SELECT id FROM calendar_events WHERE date >= ? AND date <= ? AND synced_to_google = 1 AND id LIKE 'gcal:%'",
+                (start_date_iso, end_date_iso),
+            ).fetchall()
+            for r in existing_window:
+                if r["id"] not in seen:
+                    stmts.append(("DELETE FROM calendar_events WHERE id = ?", (r["id"],)))
+            stmts.append((
+                "INSERT INTO settings (key, value) VALUES ('last_gcal_sync', ?) ON CONFLICT(key) DO UPDATE SET value = excluded.value",
+                (now_str,),
+            ))
             from app.core.sync_helpers import exec_chunked_batch
             exec_chunked_batch(conn, stmts, chunk_size=75)
+            return len(seen)
         finally:
             conn.close()
-        return len(seen)
 
     cnt = await asyncio.to_thread(_upsert_upcoming)
     return {"ok": True, "synced_count": cnt, "last_sync": now_str}
@@ -809,7 +828,7 @@ async def create_calendar_event(payload: CalendarEventCreate):
     title = (payload.title or "").strip()
     if not title:
         raise HTTPException(status_code=400, detail="Title and valid date (YYYY-MM-DD) are required")
-    date_str, st, en = _validate_date_and_times(payload.date, payload.start_time, payload.end_time)
+    date_str, st, en = _validate_date_and_times(payload.date, payload.start_time, payload.end_time, all_day=bool(payload.all_day))
     is_all_day = 1 if payload.all_day else 0
     if is_all_day:
         st, en = "00:00", "23:59"
@@ -883,7 +902,7 @@ async def update_calendar_event(event_id: str, payload: CalendarEventCreate):
     title = (payload.title or "").strip()
     if not title:
         raise HTTPException(status_code=400, detail="Title and valid date (YYYY-MM-DD) are required")
-    date_str, st, en = _validate_date_and_times(payload.date, payload.start_time, payload.end_time)
+    date_str, st, en = _validate_date_and_times(payload.date, payload.start_time, payload.end_time, all_day=bool(payload.all_day))
     loc = (payload.location or "").strip()
     desc = (payload.description or "").strip()
 

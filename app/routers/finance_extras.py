@@ -305,7 +305,8 @@ def get_finance_runway():
         burn_sql = (
             "SELECT COALESCE(SUM(CASE WHEN type = 'expense' THEN amount "
             "WHEN type = 'income' AND category = 'Refund / Excluded' THEN -amount ELSE 0 END), 0) "
-            "FROM transactions WHERE date >= ?"
+            "FROM transactions WHERE date >= ? AND date <= ? "
+            "AND id NOT IN (SELECT tx_id FROM subscription_renewals WHERE tx_id IS NOT NULL)"
         )
         subs_sql = (
             "SELECT id, name, amount, end_date, billing_cycle "
@@ -314,12 +315,12 @@ def get_finance_runway():
         if hasattr(conn, "execute_batch_results"):
             r_bal, r_burn, sub_rows = conn.execute_batch_results([
                 (bal_sql, ()),
-                (burn_sql, (since_30d,)),
+                (burn_sql, (since_30d, today_iso)),
                 (subs_sql, (today_iso, month_end_iso)),
             ])
         else:
             r_bal = conn.execute(bal_sql).fetchall()
-            r_burn = conn.execute(burn_sql, (since_30d,)).fetchall()
+            r_burn = conn.execute(burn_sql, (since_30d, today_iso)).fetchall()
             sub_rows = conn.execute(subs_sql, (today_iso, month_end_iso)).fetchall()
 
         current_balance = _safe_finite(float(r_bal[0][0] or 0)) if r_bal else 0.0
@@ -584,6 +585,12 @@ def export_finance_report(
         f"<td style='text-align:right'>{b['pct']}%</td></tr>"
         for b in budgets if b["monthly_limit"] > 0
     )
+    trunc_note_html = (
+        f"<p style='font-size:12px;color:#78716c;margin:-6px 0 12px;'>"
+        f"Hiển thị 500 / {len(txs):,} giao dịch gần nhất (xuất CSV/Excel để xem toàn bộ).</p>"
+        if len(txs) > 500
+        else ""
+    )
     html_doc = f"""<!doctype html>
 <html lang="vi">
 <head>
@@ -616,6 +623,7 @@ def export_finance_report(
   <h2>Ngân sách ({html.escape(budget_month)})</h2>
   <table><thead><tr><th>Danh mục</th><th style="text-align:right">Đã chi</th><th style="text-align:right">Hạn mức</th><th style="text-align:right">Tiến độ</th></tr></thead><tbody>{budget_html}</tbody></table>
   <h2>Giao dịch ({len(txs)})</h2>
+  {trunc_note_html}
   <table><thead><tr><th>Ngày</th><th>Loại</th><th>Danh mục</th><th style="text-align:right">Số tiền</th><th>Mô tả</th></tr></thead><tbody>{rows_html}</tbody></table>
 </body>
 </html>"""

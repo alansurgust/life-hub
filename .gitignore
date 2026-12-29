@@ -13,5 +13,11 @@
 __pycache__/
 *.py[cod]
 .pytest_cache/
+.coverage
+htmlcov/
+.ruff_cache/
+.mypy_cache/
+playwright-report/
+test-results/
 versions/
 update/

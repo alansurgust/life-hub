@@ -16,14 +16,17 @@ def get_setting(env_key: str, db_key: str = "", default: str = "", ttl: int = 60
         if cached is not None:
             return cached or default
         conn = get_db_connection()
+        db_ok = False
         try:
             row = conn.execute("SELECT value FROM settings WHERE key = ?", (db_key,)).fetchone()
             val = str(row["value"]).strip() if (row and row["value"] is not None) else ""
+            db_ok = True
         except Exception:
             val = ""
         finally:
             conn.close()
-        cache_set(cache_k, val, ttl_sec=float(max(1, ttl)))
+        if db_ok:
+            cache_set(cache_k, val, ttl_sec=float(max(1, ttl)))
         return val or default
 
     return default

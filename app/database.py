@@ -27,8 +27,11 @@ def compress_json_blob(obj: Any) -> str:
     return f"zlib:{encoded}"
 
 
+MAX_DECOMPRESS_BYTES = 16 * 1024 * 1024
+
+
 def decompress_json_blob(raw: Optional[str]) -> Any:
-    """Decompress a `zlib:` base64 JSON blob, falling back cleanly to plain JSON."""
+    """Decompress a `zlib:` base64 JSON blob with bounded output size, falling back cleanly to plain JSON."""
     if raw is None:
         return None
     text = raw.strip() if isinstance(raw, str) else str(raw)
@@ -36,7 +39,14 @@ def decompress_json_blob(raw: Optional[str]) -> Any:
         return None
     if text.startswith("zlib:"):
         payload = base64.b64decode(text[5:].encode("ascii"))
-        return json.loads(zlib.decompress(payload).decode("utf-8"))
+        decomp = zlib.decompressobj()
+        out = decomp.decompress(payload, MAX_DECOMPRESS_BYTES)
+        if decomp.unconsumed_tail:
+            raise ValueError(f"Compressed JSON blob exceeds {MAX_DECOMPRESS_BYTES} byte safety limit")
+        out += decomp.flush()
+        if len(out) > MAX_DECOMPRESS_BYTES:
+            raise ValueError(f"Compressed JSON blob exceeds {MAX_DECOMPRESS_BYTES} byte safety limit")
+        return json.loads(out.decode("utf-8"))
     return json.loads(text)
 
 _TTL_CACHE_MAXSIZE = 256

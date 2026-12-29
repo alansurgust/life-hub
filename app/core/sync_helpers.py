@@ -22,7 +22,7 @@ def is_secret_setting_key(key: str) -> bool:
         return False
     if kl == "app_pin":
         return True
-    return kl.endswith(("_key", "_token", "_secret", "_webhook_url", "_password"))
+    return kl.endswith(("_key", "_apikey", "_token", "_secret", "_webhook_url", "_password", "_passwd", "_credentials"))
 
 
 def exec_chunked_batch(
@@ -48,17 +48,22 @@ def exec_chunked_batch(
         return total
 
     c = conn.cursor()
-    c.execute("BEGIN")
+    started_tx = False
+    if not getattr(conn, "in_transaction", False):
+        c.execute("BEGIN IMMEDIATE")
+        started_tx = True
     try:
         for sql, params in statements:
             c.execute(sql, tuple(params))
             total += 1
-        c.execute("COMMIT")
+        if started_tx:
+            conn.commit()
     except Exception:
-        try:
-            conn.rollback()
-        except Exception:
-            pass
+        if started_tx:
+            try:
+                conn.rollback()
+            except Exception:
+                pass
         raise
     return total
 

@@ -5,6 +5,7 @@ on:
     branches: [main, master]
   pull_request:
     branches: [main, master]
+  workflow_dispatch:
 
 permissions:
   contents: read
@@ -56,3 +57,9 @@ jobs:
           TURSO_DATABASE_URL: ""
           TURSO_AUTH_TOKEN: ""
         run: python -m tests.evals.golden_assistant_eval
+
+      - name: Audit Python dependencies (pip-audit)
+        continue-on-error: true
+        run: |
+          pip install -q pip-audit
+          pip-audit -r requirements.txt

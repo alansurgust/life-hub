@@ -557,17 +557,6 @@ def find_subscription_renewal_candidates(conn, inserted_txs: List[Dict[str, Any]
                 continue
 
             combined_amt = tx_amt
-            if tx_desc_only and int(tx.get("grouped_count", 1)) == 1:
-                try:
-                    db_sum_row = c.execute(
-                        "SELECT COALESCE(SUM(amount), 0) AS total_amt, COUNT(*) AS cnt FROM transactions WHERE date = ? AND type = 'expense' AND description = ?",
-                        (tx_date_str, tx_desc_only),
-                    ).fetchone()
-                    if db_sum_row and int(db_sum_row["cnt"] or 0) > 1 and float(db_sum_row["total_amt"] or 0) >= tx_amt:
-                        combined_amt = float(db_sum_row["total_amt"])
-                except Exception:
-                    pass
-
             new_end_iso = _advance_cycle_date(tx_dt, sub.get("billing_cycle") or "monthly").isoformat()
             cand_obj = {
                 "subscription_id": sid,

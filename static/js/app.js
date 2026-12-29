@@ -36,6 +36,7 @@ let state = {
     stats: {}
   }
 };
+window.state = state;
 
 // Shared local YYYY-MM-DD helpers (prevents UTC midnight-06:59 VN off-by-one)
 window.formatLocalDateIso = function (d) {
@@ -136,7 +137,6 @@ window.getChartThemeTokens = function () {
       catRose: '#C97E99',
       catTeal: '#5CA8AE'
     };
-  window.state = state;
   }
   return {
     isDark: false,
@@ -168,7 +168,6 @@ window.getChartThemeTokens = function () {
     catRose: '#9B536D',
     catTeal: '#2E7A80'
   };
-  window.state = state;
 };
 
 // Video-Matched Distinct 8-Hue Category Color Mapping
@@ -190,7 +189,6 @@ window.getCategorySoftColor = function (categoryName, idx = 0) {
     'Other': '#6E726E',
     'Refund / Excluded': '#9CA39E'
   };
-  window.state = state;
   const mapDark = {
     'Health': '#639278',
     'Food': '#D8A85B',
@@ -205,7 +203,6 @@ window.getCategorySoftColor = function (categoryName, idx = 0) {
     'Other': '#9CA39E',
     'Refund / Excluded': '#6E7470'
   };
-  window.state = state;
   const map = isDark ? mapDark : mapLight;
   if (categoryName && map[categoryName]) return map[categoryName];
   const steps = isDark ? darkSteps : lightSteps;
@@ -402,7 +399,6 @@ document.addEventListener('DOMContentLoaded', async () => {
       first.focus();
     }
   };
-  window.state = state;
   document.addEventListener('keydown', _trapModalTab);
 
   window.openAppModal = function (id) {
@@ -424,7 +420,6 @@ document.addEventListener('DOMContentLoaded', async () => {
       if (firstInput && typeof firstInput.focus === 'function') firstInput.focus();
     }, 30);
   };
-  window.state = state;
 
   window.closeAppModal = function (id) {
     const el = document.getElementById(id);
@@ -442,7 +437,6 @@ document.addEventListener('DOMContentLoaded', async () => {
       setTimeout(() => { try { prev.focus(); } catch (_) {} }, 50);
     }
   };
-  window.state = state;
 
   ALL_APP_MODAL_IDS.forEach((id) => {
     const modal = document.getElementById(id);
@@ -550,7 +544,6 @@ document.addEventListener('DOMContentLoaded', async () => {
         }
         resolve(val);
       };
-  window.state = state;
 
       cancelBtn.addEventListener('click', () => finish(false));
       okBtn.addEventListener('click', () => finish(true));
@@ -559,7 +552,6 @@ document.addEventListener('DOMContentLoaded', async () => {
       setTimeout(() => okBtn.focus(), 30);
     });
   };
-  window.state = state;
 
   window.openFormModal = function (opts = {}) {
     const title = opts.title || 'Enter Details';
@@ -668,7 +660,6 @@ document.addEventListener('DOMContentLoaded', async () => {
         }
         resolve(val);
       };
-  window.state = state;
 
       cancelBtn.addEventListener('click', () => finish(null));
       overlay.addEventListener('click', (e) => { if (e.target === overlay) finish(null); });
@@ -686,7 +677,6 @@ document.addEventListener('DOMContentLoaded', async () => {
       }
     });
   };
-  window.state = state;
 
   window.renderErrorRetry = function (container, msg, retryFn) {
     const el = typeof container === 'string' ? document.getElementById(container) : container;
@@ -708,7 +698,6 @@ document.addEventListener('DOMContentLoaded', async () => {
     box.appendChild(btn);
     el.appendChild(box);
   };
-  window.state = state;
 
   // Close dropdowns on outside click
   document.addEventListener('click', (e) => {
@@ -922,7 +911,6 @@ async function submitPinLogin(e, explicitPin) {
         await window.ensureFinanceLoaded(true);
       }
     };
-  window.state = state;
 
     if (window.PinOtpUI) {
       window.PinOtpUI.markAccepted(finalizeUnlock);
@@ -1388,14 +1376,12 @@ async function loadOverview() {
       el.className = `bui-stat-delta ${colorCls}`;
       el.innerHTML = `${glyph}<span>${text}</span>`;
     };
-  window.state = state;
 
     const formatSignedVnd = (val, signPrefix = '') => {
       const n = Number(val) || 0;
       const sign = signPrefix || (n >= 0 ? '+' : '-');
       return `${sign}${formatCurrency(Math.abs(n))}`;
     };
-  window.state = state;
 
     // Update KPI Card Numbers with smooth 0 -> value count-up animation
     state.lastOverviewKpis = {
@@ -1515,7 +1501,6 @@ async function renderCategoryPieChart() {
       state.currentPage = 1;
       loadTransactions();
     };
-  window.state = state;
 
     const sortedBreakdown = [...breakdown].sort((a, b) => (Number(b.amount) || 0) - (Number(a.amount) || 0));
     const totalSpent = sortedBreakdown.reduce((s, it) => s + (Number(it.amount) || 0), 0);
@@ -1672,7 +1657,6 @@ function renderCashflowStackedBars(hostEl, items, axisLabels) {
     seg.style.height = `${heightPct}%`;
     return [seg];
   };
-  window.state = state;
 
   items.forEach((item, idx) => {
     const col = document.createElement('div');
@@ -1725,7 +1709,6 @@ function renderCashflowStackedBars(hostEl, items, axisLabels) {
       tooltip.style.left = `${Math.round(leftPx)}px`;
       tooltip.classList.add('is-visible');
     };
-  window.state = state;
 
     col.addEventListener('mouseenter', showTip);
     col.addEventListener('click', showTip);
@@ -2634,7 +2617,9 @@ function closeAddTransactionModal() {
   }
 }
 
+let _savingManualTx = false;
 async function saveManualTransaction() {
+  if (_savingManualTx) return;
   const date = document.getElementById('transDate').value;
   const desc = document.getElementById('transDesc').value.trim();
   const amount = parseFloat(document.getElementById('transAmount').value);
@@ -2646,6 +2631,11 @@ async function saveManualTransaction() {
     showToast('Please enter valid transaction details', 'error');
     return;
   }
+
+  const modal = document.getElementById('addTransactionModal');
+  const saveBtn = modal ? modal.querySelector('button[onclick*="saveManualTransaction"], button[type="submit"]') : null;
+  _savingManualTx = true;
+  if (saveBtn) saveBtn.disabled = true;
 
   try {
     const payload = {
@@ -2670,6 +2660,9 @@ async function saveManualTransaction() {
     if (window.scheduleAutoSync) window.scheduleAutoSync();
   } catch (err) {
     showToast(err.message, 'error');
+  } finally {
+    _savingManualTx = false;
+    if (saveBtn) saveBtn.disabled = false;
   }
 }
 

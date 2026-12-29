@@ -535,8 +535,8 @@ function renderEnglishSessions() {
           </div>
           <div class="flex items-center gap-1.5">
             ${_engSafeHttpUrl(s.audio_url) ? `<a href="${_engEsc(_engSafeHttpUrl(s.audio_url))}" target="_blank" rel="noopener noreferrer" class="inline-flex items-center gap-1 px-2.5 py-1 rounded-xl bg-[#EEF1ED] hover:bg-[#E2E8E0] border border-[#CFD5CE] text-xs font-semibold text-[#3E5247]"><i data-lucide="headphones" class="w-3.5 h-3.5"></i><span>Listen</span></a>` : ''}
-            <button type="button" onclick="openEnglishSessionModal('${s.id}')" class="px-2.5 py-1 rounded-xl bg-[#FFF0E9] hover:bg-[#F2E4DC] border border-[#BABDB2] text-xs font-semibold text-[#352116] cursor-pointer">Edit</button>
-            <button type="button" onclick="deleteEnglishSession('${s.id}')" class="px-2.5 py-1 rounded-xl bg-[#FFF0E9] hover:bg-[#FCEEED] border border-[#BABDB2] text-xs font-semibold text-[#D05D0A] cursor-pointer">Delete</button>
+            <button type="button" data-eng-session-id="${_engEsc(s.id)}" onclick="openEnglishSessionModal(this.dataset.engSessionId)" class="px-2.5 py-1 rounded-xl bg-[#FFF0E9] hover:bg-[#F2E4DC] border border-[#BABDB2] text-xs font-semibold text-[#352116] cursor-pointer">Edit</button>
+            <button type="button" data-eng-session-id="${_engEsc(s.id)}" onclick="deleteEnglishSession(this.dataset.engSessionId)" class="px-2.5 py-1 rounded-xl bg-[#FFF0E9] hover:bg-[#FCEEED] border border-[#BABDB2] text-xs font-semibold text-[#D05D0A] cursor-pointer">Delete</button>
           </div>
         </div>
 
@@ -639,13 +639,13 @@ function renderEnglishVocabulary() {
           ${v.context ? `<p class="text-[11px] text-[#D05D0A] bg-[#FFF0E9] rounded-lg px-2 py-1 border border-[#E7A366]/40">${_engEsc(v.context)}</p>` : ''}
         </div>
         <div class="flex items-center justify-between gap-2 pt-2 border-t border-[#F2E4DC]">
-          <button type="button" onclick="updateEnglishVocabStatus('${v.id}', '${nextStatus}')" title="Click to change status"
+          <button type="button" data-eng-vocab-id="${_engEsc(v.id)}" data-eng-next-status="${_engEsc(nextStatus)}" onclick="updateEnglishVocabStatus(this.dataset.engVocabId, this.dataset.engNextStatus)" title="Click to change status"
             class="px-2.5 py-0.5 rounded-full text-[11px] font-bold border cursor-pointer ${st.cls}">
             ${st.label}
           </button>
           <div class="flex items-center gap-1">
-            <button type="button" onclick="openEnglishVocabModal('${v.id}')" class="px-2 py-1 rounded-lg text-[11px] font-semibold text-[#6F7C6B] hover:text-[#352116] hover:bg-[#FFF0E9] cursor-pointer">Edit</button>
-            <button type="button" onclick="deleteEnglishVocab('${v.id}')" class="px-2 py-1 rounded-lg text-[11px] font-semibold text-[#D05D0A] hover:bg-[#FCEEED] cursor-pointer">Delete</button>
+            <button type="button" data-eng-vocab-id="${_engEsc(v.id)}" onclick="openEnglishVocabModal(this.dataset.engVocabId)" class="px-2 py-1 rounded-lg text-[11px] font-semibold text-[#6F7C6B] hover:text-[#352116] hover:bg-[#FFF0E9] cursor-pointer">Edit</button>
+            <button type="button" data-eng-vocab-id="${_engEsc(v.id)}" onclick="deleteEnglishVocab(this.dataset.engVocabId)" class="px-2 py-1 rounded-lg text-[11px] font-semibold text-[#D05D0A] hover:bg-[#FCEEED] cursor-pointer">Delete</button>
           </div>
         </div>
       </div>
@@ -814,8 +814,10 @@ function closeEnglishSessionModal() {
   else document.getElementById('englishSessionModal')?.classList.add('hidden');
 }
 
+let _submittingEngSession = false;
 async function submitEnglishSession(e) {
   e.preventDefault();
+  if (_submittingEngSession) return;
   const id = document.getElementById('engSessionIdInput').value.trim();
   const payload = {
     date: document.getElementById('engSessionDateInput').value,
@@ -833,6 +835,9 @@ async function submitEnglishSession(e) {
     audio_url: id ? ((engState.sessions.find(x => x.id === id) || {}).audio_url || '') : '',
   };
 
+  const submitBtn = e.target?.querySelector?.('button[type="submit"]');
+  _submittingEngSession = true;
+  if (submitBtn) submitBtn.disabled = true;
   try {
     const res = id
       ? await _engApi(`/api/english/sessions/${encodeURIComponent(id)}`, { method: 'PUT', body: JSON.stringify(payload) })
@@ -842,8 +847,12 @@ async function submitEnglishSession(e) {
     closeEnglishSessionModal();
     renderEnglishAll();
     _engToast(id ? 'Speaking session updated' : 'Speaking session saved!');
+    if (typeof window.scheduleAutoSync === 'function') window.scheduleAutoSync();
   } catch (err) {
     _engToast(err.message, 'error');
+  } finally {
+    _submittingEngSession = false;
+    if (submitBtn) submitBtn.disabled = false;
   }
 }
 
@@ -861,6 +870,7 @@ async function deleteEnglishSession(id) {
     engState.vocabulary = res.data.vocabulary || [];
     renderEnglishAll();
     _engToast('Speaking session deleted');
+    if (typeof window.scheduleAutoSync === 'function') window.scheduleAutoSync();
   } catch (err) {
     _engToast(err.message, 'error');
   }
@@ -887,8 +897,10 @@ function closeEnglishVocabModal() {
   else document.getElementById('englishVocabModal')?.classList.add('hidden');
 }
 
+let _submittingEngVocab = false;
 async function submitEnglishVocab(e) {
   e.preventDefault();
+  if (_submittingEngVocab) return;
   const id = document.getElementById('engVocabIdInput').value.trim();
   const payload = {
     word: document.getElementById('engVocabWordInput').value.trim(),
@@ -898,6 +910,9 @@ async function submitEnglishVocab(e) {
     context: document.getElementById('engVocabContextInput').value.trim(),
   };
 
+  const submitBtn = e.target?.querySelector?.('button[type="submit"]');
+  _submittingEngVocab = true;
+  if (submitBtn) submitBtn.disabled = true;
   try {
     const res = id
       ? await _engApi(`/api/english/vocab/${encodeURIComponent(id)}`, { method: 'PATCH', body: JSON.stringify(payload) })
@@ -908,8 +923,12 @@ async function submitEnglishVocab(e) {
     closeEnglishVocabModal();
     renderEnglishAll();
     _engToast(id ? 'Vocabulary updated' : 'Vocabulary added!');
+    if (typeof window.scheduleAutoSync === 'function') window.scheduleAutoSync();
   } catch (err) {
     _engToast(err.message, 'error');
+  } finally {
+    _submittingEngVocab = false;
+    if (submitBtn) submitBtn.disabled = false;
   }
 }
 
@@ -926,6 +945,7 @@ async function updateEnglishVocabStatus(id, status, skipRender = false) {
       renderEnglishOverview();
       renderEnglishVocabulary();
     }
+    if (typeof window.scheduleAutoSync === 'function') window.scheduleAutoSync();
   } catch (err) {
     _engToast(err.message, 'error');
   }
@@ -1098,6 +1118,39 @@ function stopEnglishRecording() {
   if (engState.mediaRecorder && engState.mediaRecorder.state !== 'inactive') {
     engState.mediaRecorder.stop();
   }
+}
+
+function _abortEnglishRecordingCleanup() {
+  if (!engState.isRecording && !engState.mediaStream && !engState.recordTimerId) return;
+  engState.isRecording = false;
+  if (engState.recordTimerId) {
+    clearInterval(engState.recordTimerId);
+    engState.recordTimerId = null;
+  }
+  if (engState.mediaRecorder) {
+    try {
+      engState.mediaRecorder.onstop = null;
+      if (engState.mediaRecorder.state !== 'inactive') engState.mediaRecorder.stop();
+    } catch (_) {}
+    engState.mediaRecorder = null;
+  }
+  if (engState.mediaStream) {
+    try { engState.mediaStream.getTracks().forEach((t) => t.stop()); } catch (_) {}
+    engState.mediaStream = null;
+  }
+}
+
+if (typeof window !== 'undefined' && !window.__lhEngRecCleanupBound) {
+  window.__lhEngRecCleanupBound = true;
+  window.addEventListener('pagehide', _abortEnglishRecordingCleanup);
+  document.addEventListener('DOMContentLoaded', () => {
+    const engSec = document.getElementById('section-english');
+    if (engSec && typeof MutationObserver !== 'undefined') {
+      new MutationObserver(() => {
+        if (engSec.classList.contains('hidden')) _abortEnglishRecordingCleanup();
+      }).observe(engSec, { attributes: true, attributeFilter: ['class'] });
+    }
+  });
 }
 
 function setEnglishPracticeMode(mode) {

@@ -75,6 +75,9 @@ def is_place_search_query(text: str) -> bool:
         return False
     if any(k in low for k in ("giao dịch", "giao dich", "nghìn", "nghin", "đồng", "vnd", "chi tiêu", "chi tieu")):
         return False
+    # Negative guard: reject past-recall / notes / journal queries (e.g. "hôm qua mình ăn cơm ở đâu")
+    if any(k in low for k in ("hôm qua", "hom qua", "hôm trước", "hom truoc", "tuần trước", "tuan truoc", "ghi chú", "ghi chu", "nhật ký", "nhat ky", "lịch sử", "lich su", "đã ăn", "da an", "đã đi", "da di")):
+        return False
     if re.search(r"\b(?:hết|het|chi)\b", low) and not re.search(r"\bchi nhánh\b", low):
         return False
     place_nouns = (

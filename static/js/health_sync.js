@@ -1143,7 +1143,7 @@
     if (menuEl && selEl) {
       menuEl.innerHTML = Array.from(selEl.options || []).map((o) => {
         const active = o.value === selEl.value;
-        return `<button type="button" onclick="selectHealthDropdownDate('${escapeHtmlStr(o.value)}')" class="w-full text-left px-2.5 py-1.5 rounded-xl font-bold transition cursor-pointer ${active ? 'bg-[#3E5247] text-[#FFF9F6]' : 'text-[#352116] dark:text-[#F4F3EF] hover:bg-[#F2E4DC] dark:hover:bg-white/10'}">${escapeHtmlStr(o.textContent)}</button>`;
+        return `<button type="button" data-health-date="${escapeHtmlStr(o.value)}" onclick="selectHealthDropdownDate(this.dataset.healthDate)" class="w-full text-left px-2.5 py-1.5 rounded-xl font-bold transition cursor-pointer ${active ? 'bg-[#3E5247] text-[#FFF9F6]' : 'text-[#352116] dark:text-[#F4F3EF] hover:bg-[#F2E4DC] dark:hover:bg-white/10'}">${escapeHtmlStr(o.textContent)}</button>`;
       }).join('');
     }
   }
@@ -1256,7 +1256,7 @@
           ? `<span class="inline-flex items-center px-2 py-0.5 rounded-full text-[11px] font-bold bg-[#EEF1ED] text-[#3E5247]">${scVal}</span>`
           : '<span class="text-[#9BA59D]">--</span>';
         return `
-          <tr class="hover:bg-[#F2E4DC]/50 dark:hover:bg-white/5 cursor-pointer transition-colors" onclick="const sel=document.getElementById('dashHealthDateSelect'); if(sel){sel.value='${escapeHtmlStr(h.date)}'; renderSelectedHealthDay();}">
+          <tr class="hover:bg-[#F2E4DC]/50 dark:hover:bg-white/5 cursor-pointer transition-colors" data-health-date="${escapeHtmlStr(h.date)}" onclick="const sel=document.getElementById('dashHealthDateSelect'); if(sel){sel.value=this.dataset.healthDate; renderSelectedHealthDay();}">
             <td class="py-2.5 pr-3 font-semibold text-[#111312] dark:text-[#F4F3EF] whitespace-nowrap">${escapeHtmlStr(h.date || '--')}</td>
             <td class="py-2.5 pr-3">${scHtml}</td>
             <td class="py-2.5 pr-3 text-[#352116] dark:text-[#E7E5E0]">${s}</td>
@@ -1622,7 +1622,7 @@
       if (Number(w.distance_km || 0) > 0) subParts.push(`${Number(w.distance_km).toFixed(2)} km`);
       if (Number(w.calories || 0) > 0) subParts.push(`${Math.round(Number(w.calories))} kcal`);
       return `
-        <button type="button" onclick="selectWorkoutItem('${escapeHtmlStr(sid)}')"
+        <button type="button" data-workout-id="${escapeHtmlStr(sid)}" onclick="selectWorkoutItem(this.dataset.workoutId)"
           class="w-full text-left px-3 py-2 rounded-xl border ${cls} flex items-center justify-between gap-2.5 transition cursor-pointer">
           <div class="flex items-center gap-2 min-w-0">
             <i data-lucide="${icon}" class="w-3.5 h-3.5 shrink-0"></i>
@@ -2293,13 +2293,18 @@
     } catch (_) {}
   }
 
+  let _submittingQuickHealth = false;
   window.submitHealthQuickLog = async function (e) {
     if (e && e.preventDefault) e.preventDefault();
+    if (_submittingQuickHealth) return;
     const wEl = document.getElementById('healthQuickWaterInput');
     const kgEl = document.getElementById('healthQuickWeightInput');
     const waterVal = wEl && wEl.value !== '' ? Number(wEl.value) : null;
     const weightVal = kgEl && kgEl.value !== '' ? Number(kgEl.value) : null;
     if (waterVal === null && weightVal === null) return;
+    const submitBtn = e && e.target && e.target.querySelector ? e.target.querySelector('button[type="submit"]') : null;
+    _submittingQuickHealth = true;
+    if (submitBtn) submitBtn.disabled = true;
     try {
       const payload = {};
       if (waterVal !== null) payload.water_ml = waterVal;
@@ -2316,20 +2321,50 @@
       if (pop) pop.classList.add('hidden');
       if (typeof showToast === 'function') showToast('Logged health entry', 'success');
       window.loadHealthSummary();
+      if (typeof window.scheduleAutoSync === 'function') window.scheduleAutoSync();
     } catch (err) {
       if (typeof showToast === 'function') showToast(`Quick log failed: ${err.message}`, 'error');
+    } finally {
+      _submittingQuickHealth = false;
+      if (submitBtn) submitBtn.disabled = false;
     }
   };
 
-  window.addEventListener('lh:themechange', () => {
+  let _healthChartsDirty = false;
+  function _rerenderAllHealthCharts() {
+    _healthChartsDirty = false;
     renderPeriodChart('steps');
     renderPeriodChart('sleep');
     renderPeriodChart('calories');
     const chosen = _healthHistory.find((h) => h.date === _selectedDate) || _healthHistory[0];
     if (chosen) renderHrChart(chosen);
+  }
+
+  window.addEventListener('lh:themechange', () => {
+    const sec = document.getElementById('section-health');
+    if (sec && sec.classList.contains('hidden')) {
+      _healthChartsDirty = true;
+      return;
+    }
+    _rerenderAllHealthCharts();
   });
 
-  document.addEventListener('DOMContentLoaded', () => {
+  function _loadHealthIfUnlocked() {
+    if (document.documentElement.classList.contains('pin-prelocked') || window.__appPinLocked) return;
     window.loadHealthSummary();
+  }
+
+  window.addEventListener('app:unlocked', _loadHealthIfUnlocked);
+
+  document.addEventListener('DOMContentLoaded', () => {
+    const sec = document.getElementById('section-health');
+    if (sec && typeof MutationObserver !== 'undefined') {
+      new MutationObserver(() => {
+        if (!sec.classList.contains('hidden') && _healthChartsDirty) {
+          _rerenderAllHealthCharts();
+        }
+      }).observe(sec, { attributes: true, attributeFilter: ['class'] });
+    }
+    _loadHealthIfUnlocked();
   });
 })();

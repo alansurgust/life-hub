@@ -33,18 +33,24 @@ def parse_csv_statement(content_bytes: bytes, default_month: Optional[str] = Non
     if not lines:
         return []
 
-    # Detect delimiter
-    sample = "\n".join(lines[:10])
+    # Detect delimiter across first 40 lines, prioritizing high-density tabular rows
+    head_lines = lines[:40]
+    dense_lines = sorted(
+        head_lines,
+        key=lambda ln: max(ln.count(','), ln.count(';'), ln.count('\t'), ln.count('|')),
+        reverse=True,
+    )[:12]
+    sample = "\n".join(dense_lines or head_lines[:10])
     delimiter = ','
     try:
         sniffer = csv.Sniffer()
         dialect = sniffer.sniff(sample, delimiters=',;\t|')
         delimiter = dialect.delimiter
     except Exception:
-        if '\t' in lines[0]:
-            delimiter = '\t'
-        elif ';' in lines[0]:
-            delimiter = ';'
+        counts = {d: sum(ln.count(d) for ln in head_lines) for d in (',', ';', '\t', '|')}
+        best_d = max(counts, key=counts.get)
+        if counts[best_d] > 0:
+            delimiter = best_d
 
     reader = csv.reader(io.StringIO(decoded), delimiter=delimiter)
     all_rows = list(reader)

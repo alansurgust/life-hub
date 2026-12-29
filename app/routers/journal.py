@@ -46,6 +46,10 @@ def save_journal(entry: JournalEntryCreate):
     try:
         c = conn.cursor()
         c.execute(
+            "DELETE FROM deleted_records WHERE table_name = 'journal_entries' AND record_uid = ?",
+            (date_iso,),
+        )
+        c.execute(
             """
             INSERT INTO journal_entries (date, title, content, mood, gratitude, improvement, updated_at)
             VALUES (?, ?, ?, ?, ?, ?, CURRENT_TIMESTAMP)

@@ -334,18 +334,13 @@ def compute_monthly_forecast(conn, month_iso: Optional[str] = None) -> Dict[str,
     target_month = (month_iso or "").strip() or today.strftime("%Y-%m")
     if not re.match(r"^\d{4}-(0[1-9]|1[0-2])$", target_month):
         raise HTTPException(status_code=400, detail="Invalid month format; expected YYYY-MM")
-    yr, mo = map(int, target_month.split("-"))
-    days_in_month = calendar.monthrange(yr, mo)[1]
-    if target_month == today.strftime("%Y-%m"):
-        days_elapsed = max(1, today.day)
-    else:
-        days_elapsed = days_in_month
+    days_elapsed, days_in_month, _ = _month_pace_window(target_month)
 
     budgets, spent_map = _compute_budgets_and_spent(conn, target_month)
     totals = _compute_month_spend_totals(conn, target_month, budgets, spent_map=spent_map)
     net_spent = float(totals["net_spent"])
-    daily_burn = net_spent / days_elapsed
-    projected_expense = round(daily_burn * days_in_month)
+    daily_burn = (net_spent / days_elapsed) if days_elapsed > 0 else 0.0
+    projected_expense = round(daily_burn * days_in_month) if days_elapsed > 0 else 0
 
     set_budgets = [b for b in budgets if b["monthly_limit"] > 0]
     total_budget = sum(b["monthly_limit"] for b in set_budgets)

@@ -39,19 +39,32 @@
     return `${Math.floor(h / 24)}d ago`;
   }
 
-  window.loadSystemHealthStatus = async function () {
+  let _sysHealthLastLoadedAt = 0;
+  let _sysHealthInflight = false;
+  let _sysHealthSeq = 0;
+  const SYS_HEALTH_TTL_MS = 30000;
+
+  window.loadSystemHealthStatus = async function (force = false) {
     const panel = document.getElementById('systemHealthPanel');
     if (!panel) return;
+    const now = Date.now();
+    if (!force && _sysHealthInflight) return;
+    if (!force && _sysHealthLastLoadedAt > 0 && (now - _sysHealthLastLoadedAt) < SYS_HEALTH_TTL_MS) return;
 
+    _sysHealthInflight = true;
+    const reqSeq = ++_sysHealthSeq;
     panel.innerHTML = '<div class="space-y-1.5"><div class="h-7 rounded-xl skeleton skeleton-shimmer"></div><div class="h-7 rounded-xl skeleton skeleton-shimmer"></div></div>';
 
     try {
       const res = await fetch('/api/system/health');
+      if (reqSeq !== _sysHealthSeq) return;
       if (!res.ok) {
         panel.innerHTML = `<div class="text-[11px] text-[#C25E3A] dark:text-[#E07A57]">Unable to load system health (HTTP ${res.status}).</div>`;
         return;
       }
       const data = await res.json();
+      if (reqSeq !== _sysHealthSeq) return;
+      _sysHealthLastLoadedAt = Date.now();
 
       const dbObj = typeof data.database === 'object' && data.database ? data.database : {};
       const tursoOn = Boolean(
@@ -174,7 +187,11 @@
         window.loadDataIntegrityAudit(true);
       }
     } catch (err) {
-      panel.innerHTML = '<div class="text-[11px] text-[#C25E3A] dark:text-[#E07A57]">Connection error while checking system health.</div>';
+      if (reqSeq === _sysHealthSeq) {
+        panel.innerHTML = '<div class="text-[11px] text-[#C25E3A] dark:text-[#E07A57]">Connection error while checking system health.</div>';
+      }
+    } finally {
+      if (reqSeq === _sysHealthSeq) _sysHealthInflight = false;
     }
   };
 
