@@ -32,6 +32,7 @@ def prune_old_records(
         "telegram_chat_history": 0,
         "commute_samples": 0,
         "health_metrics_raw_json": 0,
+        "health_workouts_blobs": 0,
         "deleted_records": 0,
         "location_points": 0,
         "reverse_geocode_cache": 0,
@@ -60,6 +61,11 @@ def prune_old_records(
         (
             "health_metrics_raw_json",
             "UPDATE health_metrics SET raw_json = '' WHERE date < ? AND raw_json IS NOT NULL AND raw_json != '' AND raw_json != '{}'",
+            (cutoff_date_iso,),
+        ),
+        (
+            "health_workouts_blobs",
+            "UPDATE health_workouts SET streams_json = '', raw_json = '{}' WHERE date < ? AND (COALESCE(streams_json, '') != '' OR (COALESCE(raw_json, '') != '' AND raw_json != '{}'))",
             (cutoff_date_iso,),
         ),
         (
@@ -210,10 +216,11 @@ def compute_system_alerts(
         except Exception:
             pass
 
-        # 2. Stale Health webhook (>48h when health data exists)
+        # 2. Stale Health webhook (>48h when wearable health data exists; ignore manual water-only rows)
         try:
             h_row = cur.execute(
-                "SELECT MAX(updated_at), MAX(date), COUNT(*) FROM health_metrics"
+                "SELECT MAX(updated_at), MAX(date), COUNT(*) FROM health_metrics "
+                "WHERE COALESCE(steps, 0) > 0 OR COALESCE(sleep_minutes, 0) > 0 OR COALESCE(resting_hr, 0) > 0"
             ).fetchone()
             h_count = int(h_row[2]) if h_row and h_row[2] is not None else 0
             if h_count > 0:

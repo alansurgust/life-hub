@@ -4360,6 +4360,12 @@ button.apple-inset-row:hover {
   .sc-cmd-overlay,
   .apple-modal-backdrop,
   #pinLockOverlay,
+  #healthDoctorBtn,
+  #healthStravaSyncBtn,
+  .health-pbtn-steps,
+  .health-pbtn-sleep,
+  .health-pbtn-calories,
+  .health-quicklog-bar,
   button.no-print {
     display: none !important;
   }
@@ -4367,7 +4373,9 @@ button.apple-inset-row:hover {
   #section-calendar,
   #xcalShell,
   #xcalMainPane,
-  .calendar-locked-scroll {
+  .calendar-locked-scroll,
+  #healthWorkoutDetailPanel,
+  #healthWorkoutsDayList {
     height: auto !important;
     max-height: none !important;
     overflow: visible !important;
@@ -4623,6 +4631,305 @@ html.dark #section-journal .border-l-2 {
   border-color: rgba(244, 245, 243, 0.08);
 }
 
+/* =========================================================================
+   HEALTH V3.10.0 — APPLE HEALTH / OURA MINIMALIST SYSTEM (#21-#30)
+   ========================================================================= */
+#section-health button:focus-visible,
+#section-health input:focus-visible,
+#section-health select:focus-visible,
+#section-health [tabindex]:focus-visible {
+  outline: 2px solid var(--ring);
+  outline-offset: 2px;
+}
+
+/* Readiness / Recovery 76x76 SVG Ring */
+.health-readiness-ring {
+  position: relative;
+  width: 76px;
+  height: 76px;
+  flex-shrink: 0;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+}
+
+.health-readiness-ring svg {
+  width: 76px;
+  height: 76px;
+  transform: rotate(-90deg);
+}
+
+.health-readiness-ring__track {
+  fill: none;
+  stroke: var(--soft-border-strong);
+  stroke-width: 6;
+}
+
+.health-readiness-ring__progress {
+  fill: none;
+  stroke: var(--soft-cta);
+  stroke-width: 6;
+  stroke-linecap: round;
+  transition: stroke-dashoffset 480ms cubic-bezier(0.32, 0.72, 0, 1), stroke 220ms ease;
+}
+
+.health-readiness-ring__value {
+  position: absolute;
+  inset: 0;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  font-variant-numeric: tabular-nums;
+}
+
+/* Sleep Stages Stacked Proportion Bar (Deep / Light / REM / Awake) */
+.health-sleep-stage-bar {
+  display: flex;
+  width: 100%;
+  height: 8px;
+  border-radius: 9999px;
+  overflow: hidden;
+  background-color: var(--soft-surface-subtle);
+  gap: 1.5px;
+}
+
+.health-sleep-stage-bar__seg {
+  height: 100%;
+  min-width: 2px;
+  transition: width 320ms cubic-bezier(0.32, 0.72, 0, 1);
+}
+
+.health-sleep-stage-bar__seg.is-deep { background-color: #4A3F7A; }
+.health-sleep-stage-bar__seg.is-light { background-color: #6D5BA3; }
+.health-sleep-stage-bar__seg.is-rem { background-color: #A899DA; }
+.health-sleep-stage-bar__seg.is-awake { background-color: var(--soft-negative); }
+
+/* Activity Rings & Hydration / Body Quick-Log Strip */
+.health-rings-strip {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 10px;
+}
+
+@media (min-width: 640px) {
+  .health-rings-strip {
+    grid-template-columns: repeat(4, minmax(0, 1fr));
+  }
+}
+
+.health-ring-tile {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  padding: 10px 12px;
+  border-radius: var(--r-inset);
+  background-color: var(--soft-surface-muted);
+  border: 0.5px solid var(--soft-border);
+}
+
+.health-quicklog-bar {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+  padding: 10px 12px;
+  border-radius: var(--r-card);
+  background-color: var(--soft-surface-muted);
+  border: 0.5px solid var(--soft-border);
+}
+
+.health-quicklog-bar button {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  padding: 6px 12px;
+  border-radius: 9999px;
+  font-size: 12px;
+  font-weight: 600;
+  background-color: var(--soft-surface);
+  color: var(--soft-text);
+  border: 0.5px solid var(--soft-border-strong);
+  cursor: pointer;
+  transition: transform 120ms ease, background-color 140ms ease, border-color 140ms ease;
+}
+
+.health-quicklog-bar button:hover {
+  background-color: var(--soft-surface-subtle);
+  border-color: var(--soft-cta);
+}
+
+.health-quicklog-bar button:active {
+  transform: scale(0.96);
+}
+
+/* Skeleton Loading & Empty-State Cards */
+.health-skeleton-card {
+  border-radius: var(--r-card);
+  padding: 16px;
+  background-color: var(--soft-surface-muted);
+  border: 0.5px solid var(--soft-border);
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+}
+
+.health-skeleton-row {
+  height: 14px;
+  border-radius: 8px;
+  background: linear-gradient(90deg, var(--soft-surface-subtle) 25%, var(--soft-surface) 50%, var(--soft-surface-subtle) 75%);
+  background-size: 200% 100%;
+}
+
+.health-empty-state {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  text-align: center;
+  gap: 8px;
+  padding: 28px 16px;
+  border-radius: var(--r-card);
+  border: 1px dashed var(--soft-border-strong);
+  background-color: var(--soft-surface-muted);
+  color: var(--soft-text-muted);
+  font-size: 12px;
+}
+
+/* Workout HR Zones (1-5), Splits Table & Leaflet Map Wrapper */
+.health-hr-zone-1 { background-color: #6BA3D6; color: #FFFFFF; }
+.health-hr-zone-2 { background-color: #526F5D; color: #FFFFFF; }
+.health-hr-zone-3 { background-color: #D8A85B; color: #111312; }
+.health-hr-zone-4 { background-color: #E07D5A; color: #FFFFFF; }
+.health-hr-zone-5 { background-color: #C23B2B; color: #FFFFFF; }
+
+.health-splits-table {
+  width: 100%;
+  border-collapse: collapse;
+  font-size: 12px;
+  font-variant-numeric: tabular-nums;
+}
+
+.health-splits-table th,
+.health-splits-table td {
+  padding: 6px 8px;
+  border-bottom: 0.5px solid var(--soft-border);
+  text-align: left;
+}
+
+.health-splits-table th {
+  font-size: var(--text-micro);
+  font-weight: 700;
+  color: var(--soft-text-muted);
+  text-transform: uppercase;
+  letter-spacing: 0.04em;
+}
+
+.health-workout-map-wrap {
+  border-radius: 14px;
+  overflow: hidden;
+  border: 0.5px solid var(--soft-border-strong);
+  background-color: var(--soft-surface-muted);
+}
+
+@media (max-width: 1023px) {
+  #healthWorkoutsDayList {
+    max-height: 260px;
+  }
+}
+
+/* AI Doctor Insight Pills & Review Card */
+.health-ai-insight-pill {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  padding: 6px 10px;
+  border-radius: var(--r-control);
+  font-size: var(--text-micro);
+  font-weight: 600;
+  background-color: var(--soft-surface-muted);
+  color: var(--soft-text-muted);
+  border: 0.5px solid var(--soft-border);
+}
+
+.health-ai-insight-pill.is-good {
+  background-color: var(--soft-positive-bg);
+  color: var(--soft-positive);
+  border-color: transparent;
+}
+
+.health-ai-insight-pill.is-warn {
+  background-color: var(--soft-warn-bg);
+  color: var(--soft-warn);
+  border-color: transparent;
+}
+
+.health-ai-insight-pill.is-alert {
+  background-color: var(--soft-negative-bg);
+  color: var(--soft-negative);
+  border-color: transparent;
+}
+
+.health-doctor-card {
+  border-radius: var(--r-card);
+  padding: 14px 16px;
+  background-color: var(--soft-surface-muted);
+  border: 0.5px solid var(--soft-border-strong);
+  color: var(--soft-text);
+  font-size: 12.5px;
+  line-height: 1.55;
+}
+
+/* Health Warm Obsidian Dark Mode Harmonization (#23) */
+html.warm-dark #section-health #healthSleepHypnoBox,
+html.dark #section-health #healthSleepHypnoBox,
+html.warm-dark #section-health #healthWorkoutDetailPanel,
+html.dark #section-health #healthWorkoutDetailPanel {
+  background-color: var(--soft-surface);
+  border-color: var(--soft-border);
+  color: var(--soft-text);
+}
+
+html.warm-dark #section-health .text-\[\#9BA59D\],
+html.dark #section-health .text-\[\#9BA59D\] {
+  color: var(--soft-text-muted);
+}
+
+html.warm-dark #section-health .bg-\[\#BABDB2\]\/35,
+html.dark #section-health .bg-\[\#BABDB2\]\/35 {
+  background-color: rgba(244, 245, 243, 0.12);
+}
+
+html.warm-dark #section-health .health-workout-map-wrap,
+html.dark #section-health .health-workout-map-wrap {
+  border-color: rgba(244, 245, 243, 0.12);
+}
+
+/* Mobile Touch Targets & Scrollable Period Pills (#26) */
+@media (max-width: 767px) {
+  #section-health .health-pbtn-steps,
+  #section-health .health-pbtn-sleep,
+  #section-health .health-pbtn-calories {
+    min-height: 36px;
+    min-width: 36px;
+    padding-left: 10px;
+    padding-right: 10px;
+  }
+  #section-health button[onclick*="shiftHealthPeriod"],
+  #section-health button[onclick*="shiftWorkoutsCalMonth"] {
+    min-width: 38px;
+    min-height: 38px;
+  }
+  #section-health .health-period-group {
+    max-width: 100%;
+    overflow-x: auto;
+    scrollbar-width: none;
+  }
+  #section-health .health-period-group::-webkit-scrollbar {
+    display: none;
+  }
+}
+
 @media (prefers-reduced-motion: reduce) {
   .v14-stagger,
   .v14-bar,
@@ -4636,7 +4943,9 @@ html.dark #section-journal .border-l-2 {
     opacity: 1 !important;
     transform: none !important;
   }
-  .apple-seg-indicator {
+  .apple-seg-indicator,
+  .health-readiness-ring__progress,
+  .health-sleep-stage-bar__seg {
     transition-duration: 0.01ms !important;
   }
   .v14-card-interactive:hover,

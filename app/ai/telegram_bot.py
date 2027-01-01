@@ -3717,10 +3717,14 @@ async def _extract_health_from_photo(raw_bytes: bytes, mime: str = "image/jpeg")
     b64 = base64.b64encode(raw_bytes).decode("ascii")
     today_iso = _get_vn_today().isoformat()
     prompt = (
-        f"Extract health metrics from this screenshot (MiFitness, Apple Health, sleep tracker, or medical note). Today is {today_iso}. "
+        f"Extract health metrics from this screenshot (MiFitness, Apple Health, sleep tracker, workout summary, or medical note). Today is {today_iso}. "
         "Return JSON ONLY: {\"date\": \"YYYY-MM-DD\", \"steps\": int|null, \"sleep_minutes\": int|null, "
+        "\"sleep_stages\": {\"deep\": int, \"light\": int, \"rem\": int, \"awake\": int}|null, "
         "\"bed_time\": \"HH:MM\"|\"\", \"wake_time\": \"HH:MM\"|\"\", \"resting_hr\": int|null, "
-        "\"distance_km\": float|null, \"workout_minutes\": int|null, \"water_ml\": int|null, \"notes\": \"short summary\"}."
+        "\"active_calories\": float|null, \"weight_kg\": float|null, "
+        "\"distance_km\": float|null, \"workout_minutes\": int|null, \"water_ml\": int|null, "
+        "\"workout_preview\": {\"name\": \"...\", \"sport_type\": \"Run|Walk|Ride|Workout\", \"duration_min\": int, \"distance_km\": float, \"calories\": float, \"avg_hr\": int}|null, "
+        "\"notes\": \"short summary\"}."
     )
     try:
         parsed = await call_openrouter_vision_async(
@@ -3757,8 +3761,8 @@ async def classify_and_extract_upload(
         f"Classify this image and extract data if it is a health screenshot or schedule/timetable/exam notice. Today is {today_iso}.\n"
         "Return JSON ONLY with one `kind` in: \"receipt\", \"health_ocr\", \"schedule_ocr\", \"bulk_batch\", \"general\".\n"
         "- If single purchase receipt or bank transfer slip -> {\"kind\": \"receipt\"}.\n"
-        "- If MiFitness/Apple Health/sleep/steps/workout/prescription screenshot -> "
-        "{\"kind\": \"health_ocr\", \"health_preview\": {\"date\": \"YYYY-MM-DD\", \"steps\": int|null, \"sleep_minutes\": int|null, \"bed_time\": \"\", \"wake_time\": \"\", \"resting_hr\": int|null, \"distance_km\": float|null, \"workout_minutes\": int|null, \"notes\": \"...\"}}\n"
+        "- If MiFitness/Apple Health/sleep/steps/workout/weight/prescription screenshot -> "
+        "{\"kind\": \"health_ocr\", \"health_preview\": {\"date\": \"YYYY-MM-DD\", \"steps\": int|null, \"sleep_minutes\": int|null, \"sleep_stages\": {\"deep\": int, \"light\": int, \"rem\": int, \"awake\": int}|null, \"bed_time\": \"\", \"wake_time\": \"\", \"resting_hr\": int|null, \"active_calories\": float|null, \"weight_kg\": float|null, \"distance_km\": float|null, \"workout_minutes\": int|null, \"water_ml\": int|null, \"workout_preview\": {\"name\": \"...\", \"sport_type\": \"Run|Walk|Ride|Workout\", \"duration_min\": int, \"distance_km\": float, \"calories\": float, \"avg_hr\": int}|null, \"notes\": \"...\"}}\n"
         "- If single calendar event/exam/meeting flyer -> "
         "{\"kind\": \"schedule_ocr\", \"schedule_preview\": {\"title\": \"...\", \"date\": \"YYYY-MM-DD\", \"start_time\": \"HH:MM\", \"end_time\": \"HH:MM\", \"location\": \"...\", \"kind\": \"calendar_event|exam\"}}\n"
         "- If timetable/syllabus/exam schedule with 2+ events -> "
@@ -3787,8 +3791,19 @@ async def classify_and_extract_upload(
                 parts.append(f"ngủ {sm // 60}h{sm % 60:02d}p")
             if hp.get("resting_hr"):
                 parts.append(f"RHR {int(float(hp['resting_hr']))} bpm")
+            if hp.get("active_calories"):
+                parts.append(f"{int(round(float(hp['active_calories'])))} kcal")
+            if hp.get("weight_kg"):
+                parts.append(f"{float(hp['weight_kg']):.1f} kg")
             if hp.get("distance_km"):
                 parts.append(f"{float(hp['distance_km'])} km")
+            if isinstance(hp.get("sleep_stages"), dict):
+                st_g = hp["sleep_stages"]
+                if int(st_g.get("deep") or 0) > 0 or int(st_g.get("rem") or 0) > 0:
+                    parts.append(f"Deep {int(st_g.get('deep') or 0)}p / REM {int(st_g.get('rem') or 0)}p")
+            if isinstance(hp.get("workout_preview"), dict) and hp["workout_preview"].get("duration_min"):
+                wp = hp["workout_preview"]
+                parts.append(f"🏋️ {wp.get('name') or wp.get('sport_type') or 'Workout'} ({int(float(wp['duration_min']))}p)")
             summary = " • ".join(parts) or str(hp.get("notes") or "Chỉ số sức khỏe")
             return {
                 "upload_kind": "health_ocr",
@@ -5060,14 +5075,173 @@ async def handle_telegram_update(update: Dict[str, Any]) -> bool:
             if not h_item:
                 await answer_callback_query(cb_id, "Thẻ sức khỏe đã hết hạn")
                 return False
-            hp = h_item.get("health_preview") or h_item
+            hp = dict(h_item.get("health_preview") or h_item)
             act_h = dict(hp)
             act_h["type"] = "log_health"
             mut_h, notes_h = await asyncio.to_thread(_execute_bot_actions, [act_h], chat_id=str(cb_chat_id))
+
+            def _save_health_ocr_extras() -> List[str]:
+                extra_notes: List[str] = []
+                d_iso, _, _ = parse_vietnamese_date(str(hp.get("date") or _get_vn_today().isoformat()))
+                conn_hx = get_db_connection()
+                try:
+                    cols = {str(r[1]) for r in conn_hx.execute("PRAGMA table_info(health_metrics)").fetchall()}
+                    updates: List[str] = []
+                    params: List[Any] = []
+                    if isinstance(hp.get("sleep_stages"), dict) and "sleep_stages" in cols:
+                        st_g = hp["sleep_stages"]
+                        stages_obj = {
+                            "deep": max(0, int(float(st_g.get("deep") or 0))),
+                            "light": max(0, int(float(st_g.get("light") or 0))),
+                            "rem": max(0, int(float(st_g.get("rem") or 0))),
+                            "awake": max(0, int(float(st_g.get("awake") or 0))),
+                        }
+                        if any(stages_obj.values()):
+                            updates.append("sleep_stages = ?")
+                            params.append(json.dumps(stages_obj, ensure_ascii=False))
+                            extra_notes.append(f"🛌 Sleep stages: Deep {stages_obj['deep']}p / REM {stages_obj['rem']}p")
+                    if hp.get("weight_kg") is not None and "weight_kg" in cols:
+                        try:
+                            w_kg = round(float(hp["weight_kg"]), 2)
+                            if 20.0 <= w_kg <= 250.0:
+                                updates.append("weight_kg = ?")
+                                params.append(w_kg)
+                                extra_notes.append(f"⚖️ Cân nặng: {w_kg} kg")
+                        except Exception:
+                            pass
+                    if updates:
+                        updates.append("updated_at = CURRENT_TIMESTAMP")
+                        params.append(d_iso)
+                        conn_hx.execute(f"UPDATE health_metrics SET {', '.join(updates)} WHERE date = ?", params)
+
+                    wp = hp.get("workout_preview")
+                    if isinstance(wp, dict) and (float(wp.get("duration_min") or 0) > 0 or float(wp.get("distance_km") or 0) > 0):
+                        import secrets as _sec_wo
+                        wo_id = f"ocr_{d_iso}_{_sec_wo.token_hex(4)}"
+                        wo_name = str(wp.get("name") or wp.get("sport_type") or "Workout").strip()[:120]
+                        wo_sport = str(wp.get("sport_type") or "Workout").strip()[:40]
+                        dur_sec = int(round(float(wp.get("duration_min") or 0) * 60.0))
+                        dist_m = round(float(wp.get("distance_km") or 0) * 1000.0, 1)
+                        wo_cal = float(wp.get("calories") or 0)
+                        wo_hr = float(wp.get("avg_hr") or 0)
+                        conn_hx.execute(
+                            """
+                            INSERT OR IGNORE INTO health_workouts (
+                                strava_id, date, start_time, sport_type, name, duration_sec,
+                                distance_m, calories, avg_hr, source
+                            ) VALUES (?, ?, '', ?, ?, ?, ?, ?, ?, 'telegram_ocr')
+                            """,
+                            (wo_id, d_iso, wo_sport, wo_name, dur_sec, dist_m, wo_cal, wo_hr),
+                        )
+                        extra_notes.append(f"🏋️ Đã lưu buổi tập: {wo_name} ({int(round(dur_sec / 60))}p)")
+                    conn_hx.commit()
+                except Exception as exc_hx:
+                    logger.debug(f"[HealthOCR Extras] Skipped: {exc_hx}")
+                finally:
+                    conn_hx.close()
+                return extra_notes
+
+            extra_h_notes = await asyncio.to_thread(_save_health_ocr_extras)
+            all_h_notes = list(notes_h) + extra_h_notes
             await answer_callback_query(cb_id, "✅ Đã lưu chỉ số Sức khỏe!")
             if cb_msg_id:
-                await edit_telegram_message(cb_chat_id, int(cb_msg_id), "\n".join(notes_h) or "✅ Đã lưu chỉ số sức khỏe.", reply_markup={"inline_keyboard": []})
-            return mut_h
+                await edit_telegram_message(cb_chat_id, int(cb_msg_id), "\n".join(all_h_notes) or "✅ Đã lưu chỉ số sức khỏe.", reply_markup={"inline_keyboard": []})
+            return bool(mut_h or extra_h_notes)
+
+        if cb_data.startswith("healthlog:"):
+            parts_hl = cb_data.split(":")
+            hl_action = parts_hl[1].strip().lower() if len(parts_hl) > 1 else ""
+            if hl_action == "water" and len(parts_hl) >= 3 and parts_hl[2].isdigit():
+                add_ml = max(50, min(2000, int(parts_hl[2])))
+                today_iso = _get_vn_today().isoformat()
+
+                def _add_water_db() -> Tuple[int, str]:
+                    conn_w = get_db_connection()
+                    try:
+                        ex_w = conn_w.execute("SELECT water_ml FROM health_metrics WHERE date = ?", (today_iso,)).fetchone()
+                        if ex_w:
+                            new_w = int(ex_w["water_ml"] or 0) + add_ml
+                            conn_w.execute(
+                                "UPDATE health_metrics SET water_ml = ?, updated_at = CURRENT_TIMESTAMP WHERE date = ?",
+                                (new_w, today_iso),
+                            )
+                        else:
+                            new_w = add_ml
+                            conn_w.execute(
+                                "INSERT INTO health_metrics (date, water_ml, source) VALUES (?, ?, 'telegram')",
+                                (today_iso, new_w),
+                            )
+                        conn_w.commit()
+                        try:
+                            from app.routers.health import invalidate_health_summary_cache
+                            invalidate_health_summary_cache()
+                        except Exception:
+                            pass
+                        refreshed_txt = _build_interactive_health_summary(conn_w)
+                        return new_w, refreshed_txt
+                    finally:
+                        conn_w.close()
+
+                new_water_total, refreshed_h_txt = await asyncio.to_thread(_add_water_db)
+                await answer_callback_query(cb_id, f"💧 +{add_ml}ml (Tổng hôm nay: {new_water_total:,} ml)")
+                if cb_msg_id:
+                    await edit_telegram_message(cb_chat_id, int(cb_msg_id), refreshed_h_txt, reply_markup=_build_health_inline_keyboard())
+                return True
+
+            if hl_action == "sleepcoach":
+                def _do_sleep_coach() -> str:
+                    from app.routers.health import compute_sleep_recovery_coaching
+                    conn_sc = get_db_connection()
+                    try:
+                        sc = compute_sleep_recovery_coaching(conn_sc)
+                    finally:
+                        conn_sc.close()
+                    lines_sc = [
+                        f"🛌 Sleep Coach ({sc.get('latest_date') or sc.get('today')}):",
+                        f"• Điểm phục hồi: {sc.get('recovery_score', 0)}/100 ({sc.get('verdict', '')})",
+                        f"• Giấc ngủ gần nhất: {sc.get('sleep_label', '--')} | TB 7 ngày: {sc.get('baseline_7d_label', '--')}",
+                        f"• Khuyến nghị tối nay: Ngủ trước {sc.get('recommended_bedtime', '22:45')} (dậy {sc.get('target_wake_time', '06:30')})",
+                    ]
+                    if sc.get("coaching_advice"):
+                        lines_sc.append(f"• 💡 {sc['coaching_advice']}")
+                    return "\n".join(lines_sc)
+
+                sc_txt = await asyncio.to_thread(_do_sleep_coach)
+                await answer_callback_query(cb_id, "Đã tải Sleep Coach")
+                await send_telegram_message(cb_chat_id, sc_txt)
+                return False
+
+            if hl_action == "doctor":
+                await answer_callback_query(cb_id, "🩺 Đang tạo đánh giá AI Doctor...")
+
+                def _do_ai_doctor() -> str:
+                    from app.routers.health import generate_doctor_health_review
+                    conn_dr = get_db_connection()
+                    try:
+                        row_dr = conn_dr.execute("SELECT * FROM health_metrics ORDER BY date DESC LIMIT 1").fetchone()
+                        if not row_dr:
+                            return "🩺 Chưa có dữ liệu sức khỏe để bác sĩ AI đánh giá."
+                        d_row = dict(row_dr)
+                    finally:
+                        conn_dr.close()
+                    rev = generate_doctor_health_review(d_row)
+                    recs = rev.get("recommendations") or []
+                    lines_dr = [
+                        f"🩺 AI Doctor Review ({d_row.get('date')}):",
+                        f"• {rev.get('overview', '')}",
+                        f"• 👣 {rev.get('steps', '')}",
+                        f"• 🛌 {rev.get('sleep', '')}",
+                        f"• ❤️ {rev.get('heart_rate', '')}",
+                    ]
+                    if recs:
+                        lines_dr.append("• 🎯 Gợi ý: " + " | ".join(str(r) for r in recs[:2]))
+                    return "\n".join(lines_dr)
+
+                dr_txt = await asyncio.to_thread(_do_ai_doctor)
+                await send_telegram_message(cb_chat_id, dr_txt)
+                return False
+            await answer_callback_query(cb_id, "Không rõ thao tác")
+            return False
 
         if cb_data.startswith("schedocr:"):
             stok = cb_data.split(":", 1)[1].strip()
@@ -5637,15 +5811,14 @@ async def handle_telegram_update(update: Dict[str, Any]) -> bool:
         return False
     if cmd in ("/health", "/suckhoe", "/steps"):
         def _do_health() -> str:
-            from app.routers.health import format_health_summary_for_telegram
             conn = get_db_connection()
             try:
-                return format_health_summary_for_telegram(conn)
+                return _build_interactive_health_summary(conn)
             finally:
                 conn.close()
 
         health_msg = await asyncio.to_thread(_do_health)
-        await send_telegram_message(chat_id, health_msg)
+        await send_telegram_message(chat_id, health_msg, reply_markup=_build_health_inline_keyboard())
         return False
     if cmd == "/status":
         def _do_status() -> str:
@@ -6073,6 +6246,59 @@ async def handle_telegram_update(update: Dict[str, Any]) -> bool:
         for exp in created_expenses[:5]:
             await notify_new_transaction_to_telegram(exp["id"], exp.get("tx_type", "expense"), exp["amount"], exp["description"], exp["category"], exp["date"])
     return mutated
+
+
+def _build_health_inline_keyboard() -> Dict[str, Any]:
+    return {
+        "inline_keyboard": [
+            [
+                {"text": "💧 +250ml", "callback_data": "healthlog:water:250"},
+                {"text": "💧 +500ml", "callback_data": "healthlog:water:500"},
+            ],
+            [
+                {"text": "🛌 Sleep Coach", "callback_data": "healthlog:sleepcoach"},
+                {"text": "🩺 AI Doctor", "callback_data": "healthlog:doctor"},
+            ],
+        ]
+    }
+
+
+def _build_interactive_health_summary(conn: Any) -> str:
+    """Enrich /health summary with water_ml, weight_kg, and Readiness Score (#38)."""
+    from app.routers import health as _h_mod
+    base_txt = _h_mod.format_health_summary_for_telegram(conn)
+    extra_lines: List[str] = []
+    today_iso = _get_vn_today().isoformat()
+    try:
+        cols = {str(r[1]) for r in conn.execute("PRAGMA table_info(health_metrics)").fetchall()}
+        w_col = "weight_kg" if "weight_kg" in cols else "NULL AS weight_kg"
+        row_t = conn.execute(
+            f"SELECT water_ml, {w_col} FROM health_metrics WHERE date = ?",
+            (today_iso,),
+        ).fetchone()
+        if not row_t:
+            row_t = conn.execute(
+                f"SELECT water_ml, {w_col} FROM health_metrics ORDER BY date DESC LIMIT 1"
+            ).fetchone()
+        if row_t:
+            water_v = int(row_t["water_ml"] or 0)
+            extra_lines.append(f"• Nước uống: {water_v:,} ml")
+            if row_t["weight_kg"] is not None and float(row_t["weight_kg"] or 0) > 0:
+                extra_lines.append(f"• Cân nặng: {float(row_t['weight_kg']):.1f} kg")
+    except Exception:
+        pass
+    try:
+        fn_rd = getattr(_h_mod, "compute_readiness_score", None)
+        if callable(fn_rd):
+            rd = fn_rd(conn)
+            if isinstance(rd, dict) and rd.get("score") is not None:
+                lbl = rd.get("label") or rd.get("zone") or ""
+                extra_lines.append(f"• ⚡ Readiness Score: {rd['score']}/100" + (f" ({lbl})" if lbl else ""))
+    except Exception:
+        pass
+    if extra_lines:
+        return base_txt + "\n" + "\n".join(extra_lines)
+    return base_txt
 
 
 from app.ai.daily_journal import record_event_reflection  # noqa: E402, F401

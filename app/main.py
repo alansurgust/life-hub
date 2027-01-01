@@ -1286,7 +1286,12 @@ def get_bootstrap_overview() -> Dict[str, Any]:
             ),
             ("SELECT * FROM habits ORDER BY id ASC", ()),
             ("SELECT habit_id FROM habit_logs WHERE date = ?", (today_iso,)),
-            ("SELECT * FROM health_metrics WHERE date = ? LIMIT 1", (today_iso,)),
+            (
+                "SELECT date, steps, sleep_minutes, bed_time, wake_time, resting_hr, avg_hr, "
+                "active_calories, distance_km, workout_minutes, water_ml, weight_kg "
+                "FROM health_metrics WHERE date = ? LIMIT 1",
+                (today_iso,),
+            ),
             (
                 "SELECT * FROM hust_exams WHERE date >= ? OR date = '' ORDER BY CASE WHEN date = '' THEN 1 ELSE 0 END, date ASC LIMIT 10",
                 (today_iso,),
@@ -7106,7 +7111,9 @@ def import_sync_data(payload: dict):
             ("SELECT date, time, content FROM daily_activity_logs", ()),
             (
                 "SELECT id, date, steps, sleep_minutes, bed_time, wake_time, resting_hr, avg_hr, "
-                "active_calories, distance_km, workout_minutes, water_ml, hr_series, steps_series, "
+                "active_calories, distance_km, workout_minutes, water_ml, COALESCE(weight_kg, 0) AS weight_kg, "
+                "COALESCE(spo2_avg, 0) AS spo2_avg, COALESCE(hrv_ms, 0) AS hrv_ms, COALESCE(stress_avg, 0) AS stress_avg, "
+                "COALESCE(vo2max, 0) AS vo2max, COALESCE(nap_minutes, 0) AS nap_minutes, hr_series, steps_series, "
                 "calories_series, sleep_stages, ai_review, source, raw_json, updated_at FROM health_metrics",
                 (),
             ),
@@ -7876,8 +7883,9 @@ def import_sync_data(payload: dict):
                     INSERT INTO health_metrics (
                         date, steps, sleep_minutes, bed_time, wake_time,
                         resting_hr, avg_hr, active_calories, distance_km,
-                        workout_minutes, water_ml, hr_series, steps_series, calories_series, sleep_stages, ai_review, source, raw_json, updated_at
-                    ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+                        workout_minutes, water_ml, weight_kg, spo2_avg, hrv_ms, stress_avg, vo2max, nap_minutes,
+                        hr_series, steps_series, calories_series, sleep_stages, ai_review, source, raw_json, updated_at
+                    ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
                     """,
                     (
                         hm_d,
@@ -7886,6 +7894,9 @@ def import_sync_data(payload: dict):
                         int(hm.get("resting_hr") or 0), int(hm.get("avg_hr") or 0),
                         float(hm.get("active_calories") or 0), float(hm.get("distance_km") or 0),
                         int(hm.get("workout_minutes") or 0), int(hm.get("water_ml") or 0),
+                        float(hm.get("weight_kg") or 0), float(hm.get("spo2_avg") or 0),
+                        float(hm.get("hrv_ms") or 0), float(hm.get("stress_avg") or 0),
+                        float(hm.get("vo2max") or 0), int(hm.get("nap_minutes") or 0),
                         str(hm.get("hr_series") or ""), str(hm.get("steps_series") or ""),
                         str(hm.get("calories_series") or ""), str(hm.get("sleep_stages") or ""),
                         str(hm.get("ai_review") or ""), str(hm.get("source") or "sync"),
@@ -7908,6 +7919,12 @@ def import_sync_data(payload: dict):
                 new_dist = max(float(existing_hm["distance_km"] or 0), float(hm.get("distance_km") or 0))
                 new_wmin = max(int(existing_hm["workout_minutes"] or 0), int(hm.get("workout_minutes") or 0))
                 new_water = max(int(existing_hm["water_ml"] or 0), int(hm.get("water_ml") or 0))
+                new_weight = float(hm.get("weight_kg") or 0) or float(existing_hm.get("weight_kg") or 0)
+                new_spo2 = float(hm.get("spo2_avg") or 0) or float(existing_hm.get("spo2_avg") or 0)
+                new_hrv = float(hm.get("hrv_ms") or 0) or float(existing_hm.get("hrv_ms") or 0)
+                new_stress = float(hm.get("stress_avg") or 0) or float(existing_hm.get("stress_avg") or 0)
+                new_vo2 = float(hm.get("vo2max") or 0) or float(existing_hm.get("vo2max") or 0)
+                new_nap = max(int(existing_hm.get("nap_minutes") or 0), int(hm.get("nap_minutes") or 0))
                 merged_hr_series = str(hm.get("hr_series") or "") or str(existing_hm["hr_series"] or "")
                 merged_steps_series = str(hm.get("steps_series") or "") or str(existing_hm["steps_series"] or "")
                 merged_calories_series = str(hm.get("calories_series") or "") or str(existing_hm["calories_series"] or "")
@@ -7926,6 +7943,12 @@ def import_sync_data(payload: dict):
                     or new_dist != float(existing_hm["distance_km"] or 0)
                     or new_wmin != int(existing_hm["workout_minutes"] or 0)
                     or new_water != int(existing_hm["water_ml"] or 0)
+                    or new_weight != float(existing_hm.get("weight_kg") or 0)
+                    or new_spo2 != float(existing_hm.get("spo2_avg") or 0)
+                    or new_hrv != float(existing_hm.get("hrv_ms") or 0)
+                    or new_stress != float(existing_hm.get("stress_avg") or 0)
+                    or new_vo2 != float(existing_hm.get("vo2max") or 0)
+                    or new_nap != int(existing_hm.get("nap_minutes") or 0)
                     or merged_hr_series != str(existing_hm["hr_series"] or "")
                     or merged_steps_series != str(existing_hm["steps_series"] or "")
                     or merged_calories_series != str(existing_hm["calories_series"] or "")
@@ -7940,12 +7963,14 @@ def import_sync_data(payload: dict):
                     UPDATE health_metrics SET
                         steps = ?, sleep_minutes = ?, bed_time = ?, wake_time = ?,
                         resting_hr = ?, avg_hr = ?, active_calories = ?, distance_km = ?,
-                        workout_minutes = ?, water_ml = ?, hr_series = ?, steps_series = ?, calories_series = ?, sleep_stages = ?, ai_review = ?, source = ?, raw_json = ?, updated_at = ?
+                        workout_minutes = ?, water_ml = ?, weight_kg = ?, spo2_avg = ?, hrv_ms = ?, stress_avg = ?, vo2max = ?, nap_minutes = ?,
+                        hr_series = ?, steps_series = ?, calories_series = ?, sleep_stages = ?, ai_review = ?, source = ?, raw_json = ?, updated_at = ?
                     WHERE id = ?
                     """,
                     (
                         new_steps, new_sleep, merged_bed, merged_wake,
                         new_rhr, new_ahr, new_cal, new_dist, new_wmin, new_water,
+                        new_weight, new_spo2, new_hrv, new_stress, new_vo2, new_nap,
                         merged_hr_series, merged_steps_series, merged_calories_series,
                         merged_sleep_stages, merged_ai_review, merged_source, merged_raw_json,
                         rem_up or loc_up or utc_now, existing_hm["id"],

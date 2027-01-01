@@ -91,6 +91,7 @@
 
     const labels = [];
     const values = [];
+    const dates = [];
     let periodLabel = '--';
     let hasHourly = false;
 
@@ -117,13 +118,14 @@
       for (let h = 0; h < 24; h++) {
         labels.push(String(h).padStart(2, '0'));
         values.push(hourMap[h] || 0);
+        dates.push(iso);
       }
       const seriesSum = values.reduce((a, b) => a + b, 0);
       const activeHours = values.filter((v) => v > 0).length;
       hasHourly = activeHours > 0;
       const totalDay = seriesSum > 0 ? seriesSum : Number(rec[fieldName] || 0);
       const avgHour = activeHours > 0 ? (seriesSum / activeHours) : 0;
-      return { labels, values, periodLabel, total: totalDay, avg: avgHour, hasHourly };
+      return { labels, values, dates, periodLabel, total: totalDay, avg: avgHour, hasHourly };
     } else if (period === 'week') {
       const dow = anchor.getDay();
       const diffToMon = dow === 0 ? -6 : 1 - dow;
@@ -144,6 +146,7 @@
         const iso = toIsoDate(cur);
         labels.push(DAYS_MON_FIRST[i]);
         values.push(Number((byDate[iso] && byDate[iso][fieldName]) || 0));
+        dates.push(iso);
       }
     } else if (period === 'month') {
       const targetMonth = new Date(anchor.getFullYear(), anchor.getMonth() + offsetSteps, 1);
@@ -156,6 +159,7 @@
         const iso = `${yr}-${String(mo + 1).padStart(2, '0')}-${String(d).padStart(2, '0')}`;
         labels.push(String(d));
         values.push(Number((byDate[iso] && byDate[iso][fieldName]) || 0));
+        dates.push(iso);
       }
     } else if (period === 'year') {
       const yr = anchor.getFullYear() + offsetSteps;
@@ -187,7 +191,7 @@
     const total = values.reduce((a, b) => a + b, 0);
     const avg = nonZero.length ? (total / nonZero.length) : 0;
 
-    return { labels, values, periodLabel, total, avg, hasHourly };
+    return { labels, values, dates, periodLabel, total, avg, hasHourly };
   }
 
   const avgDashedLinePlugin = {
@@ -280,6 +284,20 @@
         animation: false,
         responsive: true,
         maintainAspectRatio: false,
+        onHover: (evt, elements) => {
+          const hasDates = Array.isArray(periodData.dates) && periodData.dates.length > 0;
+          if (evt && evt.native && evt.native.target) {
+            evt.native.target.style.cursor = (hasDates && elements && elements.length > 0) ? 'pointer' : 'default';
+          }
+        },
+        onClick: (evt, elements) => {
+          if (!elements || !elements.length || !Array.isArray(periodData.dates)) return;
+          const idx = elements[0].index;
+          const clickedDate = periodData.dates[idx];
+          if (clickedDate && typeof window.selectHealthDropdownDate === 'function') {
+            window.selectHealthDropdownDate(clickedDate);
+          }
+        },
         plugins: {
           legend: { display: false },
           avgLine: {
@@ -612,21 +630,37 @@
         if (_hypnoHideTimer) clearTimeout(_hypnoHideTimer);
         _hypnoHideTimer = setTimeout(hideHypnoHover, 1200);
       };
-      box.addEventListener('mousemove', (ev) => {
+      box.addEventListener('pointerdown', (ev) => {
         if (_hypnoHideTimer) clearTimeout(_hypnoHideTimer);
         handleMove(ev.clientX);
       });
-      box.addEventListener('touchstart', (ev) => {
+      box.addEventListener('pointermove', (ev) => {
         if (_hypnoHideTimer) clearTimeout(_hypnoHideTimer);
-        if (ev.touches && ev.touches[0]) handleMove(ev.touches[0].clientX);
-      }, { passive: true });
-      box.addEventListener('touchmove', (ev) => {
-        if (_hypnoHideTimer) clearTimeout(_hypnoHideTimer);
-        if (ev.touches && ev.touches[0]) handleMove(ev.touches[0].clientX);
-      }, { passive: true });
-      box.addEventListener('touchend', scheduleHypnoHide, { passive: true });
-      box.addEventListener('touchcancel', scheduleHypnoHide, { passive: true });
+        handleMove(ev.clientX);
+      });
+      box.addEventListener('pointerup', scheduleHypnoHide);
+      box.addEventListener('pointercancel', scheduleHypnoHide);
       box.addEventListener('mouseleave', hideHypnoHover);
+
+      const legendEl = document.getElementById('healthSleepHypnoLegend');
+      if (legendEl && !legendEl.dataset.stageFilterBound) {
+        legendEl.dataset.stageFilterBound = '1';
+        let activeStageColor = null;
+        legendEl.querySelectorAll('span.inline-flex').forEach((pill) => {
+          pill.classList.add('cursor-pointer', 'px-1.5', 'py-0.5', 'rounded-md', 'transition');
+          pill.addEventListener('click', () => {
+            const dot = pill.querySelector('span[class*="bg-[#"]');
+            const m = dot ? dot.className.match(/bg-\[(#[0-9A-Fa-f]{6})\]/) : null;
+            const col = m ? m[1].toUpperCase() : null;
+            activeStageColor = (activeStageColor === col) ? null : col;
+            legendEl.querySelectorAll('span.inline-flex').forEach((p) => p.classList.toggle('opacity-40', Boolean(activeStageColor && p !== pill)));
+            svg.querySelectorAll('rect').forEach((r) => {
+              const fill = String(r.getAttribute('fill') || '').toUpperCase();
+              r.setAttribute('opacity', !activeStageColor || fill === activeStageColor ? '1' : '0.18');
+            });
+          });
+        });
+      }
     }
   }
 
@@ -650,9 +684,8 @@
       if (avg) avg.textContent = p === 'day'
         ? (pd.hasHourly ? `${Math.round(pd.avg).toLocaleString('en-US')} steps/hr` : 'No hourly data')
         : `${Math.round(pd.avg).toLocaleString('en-US')} steps/day`;
-      if (cmp) cmp.textContent = p === 'day'
-        ? (pd.hasHourly ? `Hourly breakdown (${pd.periodLabel})` : 'Daily total only (enable Group by: Hour in Shortcut)')
-        : (pd.avg > 0 ? `Avg: ${Math.round(pd.avg).toLocaleString('en-US')} steps/day` : 'No data in period');
+      const prevPd = (p === 'week' || p === 'month') ? buildCalendarPeriodData('steps', p, off - 1) : null;
+      _renderCompareDeltaPill(cmp, pd.avg, prevPd ? prevPd.avg : 0, p === 'week' ? 'W' : 'M');
     } else if (metric === 'sleep') {
       const barWrap = document.getElementById('healthSleepBarChartWrap');
       const hypnoWrap = document.getElementById('healthSleepHypnogramWrap');
@@ -677,7 +710,8 @@
           if (lbl) lbl.textContent = pd.periodLabel;
           if (tot) tot.textContent = formatSleepHoursShort(pd.total);
           if (avg) avg.textContent = `${formatSleepHoursShort(pd.avg)} / night`;
-          if (cmp) cmp.textContent = pd.avg > 0 ? `Avg: ${formatSleepHoursShort(pd.avg)}` : 'No data in period';
+          const prevPd = (p === 'week' || p === 'month') ? buildCalendarPeriodData('sleep', p, off - 1) : null;
+          _renderCompareDeltaPill(cmp, pd.avg, prevPd ? prevPd.avg : 0, p === 'week' ? 'W' : 'M');
         }
       }
     } else if (metric === 'calories') {
@@ -692,10 +726,24 @@
       if (avg) avg.textContent = p === 'day'
         ? (pd.hasHourly ? `${Math.round(pd.avg).toLocaleString('en-US')} kcal/hr` : 'No hourly data')
         : `${Math.round(pd.avg).toLocaleString('en-US')} kcal/day`;
-      if (cmp) cmp.textContent = p === 'day'
-        ? (pd.hasHourly ? `Hourly breakdown (${pd.periodLabel})` : 'Daily total only (enable Group by: Hour in Shortcut)')
-        : (pd.avg > 0 ? `Avg: ${Math.round(pd.avg).toLocaleString('en-US')} kcal/day` : 'No data in period');
+      const prevPd = (p === 'week' || p === 'month') ? buildCalendarPeriodData('calories', p, off - 1) : null;
+      _renderCompareDeltaPill(cmp, pd.avg, prevPd ? prevPd.avg : 0, p === 'week' ? 'W' : 'M');
     }
+  }
+
+  function _renderCompareDeltaPill(el, curAvg, prevAvg, periodTag) {
+    if (!el) return;
+    if (!(curAvg > 0) || !(prevAvg > 0)) {
+      el.classList.add('hidden');
+      return;
+    }
+    const pct = Math.round(((curAvg - prevAvg) / prevAvg) * 100);
+    const sign = pct > 0 ? '+' : '';
+    const tone = pct >= 0
+      ? 'bg-[#E2F0E8] dark:bg-[#526F5D]/25 text-[#2D6A4F] dark:text-[#A7D7B8]'
+      : 'bg-[#FCEEE9] dark:bg-[#C25E3A]/20 text-[#A94725] dark:text-[#FDBA74]';
+    el.className = `text-[11px] font-semibold px-2 py-0.5 rounded-full tabular-nums ${tone}`;
+    el.textContent = `${sign}${pct}% vs prev ${periodTag}`;
   }
 
   const _healthExpandedCards = { steps: true, sleep: true, hr: true, calories: true };
@@ -991,6 +1039,36 @@
         },
       },
     });
+
+    // HR Zones Z1-Z5 stacked breakdown (#14)
+    const zonesWrap = document.getElementById('healthHrZonesBarWrap');
+    if (zonesWrap) {
+      const zDefs = [
+        { cls: 'health-hr-zone-1', label: 'Z1 Rest', color: '#6BA3D6', min: 0, max: 99, cnt: 0 },
+        { cls: 'health-hr-zone-2', label: 'Z2 Light', color: '#526F5D', min: 100, max: 119, cnt: 0 },
+        { cls: 'health-hr-zone-3', label: 'Z3 Fat Burn', color: '#B07D35', min: 120, max: 139, cnt: 0 },
+        { cls: 'health-hr-zone-4', label: 'Z4 Cardio', color: '#C25E3A', min: 140, max: 159, cnt: 0 },
+        { cls: 'health-hr-zone-5', label: 'Z5 Peak', color: '#9B536D', min: 160, max: 300, cnt: 0 },
+      ];
+      pts.forEach((p) => {
+        const v = Number(p.bpm || p.avg || 0);
+        const z = zDefs.find((d) => v >= d.min && v <= d.max);
+        if (z) z.cnt += 1;
+      });
+      const totalPts = Math.max(1, pts.length);
+      zonesWrap.classList.remove('hidden');
+      zonesWrap.innerHTML = `
+        <div class="flex h-2 w-full rounded-full overflow-hidden bg-black/[0.06] dark:bg-white/[0.08]">
+          ${zDefs.filter((z) => z.cnt > 0).map((z) => {
+            const pct = Math.round((z.cnt / totalPts) * 100);
+            return `<div class="${z.cls}" style="width:${pct}%;background:${z.color};" title="${z.label}: ${pct}% (${z.cnt} pts)"></div>`;
+          }).join('')}
+        </div>
+        <div class="flex flex-wrap items-center gap-2.5 text-[11px] text-[#6E726E] tabular-nums">
+          ${zDefs.filter((z) => z.cnt > 0).map((z) => `<span class="inline-flex items-center gap-1"><span class="w-2 h-2 rounded-full" style="background:${z.color}"></span>${z.label} ${Math.round((z.cnt / totalPts) * 100)}%</span>`).join('')}
+        </div>
+      `;
+    }
   }
 
   function renderDailyScore(target) {
@@ -1000,6 +1078,15 @@
     const slEl = document.getElementById('healthScoreSleep');
     const hrEl = document.getElementById('healthScoreHr');
     const calEl = document.getElementById('healthScoreCal');
+    const arcEl = document.getElementById('healthReadinessRingArc');
+    const ringsStrip = document.getElementById('healthActivityRingsStrip');
+    const vitalsRow = document.getElementById('healthVitalsPillsRow');
+    const waterBadge = document.getElementById('healthQuickWaterBadge');
+
+    if (waterBadge) {
+      const wMl = Number((target && target.water_ml) || 0);
+      waterBadge.textContent = wMl > 0 ? `${wMl.toLocaleString('en-US')} / 2,000 ml` : '0 / 2,000 ml';
+    }
 
     const sc = target && target.daily_score ? target.daily_score : null;
     if (!sc) {
@@ -1009,16 +1096,76 @@
       if (slEl) slEl.textContent = '--/35';
       if (hrEl) hrEl.textContent = '--/15';
       if (calEl) calEl.textContent = '--/15';
+      if (arcEl) arcEl.setAttribute('stroke-dashoffset', '213.6');
       return;
     }
 
     const bd = sc.breakdown || {};
-    if (totEl) totEl.textContent = sc.total;
+    const totalScore = Math.max(0, Math.min(100, Number(sc.total || 0)));
+    if (totEl) totEl.textContent = totalScore;
     if (lblEl) lblEl.textContent = resolveEnglishScoreLabel(sc);
     if (stEl) stEl.textContent = `${bd.steps || 0}/35`;
     if (slEl) slEl.textContent = `${bd.sleep || 0}/35`;
     if (hrEl) hrEl.textContent = `${bd.hr || 0}/15`;
     if (calEl) calEl.textContent = `${bd.calories || 0}/15`;
+    if (arcEl) {
+      const circ = 213.6;
+      arcEl.setAttribute('stroke-dashoffset', String((circ * (1 - totalScore / 100)).toFixed(1)));
+      arcEl.setAttribute('stroke', totalScore >= 75 ? '#526F5D' : (totalScore >= 50 ? '#B07D35' : '#C25E3A'));
+    }
+    if (ringsStrip && target) {
+      const stPct = Math.min(100, Math.round((Number(target.steps || 0) / 10000) * 100));
+      const slPct = Math.min(100, Math.round((Number(target.sleep_minutes || 0) / 480) * 100));
+      const calPct = Math.min(100, Math.round((Number(target.active_calories || 0) / (_caloriesGoal || 700)) * 100));
+      ringsStrip.innerHTML = `
+        <span class="inline-flex items-center gap-1"><span class="w-2 h-2 rounded-full bg-[#526F5D]"></span>Steps ${stPct}%</span>
+        <span class="inline-flex items-center gap-1"><span class="w-2 h-2 rounded-full bg-[#6D5BA3]"></span>Sleep ${slPct}%</span>
+        <span class="inline-flex items-center gap-1"><span class="w-2 h-2 rounded-full bg-[#C25E3A]"></span>Cal ${calPct}%</span>
+      `;
+    }
+    if (vitalsRow && target) {
+      const pills = [];
+      if (Number(target.spo2 || 0) > 0) pills.push(`SpO2 ${target.spo2}%`);
+      if (Number(target.hrv_ms || 0) > 0) pills.push(`HRV ${Math.round(target.hrv_ms)} ms`);
+      if (Number(target.weight_kg || 0) > 0) pills.push(`${Number(target.weight_kg).toFixed(1)} kg`);
+      const sleepDeficitMin = Number(target.sleep_minutes || 0) > 0 ? Math.max(0, 480 - Number(target.sleep_minutes)) : 0;
+      if (sleepDeficitMin >= 30) pills.push(`Sleep debt -${formatSleepHoursShort(sleepDeficitMin)}`);
+      if (pills.length) {
+        vitalsRow.classList.remove('hidden');
+        vitalsRow.innerHTML = pills.map((p) => `<span class="px-2 py-0.5 rounded-full bg-white/80 dark:bg-white/[0.08] text-[11px] font-semibold text-[#352116] dark:text-[#F4F5F3] tabular-nums">${escapeHtmlStr(p)}</span>`).join('');
+      } else {
+        vitalsRow.classList.add('hidden');
+      }
+    }
+
+    // 4-segment Sleep Stage Bar (#24)
+    const stageBarWrap = document.getElementById('healthSleepStageBarWrap');
+    if (stageBarWrap && target) {
+      const deep = Number(target.deep_sleep_min || 0);
+      const light = Number(target.light_sleep_min || 0);
+      const rem = Number(target.rem_sleep_min || 0);
+      const awake = Number(target.awake_min || 0);
+      const sumStages = deep + light + rem + awake;
+      if (sumStages > 0) {
+        const segs = [
+          { k: 'Deep', v: deep, c: '#4A3F7A' },
+          { k: 'Light', v: light, c: '#6D5BA3' },
+          { k: 'REM', v: rem, c: '#A899DA' },
+          { k: 'Awake', v: awake, c: '#C25E3A' },
+        ].filter((s) => s.v > 0);
+        stageBarWrap.classList.remove('hidden');
+        stageBarWrap.innerHTML = `
+          <div class="health-sleep-stage-bar flex h-2 w-full rounded-full overflow-hidden bg-black/[0.06] dark:bg-white/[0.08]">
+            ${segs.map((s) => `<div style="width:${((s.v / sumStages) * 100).toFixed(1)}%;background:${s.c};" title="${s.k}: ${s.v}m (${Math.round((s.v / sumStages) * 100)}%)"></div>`).join('')}
+          </div>
+          <div class="flex flex-wrap items-center gap-2.5 text-[11px] text-[#6E726E] tabular-nums">
+            ${segs.map((s) => `<span class="inline-flex items-center gap-1"><span class="w-2 h-2 rounded-full" style="background:${s.c}"></span>${s.k} ${Math.round((s.v / sumStages) * 100)}%</span>`).join('')}
+          </div>
+        `;
+      } else {
+        stageBarWrap.classList.add('hidden');
+      }
+    }
   }
 
   function renderDayTarget(target) {
@@ -1141,12 +1288,20 @@
       lblEl.textContent = opt ? opt.textContent : (selEl.value || '--');
     }
     if (menuEl && selEl) {
-      menuEl.innerHTML = Array.from(selEl.options || []).map((o) => {
+      const latestBtn = `<button type="button" onclick="jumpHealthLatestDay()" class="w-full text-left px-2.5 py-1.5 mb-1 rounded-xl font-bold text-[#526F5D] dark:text-[#A7D7B8] bg-[#EEF1ED] dark:bg-white/[0.08] hover:opacity-85 transition cursor-pointer">Latest with data</button>`;
+      menuEl.innerHTML = latestBtn + Array.from(selEl.options || []).map((o) => {
         const active = o.value === selEl.value;
         return `<button type="button" data-health-date="${escapeHtmlStr(o.value)}" onclick="selectHealthDropdownDate(this.dataset.healthDate)" class="w-full text-left px-2.5 py-1.5 rounded-xl font-bold transition cursor-pointer ${active ? 'bg-[#3E5247] text-[#FFF9F6]' : 'text-[#352116] dark:text-[#F4F3EF] hover:bg-[#F2E4DC] dark:hover:bg-white/10'}">${escapeHtmlStr(o.textContent)}</button>`;
       }).join('');
     }
   }
+
+  window.jumpHealthLatestDay = function () {
+    const latestWithSteps = _healthHistory.find((h) => Number(h.steps || 0) > 0) || _healthHistory[0];
+    if (latestWithSteps && latestWithSteps.date) {
+      window.selectHealthDropdownDate(latestWithSteps.date);
+    }
+  };
 
   window.toggleHealthDateDropdown = function (ev) {
     if (ev && ev.stopPropagation) ev.stopPropagation();
@@ -1274,9 +1429,12 @@
     renderHealthHistoryTable();
   };
 
+  let _healthLoadSeq = 0;
+
   window.loadHealthSummary = async function (forceSeriesReload = false) {
     const stepsEl = document.getElementById('dashHealthSteps');
     if (!stepsEl) return;
+    const reqSeq = ++_healthLoadSeq;
 
     const selEl = document.getElementById('dashHealthDateSelect');
     const retryHost = document.getElementById('healthErrorRetryBanner');
@@ -1292,6 +1450,7 @@
       const res = await fetch('/api/health-metrics/summary?days=365');
       if (!res.ok) throw new Error(`HTTP ${res.status}`);
       const data = await res.json();
+      if (reqSeq !== _healthLoadSeq) return;
       kpiIds.forEach((id) => {
         const el = document.getElementById(id);
         if (el) el.classList.remove('skeleton', 'rounded-md');
@@ -1517,10 +1676,46 @@
     return _workoutLeafletLoading;
   }
 
+  let _workoutsSportFilter = 'all';
+
+  function _getFilteredWorkouts() {
+    if (_workoutsSportFilter === 'all') return _workoutsAll;
+    return _workoutsAll.filter((w) => String(w.sport_type || 'Workout') === _workoutsSportFilter);
+  }
+
+  function _renderWorkoutSportFilterBar() {
+    const bar = document.getElementById('healthWorkoutsSportFilterBar');
+    if (!bar) return;
+    const counts = {};
+    _workoutsAll.forEach((w) => {
+      const sp = String(w.sport_type || 'Workout');
+      counts[sp] = (counts[sp] || 0) + 1;
+    });
+    const sports = Object.keys(counts).sort((a, b) => counts[b] - counts[a]);
+    if (sports.length <= 1) {
+      bar.classList.add('hidden');
+      return;
+    }
+    bar.classList.remove('hidden');
+    const items = [['all', `All (${_workoutsAll.length})`], ...sports.map((s) => [s, `${s} (${counts[s]})`])];
+    bar.innerHTML = items.map(([k, lbl]) => {
+      const active = _workoutsSportFilter === k;
+      return `<button type="button" data-sport="${escapeHtmlStr(k)}" onclick="setWorkoutSportFilter(this.dataset.sport)" aria-pressed="${active ? 'true' : 'false'}" class="px-2.5 py-1 rounded-full text-[11px] font-semibold transition cursor-pointer ${active ? 'bg-[#3E5247] text-white' : 'bg-[#F4F3EF] dark:bg-white/[0.08] text-[#6E726E] dark:text-[#9CA39E] hover:text-[#111312] dark:hover:text-[#F4F5F3]'}">${escapeHtmlStr(lbl)}</button>`;
+    }).join('');
+  }
+
+  window.setWorkoutSportFilter = function (sport) {
+    _workoutsSportFilter = sport || 'all';
+    _renderWorkoutSportFilterBar();
+    renderWorkoutsCalendar();
+    renderSelectedDayWorkouts();
+  };
+
   function renderWorkoutsCalendar() {
     const grid = document.getElementById('healthWorkoutsCalGrid');
     const label = document.getElementById('healthWorkoutsCalMonthLabel');
     if (!grid) return;
+    _renderWorkoutSportFilterBar();
 
     const now = new Date();
     const targetMonth = _workoutsCalMonth || `${now.getFullYear()}-${String(now.getMonth() + 1).padStart(2, '0')}`;
@@ -1531,7 +1726,7 @@
     if (label) label.textContent = `${String(month).padStart(2, '0')}/${year}`;
 
     const byDate = {};
-    _workoutsAll.forEach((w) => {
+    _getFilteredWorkouts().forEach((w) => {
       const dk = String(w.date || '').slice(0, 10);
       if (!dk) return;
       if (!byDate[dk]) byDate[dk] = [];
@@ -1596,9 +1791,10 @@
     if (!listEl) return;
 
     if (headerEl) headerEl.textContent = _workoutsSelectedDate ? _workoutsSelectedDate : 'All recent';
+    const filteredAll = _getFilteredWorkouts();
     const dayItems = _workoutsSelectedDate
-      ? _workoutsAll.filter((w) => String(w.date || '').slice(0, 10) === _workoutsSelectedDate)
-      : _workoutsAll.slice(0, 10);
+      ? filteredAll.filter((w) => String(w.date || '').slice(0, 10) === _workoutsSelectedDate)
+      : filteredAll.slice(0, 10);
 
     if (countEl) countEl.textContent = `${dayItems.length} session${dayItems.length === 1 ? '' : 's'}`;
 
@@ -1650,6 +1846,28 @@
     }
   }
 
+  let _workoutTrackLatLngs = [];
+  let _workoutHoverMarker = null;
+
+  function _syncWorkoutMapHoverMarker(idx, totalLen) {
+    if (!_workoutLeafletMap || !_workoutTrackLatLngs.length || !window.L) return;
+    const ratio = totalLen > 1 ? Math.max(0, Math.min(1, idx / (totalLen - 1))) : 0;
+    const ptIdx = Math.min(_workoutTrackLatLngs.length - 1, Math.round(ratio * (_workoutTrackLatLngs.length - 1)));
+    const pt = _workoutTrackLatLngs[ptIdx];
+    if (!pt) return;
+    if (!_workoutHoverMarker) {
+      _workoutHoverMarker = window.L.circleMarker(pt, {
+        radius: 6,
+        color: '#FFFFFF',
+        weight: 2,
+        fillColor: '#C25E3A',
+        fillOpacity: 1,
+      }).addTo(_workoutLeafletMap);
+    } else {
+      _workoutHoverMarker.setLatLng(pt);
+    }
+  }
+
   function renderWorkoutAreaChart(canvasId, labels, data, colorHex, fillRgba, unit) {
     const canvas = document.getElementById(canvasId);
     if (!canvas || !window.Chart) return;
@@ -1674,6 +1892,11 @@
         animation: false,
         responsive: true,
         maintainAspectRatio: false,
+        onHover: (evt, elements) => {
+          if (elements && elements.length > 0) {
+            _syncWorkoutMapHoverMarker(elements[0].index, labels.length);
+          }
+        },
         plugins: {
           legend: { display: false },
           tooltip: {
@@ -1817,6 +2040,8 @@
         _workoutLeafletMap = map;
         L.tileLayer('https://{s}.tile.openstreetmap.org/{z}/{x}/{y}.png', { maxZoom: 19 }).addTo(map);
         if (pts.length > 1) {
+          _workoutTrackLatLngs = pts;
+          _workoutHoverMarker = null;
           const line = L.polyline(pts, { color: '#526F5D', weight: 4, opacity: 0.92 }).addTo(map);
           L.circleMarker(pts[0], { radius: 5, color: '#2D6A4F', fillColor: '#2D6A4F', fillOpacity: 1 }).addTo(map);
           L.circleMarker(pts[pts.length - 1], { radius: 5, color: '#C25E3A', fillColor: '#C25E3A', fillOpacity: 1 }).addTo(map);
@@ -2293,6 +2518,139 @@
     } catch (_) {}
   }
 
+  function _emitHealthMutated(detail = {}) {
+    try { window.dispatchEvent(new CustomEvent('lh:health-mutated', { detail })); } catch (_) {}
+  }
+
+  window.quickAddHealthWater = async function (addMl) {
+    const ml = Number(addMl || 0);
+    if (!ml) return;
+    const target = _healthHistory.find((h) => h.date === _selectedDate) || _healthHistory[0];
+    const prevMl = Number((target && target.water_ml) || 0);
+    const nextMl = Math.max(0, prevMl + ml);
+    if (target) target.water_ml = nextMl;
+    const badge = document.getElementById('healthQuickWaterBadge');
+    if (badge) badge.textContent = `${nextMl.toLocaleString('en-US')} / 2,000 ml`;
+
+    try {
+      const res = await (window.offlineAwareFetch || fetch)('/api/health/quick-log', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ date: _selectedDate || _todayDate, add_water_ml: ml }),
+      });
+      if (!res.ok) throw new Error(`HTTP ${res.status}`);
+      _emitHealthMutated({ type: 'water', add_water_ml: ml });
+      if (typeof window.scheduleAutoSync === 'function') window.scheduleAutoSync();
+      // 5s Undo toast
+      const container = document.getElementById('toastContainer');
+      if (container && ml > 0) {
+        const toast = document.createElement('div');
+        toast.className = 'sc-toast sc-toast-success pointer-events-auto flex items-center justify-between gap-3';
+        toast.innerHTML = `<span class="text-xs font-medium">+${ml}ml logged (${nextMl.toLocaleString('en-US')}ml)</span>`;
+        const undoBtn = document.createElement('button');
+        undoBtn.type = 'button';
+        undoBtn.textContent = 'Undo';
+        undoBtn.className = 'px-2.5 py-1 rounded-lg bg-[#3E5247] text-white text-[11px] font-semibold cursor-pointer';
+        let dismissed = false;
+        const closeT = () => { if (!dismissed) { dismissed = true; toast.remove(); } };
+        undoBtn.onclick = () => { closeT(); window.quickAddHealthWater(-ml); };
+        toast.appendChild(undoBtn);
+        container.appendChild(toast);
+        setTimeout(closeT, 5000);
+      }
+    } catch (err) {
+      if (target) target.water_ml = prevMl;
+      if (badge) badge.textContent = `${prevMl.toLocaleString('en-US')} / 2,000 ml`;
+      if (typeof showToast === 'function') showToast(`Water log failed: ${err.message}`, 'error');
+    }
+  };
+
+  window.promptQuickHealthWeight = async function () {
+    if (typeof window.openFormModal !== 'function') return;
+    const target = _healthHistory.find((h) => h.date === _selectedDate) || _healthHistory[0];
+    const formRes = await window.openFormModal({
+      title: `Log Weight — ${_selectedDate || _todayDate}`,
+      submitText: 'Save Weight',
+      fields: [
+        { name: 'weight_kg', label: 'Weight (kg)', type: 'number', step: '0.1', min: 20, max: 250, value: target && target.weight_kg ? String(target.weight_kg) : '', required: true },
+      ],
+    });
+    if (!formRes) return;
+    const kg = Number(formRes.weight_kg);
+    if (!Number.isFinite(kg) || kg <= 0) return;
+    try {
+      const res = await (window.offlineAwareFetch || fetch)('/api/health/quick-log', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ date: _selectedDate || _todayDate, weight_kg: kg }),
+      });
+      if (!res.ok) throw new Error(`HTTP ${res.status}`);
+      if (typeof showToast === 'function') showToast(`Saved weight: ${kg.toFixed(1)} kg`, 'success');
+      window.loadHealthSummary();
+      _emitHealthMutated({ type: 'weight', weight_kg: kg });
+      if (typeof window.scheduleAutoSync === 'function') window.scheduleAutoSync();
+    } catch (err) {
+      if (typeof showToast === 'function') showToast(`Weight log failed: ${err.message}`, 'error');
+    }
+  };
+
+  window.openHealthEditDayModal = async function () {
+    if (typeof window.openFormModal !== 'function') return;
+    const dateIso = _selectedDate || _todayDate || toIsoDate(new Date());
+    const target = _healthHistory.find((h) => h.date === dateIso) || {};
+    const formRes = await window.openFormModal({
+      title: `Edit Health — ${dateIso}`,
+      subtitle: 'Manually update daily metrics for this date.',
+      submitText: 'Save Day',
+      fields: [
+        { name: 'steps', label: 'Steps', type: 'number', min: 0, max: 150000, value: target.steps != null ? String(target.steps) : '' },
+        { name: 'sleep_minutes', label: 'Sleep (minutes)', type: 'number', min: 0, max: 1440, value: target.sleep_minutes != null ? String(target.sleep_minutes) : '' },
+        { name: 'resting_hr', label: 'Resting HR (bpm)', type: 'number', min: 30, max: 200, value: target.resting_hr != null ? String(target.resting_hr) : '' },
+        { name: 'active_calories', label: 'Active Calories (kcal)', type: 'number', min: 0, max: 15000, value: target.active_calories != null ? String(target.active_calories) : '' },
+      ],
+    });
+    if (!formRes) return;
+    const payload = {};
+    if (formRes.steps !== '') payload.steps = Number(formRes.steps);
+    if (formRes.sleep_minutes !== '') payload.sleep_minutes = Number(formRes.sleep_minutes);
+    if (formRes.resting_hr !== '') payload.resting_hr = Number(formRes.resting_hr);
+    if (formRes.active_calories !== '') payload.active_calories = Number(formRes.active_calories);
+    try {
+      const res = await fetch(`/api/health-metrics/${encodeURIComponent(dateIso)}`, {
+        method: 'PUT',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify(payload),
+      });
+      if (!res.ok) throw new Error(`HTTP ${res.status}`);
+      if (typeof showToast === 'function') showToast(`Updated health data for ${dateIso}`, 'success');
+      await window.loadHealthSummary(true);
+      _emitHealthMutated({ type: 'edit_day', date: dateIso });
+      if (typeof window.scheduleAutoSync === 'function') window.scheduleAutoSync();
+    } catch (err) {
+      if (typeof showToast === 'function') showToast(`Update failed: ${err.message}`, 'error');
+    }
+  };
+
+  window.exportHealthCsv = function () {
+    window.open('/api/health/export?format=csv&days=365', '_blank');
+  };
+
+  // Keyboard navigation on Health tab: ArrowLeft / ArrowRight / t (#17)
+  if (typeof document !== 'undefined' && !window.__lhHealthKeysBound) {
+    window.__lhHealthKeysBound = true;
+    document.addEventListener('keydown', (e) => {
+      if (e.ctrlKey || e.metaKey || e.altKey) return;
+      const sec = document.getElementById('section-health');
+      if (!sec || sec.classList.contains('hidden')) return;
+      const tag = (e.target && e.target.tagName) ? e.target.tagName.toUpperCase() : '';
+      if (tag === 'INPUT' || tag === 'TEXTAREA' || tag === 'SELECT' || (e.target && e.target.isContentEditable)) return;
+      if (document.querySelector('[role="dialog"][aria-modal="true"]:not(.hidden)')) return;
+      if (e.key === 'ArrowLeft') { e.preventDefault(); window.shiftSelectedHealthDay(-1); }
+      else if (e.key === 'ArrowRight') { e.preventDefault(); window.shiftSelectedHealthDay(1); }
+      else if (e.key.toLowerCase() === 't') { e.preventDefault(); window.jumpHealthLatestDay(); }
+    });
+  }
+
   let _submittingQuickHealth = false;
   window.submitHealthQuickLog = async function (e) {
     if (e && e.preventDefault) e.preventDefault();
@@ -2321,6 +2679,7 @@
       if (pop) pop.classList.add('hidden');
       if (typeof showToast === 'function') showToast('Logged health entry', 'success');
       window.loadHealthSummary();
+      _emitHealthMutated({ type: 'quick_log' });
       if (typeof window.scheduleAutoSync === 'function') window.scheduleAutoSync();
     } catch (err) {
       if (typeof showToast === 'function') showToast(`Quick log failed: ${err.message}`, 'error');
@@ -2360,8 +2719,11 @@
     const sec = document.getElementById('section-health');
     if (sec && typeof MutationObserver !== 'undefined') {
       new MutationObserver(() => {
-        if (!sec.classList.contains('hidden') && _healthChartsDirty) {
-          _rerenderAllHealthCharts();
+        if (!sec.classList.contains('hidden')) {
+          if (_healthChartsDirty) _rerenderAllHealthCharts();
+          if (_workoutLeafletMap) {
+            setTimeout(() => { try { _workoutLeafletMap.invalidateSize(); } catch (_) {} }, 120);
+          }
         }
       }).observe(sec, { attributes: true, attributeFilter: ['class'] });
     }

@@ -630,6 +630,43 @@ def _load_calendar_range_sync(
             except Exception as _hust_ex:
                 logger.debug("[Calendar] HUST class projection skipped: %s", _hust_ex)
 
+        # Health workouts projected as optional workout blocks
+        try:
+            w_rows = conn.execute(
+                "SELECT id, strava_id, date, start_time, sport_type, name, duration_sec, distance_m, calories "
+                "FROM health_workouts WHERE date >= ? AND date <= ? ORDER BY date ASC, start_time ASC",
+                (start_iso, end_iso),
+            ).fetchall()
+            for wr in w_rows:
+                w_d = str(wr["date"] or "")[:10]
+                w_st = str(wr["start_time"] or "07:00")[:5]
+                dur_min = max(15, int(round(int(wr["duration_sec"] or 0) / 60.0)))
+                st_m = _parse_hhmm_to_min(w_st) or 420
+                w_en = _min_to_hhmm(min(23 * 60 + 59, st_m + dur_min))
+                dist_km = round(float(wr["distance_m"] or 0) / 1000.0, 2)
+                sub_parts = [f"{dur_min}p"]
+                if dist_km > 0:
+                    sub_parts.append(f"{dist_km} km")
+                if float(wr["calories"] or 0) > 0:
+                    sub_parts.append(f"{int(round(float(wr['calories'])))} kcal")
+                events.append({
+                    "id": f"workout:{wr['strava_id'] or wr['id']}",
+                    "raw_id": wr["id"],
+                    "date": w_d,
+                    "end_date": w_d,
+                    "start_time": w_st,
+                    "end_time": w_en,
+                    "time": f"{w_st} - {w_en}",
+                    "all_day": False,
+                    "title": f"🏋️ {wr['name'] or wr['sport_type'] or 'Workout'}",
+                    "source": "workout",
+                    "subtitle": " · ".join(sub_parts),
+                    "location": "",
+                    "status": "completed",
+                })
+        except Exception:
+            pass
+
         # Birthdays spanning months in [start_d, end_d]
         try:
             from app.ai.telegram_bot import _extract_birthdays_from_notes
@@ -676,13 +713,14 @@ def _load_calendar_range_sync(
     finally:
         conn.close()
 
-    source_order = {"birthday": 0, "gcal": 1, "hust_class": 2, "subscription": 3, "task": 4}
+    source_order = {"birthday": 0, "gcal": 1, "hust_class": 2, "workout": 3, "subscription": 4, "task": 5}
     events.sort(key=lambda e: (e.get("date") or "", source_order.get(e.get("source") or "task", 9), e.get("time") or ""))
 
     counts = {
         "total": len(events),
         "gcal": sum(1 for e in events if e["source"] == "gcal"),
         "hust_class": sum(1 for e in events if e["source"] == "hust_class"),
+        "workout": sum(1 for e in events if e["source"] == "workout"),
         "task": sum(1 for e in events if e["source"] == "task"),
         "subscription": sum(1 for e in events if e["source"] == "subscription"),
         "birthday": sum(1 for e in events if e["source"] == "birthday"),

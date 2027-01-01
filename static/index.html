@@ -51,8 +51,8 @@
     }
   </script>
   <script src="/static/vendor/lucide.min.js"></script>
-  <link rel="preload" as="style" href="/static/css/style.css?v=3.9.0">
-  <link rel="stylesheet" href="/static/css/style.css?v=3.9.0">
+  <link rel="preload" as="style" href="/static/css/style.css?v=3.10.0">
+  <link rel="stylesheet" href="/static/css/style.css?v=3.10.0">
   <style>
     /* Video-Matched Dark Mode base & Zero-Flash PIN Prelock */
     html.warm-dark body { background-color: #0F1110 !important; color: #F4F5F3 !important; }
@@ -1003,8 +1003,16 @@
               <h3 class="font-extrabold text-[#352116] text-base sm:text-lg tracking-tight">Health</h3>
             </div>
           </div>
-          <div class="flex flex-wrap items-center gap-2.5">
-            <button type="button" id="healthDoctorBtn" onclick="generateDoctorReviewForSelectedDay()" class="soft-cta-btn text-xs sm:text-sm font-bold px-3.5 py-2 rounded-xl transition cursor-pointer inline-flex items-center gap-1.5">
+          <div class="flex flex-wrap items-center gap-2">
+            <button type="button" id="healthEditDayBtn" onclick="openHealthEditDayModal()" aria-label="Edit selected day health metrics" class="px-3 py-2 rounded-xl bg-[#F4F3EF] dark:bg-white/[0.08] hover:bg-[#EAE8E2] dark:hover:bg-white/[0.14] text-xs font-semibold text-[#111312] dark:text-[#F4F5F3] transition cursor-pointer inline-flex items-center gap-1.5">
+              <i data-lucide="pencil" class="w-3.5 h-3.5"></i>
+              <span>Edit Day</span>
+            </button>
+            <button type="button" id="healthExportCsvBtn" onclick="exportHealthCsv()" aria-label="Export health metrics CSV" class="px-3 py-2 rounded-xl bg-[#F4F3EF] dark:bg-white/[0.08] hover:bg-[#EAE8E2] dark:hover:bg-white/[0.14] text-xs font-semibold text-[#111312] dark:text-[#F4F5F3] transition cursor-pointer inline-flex items-center gap-1.5">
+              <i data-lucide="download" class="w-3.5 h-3.5"></i>
+              <span>Export CSV</span>
+            </button>
+            <button type="button" id="healthDoctorBtn" onclick="generateDoctorReviewForSelectedDay()" aria-label="Generate AI Doctor Review" class="soft-cta-btn text-xs sm:text-sm font-bold px-3.5 py-2 rounded-xl transition cursor-pointer inline-flex items-center gap-1.5">
               <i data-lucide="stethoscope" class="w-4 h-4"></i>
               <span>AI Review</span>
             </button>
@@ -1012,37 +1020,60 @@
           </div>
         </div>
 
-        <!-- Daily Health Score Strip -->
-        <div class="p-4 sm:p-5 rounded-2xl bg-[#F4F3EF] dark:bg-[#1C1E1C] border border-black/[0.05] dark:border-white/[0.06] flex flex-col md:flex-row md:items-center justify-between gap-4">
-          <div class="flex items-center gap-4">
-            <div class="w-16 h-16 rounded-2xl hero-forest-card flex flex-col items-center justify-center shrink-0">
-              <span id="healthScoreTotal" class="text-2xl font-black leading-none tabular-nums">--</span>
-              <span class="text-[11px] opacity-80 mt-0.5">/ 100</span>
-            </div>
-            <div>
-              <div class="flex items-center gap-2.5">
-                <span class="text-base sm:text-lg font-extrabold text-[#111312] dark:text-[#F4F5F3]">Score</span>
-                <span id="healthScoreLabel" class="text-xs font-bold px-3 py-1 rounded-full pastel-mint">--</span>
-              </div>
-              <div id="healthScoreSub" class="hidden"></div>
-            </div>
+        <!-- Instant Quick-Log Bar (+250ml / +500ml / Weight) -->
+        <div class="health-quicklog-bar flex flex-wrap items-center justify-between gap-2 px-3.5 py-2 rounded-xl bg-[#F4F3EF]/80 dark:bg-white/[0.04] border border-black/[0.05] dark:border-white/[0.08] text-xs" role="group" aria-label="Quick health logging">
+          <div class="flex items-center gap-2 flex-wrap">
+            <span class="text-[11px] font-semibold text-[#6E726E] inline-flex items-center gap-1"><i data-lucide="droplets" class="w-3.5 h-3.5 text-[#3B6B9B]"></i><span>Hydration</span></span>
+            <span id="healthQuickWaterBadge" class="text-xs font-bold text-[#111312] dark:text-[#F4F5F3] tabular-nums">-- ml</span>
           </div>
-          <div class="grid grid-cols-4 gap-2.5 sm:gap-3 shrink-0">
-            <div class="px-3.5 sm:px-4 py-2.5 rounded-xl bg-[#FFF9F6] dark:bg-[#242624] text-center">
-              <div class="text-[#526F5D] dark:text-[#A7D7B8] text-xs font-bold">Steps</div>
-              <div id="healthScoreSteps" class="text-base sm:text-lg font-extrabold text-[#111312] dark:text-[#F4F5F3] tabular-nums mt-0.5">--/35</div>
+          <div class="flex items-center gap-1.5 flex-wrap">
+            <button type="button" onclick="quickAddHealthWater(250)" aria-label="Add 250ml water" class="px-2.5 py-1 rounded-lg bg-[#E0F2FE] dark:bg-[#38BDF8]/15 text-[#0369A1] dark:text-[#7DD3FC] text-[11px] font-semibold cursor-pointer hover:opacity-85 transition">+250ml</button>
+            <button type="button" onclick="quickAddHealthWater(500)" aria-label="Add 500ml water" class="px-2.5 py-1 rounded-lg bg-[#E0F2FE] dark:bg-[#38BDF8]/15 text-[#0369A1] dark:text-[#7DD3FC] text-[11px] font-semibold cursor-pointer hover:opacity-85 transition">+500ml</button>
+            <button type="button" onclick="promptQuickHealthWeight()" aria-label="Log weight" class="px-2.5 py-1 rounded-lg bg-[#EEF1ED] dark:bg-white/[0.08] text-[#3E5247] dark:text-[#A7D7B8] text-[11px] font-semibold cursor-pointer hover:opacity-85 transition">+Weight</button>
+          </div>
+        </div>
+
+        <!-- Daily Health Score & Readiness Ring Strip -->
+        <div class="p-4 sm:p-5 rounded-2xl bg-[#F4F3EF] dark:bg-[#1C1E1C] border border-black/[0.05] dark:border-white/[0.06] space-y-3">
+          <div class="flex flex-col md:flex-row md:items-center justify-between gap-4">
+            <div class="flex items-center gap-4">
+              <div class="health-readiness-ring relative w-[76px] h-[76px] shrink-0 flex items-center justify-center" aria-label="Daily Readiness Score">
+                <svg viewBox="0 0 80 80" class="w-full h-full -rotate-90" aria-hidden="true">
+                  <circle cx="40" cy="40" r="34" fill="none" stroke="currentColor" stroke-width="6" class="text-black/[0.08] dark:text-white/[0.1]" />
+                  <circle id="healthReadinessRingArc" cx="40" cy="40" r="34" fill="none" stroke="#526F5D" stroke-width="6" stroke-linecap="round" stroke-dasharray="213.6" stroke-dashoffset="213.6" />
+                </svg>
+                <div class="absolute inset-0 flex flex-col items-center justify-center">
+                  <span id="healthScoreTotal" class="text-xl font-black leading-none tabular-nums text-[#111312] dark:text-[#F4F5F3]">--</span>
+                  <span class="text-[11px] text-[#6E726E] leading-none mt-0.5">/100</span>
+                </div>
+              </div>
+              <div class="space-y-1">
+                <div class="flex items-center gap-2.5 flex-wrap">
+                  <span class="text-base sm:text-lg font-extrabold text-[#111312] dark:text-[#F4F5F3]">Readiness</span>
+                  <span id="healthScoreLabel" class="text-xs font-bold px-3 py-1 rounded-full pastel-mint">--</span>
+                </div>
+                <div id="healthActivityRingsStrip" class="health-rings-strip flex items-center gap-2 text-[11px] text-[#6E726E] tabular-nums"></div>
+                <div id="healthVitalsPillsRow" class="hidden flex flex-wrap items-center gap-1.5 pt-0.5"></div>
+                <div id="healthScoreSub" class="hidden"></div>
+              </div>
             </div>
-            <div class="px-3.5 sm:px-4 py-2.5 rounded-xl bg-[#FFF9F6] dark:bg-[#242624] text-center">
-              <div class="text-[#6D5BA3] dark:text-[#C4B5FD] text-xs font-bold">Sleep</div>
-              <div id="healthScoreSleep" class="text-base sm:text-lg font-extrabold text-[#111312] dark:text-[#F4F5F3] tabular-nums mt-0.5">--/35</div>
-            </div>
-            <div class="px-3.5 sm:px-4 py-2.5 rounded-xl bg-[#FFF9F6] dark:bg-[#242624] text-center">
-              <div class="text-[#9B536D] dark:text-[#F9A8D4] text-xs font-bold">HR</div>
-              <div id="healthScoreHr" class="text-base sm:text-lg font-extrabold text-[#111312] dark:text-[#F4F5F3] tabular-nums mt-0.5">--/15</div>
-            </div>
-            <div class="px-3.5 sm:px-4 py-2.5 rounded-xl bg-[#FFF9F6] dark:bg-[#242624] text-center">
-              <div class="text-[#C25E3A] dark:text-[#FDBA74] text-xs font-bold">Cal</div>
-              <div id="healthScoreCal" class="text-base sm:text-lg font-extrabold text-[#111312] dark:text-[#F4F5F3] tabular-nums mt-0.5">--/15</div>
+            <div class="grid grid-cols-2 sm:grid-cols-4 gap-2.5 sm:gap-3 shrink-0">
+              <div class="px-3.5 sm:px-4 py-2.5 rounded-xl bg-[#FFF9F6] dark:bg-[#242624] text-center">
+                <div class="text-[#526F5D] dark:text-[#A7D7B8] text-xs font-bold">Steps</div>
+                <div id="healthScoreSteps" class="text-base sm:text-lg font-extrabold text-[#111312] dark:text-[#F4F5F3] tabular-nums mt-0.5">--/35</div>
+              </div>
+              <div class="px-3.5 sm:px-4 py-2.5 rounded-xl bg-[#FFF9F6] dark:bg-[#242624] text-center">
+                <div class="text-[#6D5BA3] dark:text-[#C4B5FD] text-xs font-bold">Sleep</div>
+                <div id="healthScoreSleep" class="text-base sm:text-lg font-extrabold text-[#111312] dark:text-[#F4F5F3] tabular-nums mt-0.5">--/35</div>
+              </div>
+              <div class="px-3.5 sm:px-4 py-2.5 rounded-xl bg-[#FFF9F6] dark:bg-[#242624] text-center">
+                <div class="text-[#9B536D] dark:text-[#F9A8D4] text-xs font-bold">HR</div>
+                <div id="healthScoreHr" class="text-base sm:text-lg font-extrabold text-[#111312] dark:text-[#F4F5F3] tabular-nums mt-0.5">--/15</div>
+              </div>
+              <div class="px-3.5 sm:px-4 py-2.5 rounded-xl bg-[#FFF9F6] dark:bg-[#242624] text-center">
+                <div class="text-[#C25E3A] dark:text-[#FDBA74] text-xs font-bold">Cal</div>
+                <div id="healthScoreCal" class="text-base sm:text-lg font-extrabold text-[#111312] dark:text-[#F4F5F3] tabular-nums mt-0.5">--/15</div>
+              </div>
             </div>
           </div>
         </div>
@@ -1146,10 +1177,12 @@
             </div>
           </div>
 
+          <div id="healthSleepStageBarWrap" class="hidden space-y-1"></div>
+
           <div class="flex items-center justify-between text-[11px] font-bold text-[#6F7C6B]">
-            <button type="button" onclick="shiftHealthPeriod('sleep', -1)" class="px-2 py-0.5 rounded-lg hover:bg-[#FFF0E9] text-[#352116] cursor-pointer">‹</button>
+            <button type="button" onclick="shiftHealthPeriod('sleep', -1)" aria-label="Previous sleep period" class="px-2 py-0.5 rounded-lg hover:bg-[#FFF0E9] text-[#352116] cursor-pointer">‹</button>
             <span id="healthSleepPeriodLabel">--</span>
-            <button type="button" onclick="shiftHealthPeriod('sleep', 1)" class="px-2 py-0.5 rounded-lg hover:bg-[#FFF0E9] text-[#352116] cursor-pointer">›</button>
+            <button type="button" onclick="shiftHealthPeriod('sleep', 1)" aria-label="Next sleep period" class="px-2 py-0.5 rounded-lg hover:bg-[#FFF0E9] text-[#352116] cursor-pointer">›</button>
           </div>
 
           <div id="healthSleepBarChartWrap" class="h-44 w-full">
@@ -1221,6 +1254,8 @@
           <div id="dashHealthHrChartBox" class="h-52 w-full">
             <canvas id="dashHealthHrChart"></canvas>
           </div>
+
+          <div id="healthHrZonesBarWrap" class="hidden space-y-1.5 pt-1"></div>
 
           <div class="hidden border-t border-black/[0.06] dark:border-white/[0.08] pt-2 text-[11px] text-[#6E726E] flex items-center gap-1.5">
             <i data-lucide="stethoscope" class="w-3.5 h-3.5 text-[#526F5D] shrink-0"></i>
@@ -1301,11 +1336,13 @@
               <span class="text-[#6F7C6B] font-semibold">M: <strong id="healthWorkoutsMonthCount" class="text-[#352116] tabular-nums">--</strong> (<span id="healthWorkoutsMonthDur" class="text-[#352116] font-bold tabular-nums">--</span>)</span>
             </div>
           </div>
-          <button type="button" id="healthStravaSyncBtn" onclick="syncStravaWorkoutsNow()" class="soft-cta-btn px-3 py-1.5 rounded-xl text-xs font-bold flex items-center gap-1.5 cursor-pointer shadow-xs transition-colors">
+          <button type="button" id="healthStravaSyncBtn" onclick="syncStravaWorkoutsNow()" aria-label="Sync Strava workouts" class="soft-cta-btn px-3 py-1.5 rounded-xl text-xs font-bold flex items-center gap-1.5 cursor-pointer shadow-xs transition-colors">
             <i data-lucide="refresh-cw" class="w-3.5 h-3.5"></i>
             <span>Sync Strava</span>
           </button>
         </div>
+
+        <div id="healthWorkoutsSportFilterBar" class="hidden flex items-center gap-1.5 flex-wrap" role="group" aria-label="Filter workouts by sport"></div>
 
         <div class="grid grid-cols-1 lg:grid-cols-12 gap-4 items-stretch">
           <!-- LEFT COLUMN: Finance-Sized Monthly Calendar + Scrollable Selected-Day Workouts -->
@@ -3095,22 +3132,22 @@
   <div id="toastContainer" role="status" aria-live="polite" class="fixed top-4 left-1/2 -translate-x-1/2 z-[1200] flex flex-col items-center gap-2 pointer-events-none w-[calc(100vw-2rem)] max-w-sm"></div>
 
   <!-- Application Logic -->
-  <script src="/static/js/offline_sync.js?v=3.9.0"></script>
-  <script src="/static/js/context_meter.js?v=3.9.0"></script>
-  <script src="/static/js/bencho_otp.js?v=3.9.0"></script>
-  <script src="/static/js/app.js?v=3.9.0"></script>
-  <script src="/static/js/shadcn_ui.js?v=3.9.0"></script>
-  <script src="/static/js/life_hub.js?v=3.9.0"></script>
-  <script src="/static/js/realtime_sync.js?v=3.9.0"></script>
-  <script src="/static/js/calendar_budgets.js?v=3.9.0"></script>
-  <script src="/static/js/hust_academic.js?v=3.9.0"></script>
-  <script src="/static/js/location_tracker.js?v=3.9.0"></script>
-  <script src="/static/js/exam_countdown.js?v=3.9.0"></script>
-  <script src="/static/js/health_sync.js?v=3.9.0"></script>
-  <script src="/static/js/english_tracker.js?v=3.9.0"></script>
-  <script src="/static/js/system_health.js?v=3.9.0"></script>
-  <script src="/static/js/overview_bootstrap.js?v=3.9.0"></script>
-  <script src="/static/js/ai_chat_drawer.js?v=3.9.0"></script>
+  <script src="/static/js/offline_sync.js?v=3.10.0"></script>
+  <script src="/static/js/context_meter.js?v=3.10.0"></script>
+  <script src="/static/js/bencho_otp.js?v=3.10.0"></script>
+  <script src="/static/js/app.js?v=3.10.0"></script>
+  <script src="/static/js/shadcn_ui.js?v=3.10.0"></script>
+  <script src="/static/js/life_hub.js?v=3.10.0"></script>
+  <script src="/static/js/realtime_sync.js?v=3.10.0"></script>
+  <script src="/static/js/calendar_budgets.js?v=3.10.0"></script>
+  <script src="/static/js/hust_academic.js?v=3.10.0"></script>
+  <script src="/static/js/location_tracker.js?v=3.10.0"></script>
+  <script src="/static/js/exam_countdown.js?v=3.10.0"></script>
+  <script src="/static/js/health_sync.js?v=3.10.0"></script>
+  <script src="/static/js/english_tracker.js?v=3.10.0"></script>
+  <script src="/static/js/system_health.js?v=3.10.0"></script>
+  <script src="/static/js/overview_bootstrap.js?v=3.10.0"></script>
+  <script src="/static/js/ai_chat_drawer.js?v=3.10.0"></script>
   <script>
     if ('serviceWorker' in navigator) {
       window.addEventListener('load', () => {

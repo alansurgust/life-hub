@@ -110,9 +110,9 @@ class TestBugfixV311(unittest.TestCase):
         self.assertIn("/description", self.app_js)
 
     def test_backend_router_contracts_v311(self):
-        # 1) health.py deduplicated & post_manual_health returns dict + invalidates cache
-        routes = re.findall(r'@router\.(?:get|post|put|patch|delete)\(\s*"([^"]+)"', self.health_py)
-        dup_routes = [p for p, cnt in Counter(routes).items() if cnt > 1]
+        # 1) health.py deduplicated (by HTTP method + path) & post_manual_health returns dict + invalidates cache
+        routes = re.findall(r'@router\.(get|post|put|patch|delete)\(\s*"([^"]+)"', self.health_py)
+        dup_routes = [f"{m.upper()} {p}" for (m, p), cnt in Counter(routes).items() if cnt > 1]
         self.assertEqual(dup_routes, [], f"Duplicate routes in app/routers/health.py: {dup_routes}")
 
         manual_fn = re.search(r"def post_manual_health[\s\S]*?(?=\n(?:def |async def |@router\.))", self.health_py)

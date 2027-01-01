@@ -135,6 +135,7 @@ def import_extra_sync_tables(conn: Any, payload: Dict[str, Any]) -> int:
                 max_hr = excluded.max_hr,
                 streams_json = CASE WHEN COALESCE(excluded.streams_json, '') != '' THEN excluded.streams_json ELSE health_workouts.streams_json END,
                 updated_at = excluded.updated_at
+            WHERE COALESCE(excluded.updated_at, '') >= COALESCE(health_workouts.updated_at, '')
             """,
             (
                 sid,

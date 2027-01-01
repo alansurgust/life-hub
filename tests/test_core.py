@@ -1270,7 +1270,7 @@ class TestLifeHubCore(unittest.TestCase):
             CREATE TABLE todos (id INTEGER PRIMARY KEY AUTOINCREMENT, title TEXT, due_date TEXT, priority TEXT, status TEXT, category TEXT, completed_at DATETIME);
             CREATE TABLE habits (id INTEGER PRIMARY KEY AUTOINCREMENT, name TEXT, streak INTEGER DEFAULT 0, best_streak INTEGER DEFAULT 0);
             CREATE TABLE habit_logs (id INTEGER PRIMARY KEY AUTOINCREMENT, habit_id INTEGER, date TEXT, status INTEGER);
-            CREATE TABLE health_metrics (id INTEGER PRIMARY KEY AUTOINCREMENT, date TEXT UNIQUE, steps INTEGER DEFAULT 0, sleep_minutes INTEGER DEFAULT 0, bed_time TEXT DEFAULT '', wake_time TEXT DEFAULT '', resting_hr INTEGER DEFAULT 0, active_calories REAL DEFAULT 0, updated_at TEXT DEFAULT '');
+            CREATE TABLE health_metrics (id INTEGER PRIMARY KEY AUTOINCREMENT, date TEXT UNIQUE, steps INTEGER DEFAULT 0, sleep_minutes INTEGER DEFAULT 0, bed_time TEXT DEFAULT '', wake_time TEXT DEFAULT '', resting_hr INTEGER DEFAULT 0, avg_hr INTEGER DEFAULT 0, active_calories REAL DEFAULT 0, distance_km REAL DEFAULT 0, workout_minutes INTEGER DEFAULT 0, water_ml INTEGER DEFAULT 0, weight_kg REAL DEFAULT 0, updated_at TEXT DEFAULT '');
             CREATE TABLE hust_exams (id INTEGER PRIMARY KEY AUTOINCREMENT, course_code TEXT, course_name TEXT, exam_type TEXT, date TEXT, start_time TEXT, end_time TEXT, location TEXT);
             CREATE TABLE transactions (id INTEGER PRIMARY KEY AUTOINCREMENT, date TEXT, month TEXT, type TEXT, amount REAL, category TEXT, description TEXT);
             CREATE TABLE location_points (id INTEGER PRIMARY KEY AUTOINCREMENT, tst INTEGER, date TEXT, time TEXT, lat REAL, lon REAL, vel INTEGER DEFAULT 0, batt INTEGER DEFAULT 80, place_name TEXT DEFAULT '');
@@ -1947,8 +1947,10 @@ class TestLifeHubCore(unittest.TestCase):
                 self.assertGreaterEqual(len(s_data["altitude"]), 4)
                 self.assertGreaterEqual(len(s_data["heartrate"]), 4)
                 self.assertGreaterEqual(len(s_data["splits_km"]), 1)
+                from app.database import decompress_json_blob
                 cached_sj = conn.execute("SELECT streams_json FROM health_workouts WHERE strava_id='1001'").fetchone()[0]
-                self.assertIn("splits_km", cached_sj)
+                cached_obj = decompress_json_blob(cached_sj)
+                self.assertIn("splits_km", cached_obj)
 
                 # 3. Telegram /health summary includes Strava workouts
                 tg_health = health.format_health_summary_for_telegram(conn)

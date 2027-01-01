@@ -1655,27 +1655,90 @@ def query_cross_domain_insights(conn: Any, days: int = 30) -> Dict[str, Any]:
     ).fetchall():
         habits_by_date[str(hb["date"])[:10]] = int(hb["cnt"] or 0)
 
+    # Journal mood & completed todos & workout days (#39)
+    mood_by_date: Dict[str, str] = {}
+    try:
+        for jr in conn.execute(
+            "SELECT date, mood FROM journal_entries WHERE date >= ? AND date <= ? AND mood IS NOT NULL AND mood != ''",
+            (start_iso, today_iso),
+        ).fetchall():
+            mood_by_date[str(jr["date"])[:10]] = str(jr["mood"] or "").strip().lower()
+    except Exception:
+        pass
+
+    todos_done_by_date: Dict[str, int] = {}
+    try:
+        for td in conn.execute(
+            "SELECT substr(COALESCE(completed_at, updated_at, due_date), 1, 10) AS d, COUNT(*) AS cnt "
+            "FROM todos WHERE status = 'completed' AND substr(COALESCE(completed_at, updated_at, due_date), 1, 10) >= ? "
+            "AND substr(COALESCE(completed_at, updated_at, due_date), 1, 10) <= ? GROUP BY d",
+            (start_iso, today_iso),
+        ).fetchall():
+            if td["d"]:
+                todos_done_by_date[str(td["d"])[:10]] = int(td["cnt"] or 0)
+    except Exception:
+        pass
+
+    workout_dates: set = set()
+    try:
+        for wr in conn.execute(
+            "SELECT DISTINCT date FROM health_workouts WHERE date >= ? AND date <= ?",
+            (start_iso, today_iso),
+        ).fetchall():
+            if wr["date"]:
+                workout_dates.add(str(wr["date"])[:10])
+    except Exception:
+        pass
+
     short_sleep_food: List[float] = []
     normal_sleep_food: List[float] = []
     short_sleep_hab_pct: List[float] = []
     normal_sleep_hab_pct: List[float] = []
+    short_sleep_mood_pos: List[int] = []
+    normal_sleep_mood_pos: List[int] = []
+    short_sleep_todos: List[int] = []
+    normal_sleep_todos: List[int] = []
+    workout_mood_pos: List[int] = []
+    rest_mood_pos: List[int] = []
 
     for d_s, s_min in health_by_date.items():
         f_val = food_by_date.get(d_s, 0.0)
         h_pct = (min(total_habits, habits_by_date.get(d_s, 0)) / total_habits * 100.0) if total_habits > 0 else None
+        t_cnt = todos_done_by_date.get(d_s, 0)
+        m_val = mood_by_date.get(d_s)
+        is_pos_mood = 1 if m_val in ("great", "good") else (0 if m_val else None)
+
         if s_min < 360:
             short_sleep_food.append(f_val)
+            short_sleep_todos.append(t_cnt)
             if h_pct is not None:
                 short_sleep_hab_pct.append(h_pct)
+            if is_pos_mood is not None:
+                short_sleep_mood_pos.append(is_pos_mood)
         else:
             normal_sleep_food.append(f_val)
+            normal_sleep_todos.append(t_cnt)
             if h_pct is not None:
                 normal_sleep_hab_pct.append(h_pct)
+            if is_pos_mood is not None:
+                normal_sleep_mood_pos.append(is_pos_mood)
+
+        if is_pos_mood is not None:
+            if d_s in workout_dates:
+                workout_mood_pos.append(is_pos_mood)
+            else:
+                rest_mood_pos.append(is_pos_mood)
 
     avg_short_food = round(sum(short_sleep_food) / len(short_sleep_food)) if short_sleep_food else 0
     avg_norm_food = round(sum(normal_sleep_food) / len(normal_sleep_food)) if normal_sleep_food else 0
     avg_short_hab = round(sum(short_sleep_hab_pct) / len(short_sleep_hab_pct), 1) if short_sleep_hab_pct else None
     avg_norm_hab = round(sum(normal_sleep_hab_pct) / len(normal_sleep_hab_pct), 1) if normal_sleep_hab_pct else None
+    pos_mood_short = round(sum(short_sleep_mood_pos) / len(short_sleep_mood_pos) * 100.0, 1) if short_sleep_mood_pos else None
+    pos_mood_norm = round(sum(normal_sleep_mood_pos) / len(normal_sleep_mood_pos) * 100.0, 1) if normal_sleep_mood_pos else None
+    avg_todos_short = round(sum(short_sleep_todos) / len(short_sleep_todos), 1) if short_sleep_todos else None
+    avg_todos_norm = round(sum(normal_sleep_todos) / len(normal_sleep_todos), 1) if normal_sleep_todos else None
+    pos_mood_workout = round(sum(workout_mood_pos) / len(workout_mood_pos) * 100.0, 1) if workout_mood_pos else None
+    pos_mood_rest = round(sum(rest_mood_pos) / len(rest_mood_pos) * 100.0, 1) if rest_mood_pos else None
 
     insights: List[str] = []
     if short_sleep_food and normal_sleep_food and avg_norm_food > 0:
@@ -1689,6 +1752,18 @@ def query_cross_domain_insights(conn: Any, days: int = 30) -> Dict[str, Any]:
         insights.append(
             f"Tỉ lệ hoàn thành thói quen: ngày ngủ đủ đạt {avg_norm_hab}% vs ngày thiếu ngủ <6h chỉ đạt {avg_short_hab}%."
         )
+    if pos_mood_short is not None and pos_mood_norm is not None:
+        insights.append(
+            f"Tâm trạng tích cực (Journal): ngày ngủ đủ đạt {pos_mood_norm}% vs ngày thiếu ngủ <6h chỉ đạt {pos_mood_short}%."
+        )
+    if avg_todos_short is not None and avg_todos_norm is not None and (avg_todos_short > 0 or avg_todos_norm > 0):
+        insights.append(
+            f"Năng suất công việc (Todos): ngày ngủ đủ hoàn thành TB {avg_todos_norm} việc/ngày vs ngày thiếu ngủ <6h đạt {avg_todos_short} việc/ngày."
+        )
+    if pos_mood_workout is not None and pos_mood_rest is not None:
+        insights.append(
+            f"Tác động tập luyện: ngày có tập thể thao đạt {pos_mood_workout}% tâm trạng tích cực vs ngày nghỉ {pos_mood_rest}%."
+        )
 
     return {
         "days": days,
@@ -1699,6 +1774,12 @@ def query_cross_domain_insights(conn: Any, days: int = 30) -> Dict[str, Any]:
         "avg_food_bev_normal_sleep": avg_norm_food,
         "avg_habit_pct_short_sleep": avg_short_hab,
         "avg_habit_pct_normal_sleep": avg_norm_hab,
+        "positive_mood_pct_short_sleep": pos_mood_short,
+        "positive_mood_pct_normal_sleep": pos_mood_norm,
+        "avg_todos_short_sleep": avg_todos_short,
+        "avg_todos_normal_sleep": avg_todos_norm,
+        "positive_mood_pct_workout_days": pos_mood_workout,
+        "positive_mood_pct_rest_days": pos_mood_rest,
         "insights": insights,
     }
 

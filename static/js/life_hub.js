@@ -804,6 +804,18 @@ function _emitPlannerMutated(detail = {}) {
 }
 window.emitPlannerMutated = _emitPlannerMutated;
 
+if (typeof window !== 'undefined' && !window.__lhHealthOverviewSyncBound) {
+  window.__lhHealthOverviewSyncBound = true;
+  window.addEventListener('lh:health-mutated', () => {
+    if (typeof window.invalidateBootstrapCache === 'function') {
+      window.invalidateBootstrapCache();
+    }
+    if (typeof loadDashboard === 'function') {
+      loadDashboard();
+    }
+  });
+}
+
 function switchUnifiedCalSection(sectionName) {
   const valid = ['calendar', 'tasks', 'habits'];
   const norm = sectionName === 'todos' ? 'tasks' : sectionName;

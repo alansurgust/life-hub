@@ -11,7 +11,7 @@ import httpx
 
 from app.config import get_setting, invalidate_setting_cache
 from app.crypto_utils import decrypt_secret, encrypt_secret
-from app.database import get_db_connection
+from app.database import compress_json_blob, decompress_json_blob, get_db_connection
 
 logger = logging.getLogger("life_hub.strava")
 VN_TZ = datetime.timezone(datetime.timedelta(hours=7))
@@ -161,6 +161,7 @@ def sync_strava_workouts(
     max_detail_calls: int = 10,
     after: Optional[int] = None,
     max_pages: int = 5,
+    full: bool = False,
 ) -> Dict[str, Any]:
     if not is_strava_configured():
         return {"status": "skipped", "reason": "not_configured", "synced": 0, "inserted": 0, "updated": 0}
@@ -169,14 +170,28 @@ def sync_strava_workouts(
     if err or not token:
         return {"status": "error", "error": err or "Missing token", "synced": 0, "inserted": 0, "updated": 0}
 
+    eff_after = after
+    if eff_after is None and not full:
+        conn_cur = get_db_connection()
+        try:
+            row_ep = conn_cur.execute("SELECT value FROM settings WHERE key = 'strava_last_sync_epoch'").fetchone()
+            if row_ep and str(row_ep["value"] or "").strip():
+                last_ep = int(float(row_ep["value"]))
+                if last_ep > 3600:
+                    eff_after = last_ep - 3600
+        except Exception:
+            pass
+        finally:
+            conn_cur.close()
+
     page_size = max(1, min(100, int(per_page)))
     total_pages = max(1, int(max_pages))
     activities: List[Dict[str, Any]] = []
     with httpx.Client(timeout=20.0) as client:
         for page in range(1, total_pages + 1):
             req_params: Dict[str, Any] = {"per_page": page_size, "page": page}
-            if after is not None and int(after) > 0:
-                req_params["after"] = int(after)
+            if eff_after is not None and int(eff_after) > 0:
+                req_params["after"] = int(eff_after)
             resp = client.get(
                 "https://www.strava.com/api/v3/athlete/activities",
                 params=req_params,
@@ -402,6 +417,20 @@ def sync_strava_workouts(
         finally:
             conn2.close()
 
+    # Persist sync cursor epoch for incremental future syncs
+    try:
+        conn_ep = get_db_connection()
+        try:
+            conn_ep.execute(
+                "INSERT INTO settings (key, value) VALUES ('strava_last_sync_epoch', ?) ON CONFLICT(key) DO UPDATE SET value = excluded.value",
+                (str(int(time.time())),),
+            )
+            conn_ep.commit()
+        finally:
+            conn_ep.close()
+    except Exception:
+        pass
+
     return {
         "status": "ok",
         "synced": len(activities),
@@ -420,23 +449,57 @@ def _format_pace_label(avg_speed_mps: float) -> str:
     return f"{mins}:{secs:02d} /km"
 
 
-def get_workouts_summary(conn, limit: int = 200, days: int = 365) -> Dict[str, Any]:
+def _escape_like_strava(q: str) -> str:
+    return (q or "").replace("\\", "\\\\").replace("%", "\\%").replace("_", "\\_")
+
+
+def get_workouts_summary(
+    conn,
+    limit: int = 200,
+    days: int = 365,
+    sport_type: str = "",
+    source: str = "",
+    q: str = "",
+    offset: int = 0,
+) -> Dict[str, Any]:
     today_vn = datetime.datetime.now(VN_TZ).date()
     since_iso = (today_vn - datetime.timedelta(days=max(1, int(days)))).isoformat()
     week_start = (today_vn - datetime.timedelta(days=6)).isoformat()
     month_start = (today_vn - datetime.timedelta(days=29)).isoformat()
+    weeks_8_start = (today_vn - datetime.timedelta(days=55)).isoformat()
 
     eff_limit = max(1, min(300, int(limit)))
+    eff_offset = max(0, int(offset or 0))
+    where_parts = ["date >= ?"]
+    where_params: List[Any] = [since_iso]
+    st_clean = (sport_type or "").strip()
+    if st_clean and st_clean.lower() != "all":
+        where_parts.append("LOWER(sport_type) = LOWER(?)")
+        where_params.append(st_clean)
+    src_clean = (source or "").strip()
+    if src_clean and src_clean.lower() != "all":
+        where_parts.append("LOWER(source) LIKE ? ESCAPE '\\'")
+        where_params.append(f"%{_escape_like_strava(src_clean)}%")
+    q_clean = (q or "").strip()
+    if q_clean:
+        where_parts.append("(name LIKE ? ESCAPE '\\' OR sport_type LIKE ? ESCAPE '\\')")
+        like_q = f"%{_escape_like_strava(q_clean)}%"
+        where_params.extend([like_q, like_q])
+    where_sql = " AND ".join(where_parts)
+
+    tot_row = conn.execute(f"SELECT COUNT(*) FROM health_workouts WHERE {where_sql}", tuple(where_params)).fetchone()
+    total_count = int(tot_row[0] or 0) if tot_row else 0
+
     rows = conn.execute(
-        """
+        f"""
         SELECT id, strava_id, date, start_time, sport_type, name,
                duration_sec, distance_m, calories, avg_hr, max_hr, source, raw_json
         FROM health_workouts
-        WHERE date >= ?
+        WHERE {where_sql}
         ORDER BY date DESC, start_time DESC
-        LIMIT ?
+        LIMIT ? OFFSET ?
         """,
-        (since_iso, eff_limit),
+        tuple(where_params) + (eff_limit, eff_offset),
     ).fetchall()
 
     workouts: List[Dict[str, Any]] = []
@@ -516,17 +579,14 @@ def get_workouts_summary(conn, limit: int = 200, days: int = 365) -> Dict[str, A
         d["steps"] = int(round(float(mf_obj.get("steps") or 0))) if mf_obj.get("steps") else 0
         workouts.append(d)
 
-    if int(days) >= 30 and len(rows) < eff_limit:
-        agg_rows = rows
-    else:
-        agg_rows = conn.execute(
-            """
-            SELECT date, duration_sec, distance_m, calories
-            FROM health_workouts
-            WHERE date >= ?
-            """,
-            (month_start,),
-        ).fetchall()
+    agg_rows = conn.execute(
+        """
+        SELECT date, sport_type, duration_sec, distance_m, calories, raw_json
+        FROM health_workouts
+        WHERE date >= ?
+        """,
+        (weeks_8_start,),
+    ).fetchall()
 
     def _agg(since_d: str) -> Dict[str, Any]:
         sub = [dict(x) for x in agg_rows if str(x["date"] or "") >= since_d]
@@ -541,11 +601,76 @@ def get_workouts_summary(conn, limit: int = 200, days: int = 365) -> Dict[str, A
             "calories": int(round(tot_cal)),
         }
 
+    # Per-sport breakdown over last 30 days
+    sport_buckets: Dict[str, Dict[str, Any]] = {}
+    weekly_buckets: Dict[str, Dict[str, Any]] = {}
+    for x in agg_rows:
+        d_str = str(x["date"] or "")[:10]
+        sp = str(x["sport_type"] or "Workout").strip() or "Workout"
+        dur_s = int(x["duration_sec"] or 0)
+        dist_m = float(x["distance_m"] or 0.0)
+        cal_v = float(x["calories"] or 0.0)
+        t_load = 0
+        try:
+            rj = json.loads(str(x["raw_json"] or "{}"))
+            if isinstance(rj, dict):
+                mf = rj.get("mi_fitness") if isinstance(rj.get("mi_fitness"), dict) else rj
+                t_load = int(round(float(mf.get("train_load") or 0))) if isinstance(mf, dict) else 0
+        except Exception:
+            t_load = 0
+        if d_str >= month_start:
+            sb = sport_buckets.setdefault(sp, {"sport_type": sp, "count": 0, "duration_sec": 0, "distance_m": 0.0, "calories": 0.0})
+            sb["count"] += 1
+            sb["duration_sec"] += dur_s
+            sb["distance_m"] += dist_m
+            sb["calories"] += cal_v
+        try:
+            iso_y, iso_w, _ = datetime.date.fromisoformat(d_str).isocalendar()
+            wk_key = f"{iso_y}-W{iso_w:02d}"
+            wb = weekly_buckets.setdefault(wk_key, {"week": wk_key, "count": 0, "duration_sec": 0, "distance_m": 0.0, "calories": 0.0, "train_load": 0})
+            wb["count"] += 1
+            wb["duration_sec"] += dur_s
+            wb["distance_m"] += dist_m
+            wb["calories"] += cal_v
+            wb["train_load"] += t_load
+        except Exception:
+            pass
+
+    by_sport_30d = sorted(
+        [
+            {
+                "sport_type": v["sport_type"],
+                "count": v["count"],
+                "duration_min": int(round(v["duration_sec"] / 60.0)),
+                "distance_km": round(v["distance_m"] / 1000.0, 2),
+                "calories": int(round(v["calories"])),
+            }
+            for v in sport_buckets.values()
+        ],
+        key=lambda item: (-item["count"], -item["duration_min"]),
+    )
+    weekly_load = [
+        {
+            "week": v["week"],
+            "count": v["count"],
+            "duration_min": int(round(v["duration_sec"] / 60.0)),
+            "distance_km": round(v["distance_m"] / 1000.0, 2),
+            "calories": int(round(v["calories"])),
+            "train_load": v["train_load"],
+        }
+        for _, v in sorted(weekly_buckets.items())[-8:]
+    ]
+
     return {
         "configured": is_strava_configured(),
+        "total_count": total_count,
+        "offset": eff_offset,
+        "limit": eff_limit,
         "workouts": workouts,
         "week_summary": _agg(week_start),
         "month_summary": _agg(month_start),
+        "by_sport_30d": by_sport_30d,
+        "weekly_load": weekly_load,
     }
 
 
@@ -606,17 +731,43 @@ def _compute_km_splits(time_arr: List[Any], dist_arr: List[Any]) -> List[Dict[st
     return splits[:30]
 
 
+def _compute_hr_zones_from_stream(t_raw: List[Any], hr_raw: List[Any], max_hr_ref: float = 195.0) -> Optional[Dict[str, int]]:
+    n = min(len(t_raw), len(hr_raw))
+    if n < 2:
+        return None
+    obs_max = max((float(x or 0) for x in hr_raw), default=0.0)
+    mhr = max(170.0, max_hr_ref, obs_max)
+    zones = {"warm_up": 0, "fat_burning": 0, "aerobic": 0, "anaerobic": 0, "extreme": 0}
+    for i in range(1, n):
+        dt = max(0, min(60, int(round(float(t_raw[i] or 0) - float(t_raw[i - 1] or 0)))))
+        hr = float(hr_raw[i] or 0)
+        if dt <= 0 or hr <= 0:
+            continue
+        pct = hr / mhr
+        if pct < 0.60:
+            zones["warm_up"] += dt
+        elif pct < 0.70:
+            zones["fat_burning"] += dt
+        elif pct < 0.80:
+            zones["aerobic"] += dt
+        elif pct < 0.90:
+            zones["anaerobic"] += dt
+        else:
+            zones["extreme"] += dt
+    return zones if sum(zones.values()) > 0 else None
+
+
 def get_or_fetch_workout_streams(strava_id: str) -> Dict[str, Any]:
     sid = str(strava_id or "").strip()
     if not sid or not sid.isdigit():
-        return {"available": False, "time_labels": [], "speed_kmh": [], "altitude": [], "heartrate": [], "cadence": [], "splits_km": []}
+        return {"available": False, "time_labels": [], "speed_kmh": [], "altitude": [], "heartrate": [], "cadence": [], "splits_km": [], "hr_zones": None}
 
     conn = get_db_connection()
     try:
         row = conn.execute("SELECT streams_json FROM health_workouts WHERE strava_id = ?", (sid,)).fetchone()
         if row and str(row["streams_json"] or "").strip():
             try:
-                cached = json.loads(str(row["streams_json"]))
+                cached = decompress_json_blob(str(row["streams_json"]))
                 if isinstance(cached, dict) and "available" in cached:
                     return cached
             except Exception:
@@ -674,9 +825,10 @@ def get_or_fetch_workout_streams(strava_id: str) -> Dict[str, Any]:
     cad_raw = _data_list("cadence")
 
     splits_km = _compute_km_splits(t_raw, d_raw)
+    hr_zones = _compute_hr_zones_from_stream(t_raw, hr_raw) if (t_raw and hr_raw) else None
     n_pts = len(t_raw) or len(v_raw) or len(a_raw) or len(hr_raw)
     if n_pts == 0:
-        out = {"available": False, "time_labels": [], "speed_kmh": [], "altitude": [], "heartrate": [], "cadence": [], "splits_km": splits_km}
+        out = {"available": False, "time_labels": [], "speed_kmh": [], "altitude": [], "heartrate": [], "cadence": [], "splits_km": splits_km, "hr_zones": hr_zones}
     else:
         max_pts = 90
         if n_pts <= max_pts:
@@ -703,6 +855,7 @@ def get_or_fetch_workout_streams(strava_id: str) -> Dict[str, Any]:
             "heartrate": heartrate,
             "cadence": cadence,
             "splits_km": splits_km,
+            "hr_zones": hr_zones,
         }
 
     if should_persist:
@@ -710,7 +863,7 @@ def get_or_fetch_workout_streams(strava_id: str) -> Dict[str, Any]:
         try:
             conn2.execute(
                 "UPDATE health_workouts SET streams_json = ? WHERE strava_id = ?",
-                (json.dumps(out, ensure_ascii=False), sid),
+                (compress_json_blob(out), sid),
             )
             conn2.commit()
         except Exception:

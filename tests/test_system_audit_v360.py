@@ -178,6 +178,7 @@ class TestSystemAuditV360(unittest.TestCase):
                 "short_sleep_fragments",
                 "stale_sensors",
                 "poisoned_category_rules",
+                "health_anomalies",
             })
             self.assertGreaterEqual(report["total_issues"], 4)
         finally:

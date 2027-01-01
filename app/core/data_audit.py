@@ -8,7 +8,7 @@ import logging
 import os
 import re
 import unicodedata
-from typing import Any, Dict, List, Set, Tuple
+from typing import Any, Dict, List, Optional, Set, Tuple
 
 logger = logging.getLogger("life_hub.data_audit")
 
@@ -293,6 +293,7 @@ def run_daily_data_integrity_audit(conn: Any) -> Dict[str, Any]:
         "self_transfer_candidates": [],
         "missing_jcb_fees": [],
         "short_sleep_fragments": [],
+        "health_anomalies": [],
         "stale_sensors": [],
         "poisoned_category_rules": [],
     }
@@ -411,6 +412,92 @@ def run_daily_data_integrity_audit(conn: Any) -> Dict[str, Any]:
             items.append({"check": "short_sleep_fragments", "summary": f"Giấc ngủ {entry['date']} chỉ {entry['sleep_minutes']} phút (<120p)"})
     except Exception as exc:
         logger.debug("audit check short_sleep_fragments failed: %s", exc)
+
+    # 5b. Health anomalies (physiological impossibilities & cross-source duplicate workouts)
+    try:
+        hm_rows = conn.execute(
+            """
+            SELECT date, steps, sleep_minutes, resting_hr, avg_hr
+            FROM health_metrics
+            WHERE date >= ?
+            ORDER BY date DESC
+            """,
+            (cutoff_30,),
+        ).fetchall()
+        for raw in hm_rows:
+            r = _row_to_dict(raw)
+            dt_s = str(r.get("date") or "")
+            rhr = int(r.get("resting_hr") or 0)
+            ahr = int(r.get("avg_hr") or 0)
+            stp = int(r.get("steps") or 0)
+            slp = int(r.get("sleep_minutes") or 0)
+            reasons: List[str] = []
+            if rhr > 0 and (rhr < 30 or rhr > 160):
+                reasons.append(f"resting_hr={rhr}")
+            if ahr > 220:
+                reasons.append(f"avg_hr={ahr}")
+            if stp > 80000:
+                reasons.append(f"steps={stp}")
+            if slp > 1080:
+                reasons.append(f"sleep_minutes={slp}")
+            if reasons:
+                entry = {"kind": "physiological_outlier", "date": dt_s, "reasons": reasons}
+                checks["health_anomalies"].append(entry)
+                items.append({"check": "health_anomalies", "summary": f"Chỉ số sức khỏe bất thường {dt_s}: {', '.join(reasons)}"})
+    except Exception as exc:
+        logger.debug("audit check health_anomalies metrics failed: %s", exc)
+
+    try:
+        hw_rows = [
+            _row_to_dict(r)
+            for r in conn.execute(
+                """
+                SELECT id, date, start_time, sport_type, name, duration_sec, source
+                FROM health_workouts
+                WHERE date >= ?
+                ORDER BY date DESC, start_time ASC, id ASC
+                """,
+                (cutoff_30,),
+            ).fetchall()
+        ]
+        def _hhmm_to_min(s: str) -> Optional[int]:
+            parts = str(s or "").strip().split(":")
+            if len(parts) >= 2 and parts[0].isdigit() and parts[1].isdigit():
+                return int(parts[0]) * 60 + int(parts[1])
+            return None
+
+        by_date_hw: Dict[str, List[Dict[str, Any]]] = {}
+        for hw in hw_rows:
+            by_date_hw.setdefault(str(hw.get("date") or ""), []).append(hw)
+        seen_dup_pairs: Set[Tuple[int, int]] = set()
+        for dt_s, day_w in by_date_hw.items():
+            for i in range(len(day_w)):
+                w1 = day_w[i]
+                m1 = _hhmm_to_min(str(w1.get("start_time") or ""))
+                if m1 is None:
+                    continue
+                for j in range(i + 1, len(day_w)):
+                    w2 = day_w[j]
+                    if str(w1.get("source") or "") == str(w2.get("source") or ""):
+                        continue
+                    m2 = _hhmm_to_min(str(w2.get("start_time") or ""))
+                    if m2 is None or abs(m1 - m2) > 5:
+                        continue
+                    pair = (int(w1.get("id") or 0), int(w2.get("id") or 0))
+                    if pair in seen_dup_pairs:
+                        continue
+                    seen_dup_pairs.add(pair)
+                    entry = {
+                        "kind": "duplicate_workout",
+                        "date": dt_s,
+                        "workout_ids": list(pair),
+                        "sources": [str(w1.get("source") or ""), str(w2.get("source") or "")],
+                        "start_times": [str(w1.get("start_time") or ""), str(w2.get("start_time") or "")],
+                    }
+                    checks["health_anomalies"].append(entry)
+                    items.append({"check": "health_anomalies", "summary": f"Workout trùng {dt_s} ({entry['sources'][0]} ↔ {entry['sources'][1]})"})
+    except Exception as exc:
+        logger.debug("audit check health_anomalies workouts failed: %s", exc)
 
     # 6. Stale sensors (>28h)
     try:

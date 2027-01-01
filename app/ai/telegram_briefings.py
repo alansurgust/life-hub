@@ -632,14 +632,37 @@ async def check_and_send_daily_briefings() -> int:
         already_sent_brief = await asyncio.to_thread(_check_brief_sent)
 
     if target_key is None or already_sent_brief:
-        # 22:15 proactive sleep-habit reminder if sleep habit is still unchecked today
-        if 22 * 60 + 15 <= mins < 22 * 60 + 45:
-            def _check_sleep_needed() -> bool:
+        # Dynamic personalized bedtime reminder (~30 min before recommended_bedtime, fallback 22:15) (#40)
+        if 19 * 60 + 30 <= mins <= 23 * 60 + 30:
+            def _check_sleep_needed() -> Tuple[bool, str, str]:
                 conn_sl = get_db_connection()
                 try:
                     r_sl = conn_sl.execute("SELECT value FROM settings WHERE key = 'tg_last_sleep_reminder'").fetchone()
                     if r_sl and str(r_sl["value"] or "").strip() == today_iso:
-                        return False
+                        return False, "", ""
+
+                    bed_str = "22:45"
+                    trigger_min = 22 * 60 + 15
+                    next_ev_note = ""
+                    try:
+                        from app.routers.health import compute_sleep_recovery_coaching
+                        sc = compute_sleep_recovery_coaching(conn_sl)
+                        rec_b = str(sc.get("recommended_bedtime") or "").strip()
+                        m_b = re.match(r"^(\d{1,2}):(\d{2})$", rec_b)
+                        if m_b:
+                            bh, bm = int(m_b.group(1)), int(m_b.group(2))
+                            if 20 <= bh <= 23:
+                                bed_str = f"{bh:02d}:{bm:02d}"
+                                trigger_min = max(19 * 60 + 30, bh * 60 + bm - 30)
+                        nxt_ev = sc.get("tomorrow_earliest_event")
+                        if isinstance(nxt_ev, dict) and nxt_ev.get("title"):
+                            next_ev_note = f" (sáng mai có '{nxt_ev['title']}' lúc {nxt_ev.get('start_time', '')})"
+                    except Exception:
+                        pass
+
+                    if not (trigger_min <= mins < trigger_min + 35):
+                        return False, "", ""
+
                     sleep_habits = conn_sl.execute(
                         """
                         SELECT h.id, h.name,
@@ -653,14 +676,20 @@ async def check_and_send_daily_briefings() -> int:
                         """,
                         (today_iso,),
                     ).fetchall()
-                    return bool(sleep_habits and any(not int(sh["done"] or 0) for sh in sleep_habits))
+                    # Trigger if sleep habit unchecked OR if there is an early morning event tomorrow
+                    needs = bool(sleep_habits and any(not int(sh["done"] or 0) for sh in sleep_habits)) or bool(next_ev_note)
+                    return needs, bed_str, next_ev_note
                 except Exception:
-                    return False
+                    return False, "", ""
                 finally:
                     conn_sl.close()
 
-            if await asyncio.to_thread(_check_sleep_needed):
-                sleep_msg = "😴 Nhắc ngủ sớm (22:15): Thói quen ngủ sớm hôm nay chưa được tick — thu xếp đi ngủ trước 22:45 nhé!"
+            need_sleep_rem, rec_bed_str, next_ev_sfx = await asyncio.to_thread(_check_sleep_needed)
+            if need_sleep_rem:
+                sleep_msg = (
+                    f"😴 Nhắc ngủ sớm: Mục tiêu lên giường trước {rec_bed_str} tối nay{next_ev_sfx} "
+                    f"để đảm bảo ~7.5 giờ ngủ phục hồi nhé!"
+                )
                 sent_sl = 0
                 for cid in allowed:
                     if await send_telegram_message(cid, sleep_msg):

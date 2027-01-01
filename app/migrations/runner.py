@@ -135,10 +135,34 @@ def _m0013_v3_9_calendar_and_tasks(conn: Any) -> None:
             logger.debug("Ignored index error in _m0013: %s", _exc)
 
 
+def _m0014_v3_10_health_metrics(conn: Any) -> None:
+    """Add v3.10 health vitals columns (spo2, hrv, stress, vo2max, nap) and health indexes."""
+    cur = conn.cursor()
+    column_upgrades: Sequence[Tuple[str, str, str]] = (
+        ("health_metrics", "spo2_avg", "REAL DEFAULT 0"),
+        ("health_metrics", "hrv_ms", "REAL DEFAULT 0"),
+        ("health_metrics", "stress_avg", "REAL DEFAULT 0"),
+        ("health_metrics", "vo2max", "REAL DEFAULT 0"),
+        ("health_metrics", "nap_minutes", "INTEGER DEFAULT 0"),
+    )
+    for table, col, ddl_type in column_upgrades:
+        _safe_add_column(cur, table, col, ddl_type)
+
+    for idx_sql in (
+        "CREATE INDEX IF NOT EXISTS idx_health_metrics_updated ON health_metrics(updated_at DESC)",
+        "CREATE INDEX IF NOT EXISTS idx_health_workouts_source_date ON health_workouts(source, date DESC)",
+    ):
+        try:
+            cur.execute(idx_sql)
+        except Exception as _exc:
+            logger.debug("Ignored index error in _m0014: %s", _exc)
+
+
 MIGRATIONS: List[Tuple[str, str, Callable[[Any], None]]] = [
     ("2026-12-20-v11", "v3.0 core schema, composite indexes, and accounts", _m0011_v3_0_core),
     ("2026-12-26-v12", "v3.6 composite unique index (ref_no, type, amount) for card fees", _m0012_v3_6_ref_composite_unique),
     ("2027-01-01-v13", "v3.9 calendar recurrence/rich fields and todo time-blocking columns", _m0013_v3_9_calendar_and_tasks),
+    ("2027-01-01-v14", "v3.10 health vitals columns and health indexes", _m0014_v3_10_health_metrics),
 ]
 
 

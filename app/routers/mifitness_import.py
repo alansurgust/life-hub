@@ -192,6 +192,8 @@ def import_mifitness_zip(
 
     daily: Dict[str, Dict[str, Any]] = {}
     hr_buckets: Dict[str, Dict[int, List[int]]] = {}
+    spo2_buckets: Dict[str, List[float]] = {}
+    stress_buckets: Dict[str, List[int]] = {}
     step_buckets: Dict[str, Dict[int, int]] = {}
     cal_buckets: Dict[str, Dict[int, float]] = {}
     sleep_by_date: Dict[str, List[Dict[str, Any]]] = {}
@@ -207,6 +209,9 @@ def import_mifitness_zip(
                 "resting_hr": 0,
                 "avg_hr": 0,
                 "sleep_minutes": 0,
+                "nap_minutes": 0,
+                "spo2_avg": 0.0,
+                "stress_avg": 0,
                 "bed_time": "",
                 "wake_time": "",
                 "sleep_stages": {"deep": 0, "light": 0, "rem": 0, "awake": 0},
@@ -232,7 +237,7 @@ def import_mifitness_zip(
                 reader = csv.DictReader(io.TextIOWrapper(f, encoding="utf-8", errors="replace"))
                 for row in reader:
                     key = (row.get("Key") or "").strip()
-                    if key not in ("heart_rate", "resting_heart_rate", "steps", "calories", "sleep"):
+                    if key not in ("heart_rate", "resting_heart_rate", "steps", "calories", "sleep", "spo2", "blood_oxygen", "stress"):
                         continue
                     raw_val = row.get("Value") or ""
                     if not raw_val:
@@ -283,6 +288,22 @@ def import_mifitness_zip(
                             cal_buckets.setdefault(d_iso, {})[dt.hour] = (
                                 cal_buckets.get(d_iso, {}).get(dt.hour, 0.0) + cal
                             )
+
+                    elif key in ("spo2", "blood_oxygen"):
+                        ts = _safe_int(obj.get("time") or row.get("Time"))
+                        sp = _safe_float(obj.get("spo2") if obj.get("spo2") is not None else obj.get("value"))
+                        if ts > 0 and 70.0 <= sp <= 100.0:
+                            d_iso = datetime.datetime.fromtimestamp(ts, VN_TZ).strftime("%Y-%m-%d")
+                            _ensure_day(d_iso)
+                            spo2_buckets.setdefault(d_iso, []).append(sp)
+
+                    elif key == "stress":
+                        ts = _safe_int(obj.get("time") or row.get("Time"))
+                        st_v = _safe_int(obj.get("stress") if obj.get("stress") is not None else obj.get("value"))
+                        if ts > 0 and 1 <= st_v <= 100:
+                            d_iso = datetime.datetime.fromtimestamp(ts, VN_TZ).strftime("%Y-%m-%d")
+                            _ensure_day(d_iso)
+                            stress_buckets.setdefault(d_iso, []).append(st_v)
 
                     elif key == "sleep":
                         wake_ts = _safe_int(obj.get("wake_up_time") or row.get("Time"))
@@ -359,8 +380,17 @@ def import_mifitness_zip(
                 if buckets[h] > 0
             ]
 
+        for d_iso, vals in spo2_buckets.items():
+            if vals:
+                daily[d_iso]["spo2_avg"] = round(sum(vals) / len(vals), 1)
+        for d_iso, vals in stress_buckets.items():
+            if vals:
+                daily[d_iso]["stress_avg"] = int(round(sum(vals) / len(vals)))
+
         for d_iso, segs in sleep_by_date.items():
             main_segs = [s for s in segs if s["has_stage"] or s["duration"] >= 120]
+            nap_segs = [s for s in segs if s not in main_segs and 10 <= int(s.get("duration") or 0) < 120]
+            nap_total = sum(int(s.get("duration") or 0) for s in nap_segs)
             chosen = main_segs if main_segs else [max(segs, key=lambda x: x["duration"])]
             deep = sum(s["deep"] for s in chosen)
             light = sum(s["light"] for s in chosen)
@@ -383,6 +413,7 @@ def import_mifitness_zip(
             )
             main_seg = max(chosen, key=lambda x: len(x.get("segments") or []))
             daily[d_iso]["sleep_minutes"] = int(total_sleep)
+            daily[d_iso]["nap_minutes"] = int(nap_total)
             daily[d_iso]["bed_time"] = bed_str
             daily[d_iso]["wake_time"] = wake_str
             daily[d_iso]["sleep_stages"] = {
@@ -390,6 +421,7 @@ def import_mifitness_zip(
                 "light": int(light),
                 "rem": int(rem),
                 "awake": int(awake),
+                "nap_minutes": int(nap_total),
                 "segments": list(main_seg.get("segments") or []),
             }
 
@@ -740,6 +772,29 @@ def import_mifitness_zip(
                     days_filled += 1
 
         _run_batch(day_stmts)
+
+        # Persist optional biometric columns (spo2_avg, stress_avg, nap_minutes) when schema supports them
+        try:
+            hm_cols = {str(r[1]) for r in db.execute("PRAGMA table_info(health_metrics)").fetchall()}
+            bio_stmts: List[Tuple[str, Tuple[Any, ...]]] = []
+            for d_iso, d in daily.items():
+                set_parts: List[str] = []
+                params_b: List[Any] = []
+                if "spo2_avg" in hm_cols and float(d.get("spo2_avg") or 0) > 0:
+                    set_parts.append("spo2_avg = CASE WHEN COALESCE(spo2_avg, 0) <= 0 THEN ? ELSE spo2_avg END")
+                    params_b.append(round(float(d["spo2_avg"]), 1))
+                if "stress_avg" in hm_cols and int(d.get("stress_avg") or 0) > 0:
+                    set_parts.append("stress_avg = CASE WHEN COALESCE(stress_avg, 0) <= 0 THEN ? ELSE stress_avg END")
+                    params_b.append(int(d["stress_avg"]))
+                if "nap_minutes" in hm_cols and int(d.get("nap_minutes") or 0) > 0:
+                    set_parts.append("nap_minutes = MAX(COALESCE(nap_minutes, 0), ?)")
+                    params_b.append(int(d["nap_minutes"]))
+                if set_parts:
+                    params_b.append(d_iso)
+                    bio_stmts.append((f"UPDATE health_metrics SET {', '.join(set_parts)} WHERE date = ?", tuple(params_b)))
+            _run_batch(bio_stmts)
+        except Exception:
+            pass
 
         # Workouts deduplication & Strava enrichment (skip gracefully if table absent in minimal DBs)
         tracks_attached = 0

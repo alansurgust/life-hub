@@ -14,7 +14,7 @@ from typing import Any, Dict, List, Optional, Tuple
 logger = logging.getLogger("life_hub.database")
 
 
-CURRENT_SCHEMA_VERSION = "2027-01-01-v13"
+CURRENT_SCHEMA_VERSION = "2027-01-01-v14"
 
 
 def compress_json_blob(obj: Any) -> str:
@@ -1018,6 +1018,11 @@ def _init_db_inner(conn):
             workout_minutes INTEGER DEFAULT 0,
             water_ml INTEGER DEFAULT 0,
             weight_kg REAL DEFAULT 0,
+            spo2_avg REAL DEFAULT 0,
+            hrv_ms REAL DEFAULT 0,
+            stress_avg REAL DEFAULT 0,
+            vo2max REAL DEFAULT 0,
+            nap_minutes INTEGER DEFAULT 0,
             hr_series TEXT DEFAULT '',
             steps_series TEXT DEFAULT '',
             calories_series TEXT DEFAULT '',
@@ -1029,6 +1034,7 @@ def _init_db_inner(conn):
         )
         """, ()),
         ("DROP INDEX IF EXISTS idx_health_metrics_date", ()),
+        ("CREATE INDEX IF NOT EXISTS idx_health_metrics_updated ON health_metrics(updated_at DESC)", ()),
         ("""
         CREATE TABLE IF NOT EXISTS commute_sessions (
             id INTEGER PRIMARY KEY AUTOINCREMENT,
@@ -1151,6 +1157,7 @@ def _init_db_inner(conn):
         )
         """, ()),
         ("CREATE INDEX IF NOT EXISTS idx_health_workouts_date ON health_workouts(date DESC, start_time DESC)", ()),
+        ("CREATE INDEX IF NOT EXISTS idx_health_workouts_source_date ON health_workouts(source, date DESC)", ()),
         ("""
         CREATE TABLE IF NOT EXISTS reverse_geocode_cache (
             lat_key TEXT NOT NULL,
