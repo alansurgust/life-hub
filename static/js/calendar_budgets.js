@@ -416,6 +416,22 @@ function closeCalPopovers() {
   document.getElementById('calFeedDropdown')?.classList.add('hidden');
   document.getElementById('calEventPopover')?.classList.add('hidden');
   document.getElementById('xcalSearchResults')?.classList.add('hidden');
+  document.getElementById('xcalToolsDropdown')?.classList.add('hidden');
+}
+
+function toggleXCalSidebar(force) {
+  const shell = document.getElementById('xcalShell');
+  if (!shell) return;
+  const open = typeof force === 'boolean' ? force : !shell.classList.contains('is-sidebar-open');
+  shell.classList.toggle('is-sidebar-open', open);
+}
+
+function toggleXCalToolsMenu(force) {
+  const menu = document.getElementById('xcalToolsDropdown');
+  if (!menu) return;
+  const open = typeof force === 'boolean' ? force : menu.classList.contains('hidden');
+  closeCalPopovers();
+  if (open) menu.classList.remove('hidden');
 }
 
 function toggleCalFeedMenu(force) {
@@ -475,10 +491,13 @@ function setXCalSearchQuery(q) {
   renderUnifiedCalendar();
 }
 
+let _xcalSearchActiveIdx = -1;
+
 function _renderXCalSearchResults() {
   const box = document.getElementById('xcalSearchResults');
   if (!box) return;
   const q = calState.searchQuery.trim().toLowerCase();
+  _xcalSearchActiveIdx = -1;
   if (!q) {
     box.classList.add('hidden');
     return;
@@ -488,13 +507,14 @@ function _renderXCalSearchResults() {
     return hay.includes(q);
   }).slice(0, 12);
 
+  const monthBadge = `<div class="px-2.5 py-1 text-[11px] font-semibold text-[#6F7C6B] border-b border-black/[0.06] dark:border-white/[0.08] flex items-center justify-between"><span>Matches in ${_calEsc(calState.month)}</span><span class="tabular-nums">${matches.length}</span></div>`;
   if (!matches.length) {
-    box.innerHTML = `<div class="text-xs text-[#6F7C6B] py-3 text-center">No events match "${_calEsc(q)}"</div>`;
+    box.innerHTML = `${monthBadge}<div class="text-xs text-[#6F7C6B] py-3 text-center">No events match "${_calEsc(q)}" in ${_calEsc(calState.month)}</div>`;
   } else {
-    box.innerHTML = matches.map((ev) => {
+    box.innerHTML = monthBadge + matches.map((ev, idx) => {
       const st = _calBadgeStyle(ev.source);
       return `
-        <button type="button" data-xcal-ev-id="${_calEsc(ev.id)}" data-xcal-ev-date="${_calEsc(ev.date)}" onclick="jumpToSearchResult(this.dataset.xcalEvId, this.dataset.xcalEvDate, event)" class="w-full text-left px-2.5 py-2 rounded-xl hover:bg-[#F2E4DC]/70 flex items-center justify-between gap-2 cursor-pointer transition">
+        <button type="button" data-xcal-search-idx="${idx}" data-xcal-ev-id="${_calEsc(ev.id)}" data-xcal-ev-date="${_calEsc(ev.date)}" onclick="jumpToSearchResult(this.dataset.xcalEvId, this.dataset.xcalEvDate, event)" class="w-full text-left px-2.5 py-2 rounded-xl hover:bg-[#F2E4DC]/70 flex items-center justify-between gap-2 cursor-pointer transition">
           <div class="min-w-0">
             <div class="text-xs font-semibold text-[#352116] truncate">${_calEsc(ev.title)}</div>
             <div class="text-[11px] text-[#6F7C6B] truncate tabular-nums">${_calEsc(_calFormatPrettyDate(ev.date))}${ev.time ? ' · ' + _calEsc(ev.time) : ''}</div>
@@ -505,6 +525,37 @@ function _renderXCalSearchResults() {
     }).join('');
   }
   box.classList.remove('hidden');
+}
+
+function handleXCalSearchKeydown(e) {
+  const box = document.getElementById('xcalSearchResults');
+  if (!box || box.classList.contains('hidden')) {
+    if (e.key === 'Escape') clearXCalSearch();
+    return;
+  }
+  const items = Array.from(box.querySelectorAll('[data-xcal-search-idx]'));
+  if (e.key === 'ArrowDown') {
+    e.preventDefault();
+    if (!items.length) return;
+    _xcalSearchActiveIdx = (_xcalSearchActiveIdx + 1) % items.length;
+    items.forEach((el, i) => el.classList.toggle('bg-[#F2E4DC]/80', i === _xcalSearchActiveIdx));
+    items[_xcalSearchActiveIdx].scrollIntoView({ block: 'nearest' });
+  } else if (e.key === 'ArrowUp') {
+    e.preventDefault();
+    if (!items.length) return;
+    _xcalSearchActiveIdx = (_xcalSearchActiveIdx - 1 + items.length) % items.length;
+    items.forEach((el, i) => el.classList.toggle('bg-[#F2E4DC]/80', i === _xcalSearchActiveIdx));
+    items[_xcalSearchActiveIdx].scrollIntoView({ block: 'nearest' });
+  } else if (e.key === 'Enter') {
+    if (items.length) {
+      e.preventDefault();
+      const target = items[_xcalSearchActiveIdx >= 0 ? _xcalSearchActiveIdx : 0];
+      if (target) target.click();
+    }
+  } else if (e.key === 'Escape') {
+    e.preventDefault();
+    clearXCalSearch();
+  }
 }
 
 function _calCssEsc(val) {
@@ -575,12 +626,19 @@ function openCalEventPopover(evId, anchorEl, mouseEvent) {
     </div>
   ` : '';
 
-  const gcalActions = ev.source === 'gcal' ? `
-    <div class="flex items-center justify-end gap-2 pt-2">
-      <button type="button" data-xcal-ev-id="${_calEsc(ev.id)}" onclick="closeCalEventPopover(); openEditCalendarEvent(this.dataset.xcalEvId)" class="px-2.5 py-1 rounded-lg bg-[#F2E4DC]/70 hover:bg-[#F2E4DC] text-[11px] font-semibold text-[#352116] cursor-pointer">Edit</button>
-      <button type="button" data-xcal-ev-id="${_calEsc(ev.id)}" onclick="closeCalEventPopover(); deleteCalendarEvent(this.dataset.xcalEvId)" class="px-2.5 py-1 rounded-lg bg-[#FCEEED] hover:opacity-90 text-[11px] font-semibold text-[#C25E3A] cursor-pointer">Delete</button>
+  const gcalActions = `
+    <div class="flex items-center justify-between gap-1.5 flex-wrap pt-2">
+      <div class="flex items-center gap-1">
+        <button type="button" data-xcal-ev-id="${_calEsc(ev.id)}" onclick="closeCalEventPopover(); startFocusFromCalEvent(this.dataset.xcalEvId)" class="px-2 py-1 rounded-lg bg-[#EEF1ED] dark:bg-white/[0.08] text-[11px] font-semibold text-[#3E5247] dark:text-[#A7D7B8] cursor-pointer" title="Start 25m Focus">Focus</button>
+        <button type="button" data-xcal-ev-id="${_calEsc(ev.id)}" onclick="closeCalEventPopover(); reflectCalEventInJournal(this.dataset.xcalEvId)" class="px-2 py-1 rounded-lg bg-[#F4F3EF] dark:bg-white/[0.08] text-[11px] font-semibold text-[#352116] dark:text-[#F4F5F3] cursor-pointer" title="Reflect in Journal">Reflect</button>
+      </div>
+      ${ev.source === 'gcal' ? `<div class="flex items-center gap-1">
+        <button type="button" data-xcal-ev-id="${_calEsc(ev.id)}" onclick="closeCalEventPopover(); duplicateCalendarEvent(this.dataset.xcalEvId)" class="px-2 py-1 rounded-lg bg-[#F4F3EF] dark:bg-white/[0.08] text-[11px] font-semibold text-[#352116] dark:text-[#F4F5F3] cursor-pointer">Duplicate</button>
+        <button type="button" data-xcal-ev-id="${_calEsc(ev.id)}" onclick="closeCalEventPopover(); openEditCalendarEvent(this.dataset.xcalEvId)" class="px-2 py-1 rounded-lg bg-[#F2E4DC]/70 hover:bg-[#F2E4DC] text-[11px] font-semibold text-[#352116] cursor-pointer">Edit</button>
+        <button type="button" data-xcal-ev-id="${_calEsc(ev.id)}" onclick="closeCalEventPopover(); deleteCalendarEvent(this.dataset.xcalEvId)" class="px-2 py-1 rounded-lg bg-[#FCEEED] hover:opacity-90 text-[11px] font-semibold text-[#C25E3A] cursor-pointer">Delete</button>
+      </div>` : ''}
     </div>
-  ` : '';
+  `;
 
   pop.classList.add('material-chrome');
   pop.innerHTML = `
@@ -977,7 +1035,19 @@ function renderUnifiedCalendar() {
     holidaysByDate[h.date].push(h);
   });
 
+  const filterChip = document.getElementById('xcalActiveFilterChip');
+  if (filterChip) {
+    if (calState.filter && calState.filter !== 'all') {
+      const lblMap = { gcal: 'Google', task: 'Tasks', subscription: 'Subscriptions', birthday: 'Birthdays' };
+      filterChip.textContent = `Filtered: ${lblMap[calState.filter] || calState.filter} ×`;
+      filterChip.classList.remove('hidden');
+    } else {
+      filterChip.classList.add('hidden');
+    }
+  }
+
   renderCalSidebarMiniCalendar(year, month, byDate, holidaysByDate);
+  _renderXCalTasksDock();
 
   const grid = document.getElementById('unifiedCalendarGrid');
   const monthHdr = document.getElementById('calMonthHeaderRow');
@@ -1111,7 +1181,11 @@ function renderXCalMonthView(grid, year, month, byDate, holidaysByDate) {
       const st = _calBadgeStyle(ev.source);
       const rawShortT = _calShortTime(ev.time);
       const shortT = rawShortT === '00:00' ? '' : rawShortT;
-      return `<button type="button" data-no-ripple="true" data-xcal-ev-id="${_calEsc(ev.id)}" onclick="openCalEventPopover(this.dataset.xcalEvId, this, event)" class="bui-cal-chip shrink-0 px-1 sm:px-1.5 text-[11px] ${st.buiChip}" title="${_calEsc(ev.title)}"><span class="truncate block">${shortT ? `<strong class="hidden sm:inline mr-1 font-semibold tabular-nums">${_calEsc(shortT)}</strong>` : ''}${_calEsc(ev.title)}</span></button>`;
+      const isPast = Boolean(ev.date && ev.date < calState.today);
+      const dragAttrs = ev.source === 'gcal'
+        ? `draggable="true" ondragstart="event.dataTransfer.setData('text/x-xcal-ev-id', this.dataset.xcalEvId); event.dataTransfer.effectAllowed='move';"`
+        : '';
+      return `<button type="button" data-no-ripple="true" data-xcal-ev-id="${_calEsc(ev.id)}" ${dragAttrs} onclick="openCalEventPopover(this.dataset.xcalEvId, this, event)" class="bui-cal-chip shrink-0 px-1 sm:px-1.5 text-[11px] ${st.buiChip}${isPast ? ' is-past' : ''}" title="${_calEsc(ev.title)}"><span class="truncate block">${shortT ? `<strong class="hidden sm:inline mr-1 font-semibold tabular-nums">${_calEsc(shortT)}</strong>` : ''}${_calEsc(ev.title)}</span></button>`;
     }).join('');
 
     const moreHtml = hiddenCount > 0
@@ -1119,7 +1193,7 @@ function renderXCalMonthView(grid, year, month, byDate, holidaysByDate) {
       : '';
 
     cells.push(`
-      <div data-date-iso="${dateIso}" onclick="selectCalendarDay('${dateIso}')"${holidayTitle} class="${cellCls}">
+      <div data-date-iso="${dateIso}" onclick="selectCalendarDay('${dateIso}')" ondblclick="if(!event.target.closest('button')) openCalendarEventModal('${dateIso}')" ondragover="event.preventDefault(); this.classList.add('ring-2','ring-[#526F5D]/50')" ondragleave="this.classList.remove('ring-2','ring-[#526F5D]/50')" ondrop="handleXCalMonthCellDrop(event, '${dateIso}', this)"${holidayTitle} class="${cellCls}">
         <div class="flex items-center justify-center shrink-0 mb-0.5">
           ${dayBadgeHtml}
         </div>
@@ -1135,8 +1209,30 @@ function renderXCalMonthView(grid, year, month, byDate, holidaysByDate) {
   grid.innerHTML = cells.join('');
 }
 
+const _xcalYearDensityCache = {};
+
+async function _ensureXCalYearDensity(year) {
+  const key = String(year);
+  if (_xcalYearDensityCache[key]) return _xcalYearDensityCache[key];
+  try {
+    const res = await fetch(`/api/calendar/year-density?year=${encodeURIComponent(key)}`);
+    if (!res.ok) return null;
+    const data = await res.json();
+    const map = data.counts || data.days || data || {};
+    _xcalYearDensityCache[key] = map;
+    if (calState.viewMode === 'year') {
+      renderUnifiedCalendar();
+    }
+    return map;
+  } catch (_) {
+    return null;
+  }
+}
+
 function renderXCalYearView(container, year, byDate, holidaysByDate) {
   const mNames = ['January', 'February', 'March', 'April', 'May', 'June', 'July', 'August', 'September', 'October', 'November', 'December'];
+  const yearMap = _xcalYearDensityCache[String(year)] || null;
+  if (!yearMap) _ensureXCalYearDensity(year);
   const cards = [];
 
   for (let m = 1; m <= 12; m++) {
@@ -1155,8 +1251,9 @@ function renderXCalYearView(container, year, byDate, holidaysByDate) {
       const isSel = iso === calState.selectedDate;
       const dayEvs = byDate[iso] || [];
       const dayHols = holidaysByDate[iso] || [];
-      const hasEv = dayEvs.length > 0 || dayHols.length > 0;
-      const dotColor = dayHols.length > 0 ? '#007F73' : (dayEvs[0] ? _calBadgeStyle(dayEvs[0].source).accent : '#3E5247');
+      const densityCnt = yearMap && typeof yearMap[iso] === 'number' ? yearMap[iso] : (dayEvs.length + dayHols.length);
+      const hasEv = densityCnt > 0;
+      const dotColor = dayHols.length > 0 ? '#007F73' : (dayEvs[0] ? _calBadgeStyle(dayEvs[0].source).accent : (densityCnt >= 3 ? '#C25E3A' : '#3E5247'));
       const cls = isToday
         ? 'bg-[#3E5247] dark:bg-[#639278] text-white dark:text-[#0D1410] font-bold'
         : (isSel
@@ -1333,6 +1430,10 @@ function renderXCalTimeColumnsView(container, numDays, filteredEvents, holidaysB
       const holBadges = hols.map(h => `<div class="truncate px-1.5 py-0.5 rounded-[5px] bg-[#007F73]/12 text-[#00574F] dark:bg-[#639278]/20 dark:text-[#A7D7B8] text-[11px] font-semibold">${_calEsc(h.name)}</div>`).join('');
       const evBadges = allDay.slice(0, 3).map((ev) => {
         const st = _calBadgeStyle(ev.source);
+        if (ev.source === 'task' && ev.task_id) {
+          const done = ev.status === 'completed';
+          return `<div class="w-full flex items-center gap-1 px-1.5 py-0.5 rounded-[5px] bui-cal-chip ${st.buiChip}"><input type="checkbox" ${done ? 'checked' : ''} onchange="event.stopPropagation(); toggleXCalTaskInline(${Number(ev.task_id)}, this.checked)" class="w-3 h-3 accent-[#3E5247] shrink-0 cursor-pointer"><button type="button" data-xcal-ev-id="${_calEsc(ev.id)}" onclick="openCalEventPopover(this.dataset.xcalEvId, this, event)" class="truncate text-left flex-1 cursor-pointer ${done ? 'line-through opacity-65' : ''}">${_calEsc(ev.title)}</button></div>`;
+        }
         return `<button type="button" data-xcal-ev-id="${_calEsc(ev.id)}" onclick="openCalEventPopover(this.dataset.xcalEvId, this, event)" class="w-full text-left truncate px-1.5 py-0.5 rounded-[5px] bui-cal-chip ${st.buiChip}">${_calEsc(ev.title)}</button>`;
       }).join('');
       const extra = allDay.length > 3
@@ -1358,11 +1459,11 @@ function renderXCalTimeColumnsView(container, numDays, filteredEvents, holidaysB
   const nowMinutes = nowDt.getHours() * 60 + nowDt.getMinutes();
   const nowTop = (nowMinutes / 60) * HOUR_HEIGHT;
 
-  // Day Columns (rounded individual hour slot tiles + packed timed event blocks)
+  // Day Columns (rounded individual hour slot tiles + packed timed event blocks + drag/resize)
   const dayColumnsHtml = days.map((day) => {
     let slotTiles = '';
     for (let h = 0; h <= 23; h++) {
-      slotTiles += `<div onclick="openCalendarEventModal('${day.iso}', ${h})" class="xcal-hour-cell cursor-pointer" style="height: ${HOUR_HEIGHT - 3}px; margin-bottom: 3px;" title="Add event at ${String(h).padStart(2, '0')}:00"></div>`;
+      slotTiles += `<div data-xcal-slot-date="${day.iso}" data-xcal-slot-hour="${h}" onclick="openCalendarEventModal('${day.iso}', ${h})" class="xcal-hour-cell cursor-pointer" style="height: ${HOUR_HEIGHT - 3}px; margin-bottom: 3px;" title="Drag or click to add event at ${String(h).padStart(2, '0')}:00"></div>`;
     }
 
     const placements = _xcalLayoutDayEvents(byDate[day.iso] || [], 0, 23);
@@ -1374,20 +1475,30 @@ function renderXCalTimeColumnsView(container, numDays, filteredEvents, holidaysB
       const leftPct = (p.column / p.columnCount) * 100;
       const widthPct = 100 / p.columnCount;
       const shortT = _calShortTime(ev.time);
+      const isPast = Boolean(day.iso < calState.today || (day.isToday && p.endMinute < nowMinutes));
+      const travelMin = Number(ev.travel_buffer_min || 0);
+      const travelHtml = travelMin > 0
+        ? `<div class="xcal-travel-buffer absolute pointer-events-none rounded-md px-1.5 text-[11px] truncate" style="top: ${Math.max(0, topPx - (travelMin / 60) * HOUR_HEIGHT)}px; height: ${Math.max(14, (travelMin / 60) * HOUR_HEIGHT - 2)}px; left: calc(${leftPct}% + 2px); width: calc(${widthPct}% - 4px); z-index: 12;">Commute ~${travelMin}m</div>`
+        : '';
+      const canDrag = ev.source === 'gcal';
+      const resizeHandle = canDrag ? '<span class="xcal-resize-handle" data-xcal-resize="1" title="Drag to resize"></span>' : '';
       return `
-        <button type="button" data-no-ripple="true" data-xcal-ev-id="${_calEsc(ev.id)}" onclick="openCalEventPopover(this.dataset.xcalEvId, this, event)" class="xcal-timed-event ${st.buiChip}" style="top: ${topPx}px; height: ${heightPx}px; left: calc(${leftPct}% + 2px); width: calc(${widthPct}% - 4px); border-left-color: ${st.accent}; z-index: 15;" title="${_calEsc(ev.title)}">
+        ${travelHtml}
+        <button type="button" data-no-ripple="true" data-xcal-ev-id="${_calEsc(ev.id)}" data-xcal-ev-date="${day.iso}" data-xcal-start-min="${p.startMinute}" data-xcal-end-min="${p.endMinute}" data-xcal-draggable="${canDrag ? '1' : '0'}" onclick="if(!window.__xcalSuppressClick) openCalEventPopover(this.dataset.xcalEvId, this, event)" class="xcal-timed-event ${st.buiChip}${isPast ? ' is-past' : ''}" style="top: ${topPx}px; height: ${heightPx}px; left: calc(${leftPct}% + 2px); width: calc(${widthPct}% - 4px); border-left-color: ${ev.color || st.accent}; z-index: 15;" title="${_calEsc(ev.title)}">
           <div class="text-[11px] font-semibold leading-tight truncate">${_calEsc(ev.title)}</div>
           ${heightPx >= 36 && shortT ? `<div class="text-[11px] opacity-80 truncate tabular-nums">${_calEsc(ev.time)}</div>` : ''}
+          ${resizeHandle}
         </button>
       `;
     }).join('');
 
+    const nowClock = `${String(nowDt.getHours()).padStart(2, '0')}:${String(nowDt.getMinutes()).padStart(2, '0')}`;
     const nowLineHtml = day.isToday
-      ? `<div class="xcal-now-line" style="top: ${nowTop}px;"><span class="w-2 h-2 rounded-full -ml-1" style="background-color: var(--cat-coral, #C25E3A);"></span><span class="flex-1 h-[2px]" style="background-color: var(--cat-coral, #C25E3A);"></span></div>`
+      ? `<div class="xcal-now-line" data-xcal-now-line="1" style="top: ${nowTop}px;"><span class="w-2 h-2 rounded-full -ml-1" style="background-color: var(--cat-coral, #C25E3A);"></span><span class="flex-1 h-[2px]" style="background-color: var(--cat-coral, #C25E3A);"></span><span data-xcal-now-label="1" class="text-[11px] font-bold px-1 rounded bg-[#C25E3A] text-white tabular-nums">${nowClock}</span></div>`
       : '';
 
     return `
-      <div class="relative min-w-0" style="height: ${24 * HOUR_HEIGHT}px;">
+      <div class="relative min-w-0 xcal-day-col" data-xcal-col-date="${day.iso}" ondragover="event.preventDefault()" ondrop="handleXCalTimeColDrop(event, '${day.iso}', this)" style="height: ${24 * HOUR_HEIGHT}px;">
         ${slotTiles}
         ${eventsHtml}
         ${nowLineHtml}
@@ -1395,10 +1506,12 @@ function renderXCalTimeColumnsView(container, numDays, filteredEvents, holidaysB
     `;
   }).join('');
 
+  const habitStripHtml = _buildXCalHabitStripHtml();
   const minWidthClass = numDays === 7 ? 'min-w-[680px]' : (numDays === 3 ? 'min-w-[440px]' : 'min-w-0');
   container.innerHTML = `
     <div class="${minWidthClass} flex flex-col">
       <div class="xcal-time-sticky-hdr pb-1">
+        ${habitStripHtml}
         <div class="grid gap-1" style="grid-template-columns: ${colTemplate}">${headerCols}</div>
         ${allDayRowHtml}
       </div>
@@ -1409,11 +1522,27 @@ function renderXCalTimeColumnsView(container, numDays, filteredEvents, holidaysB
     </div>
   `;
 
+  _bindXCalTimeGridInteractions(container, HOUR_HEIGHT);
+  _ensureXCalNowTicker(HOUR_HEIGHT);
+
+  const hasToday = days.some((d) => d.isToday);
   if (container.dataset.xcalScrolledMode !== String(numDays)) {
     container.dataset.xcalScrolledMode = String(numDays);
     requestAnimationFrame(() => {
-      container.scrollTop = Math.max(0, 6 * HOUR_HEIGHT - 16);
+      const targetScroll = hasToday
+        ? Math.max(0, nowTop - (container.clientHeight || 420) * 0.3)
+        : Math.max(0, 7 * HOUR_HEIGHT - 16);
+      container.scrollTop = targetScroll;
     });
+  }
+
+  // Cross-month Week range loader (#17)
+  if (numDays === 7 && days.length === 7) {
+    const firstYm = days[0].iso.slice(0, 7);
+    const lastYm = days[6].iso.slice(0, 7);
+    if (firstYm !== lastYm) {
+      _ensureXCalRangeLoaded(days[0].iso, days[6].iso);
+    }
   }
 }
 
@@ -1454,9 +1583,44 @@ function _ensureCalEventAllDayToggle() {
   return chk;
 }
 
-function openCalendarEventModal(dateOverride, startHourOverride) {
+function _minsToTimeStr(mins) {
+  const clamped = Math.max(0, Math.min(23 * 60 + 59, Math.round(mins)));
+  return `${String(Math.floor(clamped / 60)).padStart(2, '0')}:${String(clamped % 60).padStart(2, '0')}`;
+}
+
+function _timeStrToMins(str) {
+  const m = String(str || '').match(/^(\d{1,2}):(\d{2})/);
+  if (!m) return 9 * 60;
+  return Number(m[1]) * 60 + Number(m[2]);
+}
+
+function applyCalEventDurationPreset(mins) {
+  const startEl = document.getElementById('calEvStart');
+  const endEl = document.getElementById('calEvEnd');
+  if (!startEl || !endEl) return;
+  const sMin = _timeStrToMins(startEl.value || '09:00');
+  endEl.value = _minsToTimeStr(Math.min(23 * 60 + 55, sMin + Number(mins || 60)));
+}
+
+function _bindCalEventStartDurationSync() {
+  const startEl = document.getElementById('calEvStart');
+  const endEl = document.getElementById('calEvEnd');
+  if (!startEl || !endEl || startEl.dataset.durSyncBound === '1') return;
+  startEl.dataset.durSyncBound = '1';
+  startEl.addEventListener('focus', () => {
+    startEl.dataset.prevDur = String(Math.max(15, _timeStrToMins(endEl.value) - _timeStrToMins(startEl.value)));
+  });
+  startEl.addEventListener('change', () => {
+    const dur = Math.max(15, Number(startEl.dataset.prevDur || 60));
+    const newStart = _timeStrToMins(startEl.value);
+    endEl.value = _minsToTimeStr(Math.min(23 * 60 + 55, newStart + dur));
+  });
+}
+
+function openCalendarEventModal(dateOverride, startOverride, endOverride) {
   const modal = document.getElementById('calendarEventModal');
   if (!modal) return;
+  _bindCalEventStartDurationSync();
   const idEl = document.getElementById('calEvId');
   if (idEl) idEl.value = '';
   const tEl = document.getElementById('calEvModalTitle');
@@ -1464,12 +1628,28 @@ function openCalendarEventModal(dateOverride, startHourOverride) {
   const submitBtn = document.getElementById('calEvSubmitBtn');
   if (submitBtn) submitBtn.textContent = calState.googleConnected ? 'Save to Google Calendar' : 'Save Event';
   document.getElementById('calEvTitle').value = '';
-  document.getElementById('calEvDate').value = dateOverride || calState.selectedDate || calState.today;
-  const hasHour = typeof startHourOverride === 'number' && !Number.isNaN(startHourOverride);
-  const sH = hasHour ? Math.max(0, Math.min(23, startHourOverride)) : 9;
-  const eH = Math.min(23, sH + 1);
-  document.getElementById('calEvStart').value = `${String(sH).padStart(2, '0')}:00`;
-  document.getElementById('calEvEnd').value = `${String(eH).padStart(2, '0')}:00`;
+  const targetDate = dateOverride || calState.selectedDate || calState.today;
+  document.getElementById('calEvDate').value = targetDate;
+  if (typeof startOverride === 'string' && startOverride.includes(':')) {
+    document.getElementById('calEvStart').value = startOverride.slice(0, 5);
+    document.getElementById('calEvEnd').value = (typeof endOverride === 'string' && endOverride.includes(':'))
+      ? endOverride.slice(0, 5)
+      : _minsToTimeStr(_timeStrToMins(startOverride) + 60);
+  } else {
+    const hasHour = typeof startOverride === 'number' && !Number.isNaN(startOverride);
+    const sH = hasHour ? Math.max(0, Math.min(23, startOverride)) : 9;
+    const eH = Math.min(23, sH + 1);
+    document.getElementById('calEvStart').value = `${String(sH).padStart(2, '0')}:00`;
+    document.getElementById('calEvEnd').value = `${String(eH).padStart(2, '0')}:00`;
+  }
+  const endDateEl = document.getElementById('calEvEndDate');
+  if (endDateEl) endDateEl.value = '';
+  const rruleEl = document.getElementById('calEvRrule');
+  if (rruleEl) rruleEl.value = '';
+  const colorEl = document.getElementById('calEvColor');
+  if (colorEl) colorEl.value = '#2563EB';
+  const meetEl = document.getElementById('calEvMeetingUrl');
+  if (meetEl) meetEl.value = '';
   document.getElementById('calEvLocation').value = '';
   document.getElementById('calEvDesc').value = '';
   const chk = _ensureCalEventAllDayToggle();
@@ -1482,10 +1662,11 @@ function openCalendarEventModal(dateOverride, startHourOverride) {
 }
 
 function openEditCalendarEvent(eventId) {
-  const ev = (calState.events || []).find(x => x.id === eventId);
+  const ev = (calState.events || []).find(x => String(x.id) === String(eventId));
   if (!ev) return;
   const modal = document.getElementById('calendarEventModal');
   if (!modal) return;
+  _bindCalEventStartDurationSync();
   const idEl = document.getElementById('calEvId');
   if (idEl) idEl.value = ev.id;
   const tEl = document.getElementById('calEvModalTitle');
@@ -1498,6 +1679,14 @@ function openEditCalendarEvent(eventId) {
   const isAllDay = !ev.time || /^all day$/i.test(String(ev.time).trim()) || (parts[0] === '00:00' && parts[1] === '23:59');
   document.getElementById('calEvStart').value = (parts[0] && parts[0].includes(':')) ? parts[0].slice(0, 5) : '09:00';
   document.getElementById('calEvEnd').value = (parts[1] && parts[1].includes(':')) ? parts[1].slice(0, 5) : '10:00';
+  const endDateEl = document.getElementById('calEvEndDate');
+  if (endDateEl) endDateEl.value = ev.end_date || '';
+  const rruleEl = document.getElementById('calEvRrule');
+  if (rruleEl) rruleEl.value = ev.rrule || '';
+  const colorEl = document.getElementById('calEvColor');
+  if (colorEl) colorEl.value = ev.color || '#2563EB';
+  const meetEl = document.getElementById('calEvMeetingUrl');
+  if (meetEl) meetEl.value = ev.meeting_url || '';
   document.getElementById('calEvLocation').value = ev.location || '';
   document.getElementById('calEvDesc').value = ev.subtitle || '';
   const chk = _ensureCalEventAllDayToggle();
@@ -1516,16 +1705,28 @@ function closeCalendarEventModal() {
 
 async function submitCalendarEvent(e) {
   e.preventDefault();
+  const isAllDay = Boolean(document.getElementById('calEvAllDay')?.checked);
+  const startVal = isAllDay ? '00:00' : document.getElementById('calEvStart').value;
+  const endVal = isAllDay ? '23:59' : document.getElementById('calEvEnd').value;
+  const endDateVal = document.getElementById('calEvEndDate')?.value || '';
+  const dateVal = document.getElementById('calEvDate').value;
+  if (!isAllDay && (!endDateVal || endDateVal === dateVal) && _timeStrToMins(endVal) <= _timeStrToMins(startVal)) {
+    if (typeof showToast === 'function') showToast('End time must be after start time', 'error');
+    return;
+  }
   const btn = document.getElementById('calEvSubmitBtn');
   if (btn) btn.disabled = true;
   const editId = document.getElementById('calEvId')?.value.trim() || '';
-  const isAllDay = Boolean(document.getElementById('calEvAllDay')?.checked);
   const payload = {
     title: document.getElementById('calEvTitle').value.trim(),
-    date: document.getElementById('calEvDate').value,
-    start_time: isAllDay ? '00:00' : document.getElementById('calEvStart').value,
-    end_time: isAllDay ? '23:59' : document.getElementById('calEvEnd').value,
+    date: dateVal,
+    end_date: endDateVal || null,
+    start_time: startVal,
+    end_time: endVal,
     all_day: isAllDay,
+    rrule: document.getElementById('calEvRrule')?.value || null,
+    color: document.getElementById('calEvColor')?.value || null,
+    meeting_url: document.getElementById('calEvMeetingUrl')?.value.trim() || null,
     location: document.getElementById('calEvLocation').value.trim(),
     description: document.getElementById('calEvDesc').value.trim(),
   };
@@ -1543,6 +1744,7 @@ async function submitCalendarEvent(e) {
     calState.selectedDate = payload.date;
     await loadCalendarMonth(payload.date.slice(0, 7));
     if (typeof showToast === 'function') showToast(editId ? 'Event updated!' : 'Event saved!', 'success');
+    if (typeof window.scheduleAutoSync === 'function') window.scheduleAutoSync();
   } catch (err) {
     if (typeof showToast === 'function') showToast(err.message, 'error');
   } finally {
@@ -1572,7 +1774,36 @@ async function syncCalendarNow() {
   }
 }
 
+function _showCalUndoToast(message, undoFn) {
+  const container = document.getElementById('toastContainer');
+  if (!container) {
+    if (typeof showToast === 'function') showToast(message, 'info');
+    return;
+  }
+  const toast = document.createElement('div');
+  toast.className = 'sc-toast sc-toast-info pointer-events-auto flex items-center justify-between gap-3';
+  toast.innerHTML = `<span class="text-xs font-medium">${_calEsc(message)}</span>`;
+  const btn = document.createElement('button');
+  btn.type = 'button';
+  btn.textContent = 'Undo';
+  btn.className = 'px-2.5 py-1 rounded-lg bg-[#526F5D] text-white text-[11px] font-semibold cursor-pointer shrink-0';
+  let done = false;
+  const dismiss = () => {
+    if (done) return;
+    done = true;
+    toast.remove();
+  };
+  btn.onclick = async () => {
+    dismiss();
+    try { await undoFn(); } catch (_) {}
+  };
+  toast.appendChild(btn);
+  container.appendChild(toast);
+  setTimeout(dismiss, 6000);
+}
+
 async function deleteCalendarEvent(eventId) {
+  const snap = _calEventLookup(eventId);
   const ok = await window.openConfirmDialog({
     title: 'Remove Event',
     message: 'Remove this calendar event?',
@@ -1582,10 +1813,85 @@ async function deleteCalendarEvent(eventId) {
   if (!ok) return;
   try {
     const res = await fetch(`/api/calendar/events/${encodeURIComponent(eventId)}`, { method: 'DELETE' });
-    if (res.ok) await loadCalendarMonth();
+    if (!res.ok) throw new Error(`HTTP ${res.status}`);
+    await loadCalendarMonth();
+    if (snap) {
+      const parts = String(snap.time || '').split(' - ');
+      const isAllDay = !snap.time || /^all day$/i.test(String(snap.time).trim());
+      _showCalUndoToast(`Deleted "${snap.title || 'Event'}"`, async () => {
+        await fetch('/api/calendar/events', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({
+            title: snap.title || 'Restored event',
+            date: snap.date,
+            start_time: isAllDay ? '00:00' : (parts[0] || '09:00').slice(0, 5),
+            end_time: isAllDay ? '23:59' : (parts[1] || '10:00').slice(0, 5),
+            all_day: isAllDay,
+            location: snap.location || '',
+            description: snap.subtitle || '',
+          }),
+        });
+        await loadCalendarMonth();
+        if (typeof showToast === 'function') showToast('Event restored!', 'success');
+      });
+    }
   } catch (err) {
     console.warn('[Calendar] Delete error:', err);
+    if (typeof showToast === 'function') showToast('Could not delete event', 'error');
   }
+}
+
+async function duplicateCalendarEvent(eventId) {
+  const ev = _calEventLookup(eventId);
+  if (!ev) return;
+  const parts = String(ev.time || '').split(' - ');
+  const isAllDay = !ev.time || /^all day$/i.test(String(ev.time).trim());
+  try {
+    const res = await fetch('/api/calendar/events', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        title: `${ev.title || 'Event'} (Copy)`,
+        date: ev.date,
+        start_time: isAllDay ? '00:00' : (parts[0] || '09:00').slice(0, 5),
+        end_time: isAllDay ? '23:59' : (parts[1] || '10:00').slice(0, 5),
+        all_day: isAllDay,
+        location: ev.location || '',
+        description: ev.subtitle || '',
+      }),
+    });
+    if (!res.ok) throw new Error(`HTTP ${res.status}`);
+    await loadCalendarMonth();
+    if (typeof showToast === 'function') showToast('Event duplicated!', 'success');
+  } catch (err) {
+    if (typeof showToast === 'function') showToast(err.message || 'Duplicate failed', 'error');
+  }
+}
+
+function startFocusFromCalEvent(eventId) {
+  const ev = _calEventLookup(eventId);
+  if (!ev) return;
+  if (typeof startPomoForTodo === 'function') {
+    startPomoForTodo(ev.task_id || null, ev.title || 'Calendar Focus');
+  }
+}
+
+function reflectCalEventInJournal(eventId) {
+  const ev = _calEventLookup(eventId);
+  if (!ev) return;
+  if (typeof switchLifeTab === 'function') switchLifeTab('journal');
+  setTimeout(() => {
+    if (typeof loadJournal === 'function' && ev.date) loadJournal(ev.date);
+    const content = document.getElementById('journalContentInput');
+    if (content) {
+      const prefix = `\n• Reflection on "${ev.title || 'Event'}": `;
+      if (!content.value.includes(ev.title || '')) {
+        content.value = `${content.value}${prefix}`.trimStart();
+      }
+      content.focus();
+    }
+  }, 150);
 }
 
 // ================= XCALENDAR VIEW MODES & DRAWER MINI CALENDAR =================
@@ -1640,10 +1946,22 @@ function renderCalSidebarMiniCalendar(year, month, byDate, holidaysByDate) {
   for (let i = 0; i < startOffset; i++) {
     cells.push('<span class="h-7"></span>');
   }
+  const weekSet = new Set();
+  if (calState.viewMode === 'week') {
+    const [sy, sm, sd] = (calState.selectedDate || calState.today).split('-').map(Number);
+    const anchor = new Date(sy, (sm || 1) - 1, sd || 1);
+    const monOff = (anchor.getDay() + 6) % 7;
+    const monday = new Date(anchor.getFullYear(), anchor.getMonth(), anchor.getDate() - monOff);
+    for (let i = 0; i < 7; i++) {
+      const dt = new Date(monday.getFullYear(), monday.getMonth(), monday.getDate() + i);
+      weekSet.add(`${dt.getFullYear()}-${String(dt.getMonth() + 1).padStart(2, '0')}-${String(dt.getDate()).padStart(2, '0')}`);
+    }
+  }
   for (let d = 1; d <= daysInMonth; d++) {
     const iso = `${year}-${String(month).padStart(2, '0')}-${String(d).padStart(2, '0')}`;
     const isToday = iso === calState.today;
     const isSel = iso === calState.selectedDate;
+    const inActiveWeek = weekSet.has(iso);
     const dayEvs = byDate[iso] || [];
     const dayHols = holidaysByDate[iso] || [];
     const hasEv = dayEvs.length > 0 || dayHols.length > 0;
@@ -1654,7 +1972,7 @@ function renderCalSidebarMiniCalendar(year, month, byDate, holidaysByDate) {
         ? 'ring-1.5 ring-[#3E5247] dark:ring-[#639278] bg-[#3E5247]/12 dark:bg-[#639278]/20 text-[#352116] dark:text-[#F4F5F3] font-semibold'
         : 'text-[#352116] dark:text-[#F4F5F3] hover:bg-[#EAE8E2] dark:hover:bg-white/[0.08] font-medium');
     cells.push(`
-      <button type="button" onclick="selectCalendarDay('${iso}'); toggleXCalMonthDrawer(false);" class="xcal-mini-day relative h-7 w-7 mx-auto rounded-lg text-[11px] tabular-nums flex items-center justify-center transition cursor-pointer ${cls}">
+      <button type="button" onclick="selectCalendarDay('${iso}'); toggleXCalSidebar(false);" class="xcal-mini-day relative h-7 w-7 mx-auto rounded-lg text-[11px] tabular-nums flex items-center justify-center transition cursor-pointer ${cls}${inActiveWeek ? ' xcal-mini-week-active' : ''}">
         <span>${d}</span>
         ${hasEv && !isToday ? `<span class="xcal-mini-dot absolute bottom-0.5 w-1 h-1 rounded-full" style="background-color: ${dotColor}"></span>` : ''}
       </button>
@@ -2030,3 +2348,390 @@ document.addEventListener('DOMContentLoaded', () => {
     if (typeof mq.addEventListener === 'function') mq.addEventListener('change', onOsChange);
   }
 });
+
+// ================= XCALENDAR v3.9.0 INTERACTIONS, DRAG/RESIZE, AI TOOLS & SHORTCUTS =================
+let _xcalNowTimer = null;
+const _xcalRangeLoadedKeys = new Set();
+
+function _ensureXCalNowTicker(hourHeight = 52) {
+  if (_xcalNowTimer) return;
+  _xcalNowTimer = window.setInterval(() => {
+    const lines = document.querySelectorAll('[data-xcal-now-line="1"]');
+    if (!lines.length) return;
+    const now = new Date();
+    const mins = now.getHours() * 60 + now.getMinutes();
+    const topPx = (mins / 60) * hourHeight;
+    const clk = `${String(now.getHours()).padStart(2, '0')}:${String(now.getMinutes()).padStart(2, '0')}`;
+    lines.forEach((el) => {
+      el.style.top = `${topPx}px`;
+      const lbl = el.querySelector('[data-xcal-now-label="1"]');
+      if (lbl) lbl.textContent = clk;
+    });
+  }, 60000);
+}
+
+async function _ensureXCalRangeLoaded(startIso, endIso) {
+  const key = `${startIso}_${endIso}`;
+  if (_xcalRangeLoadedKeys.has(key)) return;
+  _xcalRangeLoadedKeys.add(key);
+  try {
+    const res = await fetch(`/api/calendar/range?start=${encodeURIComponent(startIso)}&end=${encodeURIComponent(endIso)}`);
+    if (!res.ok) return;
+    const data = await res.json();
+    const incoming = Array.isArray(data.events) ? data.events : [];
+    if (!incoming.length) return;
+    const byId = new Map((calState.events || []).map((ev) => [String(ev.id), ev]));
+    incoming.forEach((ev) => byId.set(String(ev.id), ev));
+    calState.events = Array.from(byId.values());
+    renderUnifiedCalendar();
+  } catch (_) {}
+}
+
+async function _moveCalendarEventApi(evId, newDate, newStartStr, newEndStr, prevSnap) {
+  try {
+    const res = await fetch(`/api/calendar/events/${encodeURIComponent(evId)}/move`, {
+      method: 'PATCH',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ date: newDate, start_time: newStartStr, end_time: newEndStr }),
+    });
+    if (!res.ok) throw new Error(`HTTP ${res.status}`);
+    await loadCalendarMonth();
+    if (prevSnap) {
+      _showCalUndoToast(`Moved to ${newDate} ${newStartStr}–${newEndStr}`, async () => {
+        await fetch(`/api/calendar/events/${encodeURIComponent(evId)}/move`, {
+          method: 'PATCH',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({
+            date: prevSnap.date,
+            start_time: prevSnap.start_time,
+            end_time: prevSnap.end_time,
+          }),
+        });
+        await loadCalendarMonth();
+        if (typeof showToast === 'function') showToast('Move undone', 'success');
+      });
+    }
+    if (typeof window.scheduleAutoSync === 'function') window.scheduleAutoSync();
+  } catch (err) {
+    if (typeof showToast === 'function') showToast(`Move failed: ${err.message}`, 'error');
+    await loadCalendarMonth();
+  }
+}
+
+function _bindXCalTimeGridInteractions(container, hourHeight) {
+  if (!container || container.dataset.xcalDragBound === '1') return;
+  container.dataset.xcalDragBound = '1';
+
+  container.addEventListener('pointerdown', (e) => {
+    if (e.button !== 0) return;
+
+    // 1) Resize or Drag existing gcal timed event
+    const evBtn = e.target.closest('.xcal-timed-event[data-xcal-draggable="1"]');
+    if (evBtn) {
+      const isResize = Boolean(e.target.closest('[data-xcal-resize="1"]'));
+      const evId = evBtn.dataset.xcalEvId;
+      const origDate = evBtn.dataset.xcalEvDate;
+      const origStart = Number(evBtn.dataset.xcalStartMin || 540);
+      const origEnd = Number(evBtn.dataset.xcalEndMin || 600);
+      const dur = Math.max(15, origEnd - origStart);
+      const startY = e.clientY;
+      let moved = false;
+      let curStart = origStart;
+      let curEnd = origEnd;
+      let curDate = origDate;
+
+      const onMove = (me) => {
+        const dy = me.clientY - startY;
+        if (!moved && Math.abs(dy) < 6) return;
+        moved = true;
+        window.__xcalSuppressClick = true;
+        const deltaMins = Math.round(((dy / hourHeight) * 60) / 15) * 15;
+        if (isResize) {
+          curEnd = Math.max(origStart + 15, Math.min(24 * 60, origEnd + deltaMins));
+          evBtn.style.height = `${Math.max(24, ((curEnd - origStart) / 60) * hourHeight - 3)}px`;
+        } else {
+          curStart = Math.max(0, Math.min(24 * 60 - dur, origStart + deltaMins));
+          curEnd = curStart + dur;
+          evBtn.style.top = `${(curStart / 60) * hourHeight}px`;
+          const elUnder = document.elementFromPoint(me.clientX, me.clientY);
+          const colUnder = elUnder ? elUnder.closest('.xcal-day-col[data-xcal-col-date]') : null;
+          if (colUnder && colUnder.dataset.xcalColDate) {
+            curDate = colUnder.dataset.xcalColDate;
+          }
+        }
+      };
+
+      const onUp = () => {
+        window.removeEventListener('pointermove', onMove);
+        window.removeEventListener('pointerup', onUp);
+        if (!moved) return;
+        setTimeout(() => { window.__xcalSuppressClick = false; }, 120);
+        if (curDate !== origDate || curStart !== origStart || curEnd !== origEnd) {
+          _moveCalendarEventApi(
+            evId,
+            curDate,
+            _minsToTimeStr(curStart),
+            _minsToTimeStr(curEnd),
+            { date: origDate, start_time: _minsToTimeStr(origStart), end_time: _minsToTimeStr(origEnd) }
+          );
+        }
+      };
+
+      window.addEventListener('pointermove', onMove);
+      window.addEventListener('pointerup', onUp);
+      return;
+    }
+
+    // 2) Drag-to-create empty slot range on a day column
+    const col = e.target.closest('.xcal-day-col[data-xcal-col-date]');
+    if (!col || e.target.closest('.xcal-timed-event')) return;
+    const colDate = col.dataset.xcalColDate;
+    const colRect = col.getBoundingClientRect();
+    const startY = e.clientY;
+    const startMin = Math.max(0, Math.min(23 * 60 + 45, Math.floor((((startY - colRect.top) / hourHeight) * 60) / 15) * 15));
+    let dragging = false;
+    let endMin = startMin + 60;
+    let ghost = null;
+
+    const onMove = (me) => {
+      if (!dragging && Math.abs(me.clientY - startY) < 10) return;
+      dragging = true;
+      window.__xcalSuppressClick = true;
+      const curMin = Math.max(0, Math.min(24 * 60, Math.round((((me.clientY - colRect.top) / hourHeight) * 60) / 15) * 15));
+      const a = Math.min(startMin, curMin);
+      const b = Math.max(a + 15, Math.max(startMin + 15, curMin));
+      endMin = b;
+      if (!ghost) {
+        ghost = document.createElement('div');
+        ghost.className = 'xcal-drag-ghost absolute left-1 right-1 rounded-lg pointer-events-none px-2 py-1 text-[11px] font-semibold';
+        ghost.style.zIndex = '25';
+        col.appendChild(ghost);
+      }
+      ghost.style.top = `${(a / 60) * hourHeight}px`;
+      ghost.style.height = `${Math.max(18, ((b - a) / 60) * hourHeight)}px`;
+      ghost.textContent = `${_minsToTimeStr(a)} – ${_minsToTimeStr(b)}`;
+    };
+
+    const onUp = () => {
+      window.removeEventListener('pointermove', onMove);
+      window.removeEventListener('pointerup', onUp);
+      if (ghost) ghost.remove();
+      if (!dragging) return;
+      setTimeout(() => { window.__xcalSuppressClick = false; }, 120);
+      openCalendarEventModal(colDate, _minsToTimeStr(Math.min(startMin, endMin - 15)), _minsToTimeStr(endMin));
+    };
+
+    window.addEventListener('pointermove', onMove);
+    window.addEventListener('pointerup', onUp);
+  });
+}
+
+async function handleXCalMonthCellDrop(e, targetDate, cellEl) {
+  e.preventDefault();
+  if (cellEl) cellEl.classList.remove('ring-2', 'ring-[#526F5D]/50');
+  const todoId = e.dataTransfer?.getData('text/x-xcal-todo-id');
+  if (todoId) {
+    await _timeblockTodoOnCalendar(Number(todoId), targetDate, '09:00', 60);
+    return;
+  }
+  const evId = e.dataTransfer?.getData('text/x-xcal-ev-id');
+  if (!evId) return;
+  const ev = _calEventLookup(evId);
+  if (!ev || ev.date === targetDate) return;
+  const parts = String(ev.time || '').split(' - ');
+  const sStr = (parts[0] && parts[0].includes(':')) ? parts[0].slice(0, 5) : '09:00';
+  const eStr = (parts[1] && parts[1].includes(':')) ? parts[1].slice(0, 5) : '10:00';
+  await _moveCalendarEventApi(evId, targetDate, sStr, eStr, { date: ev.date, start_time: sStr, end_time: eStr });
+}
+
+async function handleXCalTimeColDrop(e, targetDate, colEl) {
+  e.preventDefault();
+  const todoId = e.dataTransfer?.getData('text/x-xcal-todo-id');
+  if (!todoId || !colEl) return;
+  const rect = colEl.getBoundingClientRect();
+  const relY = Math.max(0, e.clientY - rect.top);
+  const startMin = Math.max(0, Math.min(23 * 60, Math.floor(((relY / 52) * 60) / 15) * 15));
+  await _timeblockTodoOnCalendar(Number(todoId), targetDate, _minsToTimeStr(startMin), 60);
+}
+
+async function _timeblockTodoOnCalendar(todoId, dateIso, startTimeStr, durationMin = 60) {
+  try {
+    const res = await fetch(`/api/todos/${todoId}/timeblock`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ date: dateIso, start_time: startTimeStr, duration_min: durationMin }),
+    });
+    if (!res.ok) throw new Error(`HTTP ${res.status}`);
+    if (typeof showToast === 'function') showToast(`Time-blocked task on ${dateIso} at ${startTimeStr}`, 'success');
+    await loadCalendarMonth();
+    if (typeof loadTodos === 'function') loadTodos();
+    if (typeof window.emitPlannerMutated === 'function') window.emitPlannerMutated({ type: 'timeblock', todoId });
+  } catch (err) {
+    if (typeof showToast === 'function') showToast(`Time-block failed: ${err.message}`, 'error');
+  }
+}
+
+function _renderXCalTasksDock() {
+  const dock = document.getElementById('xcalTasksDock');
+  const cntEl = document.getElementById('xcalTasksDockCount');
+  if (!dock) return;
+  const todos = (typeof lifeState !== 'undefined' && Array.isArray(lifeState.todos))
+    ? lifeState.todos.filter((t) => t.status !== 'completed')
+    : [];
+  if (cntEl) cntEl.textContent = String(todos.length);
+  if (!todos.length) {
+    dock.innerHTML = '<div class="text-[11px] text-[#6E726E] px-1 py-1">No pending tasks</div>';
+    return;
+  }
+  dock.innerHTML = todos.slice(0, 12).map((t) => `
+    <div draggable="true" data-todo-id="${Number(t.id)}" ondragstart="event.dataTransfer.setData('text/x-xcal-todo-id', this.dataset.todoId); event.dataTransfer.effectAllowed='copy';" class="px-2 py-1.5 rounded-lg bg-black/[0.03] dark:bg-white/[0.05] hover:bg-black/[0.06] dark:hover:bg-white/[0.1] text-[11px] font-medium text-[#111312] dark:text-[#F4F5F3] truncate cursor-grab active:cursor-grabbing" title="Drag onto calendar to time-block">
+      ${_calEsc(t.title || 'Task')}
+    </div>
+  `).join('');
+}
+
+function _buildXCalHabitStripHtml() {
+  const habits = (typeof lifeState !== 'undefined' && Array.isArray(lifeState.habits)) ? lifeState.habits : [];
+  if (!habits.length) return '';
+  const todayIso = calState.today || (typeof getLocalTodayIso === 'function' ? getLocalTodayIso() : '');
+  const chips = habits.slice(0, 8).map((h) => {
+    const done = Boolean(h.completed_today);
+    return `<button type="button" onclick="toggleXCalHabitInline(${Number(h.id)}, '${todayIso}')" class="px-2 py-0.5 rounded-full text-[11px] font-semibold transition cursor-pointer shrink-0 ${done ? 'bg-[#526F5D] text-white' : 'bg-black/[0.05] dark:bg-white/[0.08] text-[#352116] dark:text-[#F4F5F3] hover:opacity-85'}">${done ? '✓ ' : ''}${_calEsc(h.name)}</button>`;
+  }).join('');
+  return `<div class="xcal-habit-strip flex items-center gap-1.5 overflow-x-auto pb-1.5 mb-1 border-b border-black/[0.05] dark:border-white/[0.07]"><span class="text-[11px] font-semibold text-[#6E726E] shrink-0">Habits:</span>${chips}</div>`;
+}
+
+async function toggleXCalTaskInline(taskId, checked) {
+  try {
+    await (window.offlineAwareFetch || fetch)(`/api/todos/${taskId}/toggle`, { method: 'PATCH' });
+    await loadCalendarMonth();
+    if (typeof loadTodos === 'function') loadTodos();
+    if (typeof window.emitPlannerMutated === 'function') window.emitPlannerMutated({ type: 'todo_toggle', taskId, checked });
+  } catch (_) {}
+}
+
+async function toggleXCalHabitInline(habitId, dateIso) {
+  try {
+    await (window.offlineAwareFetch || fetch)(`/api/habits/${habitId}/toggle?date=${encodeURIComponent(dateIso)}`, { method: 'POST', credentials: 'same-origin' });
+    if (typeof loadHabits === 'function') await loadHabits();
+    renderUnifiedCalendar();
+    if (typeof window.emitPlannerMutated === 'function') window.emitPlannerMutated({ type: 'habit_toggle', habitId });
+  } catch (_) {}
+}
+
+async function submitXCalQuickAdd(e) {
+  if (e && e.preventDefault) e.preventDefault();
+  const inp = document.getElementById('xcalQuickAddInput');
+  const btn = document.getElementById('xcalQuickAddBtn');
+  const text = (inp?.value || '').trim();
+  if (!text) return;
+  if (btn) btn.disabled = true;
+  try {
+    const res = await fetch('/api/calendar/quick-add', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ text, default_date: calState.selectedDate || calState.today }),
+    });
+    const data = await res.json().catch(() => ({}));
+    if (!res.ok) throw new Error(data.detail || `HTTP ${res.status}`);
+    if (inp) inp.value = '';
+    if (typeof showToast === 'function') showToast(`Added: ${data.title || text}`, 'success');
+    await loadCalendarMonth();
+    if (typeof window.scheduleAutoSync === 'function') window.scheduleAutoSync();
+  } catch (err) {
+    if (typeof showToast === 'function') showToast(err.message || 'Quick add failed', 'error');
+  } finally {
+    if (btn) btn.disabled = false;
+  }
+}
+
+async function runXCalAutoTimeblock() {
+  try {
+    const res = await fetch('/api/calendar/auto-timeblock', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ date: calState.selectedDate || calState.today }),
+    });
+    const data = await res.json().catch(() => ({}));
+    if (!res.ok) throw new Error(data.detail || `HTTP ${res.status}`);
+    const cnt = Number(data.scheduled_count || (Array.isArray(data.blocks) ? data.blocks.length : 0));
+    if (typeof showToast === 'function') showToast(cnt > 0 ? `Auto-scheduled ${cnt} task block(s)!` : (data.message || 'No free slots or pending tasks found'), 'success');
+    await loadCalendarMonth();
+  } catch (err) {
+    if (typeof showToast === 'function') showToast(err.message || 'Auto-time-block unavailable', 'error');
+  }
+}
+
+async function runXCalStudyPlan() {
+  try {
+    const res = await fetch('/api/calendar/study-plan', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({}),
+    });
+    const data = await res.json().catch(() => ({}));
+    if (!res.ok) throw new Error(data.detail || `HTTP ${res.status}`);
+    const cnt = Number(data.created_count || (Array.isArray(data.sessions) ? data.sessions.length : 0));
+    if (typeof showToast === 'function') showToast(cnt > 0 ? `Generated ${cnt} exam study block(s)!` : (data.message || 'No upcoming exams found'), 'success');
+    await loadCalendarMonth();
+  } catch (err) {
+    if (typeof showToast === 'function') showToast(err.message || 'Study plan generator unavailable', 'error');
+  }
+}
+
+async function importXCalIcsFile(inputEl) {
+  const file = inputEl && inputEl.files && inputEl.files[0];
+  if (!file) return;
+  try {
+    const fd = new FormData();
+    fd.append('file', file);
+    const res = await fetch('/api/calendar/import-ics', { method: 'POST', body: fd });
+    const data = await res.json().catch(() => ({}));
+    if (!res.ok) throw new Error(data.detail || `HTTP ${res.status}`);
+    if (typeof showToast === 'function') showToast(`Imported ${data.imported_count || 0} event(s) from .ics`, 'success');
+    await loadCalendarMonth();
+  } catch (err) {
+    if (typeof showToast === 'function') showToast(err.message || 'ICS import failed', 'error');
+  } finally {
+    inputEl.value = '';
+  }
+}
+
+function exportXCalIcs() {
+  const ym = calState.month || '';
+  window.open(`/api/calendar/export.ics${ym ? `?month=${encodeURIComponent(ym)}` : ''}`, '_blank');
+}
+
+// Calendar Keyboard Shortcuts (#13): T, D, W, M, Y, S, J/←, K/→, /, C/+
+if (typeof document !== 'undefined' && !window.__lhXCalShortcutsBound) {
+  window.__lhXCalShortcutsBound = true;
+  document.addEventListener('keydown', (e) => {
+    if (e.ctrlKey || e.metaKey || e.altKey) return;
+    const calSec = document.getElementById('section-calendar');
+    const xcalShell = document.getElementById('xcalShell');
+    if (!calSec || calSec.classList.contains('hidden') || !xcalShell || xcalShell.classList.contains('hidden')) return;
+    const tag = (e.target && e.target.tagName) ? e.target.tagName.toUpperCase() : '';
+    if (tag === 'INPUT' || tag === 'TEXTAREA' || tag === 'SELECT' || (e.target && e.target.isContentEditable)) return;
+    if (document.querySelector('[role="dialog"][aria-modal="true"]:not(.hidden)')) return;
+
+    const k = e.key.toLowerCase();
+    if (k === 't') { e.preventDefault(); goCalendarToday(); }
+    else if (k === 'd') { e.preventDefault(); setCalendarViewMode('day'); }
+    else if (k === 'w') { e.preventDefault(); setCalendarViewMode('week'); }
+    else if (k === 'm') { e.preventDefault(); setCalendarViewMode('month'); }
+    else if (k === 'y') { e.preventDefault(); setCalendarViewMode('year'); }
+    else if (k === 's') { e.preventDefault(); setCalendarViewMode('schedule'); }
+    else if (k === 'j' || e.key === 'ArrowLeft') { e.preventDefault(); changeCalendarStep(-1); }
+    else if (k === 'k' || e.key === 'ArrowRight') { e.preventDefault(); changeCalendarStep(1); }
+    else if (e.key === '/') { e.preventDefault(); toggleXCalSearch(true); }
+    else if (k === 'c' || e.key === '+') { e.preventDefault(); openCalendarEventModal(calState.selectedDate); }
+  });
+
+  window.addEventListener('lh:planner-mutated', () => {
+    _renderXCalTasksDock();
+    const calSec = document.getElementById('section-calendar');
+    if (calSec && !calSec.classList.contains('hidden')) {
+      loadCalendarMonth();
+    }
+  });
+}

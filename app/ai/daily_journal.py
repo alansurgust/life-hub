@@ -10,6 +10,66 @@ logger = logging.getLogger("life_hub.daily_journal")
 VN_TZ = datetime.timezone(datetime.timedelta(hours=7))
 
 
+def record_event_reflection(
+    conn: Any,
+    event_id: str,
+    note: str,
+    create_todo_title: str = "",
+) -> Dict[str, Any]:
+    """Save a quick post-event reflection into daily_activity_logs and optionally create a follow-up todo (#50)."""
+    clean_note = (note or "").strip()
+    if not clean_note:
+        raise ValueError("Reflection note is required")
+    now_vn = datetime.datetime.now(VN_TZ)
+    ev_title = str(event_id or "Sự kiện").strip()
+    ev_date = now_vn.strftime("%Y-%m-%d")
+    ev_time = now_vn.strftime("%H:%M")
+    try:
+        row = conn.execute(
+            "SELECT title, date, end_time, start_time FROM calendar_events WHERE id = ?",
+            (str(event_id),),
+        ).fetchone()
+        if row:
+            ev_title = str(row["title"] or ev_title).strip()
+            if row["date"]:
+                ev_date = str(row["date"])[:10]
+            t_cand = str(row["end_time"] or row["start_time"] or "").strip()[:5]
+            if len(t_cand) == 5:
+                ev_time = t_cand
+    except Exception:
+        pass
+
+    log_content = f"[Sau sự kiện: {ev_title}] {clean_note}"
+    cur = conn.cursor()
+    cur.execute(
+        "INSERT INTO daily_activity_logs (date, time, content, source) VALUES (?, ?, ?, 'event_reflection')",
+        (ev_date, ev_time, log_content),
+    )
+    log_id = int(cur.lastrowid) if cur.lastrowid else None
+
+    todo_id: Optional[int] = None
+    clean_todo = (create_todo_title or "").strip()[:160]
+    if clean_todo:
+        due_iso = (now_vn.date() + datetime.timedelta(days=1)).isoformat()
+        cur.execute(
+            "INSERT INTO todos (title, description, due_date, priority, status, category, updated_at) "
+            "VALUES (?, ?, ?, 'normal', 'pending', 'Cá nhân', CURRENT_TIMESTAMP)",
+            (clean_todo, f"Follow-up từ sự kiện: {ev_title}", due_iso),
+        )
+        todo_id = int(cur.lastrowid) if cur.lastrowid else None
+    conn.commit()
+    return {
+        "ok": True,
+        "log_id": log_id,
+        "event_id": str(event_id),
+        "event_title": ev_title,
+        "date": ev_date,
+        "time": ev_time,
+        "content": log_content,
+        "todo_id": todo_id,
+    }
+
+
 def add_daily_activity_log(
     content: str,
     date_iso: Optional[str] = None,
@@ -56,11 +116,11 @@ async def synthesize_and_save_daily_journal(
             if skip_if_exists and existing_j and str(existing_j["content"] or "").strip():
                 return True, dict(existing_j), None
 
-            # 1. Telegram background activity logs
+            # 1. Telegram background activity logs & post-event reflections
             logs = [
                 dict(r)
                 for r in c.execute(
-                    "SELECT time, content FROM daily_activity_logs WHERE date = ? ORDER BY time ASC, id ASC",
+                    "SELECT time, content, COALESCE(source, 'telegram') AS source FROM daily_activity_logs WHERE date = ? ORDER BY time ASC, id ASC",
                     (target_date,),
                 ).fetchall()
             ]
@@ -208,7 +268,10 @@ async def synthesize_and_save_daily_journal(
     cal_events = bundle["cal_events"]
     sub_events = bundle["sub_events"]
 
-    timeline_lines = [f"• {lg['time']}: {lg['content']}" for lg in logs]
+    timeline_lines = [
+        f"• {lg['time']}" + (" [Phản hồi sự kiện]" if lg.get("source") == "event_reflection" else "") + f": {lg['content']}"
+        for lg in logs
+    ]
     done_lines = [f"• {t['title']}" for t in done_todos]
     stops_txt = ", ".join(f"{s['place_name']} ({s['start_time']}–{s['end_time']})" for s in (loc_sum.get("stops") or [])[:5])
 

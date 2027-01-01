@@ -69,6 +69,58 @@ def _advance_cycle_date(start_dt: datetime.date, cycle: str) -> datetime.date:
     return _advance_calendar_months(start_dt, 1)
 
 
+def project_subscriptions_for_range(conn, start_iso: str, end_iso: str) -> List[Dict[str, Any]]:
+    """Project active subscription renewals (current + future recurring cycles) falling within [start_iso, end_iso]."""
+    try:
+        start_d = datetime.date.fromisoformat(start_iso[:10])
+        end_d = datetime.date.fromisoformat(end_iso[:10])
+    except Exception:
+        return []
+    if end_d < start_d:
+        return []
+
+    rows = conn.execute(
+        "SELECT id, name, amount, billing_cycle, end_date FROM subscriptions WHERE status = 'active' ORDER BY end_date ASC"
+    ).fetchall()
+    out: List[Dict[str, Any]] = []
+    for r in rows:
+        base_str = str(r["end_date"] or "")[:10]
+        try:
+            cur_d = datetime.date.fromisoformat(base_str)
+        except Exception:
+            continue
+        cyc = str(r["billing_cycle"] or "monthly").strip().lower()
+        amt = int(float(r["amount"] or 0))
+        sid = r["id"]
+        name = str(r["name"] or "Subscription")
+
+        steps = 0
+        while cur_d <= end_d and steps < 60:
+            if cur_d >= start_d:
+                occ_iso = cur_d.isoformat()
+                is_proj = occ_iso != base_str
+                out.append({
+                    "id": f"sub-{sid}-{occ_iso}" if is_proj else f"sub-{sid}",
+                    "raw_id": sid,
+                    "date": occ_iso,
+                    "end_date": occ_iso,
+                    "time": cyc,
+                    "all_day": True,
+                    "title": f"Renew: {name}",
+                    "source": "subscription",
+                    "subtitle": f"{amt:,} VND" + (" (dự kiến)" if is_proj else ""),
+                    "location": "",
+                    "status": "active",
+                    "projected": is_proj,
+                })
+            next_d = _advance_cycle_date(cur_d, cyc)
+            if next_d <= cur_d:
+                break
+            cur_d = next_d
+            steps += 1
+    return out
+
+
 def _sub_tokens(name: str) -> List[str]:
     stop = {"pro", "plan", "acc", "account", "starter", "premium", "student", "domain", "days", "monthly", "yearly"}
     tokens = re.findall(r"[a-z0-9]{3,}", (name or "").lower())

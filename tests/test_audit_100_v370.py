@@ -39,7 +39,7 @@ class TestAudit100V370(unittest.TestCase):
 
     def test_01_current_schema_version_matches_latest_migration_v12(self):
         self.assertEqual(db_mod.CURRENT_SCHEMA_VERSION, MIGRATIONS[-1][0])
-        self.assertEqual(db_mod.CURRENT_SCHEMA_VERSION, "2026-12-26-v12")
+        self.assertIn("2026-12-26-v12", [m[0] for m in MIGRATIONS])
 
     def test_02_import_sync_data_preserves_composite_ref_no_card_fee(self):
         with tempfile.TemporaryDirectory(ignore_cleanup_errors=True) as tmp_dir:

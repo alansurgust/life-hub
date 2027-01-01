@@ -1095,6 +1095,185 @@ def create_hust_exam(payload: HustExamCreate):
         conn.close()
 
 
+class HustExamUpdate(BaseModel):
+    course_name: Optional[str] = None
+    course_code: Optional[str] = None
+    exam_type: Optional[str] = None
+    date: Optional[str] = None
+    start_time: Optional[str] = None
+    end_time: Optional[str] = None
+    location: Optional[str] = None
+    topics: Optional[str] = None
+    notes: Optional[str] = None
+
+
+_HUST_WEEKDAY_MAP = {
+    "2": 0, "3": 1, "4": 2, "5": 3, "6": 4, "7": 5, "cn": 6,
+}
+_HUST_SLOT_RE = re.compile(
+    r"(?:Sáng|Chiều|Tối)?\s*(?:T([2-7])|(CN))\s+(\d{1,2}:\d{2})\s*[-–]\s*(\d{1,2}:\d{2})(?:[^|]*?([A-Z]\d+[A-Z]?-\d{2,4}|TC-\d{2,4}|NTD|SVD))?",
+    re.IGNORECASE,
+)
+
+
+def project_hust_classes_for_range(conn, start_iso: str, end_iso: str) -> List[Dict[str, Any]]:
+    """Project weekly HUST in_progress course classes into calendar event dicts for [start_iso, end_iso]."""
+    try:
+        start_d = datetime.date.fromisoformat(start_iso[:10])
+        end_d = datetime.date.fromisoformat(end_iso[:10])
+    except Exception:
+        return []
+    if end_d < start_d or (end_d - start_d).days > 366:
+        return []
+
+    try:
+        courses = conn.execute(
+            "SELECT code, name, class_code, schedule_info FROM hust_courses WHERE status = 'in_progress' AND COALESCE(schedule_info, '') != ''"
+        ).fetchall()
+    except Exception:
+        return []
+
+    parsed_slots: List[Dict[str, Any]] = []
+    for c in courses:
+        code = str(c["code"] or "").strip()
+        name = str(c["name"] or "").strip()
+        class_code = str(c["class_code"] or "").strip()
+        sched = str(c["schedule_info"] or "")
+        for m in _HUST_SLOT_RE.finditer(sched):
+            wd_key = (m.group(1) or m.group(2) or "").lower()
+            wd = _HUST_WEEKDAY_MAP.get(wd_key)
+            if wd is None:
+                continue
+            st_raw = m.group(3)
+            en_raw = m.group(4)
+            st = f"{int(st_raw.split(':')[0]):02d}:{st_raw.split(':')[1]}"
+            en = f"{int(en_raw.split(':')[0]):02d}:{en_raw.split(':')[1]}"
+            room = (m.group(5) or "").strip()
+            if not room:
+                # Try to find room after pipe nearby
+                room_m = re.search(r"\b([A-Z]\d+[A-Z]?-\d{2,4}|TC-\d{2,4}|NTD|SVD)\b", sched)
+                if room_m:
+                    room = room_m.group(1)
+            parsed_slots.append({
+                "code": code,
+                "name": name,
+                "class_code": class_code,
+                "weekday": wd,
+                "start_time": st,
+                "end_time": en,
+                "location": room,
+            })
+
+    if not parsed_slots:
+        return []
+
+    out: List[Dict[str, Any]] = []
+    cur = start_d
+    while cur <= end_d:
+        wd = cur.weekday()
+        d_iso = cur.isoformat()
+        for sl in parsed_slots:
+            if sl["weekday"] == wd:
+                out.append({
+                    "id": f"hust_class:{sl['code']}:{d_iso}:{sl['start_time']}",
+                    "date": d_iso,
+                    "end_date": d_iso,
+                    "start_time": sl["start_time"],
+                    "end_time": sl["end_time"],
+                    "time": f"{sl['start_time']} - {sl['end_time']}",
+                    "all_day": False,
+                    "title": f"{sl['name']} ({sl['code']})" if sl["code"] else sl["name"],
+                    "source": "hust_class",
+                    "subtitle": f"Lớp {sl['class_code']}" if sl["class_code"] else "Lịch học HUST",
+                    "location": sl["location"],
+                    "status": "scheduled",
+                })
+        cur += datetime.timedelta(days=1)
+    return out
+
+
+@router.put("/api/hust/exams/{exam_id}")
+def update_hust_exam(exam_id: int, payload: HustExamUpdate):
+    conn = get_db_connection()
+    try:
+        cur = conn.cursor()
+        row = cur.execute("SELECT * FROM hust_exams WHERE id = ?", (exam_id,)).fetchone()
+        if not row:
+            raise HTTPException(status_code=404, detail="Exam not found")
+        ex = dict(row)
+
+        course_name = (payload.course_name if payload.course_name is not None else ex.get("course_name") or "").strip()
+        if not course_name:
+            raise HTTPException(status_code=400, detail="Course name is required")
+        course_code = (payload.course_code if payload.course_code is not None else ex.get("course_code") or "").strip().upper()
+        etype = _normalize_exam_type(payload.exam_type if payload.exam_type is not None else str(ex.get("exam_type") or "midterm"))
+        date_str = (payload.date if payload.date is not None else str(ex.get("date") or "")).strip()[:10]
+        if date_str:
+            try:
+                datetime.date.fromisoformat(date_str)
+            except Exception:
+                raise HTTPException(status_code=400, detail="Invalid exam date; expected YYYY-MM-DD")
+        start_time = (payload.start_time if payload.start_time is not None else str(ex.get("start_time") or "")).strip()[:5]
+        end_time = (payload.end_time if payload.end_time is not None else str(ex.get("end_time") or "")).strip()[:5]
+        location = (payload.location if payload.location is not None else str(ex.get("location") or "")).strip()
+        topics = (payload.topics if payload.topics is not None else str(ex.get("topics") or "")).strip()
+        notes = (payload.notes if payload.notes is not None else str(ex.get("notes") or "")).strip()
+
+        cur.execute(
+            """
+            UPDATE hust_exams
+            SET course_code = ?, course_name = ?, exam_type = ?, date = ?, start_time = ?,
+                end_time = ?, location = ?, topics = ?, notes = ?
+            WHERE id = ?
+            """,
+            (course_code, course_name, etype, date_str, start_time, end_time, location, topics, notes, exam_id),
+        )
+
+        cal_id = f"exam:{exam_id}"
+        if len(date_str) == 10:
+            cal_title = f"Thi {_exam_type_label(etype)}: {course_name}"
+            if course_code:
+                cal_title += f" ({course_code})"
+            cal_desc = f"Lịch thi {_exam_type_label(etype)}"
+            if topics:
+                cal_desc += f". Kiến thức: {topics}"
+            cur.execute(
+                """
+                INSERT INTO calendar_events (
+                    id, google_event_id, date, start_time, end_time, all_day,
+                    title, location, description, synced_to_google, updated_at
+                ) VALUES (?, '', ?, ?, ?, ?, ?, ?, ?, 0, CURRENT_TIMESTAMP)
+                ON CONFLICT(id) DO UPDATE SET
+                    date = excluded.date,
+                    start_time = excluded.start_time,
+                    end_time = excluded.end_time,
+                    all_day = excluded.all_day,
+                    title = excluded.title,
+                    location = excluded.location,
+                    description = excluded.description,
+                    synced_to_google = 0,
+                    updated_at = CURRENT_TIMESTAMP
+                """,
+                (
+                    cal_id,
+                    date_str,
+                    start_time or "08:00",
+                    end_time or start_time or "09:30",
+                    0 if start_time else 1,
+                    cal_title,
+                    location,
+                    cal_desc,
+                ),
+            )
+        else:
+            cur.execute("DELETE FROM calendar_events WHERE id = ?", (cal_id,))
+
+        conn.commit()
+        return {"status": "success", "id": exam_id, "exams": _load_upcoming_hust_exams(conn)}
+    finally:
+        conn.close()
+
+
 @router.delete("/api/hust/exams/{exam_id}")
 def delete_hust_exam(exam_id: int):
     conn = get_db_connection()

@@ -51,8 +51,8 @@
     }
   </script>
   <script src="/static/vendor/lucide.min.js"></script>
-  <link rel="preload" as="style" href="/static/css/style.css?v=3.8.0">
-  <link rel="stylesheet" href="/static/css/style.css?v=3.8.0">
+  <link rel="preload" as="style" href="/static/css/style.css?v=3.9.0">
+  <link rel="stylesheet" href="/static/css/style.css?v=3.9.0">
   <style>
     /* Video-Matched Dark Mode base & Zero-Flash PIN Prelock */
     html.warm-dark body { background-color: #0F1110 !important; color: #F4F5F3 !important; }
@@ -1630,6 +1630,19 @@
         </button>
       </div>
 
+      <!-- Persistent Active Focus Mini-Bar across Tasks · Habits · Calendar -->
+      <div id="ucalFocusMiniBar" class="hidden mb-2 flex items-center justify-between gap-2 px-3.5 py-2 rounded-2xl bg-[#EEF1ED] dark:bg-[#1E2622] border border-[#526F5D]/30 text-xs">
+        <div class="flex items-center gap-2 min-w-0">
+          <span class="w-2 h-2 rounded-full bg-[#526F5D] animate-pulse shrink-0"></span>
+          <span id="ucalFocusMiniLabel" class="font-semibold text-[#111312] dark:text-[#F4F5F3] truncate">Focus session</span>
+          <span id="ucalFocusMiniTime" class="font-mono font-bold text-[#3E5247] dark:text-[#A7D7B8] tabular-nums shrink-0">25:00</span>
+        </div>
+        <div class="flex items-center gap-1.5 shrink-0">
+          <button type="button" id="ucalFocusMiniToggleBtn" onclick="togglePlannerFocusTimer()" class="px-2.5 py-1 rounded-lg bg-[#3E5247] text-white text-[11px] font-semibold cursor-pointer">Pause</button>
+          <button type="button" onclick="resetPomodoro(); if(typeof clearActivePomoTask==='function') clearActivePomoTask();" class="px-2 py-1 rounded-lg bg-black/[0.06] dark:bg-white/[0.08] text-[#6E726E] hover:text-[#111312] dark:hover:text-[#F4F5F3] text-[11px] font-semibold cursor-pointer">Stop</button>
+        </div>
+      </div>
+
       <!-- SUB-VIEW: GOOGLE CALENDAR SPLIT SHELL -->
       <div id="xcalShell" class="xcal-shell">
         <!-- Fixed Left Mini-Calendar & Source Filters -->
@@ -1656,6 +1669,14 @@
             <div class="text-[11px] font-bold uppercase tracking-wider text-[#6E726E] px-1">Calendars</div>
             <div id="xcalFixedSourceFilters"></div>
           </div>
+
+          <details id="xcalTasksDockWrap" open class="xcal-tasks-dock mt-4 pt-3 border-t border-[#BABDB2]/40 dark:border-white/[0.08] space-y-1.5">
+            <summary class="flex items-center justify-between text-[11px] font-bold uppercase tracking-wider text-[#6E726E] px-1 cursor-pointer list-none select-none">
+              <span>Tasks to Schedule</span>
+              <span id="xcalTasksDockCount" class="tabular-nums opacity-75">0</span>
+            </summary>
+            <div id="xcalTasksDock" class="space-y-1 max-h-48 overflow-y-auto pt-1"></div>
+          </details>
         </aside>
 
         <!-- Right Main Calendar Pane -->
@@ -1663,16 +1684,20 @@
           <!-- XCalendar TopAppBar -->
           <header class="xcal-topbar shrink-0 px-4 sm:px-5 py-3 flex items-center justify-between gap-2.5 flex-wrap">
             <div class="flex items-center gap-1.5 sm:gap-2 min-w-0">
+              <button type="button" id="xcalSidebarToggleBtn" onclick="toggleXCalSidebar()" class="lg:hidden w-8 h-8 rounded-full flex items-center justify-center text-[#6F7C6B] hover:text-[#352116] hover:bg-[#F2E4DC]/70 cursor-pointer transition shrink-0" title="Toggle mini-calendar" aria-label="Toggle mini-calendar">
+                <i data-lucide="panel-left" class="w-4 h-4"></i>
+              </button>
               <button type="button" onclick="goCalendarToday()" id="xcalTodayCookieBtn" class="h-8 px-3 rounded-xl bg-[#F2E4DC]/80 dark:bg-white/[0.08] hover:bg-[#F2E4DC] dark:hover:bg-white/[0.14] text-xs font-semibold text-[#352116] dark:text-[#F4F5F3] inline-flex items-center justify-center cursor-pointer transition shrink-0" title="Jump to Today (T)">
                 <span id="xcalTodayCookieBadge" class="leading-none">Today</span>
               </button>
-              <button type="button" onclick="changeCalendarStep(-1)" class="w-8 h-8 rounded-full flex items-center justify-center text-[#6F7C6B] hover:text-[#352116] hover:bg-[#F2E4DC]/70 cursor-pointer transition shrink-0" title="Previous" aria-label="Previous">
+              <button type="button" onclick="changeCalendarStep(-1)" class="w-8 h-8 rounded-full flex items-center justify-center text-[#6F7C6B] hover:text-[#352116] hover:bg-[#F2E4DC]/70 cursor-pointer transition shrink-0" title="Previous (J)" aria-label="Previous">
                 <i data-lucide="chevron-left" class="w-4 h-4"></i>
               </button>
-              <button type="button" onclick="changeCalendarStep(1)" class="w-8 h-8 rounded-full flex items-center justify-center text-[#6F7C6B] hover:text-[#352116] hover:bg-[#F2E4DC]/70 cursor-pointer transition shrink-0" title="Next" aria-label="Next">
+              <button type="button" onclick="changeCalendarStep(1)" class="w-8 h-8 rounded-full flex items-center justify-center text-[#6F7C6B] hover:text-[#352116] hover:bg-[#F2E4DC]/70 cursor-pointer transition shrink-0" title="Next (K)" aria-label="Next">
                 <i data-lucide="chevron-right" class="w-4 h-4"></i>
               </button>
-              <h3 id="calMonthTitle" class="text-base sm:text-xl font-extrabold text-[#352116] dark:text-[#F4F5F3] tracking-tight whitespace-nowrap truncate ml-1">December 2026</h3>
+              <h3 id="calMonthTitle" aria-live="polite" class="text-base sm:text-xl font-extrabold text-[#352116] dark:text-[#F4F5F3] tracking-tight whitespace-nowrap truncate ml-1">December 2026</h3>
+              <button type="button" id="xcalActiveFilterChip" onclick="setCalendarFilter('all')" class="hidden h-7 px-2.5 rounded-full bg-[#EEF1ED] dark:bg-[#526F5D]/25 text-[#3E5247] dark:text-[#A7D7B8] text-[11px] font-semibold inline-flex items-center gap-1 cursor-pointer shrink-0" title="Clear source filter"></button>
             </div>
 
             <div class="flex items-center gap-2 shrink-0 flex-wrap justify-end max-w-full relative">
@@ -1698,7 +1723,7 @@
               <div id="xcalSearchWrap" class="relative flex items-center max-w-full">
                 <div id="xcalSearchFieldWrap" class="hidden flex items-center gap-1.5 bg-[#F2E4DC]/80 border border-[#BABDB2] rounded-full px-3 h-9 w-[140px] sm:w-[240px] max-w-[52vw]">
                   <i data-lucide="search" class="w-3.5 h-3.5 text-[#6F7C6B] shrink-0"></i>
-                  <input type="text" id="xcalSearchInput" oninput="setXCalSearchQuery(this.value)" placeholder="Search events..." class="w-full bg-transparent text-xs font-semibold text-[#352116] focus:outline-none">
+                  <input type="text" id="xcalSearchInput" oninput="setXCalSearchQuery(this.value)" onkeydown="handleXCalSearchKeydown(event)" placeholder="Search events..." class="w-full bg-transparent text-xs font-semibold text-[#352116] focus:outline-none">
                   <button type="button" onclick="clearXCalSearch()" id="xcalSearchClearBtn" aria-label="Clear search" class="hidden text-[#6E726E] hover:text-[#111312] dark:hover:text-[#F4F5F3] cursor-pointer px-0.5"><i data-lucide="x" class="w-3.5 h-3.5"></i></button>
                 </div>
                 <button type="button" id="xcalSearchToggleBtn" onclick="toggleXCalSearch()" class="w-9 h-9 rounded-full flex items-center justify-center text-[#6F7C6B] hover:text-[#352116] hover:bg-[#F2E4DC]/70 cursor-pointer transition" title="Search calendar (/)">
@@ -1707,19 +1732,49 @@
                 <div id="xcalSearchResults" class="bui-cal-dropdown hidden right-0 w-[290px] sm:w-[330px] max-h-72 overflow-y-auto space-y-1"></div>
               </div>
 
+              <!-- AI & Calendar Tools Dropdown -->
+              <div id="xcalToolsMenuWrap" class="relative">
+                <button type="button" id="xcalToolsBtn" onclick="toggleXCalToolsMenu()" class="w-8 h-8 rounded-full flex items-center justify-center text-[#6F7C6B] hover:text-[#352116] hover:bg-[#F2E4DC]/70 cursor-pointer transition shrink-0" title="AI & Calendar Tools" aria-label="AI and Calendar Tools">
+                  <i data-lucide="sparkles" class="w-4 h-4 text-[#526F5D]"></i>
+                </button>
+                <div id="xcalToolsDropdown" class="bui-cal-dropdown hidden right-0 w-[220px] space-y-1" role="menu">
+                  <button type="button" onclick="toggleXCalToolsMenu(false); runXCalAutoTimeblock()" class="w-full text-left px-2.5 py-2 rounded-xl text-xs font-semibold hover:bg-[#EAE8E2] dark:hover:bg-white/[0.1] text-[#111312] dark:text-[#F4F5F3] flex items-center gap-2 cursor-pointer">
+                    <i data-lucide="wand-2" class="w-3.5 h-3.5 text-[#526F5D]"></i><span>Auto-Time-Block Tasks</span>
+                  </button>
+                  <button type="button" onclick="toggleXCalToolsMenu(false); runXCalStudyPlan()" class="w-full text-left px-2.5 py-2 rounded-xl text-xs font-semibold hover:bg-[#EAE8E2] dark:hover:bg-white/[0.1] text-[#111312] dark:text-[#F4F5F3] flex items-center gap-2 cursor-pointer">
+                    <i data-lucide="graduation-cap" class="w-3.5 h-3.5 text-[#526F5D]"></i><span>Generate Exam Study Plan</span>
+                  </button>
+                  <div class="border-t border-black/[0.06] dark:border-white/[0.08] my-1"></div>
+                  <button type="button" onclick="toggleXCalToolsMenu(false); document.getElementById('xcalIcsFileInput')?.click()" class="w-full text-left px-2.5 py-2 rounded-xl text-xs font-semibold hover:bg-[#EAE8E2] dark:hover:bg-white/[0.1] text-[#111312] dark:text-[#F4F5F3] flex items-center gap-2 cursor-pointer">
+                    <i data-lucide="upload" class="w-3.5 h-3.5 text-[#6E726E]"></i><span>Import .ics Schedule</span>
+                  </button>
+                  <button type="button" onclick="toggleXCalToolsMenu(false); exportXCalIcs()" class="w-full text-left px-2.5 py-2 rounded-xl text-xs font-semibold hover:bg-[#EAE8E2] dark:hover:bg-white/[0.1] text-[#111312] dark:text-[#F4F5F3] flex items-center gap-2 cursor-pointer">
+                    <i data-lucide="download" class="w-3.5 h-3.5 text-[#6E726E]"></i><span>Export .ics Calendar</span>
+                  </button>
+                </div>
+                <input type="file" id="xcalIcsFileInput" accept=".ics,text/calendar" class="hidden" onchange="importXCalIcsFile(this)">
+              </div>
+
               <!-- Create Event Button -->
-              <button type="button" id="xcalCreateEventBtn" onclick="openCalendarEventModal(calState.selectedDate)" class="w-8 h-8 rounded-full inline-flex items-center justify-center bg-[#3E5247] text-[#FFF9F6] hover:bg-[#2F4037] transition cursor-pointer shrink-0" title="Create event (+)" aria-label="Create event">
+              <button type="button" id="xcalCreateEventBtn" onclick="openCalendarEventModal(calState.selectedDate)" class="w-8 h-8 rounded-full inline-flex items-center justify-center bg-[#3E5247] text-[#FFF9F6] hover:bg-[#2F4037] transition cursor-pointer shrink-0" title="Create event (C)" aria-label="Create event">
                 <i data-lucide="plus" class="w-4 h-4"></i>
               </button>
             </div>
           </header>
+
+          <!-- Natural-Language Quick Add Bar -->
+          <form id="xcalQuickAddBar" onsubmit="submitXCalQuickAdd(event)" class="xcal-quickadd-bar shrink-0 px-4 sm:px-5 py-2 border-b border-black/[0.05] dark:border-white/[0.07] flex items-center gap-2">
+            <i data-lucide="zap" class="w-3.5 h-3.5 text-[#526F5D] shrink-0"></i>
+            <input type="text" id="xcalQuickAddInput" placeholder="Quick add: e.g. Họp nhóm 14h-16h thứ 5 tại D9..." class="flex-1 bg-transparent text-xs font-medium text-[#111312] dark:text-[#F4F5F3] placeholder-[#6E726E] outline-none">
+            <button type="submit" id="xcalQuickAddBtn" class="px-3 py-1 rounded-lg bg-[#526F5D]/15 hover:bg-[#526F5D]/25 text-[#3E5247] dark:text-[#A7D7B8] text-[11px] font-semibold cursor-pointer transition shrink-0">Add</button>
+          </form>
 
           <!-- Main Calendar View Grids (Day / Week / Month / Year / Schedule) -->
           <div class="xcal-grid-surface flex-1 min-h-0 flex flex-col overflow-hidden p-2.5 sm:p-3">
             <div id="calMonthHeaderRow" class="shrink-0 grid grid-cols-7 gap-1 text-center text-[11px] font-bold uppercase tracking-wider text-[#6F7C6B] pb-1.5">
               <div>Mon</div><div>Tue</div><div>Wed</div><div>Thu</div><div>Fri</div><div>Sat</div><div>Sun</div>
             </div>
-            <div id="unifiedCalendarGrid" class="calendar-locked-scroll xcal-month-grid flex-1 min-h-0 overflow-y-auto" style="grid-auto-rows: minmax(92px, 1fr);"></div>
+            <div id="unifiedCalendarGrid" role="grid" aria-label="Monthly calendar" class="calendar-locked-scroll xcal-month-grid flex-1 min-h-0 overflow-y-auto" style="grid-auto-rows: minmax(92px, 1fr);"></div>
             <div id="unifiedCalendarDayGrid" class="calendar-locked-scroll hidden flex-1 min-h-0 overflow-auto xcal-scroll-pad"></div>
             <div id="unifiedCalendarWeekGrid" class="calendar-locked-scroll hidden flex-1 min-h-0 overflow-auto xcal-scroll-pad"></div>
             <div id="unifiedCalendarYearGrid" class="calendar-locked-scroll hidden flex-1 min-h-0 overflow-y-auto xcal-scroll-pad"></div>
@@ -1825,11 +1880,25 @@
           <!-- Filter Pills & View Switcher -->
           <div class="flex flex-col sm:flex-row sm:items-center justify-between gap-3 pt-1 border-b border-[#BABDB2]/50 pb-4">
             <div class="flex items-center gap-1.5 flex-wrap">
-              <button onclick="setTodoFilter('all')" id="todoFilterBtn_all" class="px-3 py-1 text-xs font-bold rounded-xl bg-[#3E5247] text-[#FFF9F6] shadow-2xs cursor-pointer">All</button>
-              <button onclick="setTodoFilter('today')" id="todoFilterBtn_today" class="px-3 py-1 text-xs font-semibold rounded-xl bg-[#FFF9F6] text-[#6F7C6B] hover:text-[#352116] border border-[#BABDB2] cursor-pointer">Today</button>
-              <button onclick="setTodoFilter('week')" id="todoFilterBtn_week" class="px-3 py-1 text-xs font-semibold rounded-xl bg-[#FFF9F6] text-[#6F7C6B] hover:text-[#352116] border border-[#BABDB2] cursor-pointer">This Week</button>
-              <button onclick="setTodoFilter('urgent')" id="todoFilterBtn_urgent" class="px-3 py-1 text-xs font-semibold rounded-xl bg-[#FFF9F6] text-[#6F7C6B] hover:text-[#352116] border border-[#BABDB2] cursor-pointer">Urgent</button>
-              <button onclick="setTodoFilter('completed')" id="todoFilterBtn_completed" class="px-3 py-1 text-xs font-semibold rounded-xl bg-[#FFF9F6] text-[#6F7C6B] hover:text-[#352116] border border-[#BABDB2] cursor-pointer">Completed</button>
+              <button type="button" onclick="setTodoFilter('all')" id="todoFilterBtn_all" class="px-3 py-1 text-xs font-bold rounded-xl bg-[#3E5247] text-[#FFF9F6] shadow-2xs cursor-pointer">All</button>
+              <button type="button" onclick="setTodoFilter('today')" id="todoFilterBtn_today" class="px-3 py-1 text-xs font-semibold rounded-xl bg-[#FFF9F6] text-[#6F7C6B] hover:text-[#352116] border border-[#BABDB2] cursor-pointer">Today</button>
+              <button type="button" onclick="setTodoFilter('overdue')" id="todoFilterBtn_overdue" class="px-3 py-1 text-xs font-semibold rounded-xl bg-[#FFF9F6] text-[#6F7C6B] hover:text-[#352116] border border-[#BABDB2] cursor-pointer">Overdue</button>
+              <button type="button" onclick="setTodoFilter('upcoming')" id="todoFilterBtn_upcoming" class="px-3 py-1 text-xs font-semibold rounded-xl bg-[#FFF9F6] text-[#6F7C6B] hover:text-[#352116] border border-[#BABDB2] cursor-pointer">Upcoming</button>
+              <button type="button" onclick="setTodoFilter('in_progress')" id="todoFilterBtn_in_progress" class="px-3 py-1 text-xs font-semibold rounded-xl bg-[#FFF9F6] text-[#6F7C6B] hover:text-[#352116] border border-[#BABDB2] cursor-pointer">In Progress</button>
+              <button type="button" onclick="setTodoFilter('week')" id="todoFilterBtn_week" class="px-3 py-1 text-xs font-semibold rounded-xl bg-[#FFF9F6] text-[#6F7C6B] hover:text-[#352116] border border-[#BABDB2] cursor-pointer">This Week</button>
+              <button type="button" onclick="setTodoFilter('urgent')" id="todoFilterBtn_urgent" class="px-3 py-1 text-xs font-semibold rounded-xl bg-[#FFF9F6] text-[#6F7C6B] hover:text-[#352116] border border-[#BABDB2] cursor-pointer">Urgent</button>
+              <button type="button" onclick="setTodoFilter('completed')" id="todoFilterBtn_completed" class="px-3 py-1 text-xs font-semibold rounded-xl bg-[#FFF9F6] text-[#6F7C6B] hover:text-[#352116] border border-[#BABDB2] cursor-pointer">Completed</button>
+            </div>
+          </div>
+
+          <!-- Multi-Select Bulk Actions Bar -->
+          <div id="todoBulkActionBar" class="hidden flex items-center justify-between gap-2 flex-wrap px-3.5 py-2 rounded-2xl bg-[#EEF1ED] dark:bg-white/[0.06] border border-[#526F5D]/30 text-xs">
+            <span id="todoBulkCountLabel" class="font-semibold text-[#111312] dark:text-[#F4F5F3] tabular-nums">0 selected</span>
+            <div class="flex items-center gap-1.5 flex-wrap">
+              <button type="button" onclick="runTodoBulkAction('complete')" class="px-2.5 py-1 rounded-lg bg-[#3E5247] text-white text-[11px] font-semibold cursor-pointer">Complete</button>
+              <button type="button" onclick="runTodoBulkAction('move_tomorrow')" class="px-2.5 py-1 rounded-lg bg-white/80 dark:bg-white/[0.08] text-[#111312] dark:text-[#F4F5F3] text-[11px] font-semibold cursor-pointer">Move Tomorrow</button>
+              <button type="button" onclick="runTodoBulkAction('delete')" class="px-2.5 py-1 rounded-lg bg-[#FCEEED] text-[#C25E3A] text-[11px] font-semibold cursor-pointer">Delete</button>
+              <button type="button" onclick="clearTodoBulkSelection()" class="px-2 py-1 rounded-lg text-[#6E726E] hover:text-[#111312] text-[11px] font-semibold cursor-pointer">Clear</button>
             </div>
           </div>
 
@@ -2877,10 +2946,17 @@
           <label class="block text-xs font-semibold text-[#111312] dark:text-[#F4F5F3] mb-1">Event Title</label>
           <input type="text" id="calEvTitle" required placeholder="e.g. Dentist appointment, Team sync..." class="w-full bg-[#F4F3EF]/80 dark:bg-white/[0.06] border border-black/[0.08] dark:border-white/[0.1] rounded-xl px-3 py-2 text-xs text-[#111312] dark:text-[#F4F5F3] outline-none focus:border-[#526F5D]">
         </div>
-        <label class="inline-flex items-center gap-2 text-xs font-semibold text-[#111312] dark:text-[#F4F5F3] cursor-pointer select-none">
-          <input type="checkbox" id="calEvAllDay" onchange="const s=document.getElementById('calEvStartWrap');const e=document.getElementById('calEvEndWrap');if(s)s.classList.toggle('hidden',this.checked);if(e)e.classList.toggle('hidden',this.checked);" class="w-3.5 h-3.5 accent-[#526F5D] rounded cursor-pointer">
-          <span>All day</span>
-        </label>
+        <div class="flex items-center justify-between gap-2 flex-wrap">
+          <label class="inline-flex items-center gap-2 text-xs font-semibold text-[#111312] dark:text-[#F4F5F3] cursor-pointer select-none">
+            <input type="checkbox" id="calEvAllDay" onchange="const s=document.getElementById('calEvStartWrap');const e=document.getElementById('calEvEndWrap');if(s)s.classList.toggle('hidden',this.checked);if(e)e.classList.toggle('hidden',this.checked);" class="w-3.5 h-3.5 accent-[#526F5D] rounded cursor-pointer">
+            <span>All day</span>
+          </label>
+          <div id="calEvDurationPresets" class="flex items-center gap-1">
+            <button type="button" onclick="applyCalEventDurationPreset(30)" class="px-2 py-0.5 rounded-lg bg-[#F4F3EF] dark:bg-white/[0.08] text-[11px] font-semibold text-[#111312] dark:text-[#F4F5F3] cursor-pointer">30m</button>
+            <button type="button" onclick="applyCalEventDurationPreset(60)" class="px-2 py-0.5 rounded-lg bg-[#F4F3EF] dark:bg-white/[0.08] text-[11px] font-semibold text-[#111312] dark:text-[#F4F5F3] cursor-pointer">1h</button>
+            <button type="button" onclick="applyCalEventDurationPreset(120)" class="px-2 py-0.5 rounded-lg bg-[#F4F3EF] dark:bg-white/[0.08] text-[11px] font-semibold text-[#111312] dark:text-[#F4F5F3] cursor-pointer">2h</button>
+          </div>
+        </div>
         <div class="grid grid-cols-3 gap-2">
           <div>
             <label class="block text-xs font-semibold text-[#111312] dark:text-[#F4F5F3] mb-1">Date</label>
@@ -2895,9 +2971,35 @@
             <input type="time" id="calEvEnd" value="10:00" required class="w-full bg-[#F4F3EF]/80 dark:bg-white/[0.06] border border-black/[0.08] dark:border-white/[0.1] rounded-xl px-2.5 py-2 text-xs text-[#111312] dark:text-[#F4F5F3] outline-none focus:border-[#526F5D]">
           </div>
         </div>
-        <div>
-          <label class="block text-xs font-semibold text-[#111312] dark:text-[#F4F5F3] mb-1">Location (optional)</label>
-          <input type="text" id="calEvLocation" placeholder="e.g. Hanoi / Google Meet" class="w-full bg-[#F4F3EF]/80 dark:bg-white/[0.06] border border-black/[0.08] dark:border-white/[0.1] rounded-xl px-3 py-2 text-xs text-[#111312] dark:text-[#F4F5F3] outline-none focus:border-[#526F5D]">
+        <div class="grid grid-cols-3 gap-2">
+          <div>
+            <label class="block text-xs font-semibold text-[#111312] dark:text-[#F4F5F3] mb-1">End Date</label>
+            <input type="date" id="calEvEndDate" class="w-full bg-[#F4F3EF]/80 dark:bg-white/[0.06] border border-black/[0.08] dark:border-white/[0.1] rounded-xl px-2 py-1.5 text-xs text-[#111312] dark:text-[#F4F5F3] outline-none focus:border-[#526F5D]">
+          </div>
+          <div>
+            <label class="block text-xs font-semibold text-[#111312] dark:text-[#F4F5F3] mb-1">Repeat</label>
+            <select id="calEvRrule" data-no-enhance="true" class="w-full bg-[#F4F3EF]/80 dark:bg-white/[0.06] border border-black/[0.08] dark:border-white/[0.1] rounded-xl px-2 py-1.5 text-xs text-[#111312] dark:text-[#F4F5F3] outline-none focus:border-[#526F5D]">
+              <option value="">None</option>
+              <option value="FREQ=DAILY">Daily</option>
+              <option value="FREQ=WEEKLY;BYDAY=MO,TU,WE,TH,FR">Weekdays</option>
+              <option value="FREQ=WEEKLY">Weekly</option>
+              <option value="FREQ=MONTHLY">Monthly</option>
+            </select>
+          </div>
+          <div>
+            <label class="block text-xs font-semibold text-[#111312] dark:text-[#F4F5F3] mb-1">Color</label>
+            <input type="color" id="calEvColor" value="#2563EB" class="w-full h-8 bg-[#F4F3EF]/80 dark:bg-white/[0.06] border border-black/[0.08] dark:border-white/[0.1] rounded-xl px-1 py-0.5 cursor-pointer">
+          </div>
+        </div>
+        <div class="grid grid-cols-2 gap-2">
+          <div>
+            <label class="block text-xs font-semibold text-[#111312] dark:text-[#F4F5F3] mb-1">Location</label>
+            <input type="text" id="calEvLocation" placeholder="e.g. Hanoi / D9" class="w-full bg-[#F4F3EF]/80 dark:bg-white/[0.06] border border-black/[0.08] dark:border-white/[0.1] rounded-xl px-3 py-2 text-xs text-[#111312] dark:text-[#F4F5F3] outline-none focus:border-[#526F5D]">
+          </div>
+          <div>
+            <label class="block text-xs font-semibold text-[#111312] dark:text-[#F4F5F3] mb-1">Meeting URL</label>
+            <input type="url" id="calEvMeetingUrl" placeholder="https://meet.google.com/..." class="w-full bg-[#F4F3EF]/80 dark:bg-white/[0.06] border border-black/[0.08] dark:border-white/[0.1] rounded-xl px-3 py-2 text-xs text-[#111312] dark:text-[#F4F5F3] outline-none focus:border-[#526F5D]">
+          </div>
         </div>
         <div>
           <label class="block text-xs font-semibold text-[#111312] dark:text-[#F4F5F3] mb-1">Description (optional)</label>
@@ -2993,22 +3095,22 @@
   <div id="toastContainer" role="status" aria-live="polite" class="fixed top-4 left-1/2 -translate-x-1/2 z-[1200] flex flex-col items-center gap-2 pointer-events-none w-[calc(100vw-2rem)] max-w-sm"></div>
 
   <!-- Application Logic -->
-  <script src="/static/js/offline_sync.js?v=3.8.0"></script>
-  <script src="/static/js/context_meter.js?v=3.8.0"></script>
-  <script src="/static/js/bencho_otp.js?v=3.8.0"></script>
-  <script src="/static/js/app.js?v=3.8.0"></script>
-  <script src="/static/js/shadcn_ui.js?v=3.8.0"></script>
-  <script src="/static/js/life_hub.js?v=3.8.0"></script>
-  <script src="/static/js/realtime_sync.js?v=3.8.0"></script>
-  <script src="/static/js/calendar_budgets.js?v=3.8.0"></script>
-  <script src="/static/js/hust_academic.js?v=3.8.0"></script>
-  <script src="/static/js/location_tracker.js?v=3.8.0"></script>
-  <script src="/static/js/exam_countdown.js?v=3.8.0"></script>
-  <script src="/static/js/health_sync.js?v=3.8.0"></script>
-  <script src="/static/js/english_tracker.js?v=3.8.0"></script>
-  <script src="/static/js/system_health.js?v=3.8.0"></script>
-  <script src="/static/js/overview_bootstrap.js?v=3.8.0"></script>
-  <script src="/static/js/ai_chat_drawer.js?v=3.8.0"></script>
+  <script src="/static/js/offline_sync.js?v=3.9.0"></script>
+  <script src="/static/js/context_meter.js?v=3.9.0"></script>
+  <script src="/static/js/bencho_otp.js?v=3.9.0"></script>
+  <script src="/static/js/app.js?v=3.9.0"></script>
+  <script src="/static/js/shadcn_ui.js?v=3.9.0"></script>
+  <script src="/static/js/life_hub.js?v=3.9.0"></script>
+  <script src="/static/js/realtime_sync.js?v=3.9.0"></script>
+  <script src="/static/js/calendar_budgets.js?v=3.9.0"></script>
+  <script src="/static/js/hust_academic.js?v=3.9.0"></script>
+  <script src="/static/js/location_tracker.js?v=3.9.0"></script>
+  <script src="/static/js/exam_countdown.js?v=3.9.0"></script>
+  <script src="/static/js/health_sync.js?v=3.9.0"></script>
+  <script src="/static/js/english_tracker.js?v=3.9.0"></script>
+  <script src="/static/js/system_health.js?v=3.9.0"></script>
+  <script src="/static/js/overview_bootstrap.js?v=3.9.0"></script>
+  <script src="/static/js/ai_chat_drawer.js?v=3.9.0"></script>
   <script>
     if ('serviceWorker' in navigator) {
       window.addEventListener('load', () => {

@@ -1203,12 +1203,25 @@ html.dark .mobile-flat-nav__item[aria-selected="true"] {
   padding: 2px 6px;
   border-radius: 6px;
   border: none;
+  border-left: 2.5px solid currentColor;
   font-size: var(--text-micro);
   line-height: 15px;
   font-weight: 600;
   text-align: left;
   cursor: pointer;
-  transition: filter 140ms ease, transform 120ms cubic-bezier(0.32, 0.72, 0, 1);
+  transition: filter 140ms ease, transform 120ms cubic-bezier(0.32, 0.72, 0, 1), opacity 140ms ease;
+}
+
+.bui-cal-chip.is-past,
+.xcal-timed-event.is-past {
+  opacity: 0.56;
+  filter: saturate(0.75);
+}
+
+.bui-cal-chip.is-past:hover,
+.xcal-timed-event.is-past:hover {
+  opacity: 1;
+  filter: none;
 }
 
 .bui-cal-chip:hover {
@@ -1270,7 +1283,13 @@ html.dark .bui-chip-emerald { background-color: var(--cat-mint-bg); color: var(-
   -webkit-backdrop-filter: saturate(180%) blur(20px);
   box-shadow: var(--soft-shadow-lg);
   padding: 10px;
+  transform-origin: top left;
 }
+
+.bui-cal-popover[data-placement="top"] { transform-origin: bottom center; }
+.bui-cal-popover[data-placement="bottom"] { transform-origin: top center; }
+.bui-cal-popover[data-placement="left"] { transform-origin: center right; }
+.bui-cal-popover[data-placement="right"] { transform-origin: center left; }
 
 @keyframes buiCalRingFlash {
   0% { box-shadow: inset 0 0 0 2.5px var(--soft-cta); }
@@ -1291,10 +1310,12 @@ html.dark .bui-chip-emerald { background-color: var(--cat-mint-bg); color: var(-
   .bui-cal-popover {
     left: 12px !important;
     right: 12px !important;
-    bottom: 12px !important;
+    bottom: calc(4.75rem + env(safe-area-inset-bottom, 0px)) !important;
     top: auto !important;
     width: auto !important;
     max-width: none !important;
+    z-index: var(--z-sheet) !important;
+    transform-origin: bottom center;
   }
 }
 
@@ -1338,8 +1359,8 @@ html.dark .bui-cal-dropdown {
 
 html.warm-dark .xcal-shell,
 html.dark .xcal-shell {
-  background-color: #16181A;
-  border-color: rgba(255, 255, 255, 0.08);
+  background-color: var(--soft-surface);
+  border-color: var(--soft-border);
 }
 
 .xcal-topbar {
@@ -1349,7 +1370,7 @@ html.dark .xcal-shell {
   gap: 8px;
   max-width: 100%;
   background-color: var(--soft-surface);
-  border-bottom: 1px solid rgba(53, 33, 22, 0.06);
+  border-bottom: 1px solid var(--soft-border);
 }
 
 #xcalTopSegmentedNav {
@@ -1364,36 +1385,59 @@ html.dark .xcal-shell {
 
 html.warm-dark .xcal-topbar,
 html.dark .xcal-topbar {
-  background-color: #1B1D20;
-  border-bottom-color: rgba(255, 255, 255, 0.07);
+  background-color: var(--soft-surface);
+  border-bottom-color: rgba(244, 245, 243, 0.09);
+}
+
+html.warm-dark #xcalSearchFieldWrap,
+html.dark #xcalSearchFieldWrap {
+  background-color: var(--soft-surface-muted);
+  border-color: var(--soft-border-strong);
+}
+
+html.warm-dark #xcalSearchInput,
+html.dark #xcalSearchInput {
+  color: var(--soft-text);
 }
 
 .xcal-month-drawer {
-  background-color: #F6F2EA;
-  border-bottom: 1px solid rgba(53, 33, 22, 0.08);
+  background-color: var(--soft-surface-muted);
+  border-bottom: 1px solid var(--soft-border);
   transition: transform 220ms cubic-bezier(0.32, 0.72, 0, 1), opacity 220ms cubic-bezier(0.32, 0.72, 0, 1);
 }
 
 html.warm-dark .xcal-month-drawer,
 html.dark .xcal-month-drawer {
-  background-color: #1E2124;
-  border-bottom-color: rgba(255, 255, 255, 0.08);
+  background-color: var(--soft-surface-muted);
+  border-bottom-color: var(--soft-border);
 }
 
 .xcal-grid-surface {
-  background-color: #EFECE6;
+  background-color: var(--soft-bg);
 }
 
 html.warm-dark .xcal-grid-surface,
 html.dark .xcal-grid-surface {
-  background-color: #121416;
+  background-color: var(--soft-bg);
 }
 
 /* Month View: XCalendar Outer-Rounded (16px) / Inner (8px) Day Tiles */
 .xcal-month-grid {
   display: grid;
   grid-template-columns: repeat(7, minmax(0, 1fr));
+  grid-auto-rows: minmax(92px, 1fr);
   gap: 3px;
+}
+
+@media (max-width: 639px) {
+  .xcal-month-grid {
+    grid-auto-rows: minmax(58px, 1fr) !important;
+    gap: 2px;
+  }
+  .xcal-month-cell {
+    min-height: 58px;
+    padding: 3px;
+  }
 }
 
 .xcal-month-cell {
@@ -1402,7 +1446,7 @@ html.dark .xcal-grid-surface {
   flex-direction: column;
   min-height: 92px;
   border-radius: 8px;
-  background-color: #FFFDFB;
+  background-color: var(--soft-surface);
   padding: 5px 5px 5px;
   overflow: hidden;
   cursor: pointer;
@@ -1415,11 +1459,11 @@ html.dark .xcal-grid-surface {
 .xcal-month-cell.xcal-br { border-bottom-right-radius: 16px; }
 
 .xcal-month-cell:hover {
-  background-color: #F7F3EC;
+  background-color: var(--soft-surface-muted);
 }
 
 .xcal-month-cell.is-muted {
-  background-color: #F6F3ED;
+  background-color: var(--soft-surface-muted);
   opacity: 0.72;
 }
 
@@ -1428,26 +1472,27 @@ html.dark .xcal-grid-surface {
 }
 
 .xcal-month-cell.is-selected {
-  box-shadow: inset 0 0 0 2px #3E5247;
+  box-shadow: inset 0 0 0 2px var(--soft-cta);
 }
 
 .xcal-month-cell.is-holiday {
-  background-color: #EAF4EF;
+  background-color: var(--soft-positive-bg);
 }
 
 html.warm-dark .xcal-month-cell,
 html.dark .xcal-month-cell {
-  background-color: #202326;
+  background-color: var(--soft-surface);
+  border: 0.5px solid rgba(244, 245, 243, 0.06);
 }
 
 html.warm-dark .xcal-month-cell:hover,
 html.dark .xcal-month-cell:hover {
-  background-color: #282B30;
+  background-color: var(--soft-surface-muted);
 }
 
 html.warm-dark .xcal-month-cell.is-muted,
 html.dark .xcal-month-cell.is-muted {
-  background-color: #181A1C;
+  background-color: rgba(24, 27, 25, 0.65);
 }
 
 html.warm-dark .xcal-month-cell.is-selected,
@@ -1457,7 +1502,7 @@ html.dark .xcal-month-cell.is-selected {
 
 html.warm-dark .xcal-month-cell.is-holiday,
 html.dark .xcal-month-cell.is-holiday {
-  background-color: #152923;
+  background-color: rgba(99, 146, 120, 0.14);
 }
 
 /* Clean Circular Today Badge (Apple Calendar Style) */
@@ -1507,22 +1552,24 @@ html.dark .xcal-today-cookie {
 /* Time-Grid (Day, 3-Day, Week): XCalendar Rounded Individual Hour Cells */
 .xcal-hour-cell {
   border-radius: 8px;
-  background-color: #FFFDFB;
+  background-color: var(--soft-surface);
+  border: 0.5px solid rgba(17, 19, 18, 0.055);
   transition: background-color 120ms ease;
 }
 
 .xcal-hour-cell:hover {
-  background-color: #F4EFE6;
+  background-color: var(--soft-surface-muted);
 }
 
 html.warm-dark .xcal-hour-cell,
 html.dark .xcal-hour-cell {
-  background-color: #222528;
+  background-color: var(--soft-surface);
+  border-color: rgba(244, 245, 243, 0.11);
 }
 
 html.warm-dark .xcal-hour-cell:hover,
 html.dark .xcal-hour-cell:hover {
-  background-color: #2A2E33;
+  background-color: var(--soft-surface-muted);
 }
 
 .xcal-timed-event {
@@ -1534,7 +1581,7 @@ html.dark .xcal-hour-cell:hover {
   cursor: pointer;
   border-left: 3px solid currentColor;
   box-shadow: 0 1px 3px rgba(0, 0, 0, 0.08);
-  transition: filter 140ms ease, transform 120ms ease;
+  transition: filter 140ms ease, transform 120ms ease, opacity 140ms ease;
 }
 
 .xcal-timed-event:hover {
@@ -1542,27 +1589,38 @@ html.dark .xcal-hour-cell:hover {
   z-index: 32 !important;
 }
 
-.xcal-time-sticky-hdr,
-.xcal-allday-sticky {
+.xcal-time-sticky-hdr {
   position: sticky;
   top: 0;
   z-index: 35;
-  background-color: #EFECE6;
+  background-color: var(--soft-bg);
   border-bottom: 1px solid var(--soft-border);
   box-shadow: 0 2px 8px rgba(17, 19, 18, 0.04);
 }
 
 .xcal-allday-sticky {
-  z-index: 12;
+  position: sticky;
+  top: 0;
+  z-index: 34;
+  max-height: 92px;
+  overflow-y: auto;
+  background-color: var(--soft-bg);
+  border-bottom: 1px solid var(--soft-border);
+  box-shadow: 0 2px 8px rgba(17, 19, 18, 0.04);
+  transition: max-height 180ms ease;
+}
+
+.xcal-allday-sticky.is-expanded {
+  max-height: 320px;
 }
 
 html.warm-dark .xcal-time-sticky-hdr,
 html.dark .xcal-time-sticky-hdr,
 html.warm-dark .xcal-allday-sticky,
 html.dark .xcal-allday-sticky {
-  background-color: #121416;
-  border-bottom-color: rgba(255, 255, 255, 0.08);
-  box-shadow: 0 2px 10px rgba(0, 0, 0, 0.28);
+  background-color: var(--soft-bg);
+  border-bottom-color: rgba(244, 245, 243, 0.11);
+  box-shadow: 0 2px 10px rgba(0, 0, 0, 0.32);
 }
 
 .xcal-now-line {
@@ -1573,6 +1631,36 @@ html.dark .xcal-allday-sticky {
   display: flex;
   align-items: center;
   z-index: 30;
+}
+
+.xcal-now-line::before {
+  content: '';
+  width: 8px;
+  height: 8px;
+  border-radius: 9999px;
+  background-color: var(--soft-negative);
+  box-shadow: 0 0 0 3px var(--soft-negative-bg);
+  flex-shrink: 0;
+  margin-left: -4px;
+}
+
+.xcal-now-line::after {
+  content: '';
+  flex: 1 1 auto;
+  height: 2px;
+  background-color: var(--soft-negative);
+}
+
+.xcal-now-badge {
+  font-size: var(--text-micro);
+  font-weight: 700;
+  font-variant-numeric: tabular-nums;
+  color: #FFFFFF;
+  background-color: var(--soft-negative);
+  padding: 1px 5px;
+  border-radius: 9999px;
+  line-height: 1.25;
+  margin-right: 4px;
 }
 
 .xcal-scroll-pad {
@@ -1733,12 +1821,13 @@ html.dark .xcal-fab {
   }
 }
 
-/* Google Calendar Split Layout (Fixed Left Mini-Calendar >= 1024px) */
+/* Google Calendar Split Layout (Fixed Left Mini-Calendar >= 1024px, Collapsible Drawer < 1024px) */
 #xcalShell:has(> #xcalFixedSidebar) {
   flex-direction: column;
 }
 
 #xcalFixedSidebar {
+  display: none;
   width: 100%;
   max-width: 100%;
   flex-shrink: 0;
@@ -1748,10 +1837,187 @@ html.dark .xcal-fab {
   overflow-x: hidden;
 }
 
+#xcalShell.is-sidebar-open > #xcalFixedSidebar {
+  display: block;
+  animation: xcalViewFadeIn 160ms cubic-bezier(0.32, 0.72, 0, 1);
+}
+
 html.warm-dark #xcalFixedSidebar,
 html.dark #xcalFixedSidebar {
-  background-color: #16181A;
-  border-bottom-color: rgba(255, 255, 255, 0.08);
+  background-color: var(--soft-surface);
+  border-bottom-color: rgba(244, 245, 243, 0.09);
+}
+
+/* Mobile Touch Targets in Calendar Topbar & Sidebar */
+@media (max-width: 767px) {
+  .xcal-topbar button,
+  #xcalFixedSidebar button {
+    min-width: 38px;
+    min-height: 38px;
+  }
+  .xcal-topbar {
+    gap: 6px;
+  }
+}
+
+/* Accessible Keyboard Focus Rings across Calendar Interactive Controls */
+.xcal-month-cell:focus-visible,
+.xcal-mini-day:focus-visible,
+#xcalFixedMiniGrid button:focus-visible,
+.bui-cal-chip:focus-visible,
+.xcal-timed-event:focus-visible,
+.xcal-topbar button:focus-visible,
+.xcal-filter-row:focus-visible,
+#xcalFixedSourceFilters button:focus-visible {
+  outline: 2px solid var(--ring);
+  outline-offset: -2px;
+}
+
+/* Smooth 160ms View-Switch Transition (Day / Week / Month / Year / Schedule) */
+@keyframes xcalViewFadeIn {
+  from { opacity: 0; transform: translateY(3px); }
+  to { opacity: 1; transform: translateY(0); }
+}
+
+#unifiedCalendarGrid:not(.hidden),
+#unifiedCalendarDayGrid:not(.hidden),
+#unifiedCalendarWeekGrid:not(.hidden),
+#unifiedCalendarYearGrid:not(.hidden),
+#unifiedCalendarScheduleGrid:not(.hidden) {
+  animation: xcalViewFadeIn 160ms cubic-bezier(0.32, 0.72, 0, 1);
+}
+
+/* v3.9.0 Calendar Interactive Components (Drag/Resize, Travel Buffer, Habit Strip, Quick Add, Tasks Dock) */
+.xcal-drag-ghost {
+  position: absolute;
+  pointer-events: none;
+  border-radius: 8px;
+  border: 1.5px dashed var(--soft-cta);
+  background-color: var(--cat-mint-bg);
+  opacity: 0.78;
+  z-index: 36;
+  transition: transform 80ms ease;
+}
+
+.xcal-resize-handle {
+  position: absolute;
+  left: 4px;
+  right: 4px;
+  bottom: 0;
+  height: 7px;
+  cursor: ns-resize;
+  border-radius: 0 0 6px 6px;
+  background: linear-gradient(to top, rgba(17, 19, 18, 0.16), transparent);
+  opacity: 0;
+  transition: opacity 120ms ease;
+}
+
+.xcal-timed-event:hover .xcal-resize-handle,
+.xcal-timed-event:focus-within .xcal-resize-handle {
+  opacity: 1;
+}
+
+.xcal-travel-buffer {
+  position: absolute;
+  border-radius: 6px;
+  padding: 2px 6px;
+  font-size: var(--text-micro);
+  font-weight: 600;
+  color: var(--soft-warn);
+  background: repeating-linear-gradient(
+    -45deg,
+    var(--soft-warn-bg),
+    var(--soft-warn-bg) 6px,
+    transparent 6px,
+    transparent 12px
+  );
+  border: 1px dashed var(--soft-warn);
+  pointer-events: auto;
+  overflow: hidden;
+  z-index: 18;
+}
+
+.xcal-habit-strip {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  padding: 6px 10px;
+  overflow-x: auto;
+  scrollbar-width: none;
+  background-color: var(--soft-surface-muted);
+  border-bottom: 1px solid var(--soft-border);
+  font-size: var(--text-micro);
+}
+
+.xcal-habit-strip::-webkit-scrollbar {
+  display: none;
+}
+
+.xcal-quickadd-bar {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 6px 12px;
+  background-color: var(--soft-surface-muted);
+  border-bottom: 1px solid var(--soft-border);
+}
+
+.xcal-quickadd-bar input {
+  flex: 1 1 auto;
+  min-width: 0;
+  background: transparent;
+  border: none;
+  color: var(--soft-text);
+  font-size: 12px;
+  font-weight: 500;
+}
+
+.xcal-quickadd-bar input:focus-visible {
+  outline: 2px solid var(--ring);
+  outline-offset: 2px;
+  border-radius: 6px;
+}
+
+.xcal-mini-week-active {
+  background-color: var(--soft-surface-subtle);
+  border-radius: 8px;
+}
+
+html.warm-dark .xcal-mini-week-active,
+html.dark .xcal-mini-week-active {
+  background-color: rgba(99, 146, 120, 0.12);
+}
+
+.xcal-tasks-dock {
+  margin-top: 12px;
+  padding-top: 10px;
+  border-top: 1px solid var(--soft-border);
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  max-height: 240px;
+  overflow-y: auto;
+  overscroll-behavior: contain;
+}
+
+.xcal-tasks-dock [draggable="true"] {
+  cursor: grab;
+  border-radius: 8px;
+  padding: 5px 8px;
+  font-size: var(--text-micro);
+  background-color: var(--soft-surface-muted);
+  border: 0.5px solid var(--soft-border);
+  color: var(--soft-text);
+  transition: background-color 140ms ease, border-color 140ms ease;
+}
+
+.xcal-tasks-dock [draggable="true"]:hover {
+  background-color: var(--soft-surface-subtle);
+  border-color: var(--soft-border-strong);
+}
+
+.xcal-tasks-dock [draggable="true"]:active {
+  cursor: grabbing;
 }
 
 #xcalMainPane {
@@ -4085,6 +4351,10 @@ button.apple-inset-row:hover {
   #aiChatDrawer,
   #toastContainer,
   #swUpdateBanner,
+  #xcalFixedSidebar,
+  #unifiedCalModeBar,
+  .xcal-topbar,
+  .xcal-quickadd-bar,
   .xcal-bottom-dock,
   .xcal-fab,
   .sc-cmd-overlay,
@@ -4092,6 +4362,15 @@ button.apple-inset-row:hover {
   #pinLockOverlay,
   button.no-print {
     display: none !important;
+  }
+
+  #section-calendar,
+  #xcalShell,
+  #xcalMainPane,
+  .calendar-locked-scroll {
+    height: auto !important;
+    max-height: none !important;
+    overflow: visible !important;
   }
 
   * {
@@ -4346,7 +4625,13 @@ html.dark #section-journal .border-l-2 {
 
 @media (prefers-reduced-motion: reduce) {
   .v14-stagger,
-  .v14-bar {
+  .v14-bar,
+  #xcalShell.is-sidebar-open > #xcalFixedSidebar,
+  #unifiedCalendarGrid:not(.hidden),
+  #unifiedCalendarDayGrid:not(.hidden),
+  #unifiedCalendarWeekGrid:not(.hidden),
+  #unifiedCalendarYearGrid:not(.hidden),
+  #unifiedCalendarScheduleGrid:not(.hidden) {
     animation: none !important;
     opacity: 1 !important;
     transform: none !important;

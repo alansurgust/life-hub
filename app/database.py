@@ -14,7 +14,7 @@ from typing import Any, Dict, List, Optional, Tuple
 logger = logging.getLogger("life_hub.database")
 
 
-CURRENT_SCHEMA_VERSION = "2026-12-26-v12"
+CURRENT_SCHEMA_VERSION = "2027-01-01-v13"
 
 
 def compress_json_blob(obj: Any) -> str:
@@ -707,6 +707,9 @@ def _init_db_inner(conn):
             category TEXT DEFAULT 'Công việc',
             pomodoro_est INTEGER DEFAULT 1,
             pomodoro_done INTEGER DEFAULT 0,
+            start_time TEXT DEFAULT '',
+            duration_min INTEGER DEFAULT 0,
+            calendar_event_id TEXT DEFAULT '',
             completed_at DATETIME,
             created_at DATETIME DEFAULT CURRENT_TIMESTAMP,
             updated_at DATETIME DEFAULT CURRENT_TIMESTAMP
@@ -850,6 +853,17 @@ def _init_db_inner(conn):
             title TEXT NOT NULL,
             location TEXT DEFAULT '',
             description TEXT DEFAULT '',
+            end_date TEXT DEFAULT '',
+            rrule TEXT DEFAULT '',
+            recurrence_until TEXT DEFAULT '',
+            exdates TEXT DEFAULT '',
+            color TEXT DEFAULT '',
+            reminders_json TEXT DEFAULT '',
+            attendees_json TEXT DEFAULT '',
+            meeting_url TEXT DEFAULT '',
+            timezone TEXT DEFAULT 'Asia/Ho_Chi_Minh',
+            deleted_at TEXT DEFAULT '',
+            series_id TEXT DEFAULT '',
             synced_to_google INTEGER DEFAULT 0,
             created_at DATETIME DEFAULT CURRENT_TIMESTAMP,
             updated_at DATETIME DEFAULT CURRENT_TIMESTAMP

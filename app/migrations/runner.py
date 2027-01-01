@@ -103,9 +103,42 @@ def _m0012_v3_6_ref_composite_unique(conn: Any) -> None:
     )
 
 
+def _m0013_v3_9_calendar_and_tasks(conn: Any) -> None:
+    """Add v3.9 calendar recurrence/rich fields and todo time-blocking columns idempotently."""
+    cur = conn.cursor()
+    column_upgrades: Sequence[Tuple[str, str, str]] = (
+        ("calendar_events", "end_date", "TEXT DEFAULT ''"),
+        ("calendar_events", "rrule", "TEXT DEFAULT ''"),
+        ("calendar_events", "recurrence_until", "TEXT DEFAULT ''"),
+        ("calendar_events", "exdates", "TEXT DEFAULT ''"),
+        ("calendar_events", "color", "TEXT DEFAULT ''"),
+        ("calendar_events", "reminders_json", "TEXT DEFAULT ''"),
+        ("calendar_events", "attendees_json", "TEXT DEFAULT ''"),
+        ("calendar_events", "meeting_url", "TEXT DEFAULT ''"),
+        ("calendar_events", "timezone", "TEXT DEFAULT 'Asia/Ho_Chi_Minh'"),
+        ("calendar_events", "deleted_at", "TEXT DEFAULT ''"),
+        ("calendar_events", "series_id", "TEXT DEFAULT ''"),
+        ("todos", "start_time", "TEXT DEFAULT ''"),
+        ("todos", "duration_min", "INTEGER DEFAULT 0"),
+        ("todos", "calendar_event_id", "TEXT DEFAULT ''"),
+    )
+    for table, col, ddl_type in column_upgrades:
+        _safe_add_column(cur, table, col, ddl_type)
+
+    for idx_sql in (
+        "CREATE INDEX IF NOT EXISTS idx_cal_events_series ON calendar_events(series_id)",
+        "CREATE INDEX IF NOT EXISTS idx_cal_events_deleted ON calendar_events(deleted_at)",
+    ):
+        try:
+            cur.execute(idx_sql)
+        except Exception as _exc:
+            logger.debug("Ignored index error in _m0013: %s", _exc)
+
+
 MIGRATIONS: List[Tuple[str, str, Callable[[Any], None]]] = [
     ("2026-12-20-v11", "v3.0 core schema, composite indexes, and accounts", _m0011_v3_0_core),
     ("2026-12-26-v12", "v3.6 composite unique index (ref_no, type, amount) for card fees", _m0012_v3_6_ref_composite_unique),
+    ("2027-01-01-v13", "v3.9 calendar recurrence/rich fields and todo time-blocking columns", _m0013_v3_9_calendar_and_tasks),
 ]
 
 

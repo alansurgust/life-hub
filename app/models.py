@@ -60,6 +60,9 @@ class TodoCreate(BaseModel):
     category: Optional[str] = "Công việc"
     pomodoro_est: Optional[int] = 1
     recurrence: Optional[str] = "none"
+    start_time: Optional[str] = ""
+    duration_min: Optional[int] = 0
+    calendar_event_id: Optional[str] = ""
 
 class TodoStatusUpdate(BaseModel):
     status: str
@@ -74,6 +77,9 @@ class TodoUpdate(BaseModel):
     pomodoro_est: Optional[int] = None
     pomodoro_done: Optional[int] = None
     recurrence: Optional[str] = None
+    start_time: Optional[str] = None
+    duration_min: Optional[int] = None
+    calendar_event_id: Optional[str] = None
 
 # ----------------- SECTION 3: HABIT MODELS -----------------
 class HabitCreate(BaseModel):

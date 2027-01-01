@@ -1215,6 +1215,184 @@ def _min_to_hhmm(minutes: int) -> str:
     return f"{minutes // 60:02d}:{minutes % 60:02d}"
 
 
+def compute_free_slots_for_date(
+    conn: Any,
+    date_iso: str,
+    min_minutes: int = 30,
+    wake_hour: int = 7,
+    sleep_hour: int = 23,
+) -> List[Dict[str, Any]]:
+    """Compute non-overlapping free time slots for a given YYYY-MM-DD date (#43)."""
+    d_str = (date_iso or "").strip()[:10]
+    if not d_str:
+        return []
+    wake_m = max(0, min(23, int(wake_hour))) * 60
+    sleep_m = max(wake_m + 30, min(24, int(sleep_hour)) * 60)
+    busy: List[Tuple[int, int]] = []
+    try:
+        for ev in conn.execute(
+            "SELECT start_time, end_time, all_day FROM calendar_events WHERE date = ?",
+            (d_str,),
+        ).fetchall():
+            if int(ev["all_day"] or 0) == 1:
+                continue
+            s_m = _hhmm_to_min(str(ev["start_time"] or ""))
+            e_m = _hhmm_to_min(str(ev["end_time"] or ""))
+            if s_m is not None:
+                e_m = e_m if (e_m is not None and e_m > s_m) else s_m + 60
+                busy.append((max(wake_m, s_m), min(sleep_m, e_m)))
+    except Exception:
+        pass
+    try:
+        for ex in conn.execute(
+            "SELECT start_time, end_time FROM hust_exams WHERE date = ?",
+            (d_str,),
+        ).fetchall():
+            s_m = _hhmm_to_min(str(ex["start_time"] or ""))
+            e_m = _hhmm_to_min(str(ex["end_time"] or ""))
+            if s_m is not None:
+                e_m = e_m if (e_m is not None and e_m > s_m) else s_m + 90
+                busy.append((max(wake_m, s_m), min(sleep_m, e_m)))
+    except Exception:
+        pass
+
+    busy = sorted((s, e) for s, e in busy if e > s)
+    merged: List[Tuple[int, int]] = []
+    for s, e in busy:
+        if merged and s <= merged[-1][1]:
+            merged[-1] = (merged[-1][0], max(merged[-1][1], e))
+        else:
+            merged.append((s, e))
+
+    slots: List[Dict[str, Any]] = []
+    cursor = wake_m
+    min_dur = max(15, int(min_minutes or 30))
+    for s, e in merged:
+        if s - cursor >= min_dur:
+            slots.append({
+                "date": d_str,
+                "start_time": _min_to_hhmm(cursor),
+                "end_time": _min_to_hhmm(s),
+                "duration_minutes": s - cursor,
+            })
+        cursor = max(cursor, e)
+    if sleep_m - cursor >= min_dur:
+        slots.append({
+            "date": d_str,
+            "start_time": _min_to_hhmm(cursor),
+            "end_time": _min_to_hhmm(sleep_m),
+            "duration_minutes": sleep_m - cursor,
+        })
+    return slots
+
+
+def plan_task_time_blocks(conn: Any, days_ahead: int = 3) -> Dict[str, Any]:
+    """Auto-time-block pending high/urgent/due todos into non-overlapping free calendar slots (#46)."""
+    vn_tz = datetime.timezone(datetime.timedelta(hours=7))
+    now_vn = datetime.datetime.now(vn_tz)
+    today = now_vn.date()
+    days_n = max(1, min(14, int(days_ahead or 3)))
+    now_min = now_vn.hour * 60 + now_vn.minute
+
+    try:
+        todo_rows = [
+            dict(r)
+            for r in conn.execute(
+                """
+                SELECT id, title, due_date, priority, category, pomodoro_est
+                FROM todos
+                WHERE status != 'completed'
+                ORDER BY CASE LOWER(COALESCE(priority, 'normal'))
+                    WHEN 'urgent' THEN 1 WHEN 'high' THEN 2 WHEN 'normal' THEN 3 ELSE 4 END,
+                    CASE WHEN due_date IS NULL OR due_date = '' THEN '9999-12-31' ELSE due_date END ASC,
+                    id ASC
+                LIMIT 12
+                """
+            ).fetchall()
+        ]
+    except Exception:
+        todo_rows = []
+
+    if not todo_rows:
+        return {"days_ahead": days_n, "task_count": 0, "blocks": [], "recommended_actions": []}
+
+    # Respect recommended bedtime if available
+    sleep_hr = 22
+    try:
+        from app.routers.health import compute_sleep_recovery_coaching
+        sl = compute_sleep_recovery_coaching(conn)
+        bm = _hhmm_to_min(str(sl.get("recommended_bedtime") or ""))
+        if bm and 20 * 60 <= bm <= 23 * 60 + 30:
+            sleep_hr = bm // 60
+    except Exception:
+        pass
+
+    day_slots: List[Tuple[str, List[List[int]]]] = []
+    for off in range(days_n):
+        d_iso = (today + datetime.timedelta(days=off)).isoformat()
+        raw_s = compute_free_slots_for_date(conn, d_iso, min_minutes=30, wake_hour=8, sleep_hour=sleep_hr)
+        mutable_s: List[List[int]] = []
+        for s in raw_s:
+            sm = _hhmm_to_min(s["start_time"]) or 0
+            em = _hhmm_to_min(s["end_time"]) or 0
+            if off == 0:
+                sm = max(sm, ((now_min + 15) // 15) * 15)
+            if em - sm >= 30:
+                mutable_s.append([sm, em])
+        day_slots.append((d_iso, mutable_s))
+
+    blocks: List[Dict[str, Any]] = []
+    for td in todo_rows:
+        dur_m = int(td.get("duration_min") or 0)
+        if dur_m <= 0:
+            pomo = int(td.get("pomodoro_est") or 1)
+            dur_m = max(30, min(120, pomo * 30))
+        placed = False
+        for d_iso, slots in day_slots:
+            for slot in slots:
+                if slot[1] - slot[0] >= dur_m:
+                    s_start = slot[0]
+                    s_end = s_start + dur_m
+                    blocks.append({
+                        "todo_id": int(td["id"]),
+                        "title": f"🎯 {td['title']}",
+                        "date": d_iso,
+                        "start_time": _min_to_hhmm(s_start),
+                        "end_time": _min_to_hhmm(s_end),
+                        "duration_minutes": dur_m,
+                        "priority": str(td.get("priority") or "normal"),
+                        "category": str(td.get("category") or "Cá nhân"),
+                    })
+                    slot[0] = s_end + 10  # 10-min break buffer
+                    placed = True
+                    break
+            if placed:
+                break
+
+    return {
+        "days_ahead": days_n,
+        "task_count": len(todo_rows),
+        "blocks": blocks,
+        "recommended_actions": [
+            {
+                "type": "batch_add_calendar_events",
+                "events": [
+                    {
+                        "title": b["title"],
+                        "date": b["date"],
+                        "start_time": b["start_time"],
+                        "end_time": b["end_time"],
+                        "description": f"Auto-timeblock từ Todo #{b['todo_id']} ({b['priority']})",
+                    }
+                    for b in blocks
+                ],
+            }
+        ]
+        if blocks
+        else [],
+    }
+
+
 def plan_exam_study_schedule(
     conn: Any,
     exam_id: Optional[int] = None,
@@ -1281,7 +1459,39 @@ def plan_exam_study_schedule(
         if d_s and s_m is not None:
             busy_by_day.setdefault(d_s, []).append((s_m, e_m if (e_m and e_m > s_m) else s_m + 90))
 
-    preferred_windows = [(19 * 60 + 30, 21 * 60), (20 * 60, 21 * 60 + 30), (14 * 60, 15 * 60 + 30), (9 * 60, 10 * 60 + 30)]
+    # Avoid post-bedtime hours & typical commute windows (#47)
+    bedtime_min = 22 * 60 + 45
+    try:
+        from app.routers.health import compute_sleep_recovery_coaching
+        sl = compute_sleep_recovery_coaching(conn)
+        bm = _hhmm_to_min(str(sl.get("recommended_bedtime") or ""))
+        if bm and 20 * 60 <= bm <= 23 * 60 + 45:
+            bedtime_min = bm
+    except Exception:
+        pass
+
+    commute_windows: List[Tuple[int, int]] = []
+    try:
+        c_rows = conn.execute(
+            "SELECT board_time, total_duration_min FROM commute_sessions WHERE status = 'completed' AND board_time != '' ORDER BY id DESC LIMIT 20"
+        ).fetchall()
+        hour_buckets: Dict[int, int] = {}
+        for cr in c_rows:
+            bm_c = _hhmm_to_min(str(cr["board_time"] or ""))
+            if bm_c is not None:
+                hr_b = bm_c // 60
+                hour_buckets[hr_b] = hour_buckets.get(hr_b, 0) + 1
+        for hr_b, cnt in hour_buckets.items():
+            if cnt >= 2:
+                commute_windows.append((hr_b * 60, min(23 * 60 + 59, hr_b * 60 + 60)))
+    except Exception:
+        pass
+
+    base_windows = [(19 * 60 + 30, 21 * 60), (20 * 60, 21 * 60 + 30), (14 * 60, 15 * 60 + 30), (9 * 60, 10 * 60 + 30), (16 * 60, 17 * 60 + 30)]
+    preferred_windows = [
+        (ws, we) for ws, we in base_windows
+        if we <= bedtime_min and not any(not (we <= cs or ws >= ce) for cs, ce in commute_windows)
+    ] or [(14 * 60, 15 * 60 + 30), (9 * 60, 10 * 60 + 30)]
     study_blocks: List[Dict[str, Any]] = []
 
     for ex in exams:
@@ -2074,6 +2284,10 @@ def execute_ai_tool_calls(conn: Any, tool_calls: List[Dict[str, Any]], today_iso
             exam_id=int(a["exam_id"]) if a.get("exam_id") is not None else None,
             days_ahead=int(a.get("days_ahead") or 14),
         ),
+        "plan_task_time_blocks": lambda a: plan_task_time_blocks(
+            conn,
+            days_ahead=int(a.get("days_ahead") or 3),
+        ),
         "query_gpa_what_if": lambda a: query_gpa_what_if(
             conn,
             target_cpa=float(a["target_cpa"]) if a.get("target_cpa") is not None else None,
@@ -2119,6 +2333,19 @@ def execute_ai_tool_calls(conn: Any, tool_calls: List[Dict[str, Any]], today_iso
         except Exception as ex:
             outputs.append({"tool": name, "error": str(ex)})
     return outputs
+
+
+def check_calendar_time_conflicts(
+    conn: Any,
+    date_iso: str,
+    start_hhmm: str,
+    end_hhmm: str = "",
+    exclude_event_id: Optional[str] = None,
+    exclude_id: Optional[str] = None,
+) -> List[str]:
+    """Re-exported conflict checker for calendar events & HUST exams (#43)."""
+    from app.ai.telegram_actions import check_calendar_time_conflicts as _check_conflicts
+    return _check_conflicts(conn, date_iso, start_hhmm, end_hhmm, exclude_event_id=exclude_event_id, exclude_id=exclude_id)
 
 
 from app.core.data_audit import (  # noqa: E402, F401

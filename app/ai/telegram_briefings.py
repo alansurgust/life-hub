@@ -27,8 +27,22 @@ def _parse_event_start_dt(start_str: str) -> Optional[datetime.datetime]:
         return None
 
 
+def _is_off_home_event(title: str, location: str) -> bool:
+    """Return True if an event appears to require commuting away from home (excludes online/home)."""
+    blob = f"{title or ''} {location or ''}".strip().lower()
+    if not blob:
+        return False
+    online_or_home = ("online", "zoom", "google meet", "meet.google", "teams", "discord", "ở nhà", "o nha", "at home", "remote", "wfh")
+    if any(k in blob for k in online_or_home):
+        return False
+    if (location or "").strip():
+        return True
+    off_home_hints = ("hust", "bách khoa", "bach khoa", "d3", "d5", "d6", "d7", "d8", "d9", "tc-", "c1", "c2", "bệnh viện", "phòng khám", "quán", "nhà hàng", "sân bay", "công ty", "thi ")
+    return any(k in blob for k in off_home_hints)
+
+
 async def check_and_send_calendar_reminders() -> int:
-    """Check Google Calendar, local calendar_events, and hust_exams starting within 1-35 mins and send 1-time Telegram reminders."""
+    """Check Google Calendar, local calendar_events, and hust_exams with commute-aware lead times & rain alerts (#44)."""
     token = _get_bot_token()
     allowed = _get_allowed_chat_ids()
     if not token or not allowed:
@@ -43,7 +57,7 @@ async def check_and_send_calendar_reminders() -> int:
     if gw_url:
         try:
             start_iso = now_vn.isoformat()
-            end_iso = (now_vn + datetime.timedelta(minutes=40)).isoformat()
+            end_iso = (now_vn + datetime.timedelta(minutes=95)).isoformat()
             res = await _call_gworkspace({"action": "calendar_list", "start": start_iso, "end": end_iso})
             if res.get("ok") and isinstance(res.get("events"), list):
                 events.extend(res.get("events") or [])
@@ -129,16 +143,27 @@ async def check_and_send_calendar_reminders() -> int:
                 n_list: List[str] = json.loads(row["value"]) if (row and row["value"]) else []
             except Exception:
                 n_list = []
-            return local_evs, n_list
+
+            est_travel_m = 35
+            try:
+                t_row = c.execute(
+                    "SELECT AVG(total_duration_min) AS avg_m FROM commute_sessions WHERE status = 'completed' AND total_duration_min > 0"
+                ).fetchone()
+                if t_row and t_row["avg_m"]:
+                    est_travel_m = max(15, min(80, int(round(float(t_row["avg_m"])))))
+            except Exception:
+                est_travel_m = 35
+            return local_evs, n_list, est_travel_m
         finally:
             conn.close()
 
-    local_evs, notified_list = await asyncio.to_thread(_load_cal_events_and_notified)
+    local_evs, notified_list, est_travel_min = await asyncio.to_thread(_load_cal_events_and_notified)
     events.extend(local_evs)
     if not events:
         return 0
 
     notified_set = set(notified_list)
+    weather_cache_val: Optional[Dict[str, Any]] = None
 
     sent_count = 0
     seen_title_time = set()
@@ -152,12 +177,16 @@ async def check_and_send_calendar_reminders() -> int:
         if start_dt is None:
             continue
 
+        title = str(ev.get("title") or "Sự kiện").strip()
+        loc = str(ev.get("location") or "").strip()
+        off_home = _is_off_home_event(title, loc)
+        lead_min = min(90, max(20, est_travel_min + 10)) if off_home else 35
+
         mins_left = round((start_dt - now_vn).total_seconds() / 60.0)
-        if not (1 <= mins_left <= 35):
+        if not (1 <= mins_left <= lead_min):
             continue
 
         norm_start = start_dt.strftime("%Y-%m-%d %H:%M")
-        title = str(ev.get("title") or "Sự kiện").strip()
         dedup_key = (title.lower(), norm_start)
         if dedup_key in seen_title_time:
             continue
@@ -168,7 +197,6 @@ async def check_and_send_calendar_reminders() -> int:
             continue
 
         end_str = str(ev.get("end") or "").strip()
-        loc = str(ev.get("location") or "").strip()
         lines = [
             f"⏰ Nhắc lịch sau {mins_left} phút nữa:",
             f"• {title}",
@@ -176,6 +204,17 @@ async def check_and_send_calendar_reminders() -> int:
         ]
         if loc:
             lines.append(f"• Địa điểm: {loc}")
+        if off_home:
+            lines.append(f"• 🚌 Dự kiến di chuyển ~{est_travel_min} phút (+10p đệm).")
+            if weather_cache_val is None:
+                try:
+                    import app.ai.telegram_bot as _tb
+                    weather_cache_val = await asyncio.to_thread(_tb._fetch_hanoi_weather_cached)
+                except Exception:
+                    weather_cache_val = {}
+            rain_prob = int((weather_cache_val or {}).get("today_rain_prob_pct") or 0)
+            if rain_prob >= 45:
+                lines.append(f"• ☔ Thời tiết Hà Nội có khả năng mưa {rain_prob}% — nhớ mang ô/áo mưa!")
         msg_text = "\n".join(lines)
 
         delivered = False

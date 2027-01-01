@@ -200,8 +200,10 @@ def check_calendar_time_conflicts(
     start_hhmm: str,
     end_hhmm: str = "",
     exclude_event_id: Optional[str] = None,
+    exclude_id: Optional[str] = None,
 ) -> List[str]:
-    """Checks `calendar_events` and `hust_exams` on `date_iso` for overlapping times (#28)."""
+    """Checks `calendar_events` and `hust_exams` on `date_iso` for overlapping times (#28, #43)."""
+    excl = exclude_event_id if exclude_event_id is not None else exclude_id
     s_min = _hhmm_to_minutes(start_hhmm)
     if s_min is None or not date_iso:
         return []
@@ -215,7 +217,7 @@ def check_calendar_time_conflicts(
             (date_iso[:10],),
         ).fetchall()
         for r in rows:
-            if exclude_event_id and str(r["id"]) == str(exclude_event_id):
+            if excl and str(r["id"]) == str(excl):
                 continue
             if int(r["all_day"] or 0) == 1:
                 continue
@@ -1431,15 +1433,31 @@ def _execute_bot_actions(
                 n_en = str(act.get("end_time") or old_ev.get("end_time") or "").strip()[:5]
                 n_loc = str(act.get("location") if act.get("location") is not None else old_ev.get("location") or "").strip()
                 n_desc = str(act.get("description") if act.get("description") is not None else old_ev.get("description") or "").strip()
-                c.execute(
-                    "UPDATE calendar_events SET title = ?, date = ?, start_time = ?, end_time = ?, location = ?, description = ?, updated_at = CURRENT_TIMESTAMP WHERE id = ?",
-                    (n_title, n_date, n_st, n_en, n_loc, n_desc, old_ev["id"]),
-                )
-                mutated = True
-                notes_out.append(f"📅 Đã cập nhật sự kiện: {n_title} ({n_date} {n_st}-{n_en})")
-                _push_undo({"op": "restore_calendar_event", "id": old_ev["id"], "old": old_ev, "label": old_ev["title"]})
-                if gcal_ops_out is not None and old_ev.get("google_event_id"):
-                    gcal_ops_out.append({"op": "update", "google_event_id": old_ev["google_event_id"], "title": n_title, "date": n_date, "start_time": n_st, "end_time": n_en, "location": n_loc, "description": n_desc})
+                scope_upd = str(act.get("scope") or "single").strip().lower()
+                series_val = str(old_ev.get("series_id") or "").strip()
+                if scope_upd == "series" and series_val:
+                    series_rows = [dict(r) for r in c.execute("SELECT * FROM calendar_events WHERE series_id = ?", (series_val,)).fetchall()]
+                    c.execute(
+                        "UPDATE calendar_events SET title = ?, start_time = ?, end_time = ?, location = ?, description = ?, updated_at = CURRENT_TIMESTAMP WHERE series_id = ?",
+                        (n_title, n_st, n_en, n_loc, n_desc, series_val),
+                    )
+                    mutated = True
+                    notes_out.append(f"📅 Đã cập nhật cả chuỗi ({len(series_rows)} buổi): {n_title} ({n_st}-{n_en})")
+                    _push_undo({"op": "batch", "items": [{"op": "restore_calendar_event", "id": sr["id"], "old": sr, "label": sr["title"]} for sr in series_rows], "label": f"Chuỗi {old_ev['title']}"})
+                    if gcal_ops_out is not None:
+                        for sr in series_rows:
+                            if sr.get("google_event_id"):
+                                gcal_ops_out.append({"op": "update", "google_event_id": sr["google_event_id"], "title": n_title, "date": sr["date"], "start_time": n_st, "end_time": n_en, "location": n_loc, "description": n_desc})
+                else:
+                    c.execute(
+                        "UPDATE calendar_events SET title = ?, date = ?, start_time = ?, end_time = ?, location = ?, description = ?, updated_at = CURRENT_TIMESTAMP WHERE id = ?",
+                        (n_title, n_date, n_st, n_en, n_loc, n_desc, old_ev["id"]),
+                    )
+                    mutated = True
+                    notes_out.append(f"📅 Đã cập nhật sự kiện: {n_title} ({n_date} {n_st}-{n_en})")
+                    _push_undo({"op": "restore_calendar_event", "id": old_ev["id"], "old": old_ev, "label": old_ev["title"]})
+                    if gcal_ops_out is not None and old_ev.get("google_event_id"):
+                        gcal_ops_out.append({"op": "update", "google_event_id": old_ev["google_event_id"], "title": n_title, "date": n_date, "start_time": n_st, "end_time": n_en, "location": n_loc, "description": n_desc})
 
             elif atype == "delete_calendar_event":
                 ev_id = str(act.get("event_id") or "").strip()
@@ -1454,20 +1472,35 @@ def _execute_bot_actions(
                 if not row_ev:
                     notes_out.append(f"⚠️ Không tìm thấy sự kiện lịch để xóa ({act.get('title') or ev_id}).")
                     continue
+                scope_del = str(act.get("scope") or "single").strip().lower()
                 if confirm_destructive and confirm_queue_out is not None and not act.get("_confirmed"):
+                    scope_sfx = " (cả chuỗi)" if scope_del == "series" else ""
                     confirm_queue_out.append({
                         "action": {**act, "event_id": row_ev["id"], "_confirmed": True},
-                        "summary": f"Xóa sự kiện lịch: {row_ev['title']} ({row_ev['date']} {row_ev['start_time']})",
+                        "summary": f"Xóa sự kiện lịch{scope_sfx}: {row_ev['title']} ({row_ev['date']} {row_ev['start_time']})",
                     })
                     continue
                 old_ev = dict(row_ev)
-                c.execute("DELETE FROM calendar_events WHERE id = ?", (old_ev["id"],))
-                if c.rowcount > 0:
-                    mutated = True
-                    notes_out.append(f"🗑️ Đã xóa sự kiện: {old_ev['title']} ({old_ev['date']})")
-                    _push_undo({"op": "restore_deleted_calendar_event", "id": old_ev["id"], "old": old_ev, "label": old_ev["title"]})
-                    if gcal_ops_out is not None and old_ev.get("google_event_id"):
-                        gcal_ops_out.append({"op": "delete", "google_event_id": old_ev["google_event_id"]})
+                series_val = str(old_ev.get("series_id") or "").strip()
+                if scope_del == "series" and series_val:
+                    series_rows = [dict(r) for r in c.execute("SELECT * FROM calendar_events WHERE series_id = ?", (series_val,)).fetchall()]
+                    c.execute("DELETE FROM calendar_events WHERE series_id = ?", (series_val,))
+                    if c.rowcount > 0:
+                        mutated = True
+                        notes_out.append(f"🗑️ Đã xóa cả chuỗi ({len(series_rows)} buổi): {old_ev['title']}")
+                        _push_undo({"op": "batch", "items": [{"op": "restore_deleted_calendar_event", "id": sr["id"], "old": sr, "label": sr["title"]} for sr in series_rows], "label": f"Chuỗi {old_ev['title']}"})
+                        if gcal_ops_out is not None:
+                            for sr in series_rows:
+                                if sr.get("google_event_id"):
+                                    gcal_ops_out.append({"op": "delete", "google_event_id": sr["google_event_id"]})
+                else:
+                    c.execute("DELETE FROM calendar_events WHERE id = ?", (old_ev["id"],))
+                    if c.rowcount > 0:
+                        mutated = True
+                        notes_out.append(f"🗑️ Đã xóa sự kiện: {old_ev['title']} ({old_ev['date']})")
+                        _push_undo({"op": "restore_deleted_calendar_event", "id": old_ev["id"], "old": old_ev, "label": old_ev["title"]})
+                        if gcal_ops_out is not None and old_ev.get("google_event_id"):
+                            gcal_ops_out.append({"op": "delete", "google_event_id": old_ev["google_event_id"]})
 
             elif atype == "update_exam":
                 ex_id = _safe_int(act.get("exam_id"))
@@ -1653,17 +1686,43 @@ def _execute_bot_actions(
                 base_d = datetime.date.fromisoformat(ev_date)
                 created_cal_ids: List[str] = []
                 conflict_msgs: List[str] = []
+                series_id = f"ser:{_sec_cal.token_hex(4)}" if repeat_w > 1 else ""
+                try:
+                    cal_cols_set = {str(r[1]) for r in c.execute("PRAGMA table_info(calendar_events)").fetchall()}
+                except Exception:
+                    cal_cols_set = set()
+                has_series_col = "series_id" in cal_cols_set
                 for wk in range(repeat_w):
                     occ_d = (base_d + datetime.timedelta(days=7 * wk)).isoformat()
                     if wk == 0:
                         conflict_msgs = check_calendar_time_conflicts(c, occ_d, st_hhmm, en_hhmm)
                     ev_id = f"local:{occ_d}:{_sec_cal.token_hex(4)}"
-                    c.execute(
-                        "INSERT INTO calendar_events (id, google_event_id, date, start_time, end_time, all_day, title, location, description, synced_to_google, updated_at) "
-                        "VALUES (?, '', ?, ?, ?, 0, ?, ?, ?, 0, CURRENT_TIMESTAMP)",
-                        (ev_id, occ_d, st_hhmm, en_hhmm, ev_title, ev_loc, ev_desc),
-                    )
+                    if has_series_col:
+                        c.execute(
+                            "INSERT INTO calendar_events (id, google_event_id, date, start_time, end_time, all_day, title, location, description, synced_to_google, series_id, updated_at) "
+                            "VALUES (?, '', ?, ?, ?, 0, ?, ?, ?, 0, ?, CURRENT_TIMESTAMP)",
+                            (ev_id, occ_d, st_hhmm, en_hhmm, ev_title, ev_loc, ev_desc, series_id),
+                        )
+                    else:
+                        c.execute(
+                            "INSERT INTO calendar_events (id, google_event_id, date, start_time, end_time, all_day, title, location, description, synced_to_google, updated_at) "
+                            "VALUES (?, '', ?, ?, ?, 0, ?, ?, ?, 0, CURRENT_TIMESTAMP)",
+                            (ev_id, occ_d, st_hhmm, en_hhmm, ev_title, ev_loc, ev_desc),
+                        )
                     created_cal_ids.append(ev_id)
+                    if gcal_ops_out is not None:
+                        gcal_ops_out.append({
+                            "op": "create",
+                            "event_id": ev_id,
+                            "title": ev_title,
+                            "date": occ_d,
+                            "start_time": st_hhmm,
+                            "end_time": en_hhmm,
+                            "start": f"{occ_d}T{st_hhmm}:00+07:00",
+                            "end": f"{occ_d}T{en_hhmm}:00+07:00",
+                            "location": ev_loc,
+                            "description": ev_desc,
+                        })
                 mutated = True
                 rep_sfx = f" (lặp {repeat_w} tuần)" if repeat_w > 1 else ""
                 conf_sfx = f" ⚠️ Trùng lịch với: {', '.join(conflict_msgs[:2])}" if conflict_msgs else ""
@@ -1682,6 +1741,8 @@ def _execute_bot_actions(
                     d_s = str(ev.get("date") or today_str)[:10]
                     st_s = str(ev.get("start_time") or "19:30")[:5]
                     en_s = str(ev.get("end_time") or "21:00")[:5]
+                    loc_s = str(ev.get("location") or "").strip()
+                    desc_s = str(ev.get("description") or "").strip()
                     cfs = check_calendar_time_conflicts(c, d_s, st_s, en_s)
                     if cfs:
                         conflicts_all.append(f"{d_s} {st_s}: {cfs[0]}")
@@ -1689,9 +1750,22 @@ def _execute_bot_actions(
                     c.execute(
                         "INSERT INTO calendar_events (id, google_event_id, date, start_time, end_time, all_day, title, location, description, synced_to_google, updated_at) "
                         "VALUES (?, '', ?, ?, ?, 0, ?, ?, ?, 0, CURRENT_TIMESTAMP)",
-                        (ev_id, d_s, st_s, en_s, t_s, str(ev.get("location") or ""), str(ev.get("description") or "")),
+                        (ev_id, d_s, st_s, en_s, t_s, loc_s, desc_s),
                     )
                     created_ids.append(ev_id)
+                    if gcal_ops_out is not None:
+                        gcal_ops_out.append({
+                            "op": "create",
+                            "event_id": ev_id,
+                            "title": t_s,
+                            "date": d_s,
+                            "start_time": st_s,
+                            "end_time": en_s,
+                            "start": f"{d_s}T{st_s}:00+07:00",
+                            "end": f"{d_s}T{en_s}:00+07:00",
+                            "location": loc_s,
+                            "description": desc_s,
+                        })
                 if created_ids:
                     mutated = True
                     c_sfx = f" (⚠️ Trùng nhẹ: {'; '.join(conflicts_all[:2])})" if conflicts_all else ""

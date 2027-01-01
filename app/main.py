@@ -5188,55 +5188,105 @@ def get_todos(
         today_str = today.isoformat()
         week_end = (today + datetime.timedelta(days=7)).isoformat()
 
-        query = "SELECT * FROM todos WHERE 1=1"
+        query = """
+            SELECT t.*,
+                   (SELECT COUNT(*) FROM todo_subtasks s WHERE s.todo_id = t.id) AS subtask_count,
+                   (SELECT COUNT(*) FROM todo_subtasks s WHERE s.todo_id = t.id AND COALESCE(s.done, 0) = 1) AS subtask_done_count
+            FROM todos t
+            WHERE 1=1
+        """
         params = []
 
         if filter_by == "today":
             query += """ AND (
-                due_date = ?
-                OR (due_date < ? AND status != 'completed')
-                OR (status = 'completed' AND (date(completed_at, '+7 hours') = ? OR (completed_at IS NULL AND due_date = ?)))
+                t.due_date = ?
+                OR (t.due_date < ? AND t.status != 'completed')
+                OR (t.status = 'completed' AND (date(t.completed_at, '+7 hours') = ? OR (t.completed_at IS NULL AND t.due_date = ?)))
             )"""
             params.extend([today_str, today_str, today_str, today_str])
         elif filter_by == "week":
             week_start = (today - datetime.timedelta(days=today.weekday())).isoformat()
             query += """ AND (
-                (due_date >= ? AND due_date <= ?)
-                OR (due_date < ? AND status != 'completed')
-                OR (status = 'completed' AND (date(completed_at, '+7 hours') >= ? OR (completed_at IS NULL AND due_date >= ?)))
+                (t.due_date >= ? AND t.due_date <= ?)
+                OR (t.due_date < ? AND t.status != 'completed')
+                OR (t.status = 'completed' AND (date(t.completed_at, '+7 hours') >= ? OR (t.completed_at IS NULL AND t.due_date >= ?)))
             )"""
             params.extend([week_start, week_end, week_start, week_start, week_start])
+        elif filter_by == "overdue":
+            query += " AND t.due_date < ? AND t.status != 'completed'"
+            params.append(today_str)
+        elif filter_by == "upcoming":
+            query += " AND t.due_date > ? AND t.status != 'completed'"
+            params.append(today_str)
+        elif filter_by == "in_progress":
+            query += " AND t.status = 'in_progress'"
         elif filter_by == "urgent":
-            query += " AND priority = 'urgent'"
+            query += " AND t.priority = 'urgent'"
         elif filter_by == "completed":
-            query += " AND status = 'completed'"
+            query += " AND t.status = 'completed'"
         elif filter_by == "pending":
-            query += " AND status != 'completed'"
+            query += " AND t.status != 'completed'"
 
-        if status and filter_by != "completed" and filter_by != "pending":
-            query += " AND status = ?"
+        if status and filter_by not in ("completed", "pending", "in_progress"):
+            query += " AND t.status = ?"
             params.append(status)
 
         if category and category != "all":
-            query += " AND category = ?"
+            query += " AND t.category = ?"
             params.append(category)
 
         query += """
             ORDER BY 
-                CASE status WHEN 'completed' THEN 2 ELSE 1 END,
-                CASE priority WHEN 'urgent' THEN 1 WHEN 'high' THEN 2 WHEN 'normal' THEN 3 ELSE 4 END,
-                due_date ASC, id DESC
+                CASE t.status WHEN 'completed' THEN 2 ELSE 1 END,
+                CASE t.priority WHEN 'urgent' THEN 1 WHEN 'high' THEN 2 WHEN 'normal' THEN 3 ELSE 4 END,
+                t.due_date ASC, t.id DESC
         """
         c.execute(query, params)
         return [dict(row) for row in c.fetchall()]
     finally:
         conn.close()
 
+
+_WEEKDAY_NAME_MAP = {
+    "mon": 0, "t2": 0, "0": 0,
+    "tue": 1, "t3": 1, "1": 1,
+    "wed": 2, "t4": 2, "2": 2,
+    "thu": 3, "t5": 3, "3": 3,
+    "fri": 4, "t6": 4, "4": 4,
+    "sat": 5, "t7": 5, "5": 5,
+    "sun": 6, "cn": 6, "6": 6,
+}
+
+
+def _parse_custom_recurrence_days(rec: str) -> List[int]:
+    raw = (rec or "").strip().lower()
+    if raw == "weekdays":
+        return [0, 1, 2, 3, 4]
+    if not raw.startswith("custom:"):
+        return []
+    body = raw.split(":", 1)[1]
+    days: List[int] = []
+    for tok in body.split(","):
+        t = tok.strip()
+        if t in _WEEKDAY_NAME_MAP and _WEEKDAY_NAME_MAP[t] not in days:
+            days.append(_WEEKDAY_NAME_MAP[t])
+    return sorted(days)
+
+
+def _is_valid_recurrence(rec: str) -> bool:
+    r = (rec or "").strip().lower()
+    if r in ("none", "daily", "weekly", "monthly", "weekdays"):
+        return True
+    if r.startswith("custom:"):
+        return len(_parse_custom_recurrence_days(r)) > 0
+    return False
+
+
 def _spawn_next_recurring_todo(conn, todo_row) -> None:
     if not todo_row:
         return
     rec = str(_row_get(todo_row, "recurrence", "none") or "none").strip().lower()
-    if rec not in ("daily", "weekly", "monthly"):
+    if not _is_valid_recurrence(rec) or rec == "none":
         return
     try:
         cur_due = datetime.date.fromisoformat(str(todo_row["due_date"] or "")[:10])
@@ -5246,13 +5296,22 @@ def _spawn_next_recurring_todo(conn, todo_row) -> None:
         next_due = cur_due + datetime.timedelta(days=1)
     elif rec == "weekly":
         next_due = cur_due + datetime.timedelta(days=7)
-    else:
+    elif rec == "monthly":
         nm = cur_due.month + 1
         ny = cur_due.year
         if nm > 12:
             nm = 1
             ny += 1
         next_due = datetime.date(ny, nm, min(cur_due.day, calendar.monthrange(ny, nm)[1]))
+    else:
+        target_days = set(_parse_custom_recurrence_days(rec))
+        if not target_days:
+            return
+        next_due = cur_due + datetime.timedelta(days=1)
+        for _ in range(7):
+            if next_due.weekday() in target_days:
+                break
+            next_due = next_due + datetime.timedelta(days=1)
 
     next_iso = next_due.isoformat()
     c = conn.cursor()
@@ -5261,8 +5320,8 @@ def _spawn_next_recurring_todo(conn, todo_row) -> None:
         return
     c.execute(
         """
-        INSERT INTO todos (title, description, due_date, priority, category, pomodoro_est, recurrence, status, updated_at)
-        VALUES (?, ?, ?, ?, ?, ?, ?, 'pending', CURRENT_TIMESTAMP)
+        INSERT INTO todos (title, description, due_date, priority, category, pomodoro_est, recurrence, start_time, duration_min, status, updated_at)
+        VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, 'pending', CURRENT_TIMESTAMP)
         """,
         (
             todo_row["title"],
@@ -5272,6 +5331,8 @@ def _spawn_next_recurring_todo(conn, todo_row) -> None:
             todo_row["category"] or "Công việc",
             todo_row["pomodoro_est"] or 1,
             rec,
+            str(_row_get(todo_row, "start_time", "") or ""),
+            int(_row_get(todo_row, "duration_min", 0) or 0),
         ),
     )
 
@@ -5282,14 +5343,19 @@ def create_todo(item: TodoCreate):
     try:
         c = conn.cursor()
         rec = (item.recurrence or "none").strip().lower()
-        if rec not in ("none", "daily", "weekly", "monthly"):
+        if not _is_valid_recurrence(rec):
             rec = "none"
         uid = f"{item.title}||{item.due_date}"
         c.execute("DELETE FROM deleted_records WHERE table_name = 'todos' AND record_uid = ?", (uid,))
         c.execute("""
-            INSERT INTO todos (title, description, due_date, priority, category, pomodoro_est, recurrence, status, updated_at)
-            VALUES (?, ?, ?, ?, ?, ?, ?, 'pending', CURRENT_TIMESTAMP)
-        """, (item.title, item.description or "", item.due_date, item.priority or "normal", item.category or "Công việc", item.pomodoro_est or 1, rec))
+            INSERT INTO todos (title, description, due_date, priority, category, pomodoro_est, recurrence, start_time, duration_min, calendar_event_id, status, updated_at)
+            VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'pending', CURRENT_TIMESTAMP)
+        """, (
+            item.title, item.description or "", item.due_date, item.priority or "normal",
+            item.category or "Công việc", item.pomodoro_est or 1, rec,
+            (item.start_time or "").strip(), max(0, int(item.duration_min or 0)),
+            (item.calendar_event_id or "").strip(),
+        ))
         new_id = c.lastrowid
         conn.commit()
         c.execute("SELECT * FROM todos WHERE id = ?", (new_id,))
@@ -5301,8 +5367,146 @@ def create_todo(item: TodoCreate):
 
 _ALLOWED_TODO_UPDATE_COLS = frozenset({
     "title", "description", "due_date", "priority", "status", "category",
-    "pomodoro_est", "pomodoro_done", "recurrence",
+    "pomodoro_est", "pomodoro_done", "recurrence", "start_time", "duration_min", "calendar_event_id",
 })
+
+
+class TodoTimeblockRequest(BaseModel):
+    date: Optional[str] = None
+    start_time: str
+    duration_min: int = 30
+    location: Optional[str] = ""
+
+
+class TodoBulkRequest(BaseModel):
+    ids: List[int]
+    action: str
+    due_date: Optional[str] = None
+
+
+def _compute_end_time_hhmm(start_hhmm: str, duration_min: int) -> Tuple[str, str]:
+    raw = (start_hhmm or "").strip()
+    parts = raw.split(":")
+    if len(parts) < 2 or not parts[0].isdigit() or not parts[1].isdigit():
+        raise HTTPException(status_code=400, detail="start_time must be HH:MM")
+    hh = int(parts[0])
+    mm = int(parts[1])
+    if not (0 <= hh <= 23 and 0 <= mm <= 59):
+        raise HTTPException(status_code=400, detail="start_time out of range")
+    dur = max(5, min(int(duration_min or 30), 720))
+    start_total = hh * 60 + mm
+    end_total = min(23 * 60 + 59, start_total + dur)
+    return f"{hh:02d}:{mm:02d}", f"{end_total // 60:02d}:{end_total % 60:02d}"
+
+
+@app.post("/api/todos/bulk")
+def bulk_update_todos(payload: TodoBulkRequest):
+    action = (payload.action or "").strip().lower()
+    if action not in ("complete", "reschedule", "delete"):
+        raise HTTPException(status_code=400, detail="action must be complete, reschedule, or delete")
+    clean_ids = sorted({int(x) for x in (payload.ids or []) if int(x) > 0})[:200]
+    if not clean_ids:
+        raise HTTPException(status_code=400, detail="ids must be non-empty")
+    if action == "reschedule":
+        new_due = (payload.due_date or "").strip()
+        if not re.match(r"^\d{4}-\d{2}-\d{2}$", new_due):
+            raise HTTPException(status_code=400, detail="Valid due_date (YYYY-MM-DD) is required for reschedule")
+
+    conn = get_db_connection()
+    try:
+        c = conn.cursor()
+        ph = ",".join("?" for _ in clean_ids)
+        rows = c.execute(f"SELECT id, title, due_date FROM todos WHERE id IN ({ph})", tuple(clean_ids)).fetchall()
+        if not rows:
+            return {"status": "ok", "action": action, "affected": 0}
+        found_ids = [int(r["id"]) for r in rows]
+        stmts: List[Tuple[str, Tuple[Any, ...]]] = []
+        if action == "complete":
+            for tid in found_ids:
+                stmts.append((
+                    "UPDATE todos SET status = 'completed', completed_at = CURRENT_TIMESTAMP, updated_at = CURRENT_TIMESTAMP WHERE id = ?",
+                    (tid,),
+                ))
+        elif action == "reschedule":
+            new_due = (payload.due_date or "").strip()
+            for tid in found_ids:
+                stmts.append((
+                    "UPDATE todos SET due_date = ?, updated_at = CURRENT_TIMESTAMP WHERE id = ?",
+                    (new_due, tid),
+                ))
+        elif action == "delete":
+            for r in rows:
+                uid = f"{r['title']}||{r['due_date']}"
+                stmts.append((
+                    "INSERT OR REPLACE INTO deleted_records (table_name, record_uid, deleted_at) VALUES ('todos', ?, CURRENT_TIMESTAMP)",
+                    (uid,),
+                ))
+            for tid in found_ids:
+                stmts.append(("DELETE FROM todo_subtasks WHERE todo_id = ?", (tid,)))
+                stmts.append(("DELETE FROM todos WHERE id = ?", (tid,)))
+        exec_chunked_batch(conn, stmts, chunk_size=75)
+        affected = len(found_ids)
+    finally:
+        conn.close()
+
+    sync_manager.broadcast({"event": "data_changed", "tab": "todos", "action": f"bulk_{action}", "affected": affected, "timestamp": datetime.datetime.now().isoformat()})
+    return {"status": "ok", "action": action, "affected": affected}
+
+
+@app.post("/api/todos/{todo_id}/timeblock")
+def timeblock_todo(todo_id: int, payload: TodoTimeblockRequest):
+    start_norm, end_norm = _compute_end_time_hhmm(payload.start_time, payload.duration_min)
+    dur_val = max(5, min(int(payload.duration_min or 30), 720))
+    conn = get_db_connection()
+    try:
+        c = conn.cursor()
+        todo = c.execute("SELECT * FROM todos WHERE id = ?", (todo_id,)).fetchone()
+        if not todo:
+            raise HTTPException(status_code=404, detail="Không tìm thấy việc cần làm")
+
+        target_date = (payload.date or "").strip() or str(todo["due_date"] or "").strip() or get_vn_today().isoformat()
+        ev_id = f"todo:{todo_id}"
+        loc_val = (payload.location or "").strip()
+        desc_val = str(todo["description"] or "")
+        title_val = str(todo["title"] or "Task")
+
+        stmts: List[Tuple[str, Tuple[Any, ...]]] = [
+            (
+                "UPDATE todos SET due_date = ?, start_time = ?, duration_min = ?, calendar_event_id = ?, updated_at = CURRENT_TIMESTAMP WHERE id = ?",
+                (target_date, start_norm, dur_val, ev_id, todo_id),
+            ),
+            (
+                "DELETE FROM deleted_records WHERE table_name = 'calendar_events' AND record_uid = ?",
+                (ev_id,),
+            ),
+            (
+                """
+                INSERT INTO calendar_events (
+                    id, date, start_time, end_time, all_day, title, location, description,
+                    color, deleted_at, updated_at
+                ) VALUES (?, ?, ?, ?, 0, ?, ?, ?, '#3E5247', '', CURRENT_TIMESTAMP)
+                ON CONFLICT(id) DO UPDATE SET
+                    date = excluded.date,
+                    start_time = excluded.start_time,
+                    end_time = excluded.end_time,
+                    all_day = 0,
+                    title = excluded.title,
+                    location = excluded.location,
+                    description = excluded.description,
+                    deleted_at = '',
+                    updated_at = CURRENT_TIMESTAMP
+                """,
+                (ev_id, target_date, start_norm, end_norm, title_val, loc_val, desc_val),
+            ),
+        ]
+        exec_chunked_batch(conn, stmts, chunk_size=75)
+        updated_todo = dict(c.execute("SELECT * FROM todos WHERE id = ?", (todo_id,)).fetchone())
+        cal_event = dict(c.execute("SELECT * FROM calendar_events WHERE id = ?", (ev_id,)).fetchone())
+    finally:
+        conn.close()
+
+    sync_manager.broadcast({"event": "data_changed", "tab": "calendar", "action": "timeblock", "todo_id": todo_id, "event_id": ev_id, "timestamp": datetime.datetime.now().isoformat()})
+    return {"status": "ok", "todo": updated_todo, "event": cal_event}
 
 
 @app.put("/api/todos/{todo_id}")
@@ -5314,7 +5518,7 @@ def update_todo(todo_id: int, item: TodoUpdate):
         raise HTTPException(status_code=400, detail="Priority không hợp lệ")
     if "status" in payload and payload["status"] not in ("pending", "in_progress", "completed"):
         raise HTTPException(status_code=400, detail="Status không hợp lệ")
-    if "recurrence" in payload and payload["recurrence"] not in ("none", "daily", "weekly", "monthly"):
+    if "recurrence" in payload and not _is_valid_recurrence(str(payload["recurrence"] or "")):
         raise HTTPException(status_code=400, detail="Recurrence không hợp lệ")
 
     conn = get_db_connection()
@@ -5625,23 +5829,30 @@ def get_habits(month: Optional[str] = None):
     end_date = f"{year:04d}-{m_num:02d}-{num_days:02d}"
     first_weekday = datetime.date(year, m_num, 1).weekday()  # 0 = Monday (T2), 6 = Sunday (CN)
 
+    week_start_iso = (today - datetime.timedelta(days=today.weekday())).isoformat()
+    week_end_iso = (today + datetime.timedelta(days=(6 - today.weekday()))).isoformat()
+
     conn = get_db_connection()
     try:
         batch_res = _exec_batch_results(conn, [
             ("SELECT * FROM habits ORDER BY id ASC", ()),
             (
-                "SELECT habit_id, date FROM habit_logs WHERE date BETWEEN ? AND ?",
+                "SELECT habit_id, date, COALESCE(status, 1) AS status FROM habit_logs WHERE date BETWEEN ? AND ?",
                 (start_date, end_date),
             ),
             (
                 """
                 SELECT date, COUNT(DISTINCT habit_id) as cnt
                 FROM habit_logs
-                WHERE date IS NOT NULL
+                WHERE date IS NOT NULL AND COALESCE(status, 1) = 1
                 GROUP BY date
                 ORDER BY date ASC
                 """,
                 (),
+            ),
+            (
+                "SELECT habit_id, COUNT(*) AS cnt FROM habit_logs WHERE date BETWEEN ? AND ? AND COALESCE(status, 1) = 1 GROUP BY habit_id",
+                (week_start_iso, week_end_iso),
             ),
         ])
     finally:
@@ -5650,15 +5861,18 @@ def get_habits(month: Optional[str] = None):
     habits = [dict(row) for row in batch_res[0]]
     month_logs = batch_res[1]
     all_daily_counts = batch_res[2]
+    week_done_by_habit: Dict[int, int] = {int(r["habit_id"]): int(r["cnt"] or 0) for r in batch_res[3]}
 
-    # Group month logs by habit_id and by date in Python (eliminates N+1 and 31-day loops)
-    logs_by_habit: Dict[int, set] = {}
+    # Group month logs by habit_id (storing status 1=done, 2=freeze) and by date in Python
+    logs_status_by_habit: Dict[int, Dict[str, int]] = {}
     habits_by_date: Dict[str, set] = {}
     for row in month_logs:
         hid = row["habit_id"]
         d_val = row["date"]
-        logs_by_habit.setdefault(hid, set()).add(d_val)
-        habits_by_date.setdefault(d_val, set()).add(hid)
+        st_val = int(row["status"] if row["status"] is not None else 1)
+        logs_status_by_habit.setdefault(hid, {})[d_val] = st_val
+        if st_val == 1:
+            habits_by_date.setdefault(d_val, set()).add(hid)
 
     # Available months derived from grouped daily counts
     available_months = [
@@ -5677,25 +5891,37 @@ def get_habits(month: Optional[str] = None):
     result = []
     for h in habits:
         h_id = h["id"]
-        logged_dates = logs_by_habit.get(h_id, set())
+        status_map = logs_status_by_habit.get(h_id, {})
 
         month_days = []
+        month_done_cnt = 0
         for d in range(1, num_days + 1):
             d_str = f"{year:04d}-{m_num:02d}-{d:02d}"
             d_obj = datetime.date(year, m_num, d)
+            day_status = int(status_map.get(d_str, 0))
+            if day_status == 1:
+                month_done_cnt += 1
             month_days.append({
                 "date": d_str,
                 "day": d,
                 "weekday": d_obj.weekday(),
-                "completed": d_str in logged_dates,
+                "status": day_status,
+                "completed": day_status == 1,
+                "frozen": day_status == 2,
                 "is_today": d_str == today_str,
                 "is_past": d_str < today_str,
                 "is_future": d_str > today_str
             })
 
+        target_d = max(1, min(7, int(h.get("target_days") or 7)))
+        w_done = int(week_done_by_habit.get(int(h_id), 0))
         h["month_days"] = month_days
-        h["month_completed_count"] = len(logged_dates)
-        h["completed_today"] = today_str in logged_dates
+        h["month_completed_count"] = month_done_cnt
+        h["completed_today"] = status_map.get(today_str, 0) == 1
+        h["frozen_today"] = status_map.get(today_str, 0) == 2
+        h["target_days"] = target_d
+        h["week_done"] = w_done
+        h["week_progress_pct"] = min(100, round((w_done / target_d) * 100))
         result.append(h)
 
     # Monthly Daily Completion curve for Area Chart (computed from grouped month logs)
@@ -5787,42 +6013,82 @@ def create_habit(item: HabitCreate):
     sync_manager.broadcast({"event": "data_changed", "tab": "habits", "action": "create", "habit_id": new_id, "timestamp": datetime.datetime.now().isoformat()})
     return habit
 
+class HabitToggleBody(BaseModel):
+    date: Optional[str] = None
+    status: Optional[int] = None
+
+
 @app.post("/api/habits/{habit_id}/toggle")
-def toggle_habit_log(habit_id: int, date: Optional[str] = None):
-    target_date = date or get_vn_today().isoformat()
+def toggle_habit_log(
+    habit_id: int,
+    date: Optional[str] = None,
+    status: Optional[int] = Query(None),
+    body: Optional[HabitToggleBody] = None,
+):
+    eff_date = date or (body.date if body and body.date else None) or get_vn_today().isoformat()
+    eff_status = status if status is not None else (body.status if body else None)
+    if eff_status is not None and eff_status not in (0, 1, 2):
+        raise HTTPException(status_code=400, detail="status must be 0 (clear), 1 (done), or 2 (freeze)")
+
+    target_date = eff_date
     conn = get_db_connection()
     try:
         c = conn.cursor()
 
-        c.execute("SELECT name FROM habits WHERE id = ?", (habit_id,))
+        c.execute("SELECT name, target_days FROM habits WHERE id = ?", (habit_id,))
         h_row = c.fetchone()
         if not h_row:
             raise HTTPException(status_code=404, detail="Không tìm thấy thói quen")
         h_name = h_row["name"]
+        target_days = max(1, min(7, int(h_row["target_days"] or 7)))
         log_uid = f"{h_name}||{target_date}"
 
-        c.execute("SELECT id FROM habit_logs WHERE habit_id = ? AND date = ?", (habit_id, target_date))
+        c.execute("SELECT id, COALESCE(status, 1) AS status FROM habit_logs WHERE habit_id = ? AND date = ?", (habit_id, target_date))
         existing = c.fetchone()
-        if existing:
+
+        if eff_status is None:
+            new_status = 0 if (existing and int(existing["status"]) == 1) else 1
+        else:
+            new_status = int(eff_status)
+
+        if new_status == 0:
             c.execute("DELETE FROM habit_logs WHERE habit_id = ? AND date = ?", (habit_id, target_date))
             c.execute("INSERT OR REPLACE INTO deleted_records (table_name, record_uid, deleted_at) VALUES ('habit_logs', ?, CURRENT_TIMESTAMP)", (log_uid,))
             is_done = False
+            is_frozen = False
         else:
             c.execute("DELETE FROM deleted_records WHERE table_name = 'habit_logs' AND record_uid = ?", (log_uid,))
-            c.execute("INSERT OR REPLACE INTO habit_logs (habit_id, date, status, created_at) VALUES (?, ?, 1, CURRENT_TIMESTAMP)", (habit_id, target_date))
-            is_done = True
+            c.execute(
+                "INSERT OR REPLACE INTO habit_logs (habit_id, date, status, created_at) VALUES (?, ?, ?, CURRENT_TIMESTAMP)",
+                (habit_id, target_date, new_status),
+            )
+            is_done = (new_status == 1)
+            is_frozen = (new_status == 2)
 
-        c.execute("SELECT date FROM habit_logs WHERE habit_id = ? ORDER BY date DESC", (habit_id,))
-        all_dates = {row["date"] for row in c.fetchall()}
+        c.execute("SELECT date, COALESCE(status, 1) AS status FROM habit_logs WHERE habit_id = ? ORDER BY date DESC", (habit_id,))
+        log_rows = c.fetchall()
+        done_dates = {str(r["date"]) for r in log_rows if int(r["status"] or 1) == 1}
+        freeze_dates = {str(r["date"]) for r in log_rows if int(r["status"] or 0) == 2}
 
+        today_vn = get_vn_today()
         streak = 0
-        check_day = get_vn_today()
-        if check_day.isoformat() not in all_dates:
+        check_day = today_vn
+        if check_day.isoformat() not in done_dates and check_day.isoformat() not in freeze_dates:
             check_day = check_day - datetime.timedelta(days=1)
 
-        while check_day.isoformat() in all_dates:
-            streak += 1
+        while True:
+            d_iso = check_day.isoformat()
+            if d_iso in done_dates:
+                streak += 1
+            elif d_iso in freeze_dates:
+                pass  # Freeze/rest day preserves streak without incrementing
+            else:
+                break
             check_day = check_day - datetime.timedelta(days=1)
+
+        week_start_iso = (today_vn - datetime.timedelta(days=today_vn.weekday())).isoformat()
+        week_end_iso = (today_vn + datetime.timedelta(days=(6 - today_vn.weekday()))).isoformat()
+        week_done = sum(1 for d in done_dates if week_start_iso <= d <= week_end_iso)
 
         c.execute("SELECT best_streak FROM habits WHERE id = ?", (habit_id,))
         row = c.fetchone()
@@ -5839,10 +6105,21 @@ def toggle_habit_log(habit_id: int, date: Optional[str] = None):
         "habit_name": h_name,
         "date": target_date,
         "is_done": is_done,
-        "status": 1 if is_done else 0,
+        "is_frozen": is_frozen,
+        "status": new_status,
         "timestamp": datetime.datetime.now().isoformat()
     })
-    return {"success": True, "habit_id": habit_id, "is_done": is_done, "streak": streak, "best_streak": best_streak}
+    return {
+        "success": True,
+        "habit_id": habit_id,
+        "is_done": is_done,
+        "is_frozen": is_frozen,
+        "status": new_status,
+        "streak": streak,
+        "best_streak": best_streak,
+        "week_done": week_done,
+        "target_days": target_days,
+    }
 
 _ALLOWED_HABIT_UPDATE_COLS = frozenset({"name", "icon", "color", "target_days"})
 

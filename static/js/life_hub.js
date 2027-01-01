@@ -797,11 +797,19 @@ function _initPlannerCalmUI() {
   }
 }
 
+function _emitPlannerMutated(detail = {}) {
+  try {
+    window.dispatchEvent(new CustomEvent('lh:planner-mutated', { detail }));
+  } catch (_) {}
+}
+window.emitPlannerMutated = _emitPlannerMutated;
+
 function switchUnifiedCalSection(sectionName) {
   const valid = ['calendar', 'tasks', 'habits'];
   const norm = sectionName === 'todos' ? 'tasks' : sectionName;
   const target = valid.includes(norm) ? norm : 'calendar';
   lifeState.unifiedCalSection = target;
+  try { localStorage.setItem('lh_ucal_section', target); } catch (_) {}
   if (target === 'tasks' || target === 'habits') {
     lifeState.plannerSubTab = target === 'habits' ? 'habits' : 'todos';
     _initPlannerCalmUI();
@@ -2100,12 +2108,77 @@ function renderTodos() {
   renderTodoList();
 }
 
+const _todoBulkSelectedIds = new Set();
+
+function _syncTodoBulkBar() {
+  const bar = document.getElementById('todoBulkActionBar');
+  const lbl = document.getElementById('todoBulkCountLabel');
+  if (!bar) return;
+  const count = _todoBulkSelectedIds.size;
+  bar.classList.toggle('hidden', count === 0);
+  if (lbl) lbl.textContent = `${count} selected`;
+}
+
+function toggleTodoBulkSelect(id, checked) {
+  const numId = Number(id);
+  if (checked) _todoBulkSelectedIds.add(numId);
+  else _todoBulkSelectedIds.delete(numId);
+  _syncTodoBulkBar();
+}
+
+function clearTodoBulkSelection() {
+  _todoBulkSelectedIds.clear();
+  document.querySelectorAll('[data-todo-bulk-chk]').forEach((c) => { c.checked = false; });
+  _syncTodoBulkBar();
+}
+
+async function runTodoBulkAction(action) {
+  const ids = Array.from(_todoBulkSelectedIds);
+  if (!ids.length) return;
+  if (action === 'delete' && typeof window.openConfirmDialog === 'function') {
+    const ok = await window.openConfirmDialog({
+      title: 'Delete Selected Tasks',
+      message: `Delete ${ids.length} selected task(s)?`,
+      confirmText: 'Delete',
+      danger: true,
+    });
+    if (!ok) return;
+  }
+  try {
+    const res = await fetch('/api/todos/bulk', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ ids, action }),
+    });
+    if (!res.ok) throw new Error(`HTTP ${res.status}`);
+    clearTodoBulkSelection();
+    showToast(`Updated ${ids.length} task(s)`, 'success');
+    loadTodos();
+    loadTodoStats();
+    loadDashboard();
+    _emitPlannerMutated({ type: 'todo_bulk', action });
+    if (typeof window.scheduleAutoSync === 'function') window.scheduleAutoSync();
+  } catch (err) {
+    showToast(err.message || 'Bulk action failed', 'error');
+  }
+}
+
 function renderTodoList() {
   _initPlannerCalmUI();
   const container = document.getElementById('todoListItems');
   if (!container) return;
 
-  if (lifeState.todos.length === 0) {
+  const todayStr = getLocalTodayIso();
+  const activeFilter = lifeState.todoFilter || 'all';
+  const filteredTodos = (lifeState.todos || []).filter((t) => {
+    const isDone = t.status === 'completed';
+    if (activeFilter === 'overdue') return !isDone && Boolean(t.due_date && t.due_date < todayStr);
+    if (activeFilter === 'upcoming') return !isDone && Boolean(t.due_date && t.due_date > todayStr);
+    if (activeFilter === 'in_progress') return !isDone && (t.status === 'in_progress' || Number(t.subtask_done_count || 0) > 0 || Number(t.pomodoro_done || 0) > 0);
+    return true;
+  });
+
+  if (filteredTodos.length === 0) {
     container.innerHTML = `
       <div class="col-span-full text-center py-12 text-[#9BA59D]">
         <i data-lucide="check-circle" class="w-10 h-10 mx-auto mb-2 opacity-40"></i>
@@ -2114,6 +2187,7 @@ function renderTodoList() {
       </div>
     `;
     if (window.lucide) lucide.createIcons({ root: document.getElementById(`section-${lifeState.currentTab || 'dashboard'}`) || document.body });
+    _syncTodoBulkBar();
     return;
   }
 
@@ -2124,19 +2198,22 @@ function renderTodoList() {
     low: 'bg-[#9BA59D]'
   };
 
-  const todayStr = getLocalTodayIso();
-
-  container.innerHTML = lifeState.todos.map(t => {
+  container.innerHTML = filteredTodos.map(t => {
     const isDone = t.status === 'completed';
     const dotCls = priorityDot[t.priority] || priorityDot.normal;
     const isOverdue = !isDone && t.due_date && t.due_date < todayStr;
     const dateTxt = t.due_date ? formatDisplayDate(t.due_date) : 'No date';
+    const subCount = Number(t.subtask_count || (Array.isArray(t.subtasks) ? t.subtasks.length : 0));
+    const subDone = Number(t.subtask_done_count || 0);
+    const recLabel = (t.recurrence && t.recurrence !== 'none') ? String(t.recurrence) : '';
+    const isBulkSel = _todoBulkSelectedIds.has(Number(t.id));
 
     return `
       <div ontouchstart="handleTodoTouchStart(event, ${t.id})" ontouchend="handleTodoTouchEnd(event, ${t.id})" 
            class="p-3 sm:p-3.5 rounded-2xl bg-[#FFF9F6] dark:bg-[#1B1E1C] border border-[#BABDB2]/80 hover:border-[#6F7C6B] transition shadow-2xs group">
         <div class="flex items-start justify-between gap-2.5">
-          <div class="flex items-start gap-2.5 min-w-0 flex-1">
+          <div class="flex items-start gap-2 min-w-0 flex-1">
+            <input type="checkbox" data-todo-bulk-chk="${t.id}" ${isBulkSel ? 'checked' : ''} onchange="toggleTodoBulkSelect(${t.id}, this.checked)" title="Select for bulk action" aria-label="Select task" class="mt-1.5 w-3.5 h-3.5 accent-[#3E5247] opacity-40 group-hover:opacity-100 checked:opacity-100 transition cursor-pointer shrink-0">
             <div class="min-w-[28px] min-h-[28px] flex items-center justify-center shrink-0">
               ${renderUiverseCheckboxHtml({ checked: isDone, onchange: `toggleTodoWithFeedback(event, ${t.id})`, title: isDone ? 'Mark incomplete' : 'Mark complete', size: '1.2em' })}
             </div>
@@ -2148,8 +2225,9 @@ function renderTodoList() {
                 <span>${escapeHtml(displayTodoCategory(t.category))}</span>
                 <span class="text-[#BABDB2]">·</span>
                 <span class="${isOverdue ? 'text-[#C25E3A] font-semibold' : ''}">${dateTxt}${isOverdue ? ' (Overdue)' : ''}</span>
-                ${Number(t.subtask_count || (Array.isArray(t.subtasks) ? t.subtasks.length : 0)) > 0
-                  ? `<span class="text-[#BABDB2]">·</span><button type="button" onclick="toggleTodoSubtasks(${t.id})" class="font-medium text-[#6F7C6B] hover:text-[#3E5247] hover:underline cursor-pointer tabular-nums">${Number(t.subtask_count || t.subtasks.length)} subtasks</button>`
+                ${recLabel ? `<span class="px-1.5 py-0.5 rounded-md bg-[#EEF1ED] dark:bg-white/[0.08] text-[#3E5247] dark:text-[#A7D7B8] text-[11px] font-semibold">${escapeHtml(recLabel)}</span>` : ''}
+                ${subCount > 0
+                  ? `<span class="text-[#BABDB2]">·</span><button type="button" onclick="toggleTodoSubtasks(${t.id})" class="px-1.5 py-0.5 rounded-md bg-[#F4F3EF] dark:bg-white/[0.06] font-semibold text-[#3E5247] dark:text-[#A7D7B8] hover:underline cursor-pointer tabular-nums">${subDone}/${subCount} subtasks</button>`
                   : `<button type="button" onclick="toggleTodoSubtasks(${t.id})" class="opacity-70 sm:opacity-0 sm:group-hover:opacity-100 focus:opacity-100 transition-opacity text-[#6F7C6B] hover:text-[#3E5247] cursor-pointer">+ subtask</button>`}
               </div>
               <div id="todoSubtasks_${t.id}" class="hidden mt-2 pt-2 border-t border-[#BABDB2]/40 space-y-1.5 text-xs"></div>
@@ -2157,10 +2235,13 @@ function renderTodoList() {
           </div>
 
           <div class="flex items-center gap-0.5 shrink-0 opacity-80 sm:opacity-0 sm:group-hover:opacity-100 transition-opacity">
-            <button onclick="openTodoModal(${t.id})" class="p-1.5 rounded-lg text-[#6F7C6B] hover:text-[#352116] hover:bg-[#EEF1ED] transition cursor-pointer" title="Edit task">
+            <button type="button" data-todo-title="${escapeHtml(t.title)}" onclick="startPomoForTodo(${t.id}, this.dataset.todoTitle)" class="p-1.5 rounded-lg text-[#526F5D] hover:bg-[#EEF1ED] transition cursor-pointer" title="Focus 25m">
+              <i data-lucide="timer" class="w-3.5 h-3.5"></i>
+            </button>
+            <button type="button" onclick="openTodoModal(${t.id})" class="p-1.5 rounded-lg text-[#6F7C6B] hover:text-[#352116] hover:bg-[#EEF1ED] transition cursor-pointer" title="Edit task">
               <i data-lucide="edit-3" class="w-3.5 h-3.5"></i>
             </button>
-            <button onclick="deleteTodo(${t.id})" class="p-1.5 rounded-lg text-[#9BA59D] hover:text-[#C25E3A] hover:bg-[#FCEEED] transition cursor-pointer" title="Delete task">
+            <button type="button" onclick="deleteTodo(${t.id})" class="p-1.5 rounded-lg text-[#9BA59D] hover:text-[#C25E3A] hover:bg-[#FCEEED] transition cursor-pointer" title="Delete task">
               <i data-lucide="trash-2" class="w-3.5 h-3.5"></i>
             </button>
           </div>
@@ -2169,11 +2250,13 @@ function renderTodoList() {
     `;
   }).join('');
   if (window.lucide) lucide.createIcons({ root: document.getElementById(`section-${lifeState.currentTab || 'dashboard'}`) || document.body });
+  _syncTodoBulkBar();
 }
 
 function setTodoFilter(filter) {
   lifeState.todoFilter = filter;
-  const filters = ['all', 'today', 'week', 'urgent', 'completed'];
+  try { localStorage.setItem('lh_todo_filter', String(filter || 'all')); } catch (_) {}
+  const filters = ['all', 'today', 'overdue', 'upcoming', 'in_progress', 'week', 'urgent', 'completed'];
   filters.forEach(f => {
     const btn = document.getElementById(`todoFilterBtn_${f}`);
     if (btn) {
@@ -2644,13 +2727,15 @@ function renderHabits(data) {
             </div>
             <div class="min-w-0 flex-1">
               <h4 onclick="editHabit(${h.id})" class="font-semibold text-sm sm:text-base text-[#352116] hover:text-[#3E5247] cursor-pointer transition truncate" title="Click to edit habit">${escapeHtml(h.name)}</h4>
-              <div class="flex items-center gap-2 text-[11px] text-[#6F7C6B] tabular-nums">
+              <div class="flex items-center gap-2 text-[11px] text-[#6F7C6B] tabular-nums flex-wrap">
                 <span data-habit-streak="${h.id}" class="inline-flex items-center gap-1 font-semibold text-[#C25E3A]">
                   <i data-lucide="flame" class="w-3 h-3 fill-[#C25E3A]"></i> ${h.streak}d streak
                 </span>
                 <span>·</span>
                 <span data-habit-progress-count="${h.id}">${h.month_completed_count || 0}/${daysInMonth}</span>
                 <span>(<span data-habit-progress-pct="${h.id}">${completedRate}%</span>)</span>
+                ${h.target_days ? `<span class="px-1.5 py-0.5 rounded-md bg-[#EEF1ED] dark:bg-white/[0.08] text-[#3E5247] dark:text-[#A7D7B8] font-semibold" title="Weekly target">${Number(h.week_done || 0)}/${Number(h.target_days)} wk</span>` : ''}
+                <button type="button" onclick="freezeHabitToday(${h.id}, '${todayStr}')" title="Freeze today (protect streak)" class="px-1.5 py-0.5 rounded-md bg-[#E0F2FE] dark:bg-[#38BDF8]/15 text-[#0369A1] dark:text-[#7DD3FC] font-semibold cursor-pointer hover:opacity-85 transition">Freeze</button>
               </div>
             </div>
           </div>
@@ -2847,7 +2932,7 @@ function renderHabitAreaChart(chartData, fullData) {
       ? `Upcoming: ${dateLabel}`
       : (c.cnt === 0 ? `No habits on ${dateLabel}` : `${c.cnt} ${c.cnt === 1 ? 'habit' : 'habits'} completed on ${dateLabel}`);
     const safeTip = String(tipText).replace(/&/g, '&amp;').replace(/"/g, '&quot;');
-    return `<button type="button" class="bui-contrib-cell${c.isFuture ? ' is-future' : ''}" data-tier="${tier}" data-tip="${safeTip}" aria-label="${safeTip}"></button>`;
+    return `<button type="button" class="bui-contrib-cell${c.isFuture ? ' is-future' : ''}" data-date="${c.date}" data-tier="${tier}" data-tip="${safeTip}" aria-label="${safeTip}"></button>`;
   }).join('');
 
   const monthRowHtml = monthLabels.map((m) =>
@@ -2902,6 +2987,12 @@ function renderHabitAreaChart(chartData, fullData) {
     cellEl.addEventListener('pointerenter', () => _showHabitContribTooltip(cellEl));
     cellEl.addEventListener('focus', () => _showHabitContribTooltip(cellEl));
     cellEl.addEventListener('blur', _hideHabitContribTooltip);
+    cellEl.addEventListener('click', () => {
+      const d = cellEl.getAttribute('data-date');
+      if (!d || cellEl.classList.contains('is-future')) return;
+      if (typeof switchUnifiedCalSection === 'function') switchUnifiedCalSection('calendar');
+      if (typeof openCalendarDayView === 'function') openCalendarDayView(d);
+    });
   });
 }
 
@@ -3456,6 +3547,17 @@ async function tickPomodoro() {
 
     if (lifeState.pomoMode === 'focus') {
       lifeState.pomoSessions++;
+      const durMin = Number(lifeState.pomoDurationMin) || 25;
+      fetch('/api/focus-sessions', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          title: lifeState.pomoActiveTodo ? lifeState.pomoActiveTodo.title : 'Focus Session',
+          todo_id: lifeState.pomoActiveTodo ? lifeState.pomoActiveTodo.id : null,
+          duration_min: durMin,
+          date: getLocalTodayIso(),
+        }),
+      }).catch(() => {});
 
       // If linked to an active task, automatically increment pomo count in DB!
       if (lifeState.pomoActiveTodo) {
@@ -4535,10 +4637,13 @@ async function _loadAndRenderSubtasks(todoId) {
     box.innerHTML = `
       <div class="space-y-1">
         ${subs.map((s) => `
-          <label class="flex items-center gap-2 text-[11px] text-[#352116] cursor-pointer">
-            <input type="checkbox" ${s.done || s.completed || s.status === 'completed' ? 'checked' : ''} onchange="toggleTodoSubtaskDone(${todoId}, ${Number(s.id)}, this.checked)" class="accent-[#3E5247]">
-            <span class="${s.done || s.completed || s.status === 'completed' ? 'line-through text-[#6F7C6B]' : ''}">${escapeHtml(s.title || '')}</span>
-          </label>
+          <div class="flex items-center justify-between gap-2 text-[11px] text-[#352116] group/sub">
+            <label class="flex items-center gap-2 cursor-pointer min-w-0 flex-1">
+              <input type="checkbox" ${s.done || s.completed || s.status === 'completed' ? 'checked' : ''} onchange="toggleTodoSubtaskDone(${todoId}, ${Number(s.id)}, this.checked)" class="accent-[#3E5247]">
+              <span class="${s.done || s.completed || s.status === 'completed' ? 'line-through text-[#6F7C6B]' : ''} truncate">${escapeHtml(s.title || '')}</span>
+            </label>
+            <button type="button" onclick="deleteTodoSubtask(${todoId}, ${Number(s.id)})" title="Delete subtask" aria-label="Delete subtask" class="px-1 text-[#9BA59D] hover:text-[#C25E3A] cursor-pointer shrink-0">×</button>
+          </div>
         `).join('')}
       </div>
       <div class="flex items-center gap-1.5 pt-1">
@@ -4576,20 +4681,62 @@ async function toggleTodoSubtaskDone(todoId, subId, completed) {
       body: JSON.stringify({ done: Boolean(completed) }),
     });
     await _loadAndRenderSubtasks(todoId);
+    loadTodos();
+    _emitPlannerMutated({ type: 'subtask_toggle', todoId });
   } catch (_) {}
+}
+
+async function deleteTodoSubtask(todoId, subId) {
+  try {
+    const res = await fetch(`/api/todos/${todoId}/subtasks/${subId}`, { method: 'DELETE' });
+    if (!res.ok) throw new Error(`HTTP ${res.status}`);
+    await _loadAndRenderSubtasks(todoId);
+    loadTodos();
+    _emitPlannerMutated({ type: 'subtask_delete', todoId });
+  } catch (e) {
+    showToast(e.message || 'Could not delete subtask', 'error');
+  }
+}
+
+async function freezeHabitToday(habitId, dateStr) {
+  try {
+    const res = await (window.offlineAwareFetch || fetch)(`/api/habits/${habitId}/toggle?date=${encodeURIComponent(dateStr)}&status=2`, {
+      method: 'POST',
+      credentials: 'same-origin',
+    });
+    if (!res.ok) throw new Error(`HTTP ${res.status}`);
+    showToast('Streak frozen for today', 'info');
+    loadHabits();
+    loadDashboard();
+    _emitPlannerMutated({ type: 'habit_freeze', habitId });
+    if (typeof window.scheduleAutoSync === 'function') window.scheduleAutoSync();
+  } catch (e) {
+    showToast(e.message || 'Could not freeze habit', 'error');
+  }
 }
 
 // Unified Planner Focus Timer bar delegating directly to lifeState.pomo*
 function _syncFocusMiniTimerUi() {
+  const secs = Number.isFinite(lifeState.pomoTimeLeft) ? lifeState.pomoTimeLeft : 25 * 60;
+  const m = Math.floor(secs / 60);
+  const s = secs % 60;
+  const fmt = `${String(m).padStart(2, '0')}:${String(s).padStart(2, '0')}`;
   const disp = document.getElementById('plannerFocusDisplay');
   const btn = document.getElementById('plannerFocusToggleBtn');
-  if (disp) {
-    const secs = Number.isFinite(lifeState.pomoTimeLeft) ? lifeState.pomoTimeLeft : 25 * 60;
-    const m = Math.floor(secs / 60);
-    const s = secs % 60;
-    disp.textContent = `${String(m).padStart(2, '0')}:${String(s).padStart(2, '0')}`;
-  }
+  if (disp) disp.textContent = fmt;
   if (btn) btn.textContent = lifeState.pomoIsRunning ? 'Pause' : 'Start';
+
+  const uBar = document.getElementById('ucalFocusMiniBar');
+  const uTime = document.getElementById('ucalFocusMiniTime');
+  const uLbl = document.getElementById('ucalFocusMiniLabel');
+  const uBtn = document.getElementById('ucalFocusMiniToggleBtn');
+  if (uBar) {
+    const active = Boolean(lifeState.pomoIsRunning || lifeState.pomoActiveTodo);
+    uBar.classList.toggle('hidden', !active);
+    if (uTime) uTime.textContent = fmt;
+    if (uLbl) uLbl.textContent = lifeState.pomoActiveTodo ? `Focus: ${lifeState.pomoActiveTodo.title}` : 'Focus session';
+    if (uBtn) uBtn.textContent = lifeState.pomoIsRunning ? 'Pause' : 'Resume';
+  }
 }
 
 function setPlannerFocusPreset(mins) {
@@ -4597,6 +4744,7 @@ function setPlannerFocusPreset(mins) {
     clearInterval(lifeState.pomoTimerId);
     lifeState.pomoIsRunning = false;
   }
+  lifeState.pomoEndAt = null;
   lifeState.pomoMode = 'focus';
   lifeState.pomoDurationMin = Number(mins) || 25;
   lifeState.pomoTimeLeft = lifeState.pomoDurationMin * 60;

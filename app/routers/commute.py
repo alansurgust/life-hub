@@ -1360,6 +1360,85 @@ def detect_stale_alight_candidates(conn, now_vn: Optional[datetime.datetime] = N
     return candidates
 
 
+_ONLINE_HOME_KEYWORDS = (
+    "online", "zoom", "meet.google", "google meet", "ms teams", "microsoft teams",
+    "discord", "skype", "webex", "wfh", "remote", "tại nhà", "ở nhà", "at home",
+)
+
+
+def is_online_or_home_event(
+    title: str = "",
+    location: str = "",
+    description: str = "",
+    meeting_url: str = "",
+) -> bool:
+    """Return True if an event is online or at-home and needs no commute travel buffer."""
+    if (meeting_url or "").strip():
+        return True
+    blob = f"{title or ''} {location or ''} {description or ''}".lower()
+    return any(k in blob for k in _ONLINE_HOME_KEYWORDS)
+
+
+def compute_travel_buffers_for_events(conn, events: List[Dict[str, Any]]) -> List[Dict[str, Any]]:
+    """Compute lightweight commute travel buffer blocks before off-home timed events."""
+    if not events:
+        return []
+    # Estimate default commute minutes from completed history (fast single query)
+    est_min = 35
+    try:
+        row = conn.execute(
+            "SELECT AVG(total_duration_min) FROM commute_sessions WHERE status = 'completed' AND total_duration_min > 5"
+        ).fetchone()
+        if row and row[0]:
+            est_min = max(15, min(90, int(round(float(row[0])))))
+    except Exception:
+        pass
+
+    buffers: List[Dict[str, Any]] = []
+    for ev in events:
+        if ev.get("all_day"):
+            continue
+        src = str(ev.get("source") or "")
+        if src not in ("gcal", "hust_class", "exam"):
+            continue
+        loc = str(ev.get("location") or "").strip()
+        if src == "gcal" and not loc:
+            continue
+        if is_online_or_home_event(
+            title=str(ev.get("title") or ""),
+            location=loc,
+            description=str(ev.get("subtitle") or ev.get("description") or ""),
+            meeting_url=str(ev.get("meeting_url") or ""),
+        ):
+            continue
+        d_iso = str(ev.get("date") or "")[:10]
+        st = str(ev.get("start_time") or "")[:5]
+        if not st:
+            t_txt = str(ev.get("time") or "")
+            m_t = re.match(r"^(\d{2}:\d{2})", t_txt)
+            st = m_t.group(1) if m_t else ""
+        if len(d_iso) != 10 or len(st) != 5:
+            continue
+        try:
+            ev_dt = datetime.datetime.strptime(f"{d_iso} {st}", "%Y-%m-%d %H:%M")
+            lead_min = est_min + 10
+            buf_start_dt = ev_dt - datetime.timedelta(minutes=lead_min)
+            if buf_start_dt.date() != ev_dt.date():
+                buf_start_dt = ev_dt.replace(hour=0, minute=0)
+            buffers.append({
+                "event_id": str(ev.get("id") or ""),
+                "date": d_iso,
+                "start_time": buf_start_dt.strftime("%H:%M"),
+                "end_time": st,
+                "minutes": lead_min,
+                "location": loc,
+                "label": f"🚌 Di chuyển (~{lead_min}p) → {loc or ev.get('title', '')}",
+            })
+        except Exception:
+            continue
+    return buffers
+
+
 def get_commute_copilot_summary(conn, now_vn: Optional[datetime.datetime] = None) -> Dict[str, Any]:
     """Compute recommended departure time for the next upcoming event/exam and detect stale alight candidates."""
     now = _now_vn(now_vn)
@@ -1428,20 +1507,35 @@ def get_commute_copilot_summary(conn, now_vn: Optional[datetime.datetime] = None
     recommended_departure = None
 
     if next_event:
-        try:
-            ev_dt = datetime.datetime.strptime(f"{next_event['date']} {next_event['start_time']}", "%Y-%m-%d %H:%M").replace(tzinfo=VN_TZ)
-            dep_dt = ev_dt - datetime.timedelta(minutes=est_travel_min + buffer_min)
-            mins_until_leave = int(round((dep_dt - now).total_seconds() / 60.0))
+        if is_online_or_home_event(
+            title=str(next_event.get("title") or ""),
+            location=str(next_event.get("location") or ""),
+        ):
             recommended_departure = {
-                "leave_time": dep_dt.strftime("%H:%M"),
-                "leave_date": dep_dt.date().isoformat(),
-                "minutes_until_leave": mins_until_leave,
-                "estimated_commute_min": est_travel_min,
-                "buffer_min": buffer_min,
-                "should_leave_now": mins_until_leave <= 10,
+                "leave_time": next_event["start_time"],
+                "leave_date": next_event["date"],
+                "minutes_until_leave": 0,
+                "estimated_commute_min": 0,
+                "buffer_min": 0,
+                "should_leave_now": False,
+                "is_remote_event": True,
             }
-        except Exception:
-            recommended_departure = None
+        else:
+            try:
+                ev_dt = datetime.datetime.strptime(f"{next_event['date']} {next_event['start_time']}", "%Y-%m-%d %H:%M").replace(tzinfo=VN_TZ)
+                dep_dt = ev_dt - datetime.timedelta(minutes=est_travel_min + buffer_min)
+                mins_until_leave = int(round((dep_dt - now).total_seconds() / 60.0))
+                recommended_departure = {
+                    "leave_time": dep_dt.strftime("%H:%M"),
+                    "leave_date": dep_dt.date().isoformat(),
+                    "minutes_until_leave": mins_until_leave,
+                    "estimated_commute_min": est_travel_min,
+                    "buffer_min": buffer_min,
+                    "should_leave_now": mins_until_leave <= 10,
+                    "is_remote_event": False,
+                }
+            except Exception:
+                recommended_departure = None
 
     stale_candidates = detect_stale_alight_candidates(conn, now_vn=now)
     return {

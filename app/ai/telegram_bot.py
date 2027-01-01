@@ -2742,7 +2742,34 @@ async def _finalize_ai_turn(
 
     for gop in gcal_ops:
         try:
-            if gop.get("op") == "delete":
+            if gop.get("op") == "create":
+                cal_cr = await _call_gworkspace({
+                    "action": "calendar_create",
+                    "title": gop.get("title"),
+                    "start": gop.get("start") or f"{gop.get('date')}T{gop.get('start_time') or '09:00'}:00+07:00",
+                    "end": gop.get("end") or f"{gop.get('date')}T{gop.get('end_time') or '10:00'}:00+07:00",
+                    "location": gop.get("location", ""),
+                    "description": gop.get("description", ""),
+                })
+                if isinstance(cal_cr, dict) and cal_cr.get("ok"):
+                    g_ev_id = str(((cal_cr.get("event") or {}).get("id")) or "").strip()
+                    local_ev_id = str(gop.get("event_id") or "").strip()
+                    if g_ev_id and local_ev_id:
+                        def _mark_gcal_synced(loc_id: str = local_ev_id, gid: str = g_ev_id) -> None:
+                            c_g = get_db_connection()
+                            try:
+                                c_g.execute(
+                                    "UPDATE calendar_events SET google_event_id = ?, synced_to_google = 1, updated_at = CURRENT_TIMESTAMP WHERE id = ?",
+                                    (gid, loc_id),
+                                )
+                                c_g.commit()
+                            except Exception:
+                                pass
+                            finally:
+                                c_g.close()
+
+                        await asyncio.to_thread(_mark_gcal_synced)
+            elif gop.get("op") == "delete":
                 await _call_gworkspace({"action": "calendar_delete", "event_id": gop.get("google_event_id")})
             elif gop.get("op") == "update":
                 await _call_gworkspace({
@@ -6048,6 +6075,7 @@ async def handle_telegram_update(update: Dict[str, Any]) -> bool:
     return mutated
 
 
+from app.ai.daily_journal import record_event_reflection  # noqa: E402, F401
 from app.ai.telegram_briefings import (  # noqa: E402, F401
     build_and_send_periodic_ai_review,
     build_morning_briefing,
